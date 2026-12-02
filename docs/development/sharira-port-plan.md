@@ -35,7 +35,7 @@
 | Rust benchmark record | **35 criterion benches**, recorded 2026-12-02T00:29:30Z on the code tagged 1.2.0 (`bench-history.csv`, label `4f6d306-dirty`).<br>• `fk_chain_100` 1,431 ns, `ik_fabrik_5_bone` 945 ns, `ik_two_bone` 444 ns, `body_update_20` 354 ns<br>• `gait_blend` 61 ns, `fatigue_update` 29 ns, `muscle_current_force` 8 ns<br>• five report 0–1 ns: criterion measured an inlined constant | `bench-history.csv`, `benchmarks.md` |
 | Cyrius toolchain | **6.7.18** (installed; `~/.cyrius/current`) | `cyrius/VERSION` |
 | Cyrius libraries | **stdlib:** math, alloc, freelist, atomic, result, tagged, str, fmt, io, **bayan** (JSON), **sakshi** + log.<br>**Vendored:**<br>• correctly rounded `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos`, `atan2` (kimiya 2.0.1's; the same closure pramana and soorat vendor), narrowed to binary32 by soorat's `crf32.cyr` method<br>• NaN-semantic `min` / `max` / `clamp` (rasayan's `mathx.cyr`, soorat's f32 helpers)<br>• the shortest-digit f32 and f64 printer (`fmtf.cyr`)<br>**Optional:** rasayan **2.0.1** (Cyrius, f64, `ry_*`) for `bioenergetics` | sibling `cyrius.cyml` files |
-| Dependents | • **bhava 2.0.0** (Rust): optional `physiology` → `sharira = "1"`, `default-features = false`. It uses `bridge::body_mass_to_bmr` and the 10 `GaitType` variants (`src/physiology.rs`).<br>• **impetus 2.0.0** (Cyrius) deferred its sharira bridge "until a Cyrius consumer exists" (impetus plan).<br>• rasayan's roadmap lists sharira's move onto rasayan 2.0.<br>• soorat (Cyrius 1.2.0) and jantu take no sharira type.<br>• kiran has no local repo.<br>• The zugot recipe (`marketplace/sharira.cyml`) still names 1.1.0.<br>**No Cyrius consumer yet** | `~/Repos/*/Cargo.toml`, `cyrius.cyml`, port plans |
+| Dependents | • **bhava 2.0.0** (Rust): optional `physiology` → `sharira = "1"`, `default-features = false`. It uses `bridge::body_mass_to_bmr` and the 10 `GaitType` variants (`src/physiology.rs`).<br>• **impetus 2.0.0** (Cyrius) deferred its sharira bridge "until a Cyrius consumer exists" (impetus plan).<br>• rasayan's roadmap lists sharira's move onto rasayan 2.0.<br>• soorat (Cyrius 1.2.0) and jantu take no sharira type.<br>• crates.io lists **bhava and kiran** as reverse dependencies (checked 2026-12-02); kiran has no local repo.<br>• The zugot recipe (`marketplace/sharira.cyml`) still names 1.1.0.<br>**No Cyrius consumer yet** | `~/Repos/*/Cargo.toml`, `cyrius.cyml`, port plans |
 | Upstream it depends on | **hisab 1.4** (Rust): glam 0.29.3 and `geo::convex_hull_2d`; its Cyrius successor, hisab 3.5.0, is f64-only (D16).<br>**rasayan 1.2** (optional): `energy`; its Cyrius successor is rasayan 2.0.1 (D17) | `Cargo.toml`, `Cargo.lock` |
 | Target | sharira **2.0.0** (f32 tier), then **2.1.0** (f64 tier), Cyrius | this document |
 
@@ -465,8 +465,9 @@ Nothing observable is dropped.
    - Run `cyrius port --dry-run .`, then `cyrius port .`. It moves `Cargo.toml`, `src/`, `tests/`, `benches/`,
      `examples/` and `target/` into `rust-old/`.
    - Move by hand into `rust-old/`: `Makefile`, `deny.toml`, `rust-toolchain.toml`, `codecov.yml`,
-     `scripts/bench-history.sh`, `bench-history.csv`, `benchmarks.md`, `docs/architecture/overview.md` and the Rust
-     workflows.
+     `scripts/bench-history.sh`, `scripts/version-bump.sh`, `bench-history.csv`, `benchmarks.md`,
+     `docs/architecture/overview.md`, `docs/guides/testing.md` and the Rust workflows. (As run: `cyrius port` moved the
+     manifest files, `bench-history.csv` and `benchmarks.md` itself.)
    - Add `rust-old/LINES_OF_SOURCE.txt`. Do not track `rust-old/Cargo.lock`: nothing builds the crate.
 2. **Repair what the scaffold overwrites** (an open issue at 6.7.18).
    - Restore `CLAUDE.md`, merging this repo's process with the Cyrius rule translations (rasayan's and jantu's):
@@ -482,11 +483,12 @@ Nothing observable is dropped.
    - Restore the roadmap (rewritten for 2.x, §12), the README, the CHANGELOG, the workflows and `.gitignore` (`build/`,
      `tests/golden/`).
    - Keep `VERSION` at 1.2.0 until M7.
-   - ADR 001 (the port and D1–D17) is written (`docs/adr/`, 2026-12-02). Write the others:
+   - The ADRs (`docs/adr/`, all 2026-12-02): 001, the port and D1–D17 (with the plan's acceptance); written at M0
+     part 1:
      - 002: the divergences, §4.3;
      - 003: correct rounding at both precisions;
      - 004: JSON, D6;
-     - 005: the two tiers, D1, with P6's table;
+     - 005: the two tiers, D1, with P6's table (appended at M0 part 3);
      - 006: glam's scalar path and owning the vector layer, D15 and D16.
 3. **`cyrius.cyml`.**
    - `version = "${file:VERSION}"`, `cyrius = "6.7.18"`, `[build] dce = true`.
@@ -868,7 +870,7 @@ the code disagree.
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | not started; D1–D17 accepted 2026-12-02 (ADR 001) | — | — | — | |
+| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2 (steps 4–7) next | — | — | — | crates.io reverse dependencies: bhava, kiran |
 | M1a Foundation | — | — | 0 of 3 (2 unit, 1 doc) | — | |
 | M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |

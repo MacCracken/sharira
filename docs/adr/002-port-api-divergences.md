@@ -1,0 +1,69 @@
+# 002 — API divergences from Rust 1.2.0
+
+**Status**: Accepted
+**Date**: 2026-12-02
+
+## Context
+
+The Cyrius API follows the Rust API, but some Rust shapes have no Cyrius equivalent:
+- `: f32` return types and `f32` constants (refused at 6.7.18);
+- glam's `Vec3` / `Quat` / `Mat4` returned by value, and `pub use hisab`;
+- `String` error payloads, owned `Vec`s and `String`s, `Option` fields and returns;
+- `#[non_exhaustive]` enums as return types.
+
+Some spec behaviour is also wrong and must not be copied (port plan D11):
+- `support_polygon` is unspecified on a non-finite contact point;
+- `GaitController::current_gait` clones, where the backlog asked for a borrow.
+
+Separately, glam's operation order differs by target (D15).
+
+The Rust code is frozen (ADR 001), so every such difference is made in the port only. Each one is named here, so that
+the parity harness can still compare the function rather than exempt it.
+
+## Decision
+
+Each row differs from the spec on purpose; its last column says how the golden corpus still compares it. Rows 1–17
+are the port plan's §4.3 list. Further rows are appended one per function family as the port finds them, with
+**As built** notes as modules land. Anything that moves results noticeably goes to the maintainer first, and the
+decision is quoted here.
+
+| # | Rust 1.2.0 | Cyrius 2.0.0 (f32 tier) / 2.1.0 (f64 tier) | Golden comparison |
+|---|---|---|---|
+| 1 | f32 parameters, state and returns | **f32 tier**: the same types, except that a function returns its f32 as bits in an `i64` (Cyrius refuses `: f32` returns); a caller binds it with `var r: f32 = shar_…(…)`. The f64 islands (allometry, bridge, bioenergetics) stay f64. **f64 tier**: `shar64_*` with f64 throughout (ADR 005) | each tier against its reference (classes A–T); 1.2.0's modelled bits as class F |
+| 2 | glam `Vec3` / `Quat` / `Mat4` by value; `pub use hisab` | `ShVec3` / `ShQuat` / `ShMat4` value structs passed by pointer, results through out pointers; no hisab re-export (ADR 006) | component-wise |
+| 3 | `ShariraError`: `InvalidSkeleton`, `InvalidJoint`, `InvalidGait`, `BoneNotFound`, `ComputationError`, `IKError`, each with a `String`, and thiserror's Display text | `SHAR_ERR_*` codes, append-only, numbered at M1 in variant order, plus Cyrius-only `SHAR_ERR_OUT_OF_MEMORY`, `SHAR_ERR_DESERIALIZE` and `SHAR_ERR_BUFFER_TOO_SMALL` (D7). `shar_error_name(code)` and `shar_error_message(code)`; the payload's detail goes into a level-gated sakshi event | the error **code**, class A; message text not compared |
+| 4 | methods on types; `impl Default for T`; preset constructors (`Gait::human_walk`, `GaitCycle::quadruped_gallop`, `GaitController::bipedal_default`, …) | free functions `shar_<type>_<method>(p, …)` taking `p: *T`; `shar_<type>_default(out)` and `shar_<type>_<preset>(out)`, filled from data generated from the source literals | per function, by its class |
+| 5 | `Vec`-owning types (`Skeleton`, `Body`, `Pose`, `WorldTransforms`, `IKChain`, `GaitCycle`, `Gait`, `GaitController`, `Morphology`, the soorat structures) and `String` names | freelist-owned record arrays with `shar_<type>_drop`, built into caller storage; names copied into the owner's string arena; growth fallible (`SHAR_ERR_OUT_OF_MEMORY`) (D8) | element-wise; names as bytes, class A |
+| 6 | `parent: Option<BoneId>`; `Option<AxisLimit>` fields; `IKTarget`'s `Option<Quat>` / `Option<Vec3>`; `Pose`'s `Vec<Option<Quat>>`; `Option` returns (`bone_direction`, `position`, `rotation`, `try_normalize`, `from_skeleton`, the solvers, `zero_moment_point`) | `−1` for no parent; a presence flag beside each optional field; presence plus out-pointer for returns | presence and index, class A; the value by its class |
+| 7 | `Vec<FootPlacement>`, `Vec<Vec2>` (the hull), soorat builders returning owned structs | caller buffer plus count, or an owned array (D8) | element-wise |
+| 8 | `usize` / `u8` / `u16` / `u32` parameters and fields (`BoneId`, `limb_index`, `dof`, `joint_count`) | i64; the Rust type's range is the domain, and a value outside it saturates into it (D9) | rows at 0, the maximum and just outside |
+| 9 | glam's operation order, which differs between its SSE2 (x86_64), NEON (aarch64) and scalar paths | glam's scalar path on every target (D15, ADR 006) | the reference follows the scalar path; class F reports the SSE2 differences |
+| 10 | `Quat::slerp` through glam's `acos_approx` | **f32 tier**: unchanged. **f64 tier**: the correctly rounded `acos`, a hand-written exception to the transform (D15) | each tier against its reference |
+| 11 | `support_polygon` with a NaN or ±inf contact point: `sort_unstable_by(partial_cmp…unwrap_or(Equal))` has no total order, so the hull is unspecified, and since Rust 1.81 the sort may panic | non-finite points are dropped before the hull (D11) | rows with NaN / ±inf at every position, class A on the vertices |
+| 12 | `GaitController::current_gait` clones the current or blended gait | returns a pointer to the current gait, or blends into caller storage while a transition runs (D11) | the gait, field by field |
+| 13 | 1.x JSON documents (serde_json's f32 text, glam's arrays) | **f32 tier**: byte-compatible both ways. **f64 tier**: read as the nearest f64 of the decimal text, written as f64 text (D6, ADR 004) | reader and writer rows, class A |
+| 14 | the `logging` feature's `EnvFilter` directives in `SHARIRA_LOG` | level names and `sharira=<level>`; other syntax refused with a warning (rasayan ADR 0002 row 8's grammar; details as built at M1) (D12) | parsing rows, class A |
+| 15 | `#[non_exhaustive]` unit enums (`GaitPhase`, `GaitType`, `JointType`, `MuscleGroup`, `BodyPlan`) | integer enums with `SHAR_` members and explicit, never-renumbered values, shared by both tiers; a function returns one as an i64 (Cyrius enums cannot be a return type) | class A |
+| 16 | `derive(Debug)` on 35 types; `derive(PartialEq)` on 15 | `shar_<type>_debug(sb, alternate)`; `shar_<type>_eq` (D13) | class A |
+| 17 | `bioenergetics` on rasayan 1.2 (Rust): `MetabolicCoupling.energy` is `rasayan::energy::BioenergyState` | `[lib.bio]` on rasayan 2.0.1 (Cyrius): the field is an `RyBioenergyState`, driven through rasayan's `ry_*` functions (D17) | the tick's state, class T |
+
+## Consequences
+
+- **Positive**
+  - Every difference is named, with how it is still compared, so no row is exempted silently.
+  - Consumers get one migration list (`docs/guides/migration-2.0.md`, M7) drawn from this table.
+  - The 1.2.0 backlog's API item (row 12) and a spec defect (row 11) are fixed in the major release.
+- **Negative**
+  - The 2.0 API differs from 1.x in shape: free functions, codes, out-pointers, owned arrays with `_drop`, and
+    bits-in-an-`i64` returns. Consumers migrate.
+- **Neutral**
+  - Row 1's `i64` return shape becomes an ordinary typed return if Cyrius accepts `: f32` returns (port plan L6);
+    typed wrappers would then be added beside the `i64` forms.
+  - Row 2 changes again if sharira moves onto a hisab f32 value-type tier (port plan L8).
+
+## Alternatives considered
+
+- **Mirror Rust's shapes literally**, e.g. vectors returned by value into fields, a `Vec` of pointers to allocated
+  structs, and error strings. Rejected: each fights the language (port plan §1.2) or the bump heap, and a struct
+  returned into a field miscompiles at 6.7.18.
+- **Leave differences undocumented and exempt their rows.** Rejected: a row that is not compared is not checked.

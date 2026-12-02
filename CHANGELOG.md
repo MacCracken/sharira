@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
+[`docs/development/sharira-port-plan.md`](docs/development/sharira-port-plan.md); decisions in `docs/adr/`.
+
+### Changed
+- **Language**: sharira is being ported from Rust to Cyrius 6.7.18. The Rust crate 1.2.0 moved to `rust-old/` as the
+  functional spec, read as text only (ADR 001). Rust users stay on crates.io 1.2.x.
+- **Build**: `cyrius.cyml` replaces `Cargo.toml` (`version = "${file:VERSION}"`, `dce = true`, rasayan 2.0.1 as the
+  optional dependency behind `bioenergetics`); the scaffold's Cyrius CI and release workflows replace the Rust ones,
+  which moved to `rust-old/.github/workflows/`.
+- **Docs**: `CLAUDE.md` and `CONTRIBUTING.md` rewritten for the Cyrius process (the f32 conventions, the generated f64
+  tier, the field-address rule, no Rust in the tooling); `docs/development/roadmap.md` maps the 1.2.0 backlog to the
+  port's releases and renumbers the 1.x milestones as 2.3–2.7; `docs/development/state.md` added. The Rust-era
+  architecture overview and testing guide moved to `rust-old/docs/`.
+
+### Added
+- **ADRs 001–006**: the port and its accepted decisions D1–D17; API divergences; correct rounding at both precisions;
+  JSON byte-identical to serde_json and Rust's Debug text; two precision tiers, f32 first; glam's scalar path and
+  owning the vector layer.
+
 ## [1.2.0] - 2026-12-01
 
 P(-1) scaffold-hardening release: toolchain and dependency refresh, full audit, and repairs. Several models now match the literature they cite, which changes their outputs; each such change is listed under **Changed** with a migration note where callers could depend on the old values.

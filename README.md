@@ -4,6 +4,11 @@
 
 Part of the [AGNOS](https://github.com/MacCracken) ecosystem.
 
+> **Porting to Cyrius.** sharira is moving from Rust to Cyrius: 2.0.0 keeps 1.2.0's f32 types with correctly rounded
+> results, the same bits on every target, and 2.1.0 adds an f64 tier ([port plan](docs/development/sharira-port-plan.md)).
+> The Rust crate 1.2.0 is frozen in `rust-old/` and stays on [crates.io](https://crates.io/crates/sharira); the rest
+> of this README describes it until the port's release rewrites it.
+
 ## What It Does
 
 Sharira defines what a body **is** — bones, joints, muscles, gaits, and biomechanics. Other crates decide what it does, how it moves, and how it looks.
