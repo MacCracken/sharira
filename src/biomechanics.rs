@@ -1,8 +1,15 @@
+//! Whole-body biomechanics: center of mass, ground reaction force, cost of
+//! transport, support polygon, Zero Moment Point, and stability margins.
+//!
+//! Conventions: Y-up world, ground plane at `y = 0`, SI units (meters, kg,
+//! Newtons, seconds).
+
 use hisab::{Vec2, Vec3};
 
 /// Center of mass from weighted positions.
 ///
-/// CoM = Σ(m_i × p_i) / Σ(m_i)
+/// CoM = Σ(m_i × p_i) / Σ(m_i). Returns `Vec3::ZERO` if the slices differ in
+/// length, are empty, or the total mass is not positive.
 #[must_use]
 pub fn center_of_mass(masses: &[f32], positions: &[Vec3]) -> Vec3 {
     if masses.len() != positions.len() || masses.is_empty() {
@@ -20,21 +27,46 @@ pub fn center_of_mass(masses: &[f32], positions: &[Vec3]) -> Vec3 {
     com / total_mass
 }
 
-/// Ground reaction force for bipedal stance (simplified).
+/// Mean vertical ground reaction force (N) during stance, for a body
+/// supported by one limb at a time.
 ///
-/// GRF = mass × g during stance. During swing, GRF = 0.
+/// Impulse balance over a stride: the vertical impulse must equal body weight
+/// × stride time, and a limb only pushes for `duty_factor` of it, so the mean
+/// force while in contact is `m·g / β`. This is the single-supporting-limb
+/// (monopedal) value; for gaits that share the load across limbs use
+/// [`ground_reaction_force_per_limb`]. Returns 0 for a non-positive duty factor.
 #[must_use]
 #[inline]
 pub fn ground_reaction_force(mass_kg: f32, gravity: f32, duty_factor: f32) -> f32 {
-    if duty_factor <= 0.0 {
-        return 0.0;
-    }
-    mass_kg * gravity / duty_factor
+    ground_reaction_force_per_limb(mass_kg, gravity, duty_factor, 1)
 }
 
-/// Metabolic cost of locomotion (cost of transport).
+/// Mean vertical ground reaction force (N) on each limb during its stance.
 ///
-/// CoT = energy_per_step / (mass × distance)
+/// With `limb_count` limbs sharing the load equally, each in contact for
+/// `duty_factor` of the stride: `F̄ = m·g / (n·β)` (Alexander 1984). A human
+/// walking (`n = 2`, `β ≈ 0.6`) gives ≈ 0.83 body weights per foot; running
+/// (`β ≈ 0.35`) ≈ 1.4. The peak force of a roughly half-sine force profile is
+/// about `π/2` times this mean. Returns 0 for a non-positive duty factor or
+/// zero limbs.
+#[must_use]
+#[inline]
+pub fn ground_reaction_force_per_limb(
+    mass_kg: f32,
+    gravity: f32,
+    duty_factor: f32,
+    limb_count: u8,
+) -> f32 {
+    if duty_factor.is_nan() || duty_factor <= 0.0 || limb_count == 0 {
+        return 0.0;
+    }
+    mass_kg * gravity / (f32::from(limb_count) * duty_factor)
+}
+
+/// Metabolic cost of locomotion (cost of transport), in J/(kg·m).
+///
+/// CoT = energy / (mass × distance). Divide by `g` for the dimensionless form.
+/// Returns 0 for non-positive mass or distance.
 #[must_use]
 #[inline]
 pub fn cost_of_transport(energy_j: f32, mass_kg: f32, distance_m: f32) -> f32 {
@@ -73,7 +105,9 @@ pub fn support_polygon(contact_points: &[Vec3]) -> Vec<Vec2> {
 /// Compute the Zero Moment Point (ZMP).
 ///
 /// The ZMP is the point on the ground plane where the net horizontal moment is zero.
-/// For a body with CoM at `com`, experiencing `com_acceleration` under `gravity`:
+/// Point-mass (cart-table) model: the body's angular momentum about its CoM is
+/// neglected and the ground is the plane `y = 0`. For a body with CoM at `com`,
+/// experiencing `com_acceleration` under `gravity` (magnitude, m/s²):
 ///
 /// `ZMP_x = CoM_x - CoM_y * accel_x / (gravity + accel_y)`
 /// `ZMP_z = CoM_z - CoM_y * accel_z / (gravity + accel_y)`
@@ -91,11 +125,16 @@ pub fn zero_moment_point(com: Vec3, com_acceleration: Vec3, gravity: f32) -> Opt
     Some(Vec2::new(zmp_x, zmp_z))
 }
 
-/// Stability margin — minimum distance from a point to the nearest edge of a convex polygon.
+/// Stability margin — signed distance (meters) from a point to the boundary of a
+/// convex polygon.
 ///
-/// Positive = point inside polygon (stable).
-/// Negative = point outside polygon (falling).
+/// Positive = point inside polygon (stable): distance to the nearest edge.
+/// Negative = point outside polygon (falling): minus the Euclidean distance to
+/// the polygon (to the nearest edge or vertex).
 /// Zero = point on the edge.
+///
+/// Fewer than three vertices: a single point or segment has no interior, so
+/// the result is minus the distance to it; an empty polygon gives `-∞`.
 ///
 /// `point`: 2D point to test (e.g., ZMP or CoM projection)
 /// `polygon`: convex polygon vertices in counter-clockwise order
@@ -135,6 +174,14 @@ pub fn stability_margin(point: Vec2, polygon: &[Vec2]) -> f32 {
         }
         let signed_dist = (point - a).dot(normal) / normal_len;
         min_distance = min_distance.min(signed_dist);
+    }
+    if min_distance < 0.0 {
+        // Outside: the most-violated edge line underestimates the distance
+        // near a vertex, so measure to the edges themselves.
+        let outside = (0..n)
+            .map(|i| point_to_segment_distance(point, polygon[i], polygon[(i + 1) % n]))
+            .fold(f32::INFINITY, f32::min);
+        return -outside;
     }
     min_distance
 }
@@ -333,6 +380,45 @@ mod tests {
             margin.abs() < 0.01,
             "point on edge should have margin ~0, got {margin}"
         );
+    }
+
+    #[test]
+    fn grf_per_limb_shares_load() {
+        let bw = 70.0 * 9.81;
+        let walk = ground_reaction_force_per_limb(70.0, 9.81, 0.6, 2);
+        assert!((walk / bw - 0.8333).abs() < 1e-3, "walk {}", walk / bw);
+        let run = ground_reaction_force_per_limb(70.0, 9.81, 0.35, 2);
+        assert!(run > bw, "running foot force exceeds body weight");
+        // Monopedal case is the legacy function.
+        assert_eq!(
+            ground_reaction_force_per_limb(70.0, 9.81, 0.6, 1),
+            ground_reaction_force(70.0, 9.81, 0.6)
+        );
+        assert_eq!(ground_reaction_force_per_limb(70.0, 9.81, 0.6, 0), 0.0);
+        assert_eq!(ground_reaction_force_per_limb(70.0, 9.81, f32::NAN, 2), 0.0);
+    }
+
+    #[test]
+    fn stability_margin_outside_is_euclidean() {
+        let square = vec![
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(1.0, -1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(-1.0, 1.0),
+        ];
+        // Off a corner: true distance is to the vertex (1,1), √2 × 1.
+        let corner = stability_margin(Vec2::new(2.0, 2.0), &square);
+        assert!(
+            (corner + std::f32::consts::SQRT_2).abs() < 1e-5,
+            "got {corner}"
+        );
+        // Off an edge: distance to the edge.
+        let side = stability_margin(Vec2::new(3.0, 0.0), &square);
+        assert!((side + 2.0).abs() < 1e-5, "got {side}");
+        // Inside unchanged; clockwise winding gives the same answers.
+        let cw: Vec<Vec2> = square.iter().rev().copied().collect();
+        assert!((stability_margin(Vec2::new(0.5, 0.0), &cw) - 0.5).abs() < 1e-5);
+        assert!((stability_margin(Vec2::new(2.0, 2.0), &cw) - corner).abs() < 1e-5);
     }
 
     #[test]

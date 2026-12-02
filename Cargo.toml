@@ -1,11 +1,10 @@
 [package]
 name = "sharira"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "GPL-3.0-only"
 description = "Sharira — physiology engine for skeletal structures, musculature, locomotion, and biomechanics"
-homepage = "https://github.com/MacCracken/sharira"
 repository = "https://github.com/MacCracken/sharira"
 readme = "README.md"
 documentation = "https://docs.rs/sharira"
@@ -20,15 +19,17 @@ logging = ["dep:tracing-subscriber"]
 bioenergetics = ["dep:rasayan"]
 
 [dependencies]
-hisab = "1"
+# Only the hisab modules sharira uses: `transforms` (Vec/Quat/Mat, Euler) and `geo` (convex hull).
+# `num` is listed because hisab 1.4 `transforms` uses it without enabling it (upstream bug).
+hisab = { version = "1.4", default-features = false, features = ["transforms", "geo", "num"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
-rasayan = { version = "1", default-features = false, optional = true }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter", "fmt"], optional = true }
+rasayan = { version = "1.2", default-features = false, optional = true }
 
 [dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
+criterion = { version = "0.8", features = ["html_reports"] }
 serde_json = "1"
 
 [[bench]]

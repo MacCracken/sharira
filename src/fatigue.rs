@@ -10,6 +10,13 @@ use tracing::trace;
 ///
 /// MR + MA + MF = 1.0 (conservation)
 ///
+/// The active pool tracks the target load (activation demand, fraction of
+/// maximum voluntary contraction) for as long as enough resting units remain;
+/// residual capacity is MA + MR. Loads at or below `R / (F + R)` (≈ 18% MVC
+/// with the default rates) are sustainable indefinitely; heavier loads fail
+/// after an endurance time that falls with load (≈ 2 min at 50% MVC, ≈ 30 s at
+/// 80% MVC), matching the shape of Rohmert's endurance curve.
+///
 /// # Usage
 ///
 /// ```rust
@@ -21,7 +28,8 @@ use tracing::trace;
 ///     fatigue.update(0.8, 0.01);
 /// }
 /// let capacity = fatigue.capacity();
-/// // capacity < 1.0 due to fatigue
+/// assert!(capacity < 1.0); // fatigue has set in
+/// assert!(fatigue.time_to_exhaustion(0.8) < 30.0); // seconds left at this load
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FatigueState {
@@ -37,23 +45,22 @@ pub struct FatigueState {
     pub recovery_rate: f32,
 }
 
-/// Small epsilon to avoid division by zero.
-const EPS: f32 = 1e-9;
-
 impl FatigueState {
+    /// Default fatigue rate constant F (1/s).
+    pub const DEFAULT_FATIGUE_RATE: f32 = 0.009;
+    /// Default recovery rate constant R (1/s).
+    pub const DEFAULT_RECOVERY_RATE: f32 = 0.002;
+    /// Recruitment / relaxation rate of the motor-unit controller,
+    /// `L_D = L_R` in Xia & Frey-Law 2008 (1/s).
+    pub const RECRUITMENT_RATE: f32 = 10.0;
+
     /// Fresh (unfatigued) state. All motor units resting.
     #[must_use]
     pub fn fresh() -> Self {
-        Self {
-            resting: 1.0,
-            active: 0.0,
-            fatigued: 0.0,
-            fatigue_rate: 0.009,
-            recovery_rate: 0.002,
-        }
+        Self::with_rates(Self::DEFAULT_FATIGUE_RATE, Self::DEFAULT_RECOVERY_RATE)
     }
 
-    /// Create with custom fatigue/recovery rates.
+    /// Create with custom fatigue/recovery rates (1/s).
     #[must_use]
     pub fn with_rates(fatigue_rate: f32, recovery_rate: f32) -> Self {
         Self {
@@ -65,86 +72,95 @@ impl FatigueState {
         }
     }
 
-    /// Update fatigue state based on current muscle activation demand.
+    /// Advance the motor-unit pools by `dt` seconds at a target load.
     ///
-    /// Three-compartment ODE (Xia & Frey-Law 2008):
+    /// `activation_demand` is the target load TL as a fraction of maximum
+    /// voluntary contraction (clamped 0-1; NaN = 0). Three-compartment ODE
+    /// (Xia & Frey-Law 2008):
     /// ```text
-    /// dMA/dt = C(t) - (F + R)·MA    (recruitment minus fatigue/recovery drain)
-    /// dMR/dt = -C(t) + R·MF          (recovery replenishes resting pool)
-    /// dMF/dt = F·MA - R·MF           (active units fatigue, fatigued recover)
+    /// dMA/dt = C(t) − F·MA
+    /// dMR/dt = −C(t) + R·MF
+    /// dMF/dt = F·MA − R·MF
     /// ```
+    /// with the recruitment controller
+    /// ```text
+    /// C(t) = L·(TL − MA)   while enough resting units remain (or when relaxing)
+    /// C(t) = L·MR          when the resting pool is too small to reach TL
+    /// ```
+    /// where `L` = [`Self::RECRUITMENT_RATE`].
     ///
-    /// where `C(t) = activation_demand × (MR / (MR + MF + ε))`
-    /// represents the recruitment drive proportional to available resting units.
-    ///
-    /// Uses implicit Euler for unconditional stability.
+    /// Integrated with implicit Euler in each regime, which conserves
+    /// MR + MA + MF exactly and keeps every pool in [0, 1] at any timestep.
+    /// Non-positive or NaN `dt` is a no-op.
     pub fn update(&mut self, activation_demand: f32, dt: f32) {
-        if dt <= 0.0 {
+        if dt.is_nan() || dt <= 0.0 {
             return;
         }
 
-        let demand = activation_demand.clamp(0.0, 1.0);
-        let f = self.fatigue_rate.max(0.0);
-        let r = self.recovery_rate.max(0.0);
+        let target = if activation_demand.is_nan() {
+            0.0
+        } else {
+            activation_demand.clamp(0.0, 1.0)
+        };
+        let f = non_negative(self.fatigue_rate);
+        let r = non_negative(self.recovery_rate);
+        let l = Self::RECRUITMENT_RATE;
 
-        // Current state
-        let mr = self.resting;
-        let ma = self.active;
-        let mf = self.fatigued;
+        let (mr, ma, mf) = (self.resting, self.active, self.fatigued);
 
-        // Recruitment drive: C(t) = demand * MR / (MR + MF + ε)
-        let pool = mr + mf + EPS;
-        let c = demand * (mr / pool);
+        // Regime 1: C = L·(TL − MA_new). Implicit Euler:
+        //   MA_new = (MA + dt·L·TL) / (1 + dt·(L + F))
+        //   MF_new = (MF + dt·F·MA_new) / (1 + dt·R)
+        //   MR_new = 1 − MA_new − MF_new   (exact conservation)
+        let mut ma_new = (ma + dt * l * target) / (1.0 + dt * (l + f));
+        let mut mf_new = (mf + dt * f * ma_new) / (1.0 + dt * r);
+        let mut mr_new = 1.0 - ma_new - mf_new;
 
-        // Implicit Euler: solve (x_new - x_old) / dt = f(x_new)
-        //
-        // For MA: (ma_new - ma) / dt = c - (f + r) * ma_new
-        //   => ma_new * (1 + dt*(f+r)) = ma + dt*c
-        //   => ma_new = (ma + dt*c) / (1 + dt*(f+r))
-        let ma_new = (ma + dt * c) / (1.0 + dt * (f + r));
+        if mr_new < 0.0 {
+            // Regime 2: resting pool exhausted, C = L·MR_new. Implicit Euler on
+            // the cyclic linear system MA → MF → MR → MA, solved in closed form:
+            //   MF_new = (MF + a·MA_new) / (1 + r)
+            //   MR_new = (MR + r·MF_new) / (1 + l)
+            //   MA_new = (MA + l·MR_new) / (1 + a)
+            // with a = dt·F, r = dt·R, l = dt·L. All coefficients are positive,
+            // so the pools stay non-negative and sum to the previous total.
+            let (a, rr, ll) = (dt * f, dt * r, dt * l);
+            let denom = (1.0 + a) - ll * rr * a / ((1.0 + rr) * (1.0 + ll));
+            ma_new = (ma + ll * (mr + rr * mf / (1.0 + rr)) / (1.0 + ll)) / denom;
+            mf_new = (mf + a * ma_new) / (1.0 + rr);
+            mr_new = (mr + rr * mf_new) / (1.0 + ll);
+        }
 
-        // For MF: (mf_new - mf) / dt = f * ma_new - r * mf_new
-        //   => mf_new * (1 + dt*r) = mf + dt*f*ma_new
-        //   => mf_new = (mf + dt*f*ma_new) / (1 + dt*r)
-        let mf_new = (mf + dt * f * ma_new) / (1.0 + dt * r);
-
-        // MR from conservation: MR = 1 - MA - MF
-        let mr_new = 1.0 - ma_new - mf_new;
-
-        // Clamp to valid range and renormalize
-        let mr_c = mr_new.max(0.0);
-        let ma_c = ma_new.max(0.0);
-        let mf_c = mf_new.max(0.0);
+        // Guard against drift / corrupted input: clamp and renormalize.
+        let (mr_c, ma_c, mf_c) = (
+            non_negative(mr_new),
+            non_negative(ma_new),
+            non_negative(mf_new),
+        );
         let sum = mr_c + ma_c + mf_c;
-        if sum > EPS {
+        if sum > 1e-9 && sum.is_finite() {
             self.resting = mr_c / sum;
             self.active = ma_c / sum;
             self.fatigued = mf_c / sum;
         } else {
             // Degenerate — reset to fresh
-            self.resting = 1.0;
-            self.active = 0.0;
-            self.fatigued = 0.0;
+            self.reset();
         }
 
         trace!(
             mr = self.resting,
             ma = self.active,
             mf = self.fatigued,
-            demand,
+            target,
             "fatigue update"
         );
     }
 
-    /// Current force capacity (0-1). Scales muscle max force.
-    ///
-    /// Capacity = MA / activation_demand when demand > 0.
-    /// When no demand is active, capacity reflects the available resting pool.
-    /// At full fatigue (MA → 0), capacity → 0.
+    /// Residual force capacity (0-1): the fraction of motor units not
+    /// fatigued, MA + MR. Scales muscle max force; a load above it cannot be
+    /// sustained.
     #[must_use]
     pub fn capacity(&self) -> f32 {
-        // Capacity is the fraction of motor units that are not fatigued.
-        // resting + active = the units available or currently working.
         (self.resting + self.active).clamp(0.0, 1.0)
     }
 
@@ -154,26 +170,44 @@ impl FatigueState {
         self.capacity() < 0.9
     }
 
-    /// Time to full exhaustion at current activation (approximate, seconds).
+    /// Endurance time (seconds) left at a sustained load, from the current state.
     ///
-    /// Estimates how long until capacity drops below 10% at the given
-    /// sustained activation demand. Returns `f32::INFINITY` if demand is zero.
+    /// Time until residual capacity (MA + MR) drops below `activation_demand`
+    /// — the point where the load can no longer be held (task failure). Uses
+    /// the closed-form solution of `dMF/dt = F·TL − R·MF` with the active pool
+    /// held at the load:
+    /// ```text
+    /// MF(t) = MF∞ + (MF₀ − MF∞)·e^(−R·t),   MF∞ = F·TL / R
+    /// ```
+    /// Returns `f32::INFINITY` when the load is sustainable indefinitely
+    /// (`1 − MF∞ ≥ TL`, i.e. TL ≤ R / (F + R)) or `activation_demand` is zero,
+    /// and `0.0` when the capacity is already below the load.
     #[must_use]
     pub fn time_to_exhaustion(&self, activation_demand: f32) -> f32 {
-        if activation_demand <= 0.0 || self.fatigue_rate <= 0.0 {
+        if activation_demand.is_nan() || activation_demand <= 0.0 {
             return f32::INFINITY;
         }
-        let demand = activation_demand.clamp(0.0, 1.0);
-
-        // Approximate: at steady state, fatigue drains active units at rate F.
-        // The available pool (resting) is consumed by recruitment.
-        // Rough estimate: time ≈ resting / (demand * fatigue_rate)
-        // This gives a first-order approximation.
-        let available = self.resting + self.active;
-        if available <= 0.1 {
+        let target = activation_demand.min(1.0);
+        let f = non_negative(self.fatigue_rate);
+        let r = non_negative(self.recovery_rate);
+        if f <= 0.0 {
+            return f32::INFINITY;
+        }
+        // Failure once MF exceeds 1 − TL (capacity = 1 − MF falls below TL).
+        let mf_fail = 1.0 - target;
+        let mf0 = self.fatigued.clamp(0.0, 1.0);
+        if mf0 >= mf_fail {
             return 0.0;
         }
-        available / (demand * self.fatigue_rate)
+        if r <= 0.0 {
+            // No recovery: MF grows linearly at F·TL.
+            return (mf_fail - mf0) / (f * target);
+        }
+        let mf_inf = f * target / r;
+        if mf_inf <= mf_fail {
+            return f32::INFINITY;
+        }
+        ((mf_inf - mf0) / (mf_inf - mf_fail)).ln() / r
     }
 
     /// Reset to fresh state.
@@ -182,6 +216,12 @@ impl FatigueState {
         self.active = 0.0;
         self.fatigued = 0.0;
     }
+}
+
+/// Clamp to non-negative, mapping NaN to 0.
+#[inline]
+fn non_negative(x: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { x.max(0.0) }
 }
 
 #[cfg(test)]
@@ -322,18 +362,95 @@ mod tests {
     }
 
     #[test]
-    fn time_to_exhaustion_finite() {
+    fn time_to_exhaustion_follows_endurance_curve() {
         let state = FatigueState::fresh();
-        let tte = state.time_to_exhaustion(1.0);
+        let t80 = state.time_to_exhaustion(0.8);
+        let t50 = state.time_to_exhaustion(0.5);
+        let t20 = state.time_to_exhaustion(0.2);
+        // Rohmert-like: ~30 s at 80% MVC, ~2 min at 50%, many minutes at 20%.
+        assert!((20.0..40.0).contains(&t80), "80% MVC endurance {t80}");
+        assert!((90.0..180.0).contains(&t50), "50% MVC endurance {t50}");
+        assert!(t20 > 600.0 && t20.is_finite(), "20% MVC endurance {t20}");
+        assert!(t80 < t50 && t50 < t20);
+        // Below R/(F+R) ≈ 0.18 the load is sustainable indefinitely.
+        assert_eq!(state.time_to_exhaustion(0.15), f32::INFINITY);
+        // Maximal effort fails as soon as any unit fatigues.
+        assert_eq!(state.time_to_exhaustion(1.0), 0.0);
+    }
+
+    #[test]
+    fn time_to_exhaustion_matches_simulation() {
+        for load in [0.5_f32, 0.8] {
+            let predicted = FatigueState::fresh().time_to_exhaustion(load);
+            let mut state = FatigueState::fresh();
+            let mut t = 0.0;
+            while state.capacity() >= load && t < 1000.0 {
+                state.update(load, DT);
+                t += DT;
+            }
+            assert!(
+                (t - predicted).abs() / predicted < 0.05,
+                "load {load}: simulated {t} s vs closed form {predicted} s"
+            );
+        }
+    }
+
+    #[test]
+    fn time_to_exhaustion_edge_cases() {
+        let state = FatigueState::fresh();
+        assert_eq!(state.time_to_exhaustion(f32::NAN), f32::INFINITY);
+        let no_recovery = FatigueState::with_rates(0.01, 0.0);
+        let t = no_recovery.time_to_exhaustion(0.5);
         assert!(
-            tte > 0.0 && tte < f32::INFINITY,
-            "time to exhaustion should be finite and positive, got {tte}"
+            (t - 100.0).abs() < 1e-3,
+            "linear growth: (1-0.5)/(0.01*0.5), got {t}"
         );
-        // With default rates (F=0.009), rough estimate ~ 1.0 / 0.009 ≈ 111s
-        assert!(
-            tte > 10.0 && tte < 500.0,
-            "time to exhaustion should be reasonable, got {tte}"
-        );
+        let no_fatigue = FatigueState::with_rates(0.0, 0.002);
+        assert_eq!(no_fatigue.time_to_exhaustion(1.0), f32::INFINITY);
+        let mut spent = FatigueState::fresh();
+        spent.fatigued = 0.6;
+        spent.resting = 0.4;
+        assert_eq!(spent.time_to_exhaustion(0.5), 0.0);
+    }
+
+    #[test]
+    fn active_pool_tracks_target_load() {
+        // Regression: the active pool ignored the target and drifted toward
+        // R/(F+R) regardless of load.
+        let mut state = FatigueState::fresh();
+        for _ in 0..100 {
+            state.update(0.3, DT); // 1 s
+        }
+        assert!((state.active - 0.3).abs() < 0.01, "MA {}", state.active);
+        // Relaxing returns active units to rest quickly.
+        for _ in 0..100 {
+            state.update(0.0, DT);
+        }
+        assert!(state.active < 0.01, "MA after relaxing {}", state.active);
+    }
+
+    #[test]
+    fn light_load_is_sustainable() {
+        // Regression: a 10% MVC hold drove capacity to ~0.2 within an hour.
+        let mut state = FatigueState::fresh();
+        for _ in 0..36_000 {
+            state.update(0.1, 0.1); // 1 hour
+        }
+        assert!(state.capacity() > 0.5, "capacity {}", state.capacity());
+        assert!((state.active - 0.1).abs() < 0.01, "still holding the load");
+    }
+
+    #[test]
+    fn nan_inputs_are_ignored() {
+        let mut state = FatigueState::fresh();
+        state.update(f32::NAN, DT);
+        assert_eq!(state.active, 0.0);
+        state.update(0.5, f32::NAN);
+        assert_eq!(state.active, 0.0);
+        let mut bad = FatigueState::with_rates(f32::NAN, f32::NAN);
+        bad.update(0.5, DT);
+        let sum = bad.resting + bad.active + bad.fatigued;
+        assert!((sum - 1.0).abs() < 1e-5 && sum.is_finite());
     }
 
     #[test]

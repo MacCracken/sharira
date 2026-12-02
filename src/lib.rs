@@ -18,6 +18,10 @@
 //! raasta  → navigation (where to go)
 //! ```
 
+/// Re-export of the math crate whose types (`Vec3`, `Quat`, `Mat4`, …) appear
+/// in sharira's public API, so consumers don't need a matching direct dependency.
+pub use hisab;
+
 pub mod allometry;
 pub mod biomechanics;
 pub mod body;

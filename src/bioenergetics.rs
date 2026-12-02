@@ -72,8 +72,16 @@ impl MetabolicCoupling {
     /// Call this each tick before `FatigueState::update`. It:
     /// 1. Sets MET level from mechanical power
     /// 2. Ticks the bioenergy state (phosphocreatine/glycogen depletion/recovery)
-    /// 3. Adjusts fatigue and recovery rates based on energy availability
+    /// 3. Sets the fatigue and recovery rates from energy availability, scaling
+    ///    the defaults [`FatigueState::DEFAULT_FATIGUE_RATE`] and
+    ///    [`FatigueState::DEFAULT_RECOVERY_RATE`] (any custom rates on `fatigue`
+    ///    are overwritten)
+    ///
+    /// A non-positive or non-finite `dt_seconds`, or non-finite power, is a no-op.
     pub fn tick(&mut self, fatigue: &mut FatigueState, mechanical_power_w: f64, dt_seconds: f32) {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 || !mechanical_power_w.is_finite() {
+            return;
+        }
         // Compute MET from power
         let met = self.met_from_activity(mechanical_power_w);
         self.energy.set_exertion(met);
@@ -91,10 +99,11 @@ impl MetabolicCoupling {
             self.anaerobic_recovery_fraction,
         );
 
-        // Apply to fatigue state — scale from baseline rates
-        // Base rates: F=0.009, R=0.002 (Xia & Frey-Law 2008)
-        fatigue.fatigue_rate = (0.009 * fatigue_multiplier as f32).min(0.1);
-        fatigue.recovery_rate = (0.002 * recovery_multiplier as f32).max(0.0005);
+        // Apply to fatigue state — scale from baseline rates (1/s).
+        fatigue.fatigue_rate =
+            (FatigueState::DEFAULT_FATIGUE_RATE * fatigue_multiplier as f32).clamp(0.0, 0.1);
+        fatigue.recovery_rate =
+            (FatigueState::DEFAULT_RECOVERY_RATE * recovery_multiplier as f32).max(0.0005);
 
         tracing::trace!(
             met,
@@ -173,6 +182,18 @@ mod tests {
             mc.energy.energy_available() < initial_energy,
             "Energy should deplete under exertion"
         );
+    }
+
+    #[test]
+    fn test_invalid_tick_is_noop() {
+        let mut mc = MetabolicCoupling::default();
+        let mut fatigue = FatigueState::with_rates(0.02, 0.004);
+        let before = mc.energy.energy_available();
+        mc.tick(&mut fatigue, 300.0, f32::NAN);
+        mc.tick(&mut fatigue, 300.0, -1.0);
+        mc.tick(&mut fatigue, f64::NAN, 0.1);
+        assert!((mc.energy.energy_available() - before).abs() < f64::EPSILON);
+        assert!((fatigue.fatigue_rate - 0.02).abs() < f32::EPSILON);
     }
 
     #[test]

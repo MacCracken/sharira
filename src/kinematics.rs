@@ -3,8 +3,6 @@
 //! Given a skeleton hierarchy (local transforms per bone) and a pose (joint angle overrides),
 //! FK computes the world-space position and rotation of every bone.
 
-use std::collections::HashMap;
-
 use hisab::{Mat4, Quat, Vec3};
 use tracing::instrument;
 
@@ -19,24 +17,38 @@ use crate::skeleton::{BoneId, Skeleton};
 pub struct WorldTransforms {
     /// World-space 4x4 matrix per bone, indexed by bone position in skeleton.bones.
     matrices: Vec<Mat4>,
-    /// BoneId -> index mapping for O(1) lookup.
-    index: HashMap<BoneId, usize>,
+    /// `index[bone_id.0]` = position in `matrices`, or [`NO_SLOT`].
+    ///
+    /// Direct-indexed table (`BoneId` is a dense `u16`): O(1) lookup without
+    /// hashing. Sized to the largest bone ID + 1 (at most 65 536 entries).
+    index: Vec<u32>,
 }
 
+/// Marker for a bone ID with no computed transform.
+const NO_SLOT: u32 = u32::MAX;
+
 impl WorldTransforms {
+    /// Position in `matrices` for a bone, if it has a transform.
+    #[inline]
+    fn slot(&self, bone_id: BoneId) -> Option<usize> {
+        match self.index.get(usize::from(bone_id.0)) {
+            Some(&i) if i != NO_SLOT => Some(i as usize),
+            _ => None,
+        }
+    }
+
     /// World-space position of a bone.
     #[must_use]
     #[inline]
     pub fn position(&self, bone_id: BoneId) -> Option<Vec3> {
-        self.index
-            .get(&bone_id)
-            .map(|&i| self.matrices[i].col(3).truncate())
+        self.slot(bone_id)
+            .map(|i| self.matrices[i].col(3).truncate())
     }
 
     /// World-space rotation of a bone (extracted from the 3x3 sub-matrix).
     #[must_use]
     pub fn rotation(&self, bone_id: BoneId) -> Option<Quat> {
-        self.index.get(&bone_id).map(|&i| {
+        self.slot(bone_id).map(|i| {
             let m = self.matrices[i];
             // Extract 3x3, remove scale, convert to quaternion
             let col0 = m.col(0).truncate().normalize();
@@ -51,7 +63,7 @@ impl WorldTransforms {
     #[must_use]
     #[inline]
     pub fn matrix(&self, bone_id: BoneId) -> Option<Mat4> {
-        self.index.get(&bone_id).map(|&i| self.matrices[i])
+        self.slot(bone_id).map(|i| self.matrices[i])
     }
 
     /// Number of bones with computed transforms.
@@ -75,7 +87,8 @@ impl WorldTransforms {
 /// Each bone's world transform = parent_world × local_translation × (local_rotation * pose_rotation).
 ///
 /// Bones must be ordered so that parents appear before children.
-/// If a parent is missing (not found), the bone is treated as a root.
+/// If a parent is missing (not found, or stored after the child), the bone is
+/// treated as a root. [`Skeleton::validate`] checks this ordering.
 #[must_use]
 #[instrument(skip_all, fields(skeleton = %skeleton.name, bone_count = skeleton.bone_count()))]
 pub fn forward_kinematics(
@@ -85,20 +98,18 @@ pub fn forward_kinematics(
     root_rotation: Quat,
 ) -> WorldTransforms {
     let bones = skeleton.bones();
-    let mut matrices = Vec::with_capacity(bones.len());
-    let mut index = HashMap::with_capacity(bones.len());
+    let mut matrices: Vec<Mat4> = Vec::with_capacity(bones.len());
+    let mut index: Vec<u32> = vec![NO_SLOT; bones.len()];
 
     let root_mat = Mat4::from_rotation_translation(root_rotation, root_position);
 
-    for (i, bone) in bones.iter().enumerate() {
-        index.insert(bone.id, i);
-
-        // Get parent's world matrix
+    for bone in bones {
+        // Get parent's world matrix (parents are stored before children).
         let parent_mat = bone
             .parent
-            .and_then(|pid| index.get(&pid))
-            .map(|&pi| matrices[pi])
-            .unwrap_or(root_mat);
+            .and_then(|pid| index.get(usize::from(pid.0)).copied())
+            .filter(|&pi| pi != NO_SLOT)
+            .map_or(root_mat, |pi| matrices[pi as usize]);
 
         // Pose rotation override for this bone's joint
         let pose_rot = pose.get_joint(bone.id);
@@ -109,6 +120,12 @@ pub fn forward_kinematics(
 
         // World = parent × local
         let world_mat = parent_mat * local_mat;
+        let slot = usize::from(bone.id.0);
+        if slot >= index.len() {
+            index.resize(slot + 1, NO_SLOT);
+        }
+        // `bones.len()` <= 65 536 (u16 IDs, unique in a valid skeleton) fits u32.
+        index[slot] = matrices.len() as u32;
         matrices.push(world_mat);
     }
 
@@ -116,15 +133,27 @@ pub fn forward_kinematics(
 }
 
 /// Compute world-space center of mass from skeleton masses and FK transforms.
+///
+/// Each bone's mass is treated as a point mass at the bone's origin (its
+/// proximal joint). Returns `Vec3::ZERO` if the total mass is not positive.
 #[must_use]
 pub fn world_center_of_mass(skeleton: &Skeleton, transforms: &WorldTransforms) -> Vec3 {
     let mut total_mass = 0.0_f32;
     let mut weighted_pos = Vec3::ZERO;
 
-    for bone in skeleton.bones() {
-        if let Some(pos) = transforms.position(bone.id) {
-            weighted_pos += bone.mass * pos;
+    // `transforms` built from this skeleton stores matrices in bone order, so
+    // the common case needs no lookup at all.
+    if transforms.matrices.len() == skeleton.bones.len() {
+        for (bone, m) in skeleton.bones.iter().zip(&transforms.matrices) {
+            weighted_pos += bone.mass * m.col(3).truncate();
             total_mass += bone.mass;
+        }
+    } else {
+        for bone in skeleton.bones() {
+            if let Some(pos) = transforms.position(bone.id) {
+                weighted_pos += bone.mass * pos;
+                total_mass += bone.mass;
+            }
         }
     }
 
@@ -297,6 +326,44 @@ mod tests {
             got.dot(rot45).abs() > 0.999,
             "extracted rotation should match pose rotation"
         );
+    }
+
+    #[test]
+    fn sparse_ids_resolve_parents() {
+        let mut skeleton = Skeleton::new("sparse");
+        skeleton.add_bone(Bone::new(BoneId(500), "root", 1.0, 1.0, None));
+        skeleton.add_bone(
+            Bone::new(BoneId(7), "child", 1.0, 3.0, Some(BoneId(500)))
+                .with_position(Vec3::new(0.0, 2.0, 0.0)),
+        );
+        let t = forward_kinematics(
+            &skeleton,
+            &Pose::rest(0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Quat::IDENTITY,
+        );
+        assert_eq!(t.len(), 2);
+        assert!((t.position(BoneId(7)).unwrap() - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-5);
+        assert!(t.position(BoneId(8)).is_none());
+        assert!(t.position(BoneId(u16::MAX)).is_none());
+        let com = world_center_of_mass(&skeleton, &t);
+        assert!((com - Vec3::new(1.0, 1.5, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn parent_stored_after_child_is_treated_as_root() {
+        let mut skeleton = Skeleton::new("unordered");
+        skeleton.add_bone(
+            Bone::new(BoneId(1), "child", 1.0, 1.0, Some(BoneId(0)))
+                .with_position(Vec3::new(0.0, 1.0, 0.0)),
+        );
+        skeleton.add_bone(
+            Bone::new(BoneId(0), "root", 1.0, 1.0, None).with_position(Vec3::new(5.0, 0.0, 0.0)),
+        );
+        let t = forward_kinematics(&skeleton, &Pose::rest(2), Vec3::ZERO, Quat::IDENTITY);
+        // Documented fallback: unresolved parent → attached to the skeleton root frame.
+        assert!((t.position(BoneId(1)).unwrap() - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-5);
+        assert!(skeleton.validate().is_err());
     }
 
     #[test]

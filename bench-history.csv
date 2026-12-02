@@ -1,43 +1,24 @@
-test skeleton_total_mass_100 ... bench:          44 ns/iter (+/- 0)
-
-test skeleton_find_bone_100 ... bench:          27 ns/iter (+/- 0)
-
-test skeleton_chain_to_root_100 ... bench:        2136 ns/iter (+/- 14)
-
-test skeleton_children_100 ... bench:          65 ns/iter (+/- 0)
-
-test muscle_current_force ... bench:           4 ns/iter (+/- 0)
-
-test center_of_mass_100 ... bench:         138 ns/iter (+/- 0)
-
-test ground_reaction_force ... bench:           1 ns/iter (+/- 0)
-
-test gait_limb_phase ... bench:           6 ns/iter (+/- 0)
-
-test gait_speed ... bench:           0 ns/iter (+/- 0)
-
-test balance_margin ... bench:           1 ns/iter (+/- 0)
-
-test skeleton_total_mass_100 ... bench:          45 ns/iter (+/- 2)
-
-test skeleton_find_bone_100 ... bench:          28 ns/iter (+/- 7)
-
-test skeleton_chain_to_root_100 ... bench:        2244 ns/iter (+/- 505)
-
-test skeleton_children_100 ... bench:          66 ns/iter (+/- 17)
-
-test muscle_current_force ... bench:          12 ns/iter (+/- 0)
-
-test center_of_mass_100 ... bench:         143 ns/iter (+/- 2)
-
-test ground_reaction_force ... bench:           1 ns/iter (+/- 0)
-
-test gait_limb_phase ... bench:           6 ns/iter (+/- 1)
-
-test gait_speed ... bench:           0 ns/iter (+/- 0)
-
-test balance_margin ... bench:           1 ns/iter (+/- 0)
-
+timestamp,commit,branch,benchmark,estimate_ns
+2026-03-29T17:20:16Z,pre-564770e-run1,main,skeleton_total_mass_100,44
+2026-03-29T17:20:16Z,pre-564770e-run1,main,skeleton_find_bone_100,27
+2026-03-29T17:20:16Z,pre-564770e-run1,main,skeleton_chain_to_root_100,2136
+2026-03-29T17:20:16Z,pre-564770e-run1,main,skeleton_children_100,65
+2026-03-29T17:20:16Z,pre-564770e-run1,main,muscle_current_force,4
+2026-03-29T17:20:16Z,pre-564770e-run1,main,center_of_mass_100,138
+2026-03-29T17:20:16Z,pre-564770e-run1,main,ground_reaction_force,1
+2026-03-29T17:20:16Z,pre-564770e-run1,main,gait_limb_phase,6
+2026-03-29T17:20:16Z,pre-564770e-run1,main,gait_speed,0
+2026-03-29T17:20:16Z,pre-564770e-run1,main,balance_margin,1
+2026-03-29T17:20:16Z,pre-564770e-run2,main,skeleton_total_mass_100,45
+2026-03-29T17:20:16Z,pre-564770e-run2,main,skeleton_find_bone_100,28
+2026-03-29T17:20:16Z,pre-564770e-run2,main,skeleton_chain_to_root_100,2244
+2026-03-29T17:20:16Z,pre-564770e-run2,main,skeleton_children_100,66
+2026-03-29T17:20:16Z,pre-564770e-run2,main,muscle_current_force,12
+2026-03-29T17:20:16Z,pre-564770e-run2,main,center_of_mass_100,143
+2026-03-29T17:20:16Z,pre-564770e-run2,main,ground_reaction_force,1
+2026-03-29T17:20:16Z,pre-564770e-run2,main,gait_limb_phase,6
+2026-03-29T17:20:16Z,pre-564770e-run2,main,gait_speed,0
+2026-03-29T17:20:16Z,pre-564770e-run2,main,balance_margin,1
 2026-03-30T02:44:45Z,11e690e,main,skeleton_total_mass_100,44
 2026-03-30T02:44:45Z,11e690e,main,skeleton_find_bone_100,25
 2026-03-30T02:44:45Z,11e690e,main,skeleton_chain_to_root_100,2322
@@ -75,3 +56,127 @@ test balance_margin ... bench:           1 ns/iter (+/- 0)
 2026-03-30T02:48:09Z,11e690e,main,fatigue_update,24
 2026-03-30T02:48:09Z,11e690e,main,allometric_skeleton_biped_70kg,911
 2026-03-30T02:48:09Z,11e690e,main,apply_morphology_20,718
+2026-12-01T23:51:56Z,4f6d306,main,skeleton_total_mass_100,46
+2026-12-01T23:51:56Z,4f6d306,main,skeleton_find_bone_100,29
+2026-12-01T23:51:56Z,4f6d306,main,skeleton_chain_to_root_100,2095
+2026-12-01T23:51:56Z,4f6d306,main,skeleton_children_100,68
+2026-12-01T23:51:56Z,4f6d306,main,muscle_current_force,9
+2026-12-01T23:51:56Z,4f6d306,main,muscle_force_at_with_velocity,11
+2026-12-01T23:51:56Z,4f6d306,main,muscle_activation_update,13
+2026-12-01T23:51:56Z,4f6d306,main,center_of_mass_100,141
+2026-12-01T23:51:56Z,4f6d306,main,ground_reaction_force,1
+2026-12-01T23:51:56Z,4f6d306,main,support_polygon_4,46
+2026-12-01T23:51:56Z,4f6d306,main,zero_moment_point,6
+2026-12-01T23:51:56Z,4f6d306,main,stability_margin,15
+2026-12-01T23:51:56Z,4f6d306,main,balance_margin_1d,1
+2026-12-01T23:51:56Z,4f6d306,main,gait_limb_phase,4
+2026-12-01T23:51:56Z,4f6d306,main,gait_speed,0
+2026-12-01T23:51:56Z,4f6d306,main,gait_blend,61
+2026-12-01T23:51:56Z,4f6d306,main,gait_controller_update,0
+2026-12-01T23:51:56Z,4f6d306,main,foot_placements_4_limbs,57
+2026-12-01T23:51:56Z,4f6d306,main,fk_biped_20,762
+2026-12-01T23:51:56Z,4f6d306,main,fk_chain_100,3701
+2026-12-01T23:51:56Z,4f6d306,main,pose_blend_20,430
+2026-12-01T23:51:56Z,4f6d306,main,body_update_20,1049
+2026-12-01T23:51:56Z,4f6d306,main,ik_two_bone,5
+2026-12-01T23:51:56Z,4f6d306,main,ik_fabrik_5_bone,1371
+2026-12-01T23:51:56Z,4f6d306,main,fatigue_update,24
+2026-12-01T23:51:56Z,4f6d306,main,allometric_skeleton_biped_70kg,900
+2026-12-01T23:51:56Z,4f6d306,main,apply_morphology_20,747
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_total_mass_100,43
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_find_bone_100,23
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_chain_to_root_100,352
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_children_100,68
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_get_bone_100,0
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_validate_100,505
+2026-12-02T00:09:14Z,4f6d306-dirty,main,skeleton_bone_direction_100,63
+2026-12-02T00:09:14Z,4f6d306-dirty,main,muscle_current_force,8
+2026-12-02T00:09:14Z,4f6d306-dirty,main,muscle_force_at_with_velocity,6
+2026-12-02T00:09:14Z,4f6d306-dirty,main,muscle_activation_update,12
+2026-12-02T00:09:14Z,4f6d306-dirty,main,center_of_mass_100,138
+2026-12-02T00:09:14Z,4f6d306-dirty,main,ground_reaction_force,1
+2026-12-02T00:09:14Z,4f6d306-dirty,main,support_polygon_4,43
+2026-12-02T00:09:14Z,4f6d306-dirty,main,zero_moment_point,14
+2026-12-02T00:09:14Z,4f6d306-dirty,main,stability_margin,16
+2026-12-02T00:09:14Z,4f6d306-dirty,main,balance_margin_1d,1
+2026-12-02T00:09:14Z,4f6d306-dirty,main,gait_limb_phase,5
+2026-12-02T00:09:14Z,4f6d306-dirty,main,gait_speed,0
+2026-12-02T00:09:14Z,4f6d306-dirty,main,gait_blend,102
+2026-12-02T00:09:14Z,4f6d306-dirty,main,gait_controller_update,0
+2026-12-02T00:09:14Z,4f6d306-dirty,main,foot_placements_4_limbs,51
+2026-12-02T00:09:14Z,4f6d306-dirty,main,fk_biped_20,326
+2026-12-02T00:09:14Z,4f6d306-dirty,main,pose_blend_20,435
+2026-12-02T00:09:14Z,4f6d306-dirty,main,body_update_20,360
+2026-12-02T00:09:14Z,4f6d306-dirty,main,world_center_of_mass_100,81
+2026-12-02T00:09:14Z,4f6d306-dirty,main,ik_two_bone,464
+2026-12-02T00:09:14Z,4f6d306-dirty,main,fatigue_update,29
+2026-12-02T00:09:14Z,4f6d306-dirty,main,fatigue_time_to_exhaustion,8
+2026-12-02T00:09:14Z,4f6d306-dirty,main,allometric_skeleton_biped_70kg,895
+2026-12-02T00:09:14Z,4f6d306-dirty,main,apply_morphology_20,795
+2026-12-02T00:09:14Z,4f6d306-dirty,main,soorat_skeleton_viz_20,831
+2026-12-02T00:09:14Z,4f6d306-dirty,main,soorat_muscle_overlay_19,697
+2026-12-02T00:09:14Z,4f6d306-dirty,main,fk_chain_100,1429
+2026-12-02T00:09:14Z,4f6d306-dirty,main,ik_fabrik_5_bone,1006
+2026-12-02T00:09:14Z,4f6d306-dirty,main,ik_fabrik_5_bone_oriented,1151
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,skeleton_total_mass_100,45
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,skeleton_find_bone_100,26
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,skeleton_chain_to_root_100,2118
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,skeleton_children_100,67
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,muscle_current_force,9
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,muscle_force_at_with_velocity,6
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,muscle_activation_update,12
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,center_of_mass_100,138
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,ground_reaction_force,1
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,support_polygon_4,46
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,zero_moment_point,14
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,stability_margin,14
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,balance_margin_1d,1
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,gait_limb_phase,4
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,gait_speed,0
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,gait_blend,54
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,gait_controller_update,0
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,foot_placements_4_limbs,54
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,fk_biped_20,761
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,fk_chain_100,3649
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,pose_blend_20,429
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,body_update_20,1031
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,ik_two_bone,775
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,ik_fabrik_5_bone,1403
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,fatigue_update,24
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,allometric_skeleton_biped_70kg,846
+2026-12-02T00:21:58Z,4f6d306-criterion0.8,main,apply_morphology_20,797
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_total_mass_100,45
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_find_bone_100,28
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_chain_to_root_100,372
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_children_100,66
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_get_bone_100,0
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_validate_100,513
+2026-12-02T00:29:30Z,4f6d306-dirty,main,skeleton_bone_direction_100,55
+2026-12-02T00:29:30Z,4f6d306-dirty,main,muscle_current_force,8
+2026-12-02T00:29:30Z,4f6d306-dirty,main,muscle_force_at_with_velocity,6
+2026-12-02T00:29:30Z,4f6d306-dirty,main,muscle_activation_update,12
+2026-12-02T00:29:30Z,4f6d306-dirty,main,center_of_mass_100,138
+2026-12-02T00:29:30Z,4f6d306-dirty,main,ground_reaction_force,1
+2026-12-02T00:29:30Z,4f6d306-dirty,main,support_polygon_4,45
+2026-12-02T00:29:30Z,4f6d306-dirty,main,zero_moment_point,14
+2026-12-02T00:29:30Z,4f6d306-dirty,main,stability_margin,14
+2026-12-02T00:29:30Z,4f6d306-dirty,main,balance_margin_1d,1
+2026-12-02T00:29:30Z,4f6d306-dirty,main,gait_limb_phase,4
+2026-12-02T00:29:30Z,4f6d306-dirty,main,gait_speed,0
+2026-12-02T00:29:30Z,4f6d306-dirty,main,gait_blend,61
+2026-12-02T00:29:30Z,4f6d306-dirty,main,gait_controller_update,0
+2026-12-02T00:29:30Z,4f6d306-dirty,main,foot_placements_4_limbs,48
+2026-12-02T00:29:30Z,4f6d306-dirty,main,fk_biped_20,317
+2026-12-02T00:29:30Z,4f6d306-dirty,main,fk_chain_100,1431
+2026-12-02T00:29:30Z,4f6d306-dirty,main,pose_blend_20,422
+2026-12-02T00:29:30Z,4f6d306-dirty,main,body_update_20,354
+2026-12-02T00:29:30Z,4f6d306-dirty,main,world_center_of_mass_100,80
+2026-12-02T00:29:30Z,4f6d306-dirty,main,ik_two_bone,444
+2026-12-02T00:29:30Z,4f6d306-dirty,main,ik_fabrik_5_bone,945
+2026-12-02T00:29:30Z,4f6d306-dirty,main,ik_fabrik_5_bone_oriented,1100
+2026-12-02T00:29:30Z,4f6d306-dirty,main,fatigue_update,29
+2026-12-02T00:29:30Z,4f6d306-dirty,main,fatigue_time_to_exhaustion,8
+2026-12-02T00:29:30Z,4f6d306-dirty,main,allometric_skeleton_biped_70kg,804
+2026-12-02T00:29:30Z,4f6d306-dirty,main,apply_morphology_20,764
+2026-12-02T00:29:30Z,4f6d306-dirty,main,soorat_skeleton_viz_20,840
+2026-12-02T00:29:30Z,4f6d306-dirty,main,soorat_muscle_overlay_19,671

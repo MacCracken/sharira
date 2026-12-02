@@ -12,7 +12,7 @@ Thank you for your interest in contributing to Sharira.
 
 ## Prerequisites
 
-- Rust stable (MSRV 1.89)
+- Rust stable (MSRV 1.100)
 - Components: `rustfmt`, `clippy`
 - Optional: `cargo-audit`, `cargo-deny`, `cargo-llvm-cov`
 
@@ -20,10 +20,11 @@ Thank you for your interest in contributing to Sharira.
 
 | Command | Description |
 |---------|-------------|
-| `make check` | fmt + clippy + test + audit |
+| `make check` | fmt + clippy + test + audit + deny + doc |
 | `make fmt` | Check formatting |
-| `make clippy` | Lint with `-D warnings` |
-| `make test` | Run test suite |
+| `make clippy` | Lint with `-D warnings` (all features and no default features) |
+| `make test` | Run test suite (all features and no default features) |
+| `make msrv` | Run the test suite on the MSRV toolchain (`rustup toolchain install 1.100`) |
 | `make audit` | Security audit |
 | `make deny` | Supply chain checks |
 | `make bench` | Run benchmarks with history tracking |

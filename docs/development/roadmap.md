@@ -24,7 +24,25 @@ Sharira does NOT own:
 
 ---
 
-## v1.1.0 — Muscle Wrapping & Proprioception
+## Completed
+
+- **1.0.0** — FK, poses, body aggregation, IK (two-bone, FABRIK), fatigue, gait blending and controller, allometry, morphology, joint constraint enforcement, bridges, soorat visualization data
+- **1.1.0** — `bioenergetics` feature: rasayan energy state drives fatigue/recovery rates
+- **1.2.0** — P(-1) hardening: MSRV 1.100, dependency refresh; IK rebuilt on skeleton-derived geometry (pole vectors, effector orientation, −Y limbs, non-root chains); fatigue model corrected to Xia & Frey-Law 2008 with closed-form endurance time; gait footfall timing (Hildebrand) and circular blending; panic/NaN/cycle hardening; `Skeleton::validate`; see CHANGELOG
+
+## Backlog (from the 1.2.0 audit, demand-gated)
+
+- [ ] Hinge-aware IK: bend about a hinge joint's axis instead of the pole plane, so hinge limits clamp meaningfully
+- [ ] Pole vector support in FABRIK (bend-plane projection of interior joints)
+- [ ] Segment centers of mass (Dempster/Winter fractions along each bone) instead of point masses at bone origins in `world_center_of_mass`
+- [ ] DOF enforcement for `Hinge` / `Pivot` / `Saddle` joints in `Joint::clamp_rotation` (currently only `Fixed` is enforced; others use their limits)
+- [ ] Activation-dependent activation/deactivation time constants (Thelen 2003) and length-dependent pennation (constant-thickness model)
+- [ ] `GaitController::current_gait` without cloning (borrow when not blending)
+- [ ] Watch hisab: its `transforms` feature needs `num` but does not enable it (sharira enables both)
+
+---
+
+## v1.3.0 — Muscle Wrapping & Proprioception
 
 ### Muscle wrapping (`src/muscle.rs` extension)
 - [ ] `WrapPoint` struct: via-point position + bone attachment for muscles that wrap around bones
@@ -44,7 +62,7 @@ Sharira does NOT own:
 
 ---
 
-## v1.2.0 — Respiratory System
+## v1.4.0 — Respiratory System
 
 ### Respiratory (`src/respiratory.rs`)
 - [ ] `LungState` struct: tidal volume, residual volume, vital capacity
@@ -59,7 +77,7 @@ Sharira does NOT own:
 
 ---
 
-## v1.3.0 — Circulatory System
+## v1.5.0 — Circulatory System
 
 ### Circulatory (`src/circulatory.rs`)
 - [ ] `HeartState` struct: heart rate, stroke volume, cardiac output
@@ -75,7 +93,7 @@ Sharira does NOT own:
 
 ---
 
-## v1.4.0 — Injury & Damage Model
+## v1.6.0 — Injury & Damage Model
 
 ### Injury (`src/injury.rs`)
 - [ ] `DamageState` per bone/muscle/tendon: accumulated damage (0-1)
@@ -92,7 +110,7 @@ Sharira does NOT own:
 
 ---
 
-## v1.5.0 — Multi-Body Coordination
+## v1.7.0 — Multi-Body Coordination
 
 ### Multi-body (`src/coordination.rs`)
 - [ ] `ContactConstraint` struct: two bodies linked at contact points
@@ -133,11 +151,12 @@ Sharira does NOT own:
 | Muscle fatigue (3-compartment model) | Yes | -- |
 | Allometric scaling (power laws) | Yes | -- |
 | Morphology variation (parametric) | Yes | -- |
-| Muscle wrapping & proprioception | v1.1 | -- |
-| Respiratory system (VO₂, gas exchange) | v1.2 | -- |
-| Circulatory system (HR, blood flow) | v1.3 | -- |
-| Injury & damage model | v1.4 | -- |
-| Multi-body coordination | v1.5 | -- |
+| Muscle wrapping & proprioception | v1.3 | -- |
+| Respiratory system (VO₂, gas exchange) | v1.4 | -- |
+| Circulatory system (HR, blood flow) | v1.5 | -- |
+| Injury & damage model | v1.6 | -- |
+| Multi-body coordination | v1.7 | -- |
+| Bioenergetics coupling (fatigue rates) | Yes (`bioenergetics`) | rasayan |
 | Cross-crate bridges | Yes | -- |
 | Soorat visualization data | Yes | -- |
 | Physics simulation (forces) | -- | impetus |

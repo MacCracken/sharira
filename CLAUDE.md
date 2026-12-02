@@ -6,15 +6,16 @@
 
 - **Type**: Library crate
 - **License**: GPL-3.0
-- **Version**: 0.1.0
+- **Version**: 1.2.0 (see VERSION)
+- **MSRV**: 1.100 (edition 2024)
 
 ## Consumers
 
 kiran (game engine), soorat (renderer), jantu (creature AI), bhava (emotion/personality), impetus (physics)
 
-**Depends on**: hisab (math primitives)
+**Depends on**: hisab (math primitives); rasayan (optional, `bioenergetics` feature)
 
-**Modules**: skeleton, joint, muscle, gait, biomechanics, preset, logging (optional)
+**Modules**: skeleton, joint, muscle, pose, kinematics, body, ik, biomechanics, gait, fatigue, allometry, morphology, preset, bridge, error, integration::soorat (`soorat-compat`), bioenergetics (`bioenergetics`), logging (`logging`)
 
 ## Development Process
 

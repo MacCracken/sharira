@@ -31,16 +31,31 @@ flagged here if they affect sharira users).
 
 | Version | Supported |
 |---------|-----------|
-| 1.x | Yes |
-| < 1.0 | No |
+| 1.2.x | Yes |
+| < 1.2 | No |
 
 ## Design Principles
 
 - **Zero unsafe** — no `unsafe` blocks anywhere in the codebase
 - **No unwrap/panic** — all error paths return `Result` or safe defaults
 - **No I/O** — pure computation library, no network or filesystem access
-- **Minimal dependencies** — hisab (math), serde, thiserror, tracing only
-- **Supply chain** — `cargo audit` and `cargo deny` in CI on every push
+- **Minimal dependencies** — hisab (math; only its `transforms`, `geo`, `num` modules), serde, thiserror, tracing; optional tracing-subscriber (`logging`) and rasayan (`bioenergetics`)
+- **Supply chain** — `cargo audit` and `cargo deny` in CI on every push; the license allowlist contains only licenses present in the graph
+
+## Untrusted Input
+
+Every public type derives `Deserialize`, so structures can arrive from
+untrusted data. Known hazards and their mitigations:
+
+| Area | Hazard | Mitigation |
+|------|--------|------------|
+| `skeleton` | Parent cycles, missing / duplicate / out-of-order bones, NaN or negative lengths and masses | `Skeleton::validate()` rejects them; `chain_to_root` and `IKChain::from_skeleton` stop after visiting every bone, so a cycle cannot loop forever |
+| `joint` | Inverted (`min > max`) or NaN axis limits — `f32::clamp` panics on these | `AxisLimit::clamp` orders the bounds and treats a NaN bound as unbounded; never panics |
+| `ik` | Short `joints` vectors, chains that are not parent → child, non-finite targets | Bounds-checked access; such chains and targets return `None` |
+| `muscle`, `fatigue`, `gait`, `bioenergetics` | NaN / negative timesteps and activations poisoning state | NaN treated as 0 or ignored; non-positive timesteps are no-ops; pools and activations stay in [0, 1] |
+| `muscle` | Exponential tendon force overflowing to infinity | Linear region above 3.3% strain keeps the force finite |
+| `kinematics` | Very large sparse `BoneId`s | Lookup table bounded by the `u16` ID space (≤ 65 536 entries) |
+| `logging` | Double initialization when the host already installed a subscriber | `init()` never panics; `try_init()` reports it |
 
 ## Disclosure
 

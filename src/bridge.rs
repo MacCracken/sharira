@@ -36,14 +36,17 @@ pub fn joint_to_damping_torque(damping_normalized: f32, angular_vel_rads: f32) -
 
 /// Convert bone mass (kg) and dimensions to box inertia tensor diagonal (kg·m²).
 ///
-/// Returns `[Ixx, Iyy, Izz]` for a solid rectangular approximation.
+/// Models the bone as a solid box about its center, with `length_m` along
+/// Y (the bone axis, matching [`bone_to_cylinder_inertia`]), `width_m` along X
+/// and `depth_m` along Z. Returns `[Ixx, Iyy, Izz]`.
 #[must_use]
 pub fn bone_to_box_inertia(mass_kg: f32, length_m: f32, width_m: f32, depth_m: f32) -> [f64; 3] {
     let m12 = mass_kg as f64 / 12.0;
     let l2 = (length_m as f64).powi(2);
     let w2 = (width_m as f64).powi(2);
     let d2 = (depth_m as f64).powi(2);
-    [m12 * (w2 + d2), m12 * (l2 + d2), m12 * (l2 + w2)]
+    // I_axis = m/12 × (sum of squared extents perpendicular to that axis).
+    [m12 * (l2 + d2), m12 * (w2 + d2), m12 * (l2 + w2)]
 }
 
 /// Convert bone mass (kg), length (m), and radius (m) to cylinder inertia
@@ -222,6 +225,19 @@ mod tests {
         let i = bone_to_box_inertia(1.0, 1.0, 1.0, 1.0);
         let expected = 1.0 / 6.0;
         assert!((i[0] - expected).abs() < 0.001);
+    }
+
+    #[test]
+    fn box_inertia_long_axis_is_y() {
+        // Regression: the box put the bone's length along X while the cylinder
+        // (and the skeleton) use Y.
+        let b = bone_to_box_inertia(2.0, 0.5, 0.05, 0.05);
+        let c = bone_to_cylinder_inertia(2.0, 0.5, 0.03);
+        assert!(b[1] < b[0] && b[1] < b[2], "smallest moment about Y: {b:?}");
+        assert!(c[1] < c[0] && c[1] < c[2], "cylinder agrees: {c:?}");
+        // Exact values: Iyy = m/12 (w² + d²), Ixx = Izz = m/12 (l² + 0.05²).
+        assert!((b[1] - 2.0 / 12.0 * (0.0025 + 0.0025)).abs() < 1e-9);
+        assert!((b[0] - b[2]).abs() < 1e-12);
     }
 
     #[test]

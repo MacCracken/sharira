@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// Skeleton data for wireframe/debug rendering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SkeletonVisualization {
-    /// Bone segments: each is `(start_position, end_position, bone_name)`.
+    /// One segment per bone, from its origin (proximal joint) to its far end.
     pub bones: Vec<BoneSegment>,
     /// Joint positions with constraint info.
     pub joints: Vec<JointViz>,
@@ -19,9 +19,10 @@ pub struct SkeletonVisualization {
 /// A bone segment for line rendering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoneSegment {
-    /// World-space start position `[x, y, z]`.
+    /// World-space start position `[x, y, z]`: the bone's origin.
     pub start: [f32; 3],
-    /// World-space end position `[x, y, z]`.
+    /// World-space end position `[x, y, z]`: origin + bone length along the
+    /// bone's direction ([`Skeleton::bone_direction`](crate::skeleton::Skeleton::bone_direction)).
     pub end: [f32; 3],
     /// Bone name.
     pub name: String,
@@ -42,6 +43,10 @@ pub struct JointViz {
 
 impl SkeletonVisualization {
     /// Create from a sharira `Skeleton` and computed `WorldTransforms`.
+    ///
+    /// Each bone becomes a segment from its world origin, extending its length
+    /// along its direction, labeled with its own name and mass. Bones without
+    /// a transform are placed at the origin with zero length.
     #[must_use]
     pub fn from_skeleton(
         skeleton: &crate::skeleton::Skeleton,
@@ -50,20 +55,20 @@ impl SkeletonVisualization {
         let mut bones = Vec::with_capacity(skeleton.bones.len());
 
         for bone in &skeleton.bones {
-            let end_pos = transforms
-                .position(bone.id)
-                .map(|v| [v.x, v.y, v.z])
-                .unwrap_or([0.0; 3]);
-
-            let start_pos = bone
-                .parent
-                .and_then(|pid| transforms.position(pid))
-                .map(|v| [v.x, v.y, v.z])
-                .unwrap_or(end_pos);
+            let (start, end) = match transforms.matrix(bone.id) {
+                Some(m) => {
+                    let dir = skeleton.bone_direction(bone.id).unwrap_or(hisab::Vec3::Y);
+                    (
+                        m.transform_point3(hisab::Vec3::ZERO),
+                        m.transform_point3(dir * bone.length),
+                    )
+                }
+                None => (hisab::Vec3::ZERO, hisab::Vec3::ZERO),
+            };
 
             bones.push(BoneSegment {
-                start: start_pos,
-                end: end_pos,
+                start: start.to_array(),
+                end: end.to_array(),
                 name: bone.name.clone(),
                 mass: bone.mass,
             });
@@ -108,9 +113,9 @@ pub struct MuscleOverlay {
 /// A single muscle for rendering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MuscleViz {
-    /// Origin attachment point `[x, y, z]`.
+    /// World-space origin attachment point `[x, y, z]`.
     pub origin: [f32; 3],
-    /// Insertion attachment point `[x, y, z]`.
+    /// World-space insertion attachment point `[x, y, z]`.
     pub insertion: [f32; 3],
     /// Current activation level (0.0–1.0) for color intensity.
     pub activation: f32,
@@ -122,22 +127,25 @@ pub struct MuscleViz {
 
 impl MuscleOverlay {
     /// Create from sharira muscles and world transforms.
+    ///
+    /// Attachment points are the muscles' `origin_offset` / `insertion_offset`
+    /// carried into world space by their bones' transforms (origin `[0; 3]`
+    /// for a bone without a transform).
     #[must_use]
     pub fn from_muscles(
         muscles: &[crate::muscle::Muscle],
         transforms: &crate::kinematics::WorldTransforms,
     ) -> Self {
+        let attach = |bone, offset: hisab::Vec3| {
+            transforms
+                .matrix(bone)
+                .map_or([0.0; 3], |m| m.transform_point3(offset).to_array())
+        };
         let vizs: Vec<MuscleViz> = muscles
             .iter()
             .map(|m| {
-                let origin = transforms
-                    .position(m.origin_bone)
-                    .map(|v| [v.x, v.y, v.z])
-                    .unwrap_or([0.0; 3]);
-                let insertion = transforms
-                    .position(m.insertion_bone)
-                    .map(|v| [v.x, v.y, v.z])
-                    .unwrap_or([0.0; 3]);
+                let origin = attach(m.origin_bone, m.origin_offset);
+                let insertion = attach(m.insertion_bone, m.insertion_offset);
 
                 MuscleViz {
                     origin,
@@ -312,6 +320,82 @@ mod tests {
         };
         assert_eq!(viz.bones.len(), 1);
         assert_eq!(viz.joints.len(), 1);
+    }
+
+    fn leg() -> (
+        crate::skeleton::Skeleton,
+        crate::kinematics::WorldTransforms,
+    ) {
+        use crate::skeleton::{Bone, BoneId, Skeleton};
+        use hisab::{Quat, Vec3};
+        let mut s = Skeleton::new("leg");
+        s.add_bone(Bone::new(BoneId(0), "pelvis", 0.2, 10.0, None));
+        s.add_bone(
+            Bone::new(BoneId(1), "femur", 0.45, 4.0, Some(BoneId(0)))
+                .with_position(Vec3::new(0.1, -0.1, 0.0)),
+        );
+        s.add_bone(
+            Bone::new(BoneId(2), "tibia", 0.4, 3.0, Some(BoneId(1)))
+                .with_position(Vec3::new(0.0, -0.45, 0.0)),
+        );
+        let t = crate::kinematics::forward_kinematics(
+            &s,
+            &crate::pose::Pose::rest(3),
+            Vec3::new(0.0, 1.0, 0.0),
+            Quat::IDENTITY,
+        );
+        (s, t)
+    }
+
+    #[test]
+    fn skeleton_viz_segments_span_each_bone() {
+        // Regression: segments ran parent-origin → own-origin, so each was
+        // labeled with the wrong bone and leaf bones were never drawn.
+        let (s, t) = leg();
+        let viz = SkeletonVisualization::from_skeleton(&s, &t);
+        assert_eq!(viz.bones.len(), 3);
+        let femur = &viz.bones[1];
+        assert_eq!(femur.name, "femur");
+        assert_eq!(femur.mass, 4.0);
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        assert!(close(femur.start, [0.1, 0.9, 0.0]), "hip {:?}", femur.start);
+        assert!(close(femur.end, [0.1, 0.45, 0.0]), "knee {:?}", femur.end);
+        // Leaf tibia continues down its own length.
+        assert!(
+            close(viz.bones[2].end, [0.1, 0.05, 0.0]),
+            "{:?}",
+            viz.bones[2].end
+        );
+        // Every segment has its bone's length.
+        for (seg, bone) in viz.bones.iter().zip(s.bones()) {
+            let len = (hisab::Vec3::from(seg.end) - hisab::Vec3::from(seg.start)).length();
+            assert!((len - bone.length).abs() < 1e-5, "{}: {len}", bone.name);
+        }
+    }
+
+    #[test]
+    fn muscle_overlay_uses_attachment_offsets() {
+        // Regression: attachment offsets were ignored (muscles drawn joint to joint).
+        use crate::muscle::{Muscle, MuscleGroup};
+        use crate::skeleton::BoneId;
+        let (_, t) = leg();
+        let quad = Muscle::new(
+            "quad",
+            BoneId(1),
+            BoneId(2),
+            MuscleGroup::Extensor,
+            5000.0,
+            0.3,
+        )
+        .with_attachments(
+            hisab::Vec3::new(0.0, -0.1, 0.05),
+            hisab::Vec3::new(0.0, -0.05, 0.04),
+        );
+        let overlay = MuscleOverlay::from_muscles(&[quad], &t);
+        let m = &overlay.muscles[0];
+        assert!((m.origin[1] - 0.8).abs() < 1e-5 && (m.origin[2] - 0.05).abs() < 1e-5);
+        assert!((m.insertion[1] - 0.4).abs() < 1e-5 && (m.insertion[2] - 0.04).abs() < 1e-5);
+        assert_eq!(m.group, "Extensor");
     }
 
     #[test]

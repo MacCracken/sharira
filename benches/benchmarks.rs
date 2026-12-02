@@ -1,4 +1,4 @@
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use hisab::{Quat, Vec3};
 use sharira::biomechanics;
 use sharira::{
@@ -6,6 +6,7 @@ use sharira::{
     IKTarget, Joint, Morphology, Muscle, MuscleGroup, Pose, Skeleton, allometric_skeleton,
     apply_morphology, forward_kinematics, solve_fabrik, solve_two_bone,
 };
+use std::hint::black_box;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -38,8 +39,9 @@ fn build_two_bone_chain() -> (Skeleton, IKChain) {
         Bone::new(BoneId(2), "forearm", 0.25, 0.8, Some(BoneId(1)))
             .with_position(Vec3::new(0.0, -0.25, 0.0)),
     );
+    // Two-bone chain: upper arm → forearm (the shoulder bone is the parent frame).
     let chain = IKChain::new(
-        vec![BoneId(0), BoneId(1), BoneId(2)],
+        vec![BoneId(1), BoneId(2)],
         vec![
             Joint::human_shoulder(BoneId(0), BoneId(1)),
             Joint::human_knee(BoneId(1), BoneId(2)),
@@ -49,6 +51,27 @@ fn build_two_bone_chain() -> (Skeleton, IKChain) {
 }
 
 // ── Skeleton ───────────────────────────────────────────────────────────────
+
+fn bench_skeleton_get_bone(c: &mut Criterion) {
+    let skeleton = build_skeleton(100);
+    c.bench_function("skeleton_get_bone_100", |b| {
+        b.iter(|| black_box(skeleton.get_bone(black_box(BoneId(99)))))
+    });
+}
+
+fn bench_skeleton_validate(c: &mut Criterion) {
+    let skeleton = build_skeleton(100);
+    c.bench_function("skeleton_validate_100", |b| {
+        b.iter(|| black_box(black_box(&skeleton).validate()))
+    });
+}
+
+fn bench_skeleton_bone_direction(c: &mut Criterion) {
+    let skeleton = build_skeleton(100);
+    c.bench_function("skeleton_bone_direction_100", |b| {
+        b.iter(|| black_box(skeleton.bone_direction(black_box(BoneId(50)))))
+    });
+}
 
 fn bench_skeleton_total_mass(c: &mut Criterion) {
     let skeleton = build_skeleton(100);
@@ -304,6 +327,19 @@ fn bench_pose_blend(c: &mut Criterion) {
 
 // ── Body ───────────────────────────────────────────────────────────────────
 
+fn bench_world_com(c: &mut Criterion) {
+    let skeleton = build_skeleton(100);
+    let transforms = forward_kinematics(&skeleton, &Pose::rest(100), Vec3::ZERO, Quat::IDENTITY);
+    c.bench_function("world_center_of_mass_100", |b| {
+        b.iter(|| {
+            black_box(sharira::kinematics::world_center_of_mass(
+                black_box(&skeleton),
+                black_box(&transforms),
+            ))
+        })
+    });
+}
+
 fn bench_body_update(c: &mut Criterion) {
     let mut body = Body::new(build_skeleton(20));
     c.bench_function("body_update_20", |b| {
@@ -322,6 +358,9 @@ fn bench_ik_two_bone(c: &mut Criterion) {
         orientation: None,
         pole_vector: Some(Vec3::Z),
     };
+    // Guard against benchmarking an early `None` (the 1.1.0 bench passed a
+    // three-bone chain and measured only the length check).
+    assert!(solve_two_bone(&chain, &target, &skeleton, Vec3::ZERO, Quat::IDENTITY).is_some());
     c.bench_function("ik_two_bone", |b| {
         b.iter(|| {
             black_box(solve_two_bone(
@@ -330,6 +369,41 @@ fn bench_ik_two_bone(c: &mut Criterion) {
                 black_box(&skeleton),
                 black_box(Vec3::ZERO),
                 black_box(Quat::IDENTITY),
+            ))
+        })
+    });
+}
+
+fn bench_ik_fabrik_oriented(c: &mut Criterion) {
+    let skeleton = build_skeleton(5);
+    let chain = IKChain::from_skeleton(&skeleton, BoneId(0), BoneId(4)).expect("chain");
+    let target = IKTarget {
+        position: Vec3::new(0.15, 0.3, 0.05),
+        orientation: Some(Quat::from_rotation_z(-0.8)),
+        pole_vector: None,
+    };
+    assert!(
+        solve_fabrik(
+            &chain,
+            &target,
+            &skeleton,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            10,
+            0.001
+        )
+        .is_some()
+    );
+    c.bench_function("ik_fabrik_5_bone_oriented", |b| {
+        b.iter(|| {
+            black_box(solve_fabrik(
+                black_box(&chain),
+                black_box(&target),
+                black_box(&skeleton),
+                black_box(Vec3::ZERO),
+                black_box(Quat::IDENTITY),
+                black_box(10),
+                black_box(0.001),
             ))
         })
     });
@@ -348,6 +422,18 @@ fn bench_ik_fabrik_5(c: &mut Criterion) {
         orientation: None,
         pole_vector: None,
     };
+    assert!(
+        solve_fabrik(
+            &chain,
+            &target,
+            &skeleton,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            10,
+            0.001
+        )
+        .is_some()
+    );
     c.bench_function("ik_fabrik_5_bone", |b| {
         b.iter(|| {
             black_box(solve_fabrik(
@@ -372,6 +458,58 @@ fn bench_fatigue_update(c: &mut Criterion) {
             state.update(black_box(0.8), black_box(0.001));
         })
     });
+}
+
+fn bench_fatigue_time_to_exhaustion(c: &mut Criterion) {
+    let mut state = FatigueState::fresh();
+    for _ in 0..1000 {
+        state.update(0.6, 0.01);
+    }
+    c.bench_function("fatigue_time_to_exhaustion", |b| {
+        b.iter(|| black_box(black_box(&state).time_to_exhaustion(black_box(0.6))))
+    });
+}
+
+// ── Soorat integration (feature-gated; benches run with --all-features) ────
+
+fn bench_soorat(c: &mut Criterion) {
+    #[cfg(feature = "soorat-compat")]
+    {
+        use sharira::integration::soorat::{MuscleOverlay, SkeletonVisualization};
+        let skeleton = build_skeleton(20);
+        let transforms = forward_kinematics(&skeleton, &Pose::rest(20), Vec3::ZERO, Quat::IDENTITY);
+        c.bench_function("soorat_skeleton_viz_20", |b| {
+            b.iter(|| {
+                black_box(SkeletonVisualization::from_skeleton(
+                    black_box(&skeleton),
+                    black_box(&transforms),
+                ))
+            })
+        });
+        let muscles: Vec<Muscle> = (1..20)
+            .map(|i| {
+                Muscle::new(
+                    "m",
+                    BoneId(i - 1),
+                    BoneId(i),
+                    MuscleGroup::Flexor,
+                    500.0,
+                    0.1,
+                )
+                .with_attachments(Vec3::new(0.01, 0.05, 0.0), Vec3::new(0.01, 0.02, 0.0))
+            })
+            .collect();
+        c.bench_function("soorat_muscle_overlay_19", |b| {
+            b.iter(|| {
+                black_box(MuscleOverlay::from_muscles(
+                    black_box(&muscles),
+                    black_box(&transforms),
+                ))
+            })
+        });
+    }
+    #[cfg(not(feature = "soorat-compat"))]
+    let _ = c;
 }
 
 // ── Allometry ──────────────────────────────────────────────────────────────
@@ -407,6 +545,9 @@ criterion_group!(
     bench_skeleton_find_bone,
     bench_skeleton_chain_to_root,
     bench_skeleton_children,
+    bench_skeleton_get_bone,
+    bench_skeleton_validate,
+    bench_skeleton_bone_direction,
 );
 
 criterion_group!(
@@ -441,15 +582,33 @@ criterion_group!(
     bench_fk_100,
     bench_pose_blend,
     bench_body_update,
+    bench_world_com,
 );
 
-criterion_group!(ik, bench_ik_two_bone, bench_ik_fabrik_5,);
+criterion_group!(
+    ik,
+    bench_ik_two_bone,
+    bench_ik_fabrik_5,
+    bench_ik_fabrik_oriented,
+);
 
 criterion_group!(
     dynamics,
     bench_fatigue_update,
+    bench_fatigue_time_to_exhaustion,
     bench_allometric_skeleton,
     bench_apply_morphology,
 );
 
-criterion_main!(skeleton, muscle, biomech, gaits, kinematics, ik, dynamics);
+criterion_group!(integration, bench_soorat);
+
+criterion_main!(
+    skeleton,
+    muscle,
+    biomech,
+    gaits,
+    kinematics,
+    ik,
+    dynamics,
+    integration
+);

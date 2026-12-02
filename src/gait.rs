@@ -31,10 +31,14 @@ pub enum GaitType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GaitCycle {
     pub gait_type: GaitType,
-    pub cycle_duration_s: f32, // one full cycle
+    pub cycle_duration_s: f32, // one full cycle (seconds)
     pub duty_factor: f32,      // fraction of cycle foot is on ground (0-1)
-    pub stride_length_m: f32,
-    pub limb_phase_offsets: Vec<f32>, // phase offset per limb (0.0-1.0)
+    pub stride_length_m: f32,  // distance covered per cycle (meters)
+    /// Footfall (touchdown) time of each limb as a fraction of the cycle
+    /// (0.0-1.0), Hildebrand's convention: a limb with offset `φ` touches down
+    /// at `φ × cycle_duration_s` and stays in stance for `duty_factor` of the
+    /// cycle. Quadruped order is `[LF, RF, LH, RH]`.
+    pub limb_phase_offsets: Vec<f32>,
 }
 
 impl GaitCycle {
@@ -105,7 +109,8 @@ impl Gait {
                 cycle_duration_s: 1.2,
                 duty_factor: 0.75,
                 stride_length_m: 1.8,
-                limb_phase_offsets: vec![0.0, 0.5, 0.25, 0.75], // LF, RF, LH, RH
+                // Lateral-sequence walk: LH → LF → RH → RF, a quarter cycle apart.
+                limb_phase_offsets: vec![0.0, 0.5, 0.75, 0.25], // LF, RF, LH, RH
             },
         }
     }
@@ -127,24 +132,38 @@ impl Gait {
         }
     }
 
-    /// Current phase for a limb at given time.
+    /// Current phase for a limb at given time (seconds; any sign — the cycle
+    /// is periodic).
+    ///
+    /// Returns [`GaitPhase::Stance`] for an unknown limb or a non-positive /
+    /// non-finite cycle duration.
     #[must_use]
     pub fn limb_phase(&self, limb_index: usize, time_s: f32) -> GaitPhase {
-        if limb_index >= self.cycle.limb_phase_offsets.len() {
-            return GaitPhase::Stance;
+        match self.limb_cycle_position(limb_index, time_s) {
+            Some(pos) if pos >= self.cycle.duty_factor => GaitPhase::Swing,
+            _ => GaitPhase::Stance,
         }
-        let cycle_pos = (time_s / self.cycle.cycle_duration_s).fract();
-        let limb_pos = (cycle_pos + self.cycle.limb_phase_offsets[limb_index]).fract();
-        if limb_pos < self.cycle.duty_factor {
-            GaitPhase::Stance
-        } else {
-            GaitPhase::Swing
+    }
+
+    /// Position of a limb within its own step cycle (0-1): 0 at touchdown,
+    /// `duty_factor` at lift-off. `None` for an unknown limb or invalid cycle.
+    #[inline]
+    fn limb_cycle_position(&self, limb_index: usize, time_s: f32) -> Option<f32> {
+        let offset = *self.cycle.limb_phase_offsets.get(limb_index)?;
+        let duration = self.cycle.cycle_duration_s;
+        if !(duration.is_finite() && duration > 0.0 && time_s.is_finite()) {
+            return None;
         }
+        let cycle_pos = time_s / duration;
+        // rem_euclid keeps negative times in [0, 1); fract() does not.
+        // The result can round up to exactly 1.0 for tiny negative inputs.
+        let pos = (cycle_pos - offset).rem_euclid(1.0);
+        Some(if pos >= 1.0 { 0.0 } else { pos })
     }
 
     /// Quadruped canter (3-beat asymmetric gait, 4-8 m/s).
     ///
-    /// Right lead: RH → LH+RF → LF → flight
+    /// Right lead: LH → RH+LF (diagonal pair) → RF (lead fore) → suspension.
     #[must_use]
     pub fn quadruped_canter() -> Self {
         Self {
@@ -156,14 +175,15 @@ impl Gait {
                 cycle_duration_s: 0.6,
                 duty_factor: 0.4,
                 stride_length_m: 3.5,
-                limb_phase_offsets: vec![0.6, 0.3, 0.0, 0.3], // LF, RF, LH, RH (right lead)
+                limb_phase_offsets: vec![0.2, 0.4, 0.0, 0.2], // LF, RF, LH, RH (right lead)
             },
         }
     }
 
     /// Quadruped gallop (4-beat, duty ~0.3, 8-15 m/s).
     ///
-    /// Transverse gallop: RH → LH → RF → LF → flight
+    /// Transverse gallop (left lead): RH → LH → RF → LF → suspension, the
+    /// gathered flight phase following lift-off of the lead fore.
     #[must_use]
     pub fn quadruped_gallop() -> Self {
         Self {
@@ -175,7 +195,7 @@ impl Gait {
                 cycle_duration_s: 0.45,
                 duty_factor: 0.3,
                 stride_length_m: 5.0,
-                limb_phase_offsets: vec![0.7, 0.55, 0.15, 0.0], // LF, RF, LH, RH
+                limb_phase_offsets: vec![0.42, 0.32, 0.12, 0.0], // LF, RF, LH, RH
             },
         }
     }
@@ -193,9 +213,12 @@ impl Gait {
     /// Compute foot placements at a given time in the gait cycle.
     ///
     /// `stride_origin`: world-space position of the stride center
-    /// `heading`: normalized direction of travel (XZ plane)
+    /// `heading`: direction of travel; projected onto the XZ ground plane
+    /// (defaults to +X if it has no horizontal component)
     ///
-    /// Returns a `FootPlacement` per limb with ground contact info.
+    /// Returns a `FootPlacement` per limb with ground contact info. With an
+    /// invalid cycle (non-positive duration) every foot is planted at the
+    /// stride center.
     #[must_use]
     pub fn foot_placements(
         &self,
@@ -203,11 +226,9 @@ impl Gait {
         stride_origin: Vec3,
         heading: Vec3,
     ) -> Vec<FootPlacement> {
-        let heading_norm = if heading.length_squared() > 1e-8 {
-            heading.normalize()
-        } else {
-            Vec3::X
-        };
+        let heading_norm = Vec3::new(heading.x, 0.0, heading.z)
+            .try_normalize()
+            .unwrap_or(Vec3::X);
         // Perpendicular (lateral) direction
         let lateral = Vec3::new(-heading_norm.z, 0.0, heading_norm.x);
         let limb_count = self.cycle.limb_phase_offsets.len();
@@ -216,8 +237,14 @@ impl Gait {
         (0..limb_count)
             .map(|i| {
                 let phase = self.limb_phase(i, time_s);
-                let cycle_pos = (time_s / self.cycle.cycle_duration_s).fract();
-                let limb_pos = (cycle_pos + self.cycle.limb_phase_offsets[i]).fract();
+                let Some(limb_pos) = self.limb_cycle_position(i, time_s) else {
+                    return FootPlacement {
+                        limb_index: i,
+                        ground_position: stride_origin,
+                        contact_normal: Vec3::Y,
+                        phase,
+                    };
+                };
 
                 // Forward position along stride
                 let forward_t = if limb_pos < self.cycle.duty_factor {
@@ -263,9 +290,14 @@ impl Gait {
 impl Gait {
     /// Blend two gaits by interpolating all cycle parameters.
     /// `t=0.0` returns `a`, `t=1.0` returns `b`.
+    ///
+    /// Limb phase offsets are circular, so they interpolate along the shorter
+    /// way round the cycle (0.75 → 0.0 passes through 0.875, not 0.375);
+    /// offsets exactly half a cycle apart move forward. A limb missing from one
+    /// gait is treated as offset 0.0.
     #[must_use]
     pub fn blend(a: &Gait, b: &Gait, t: f32) -> Gait {
-        let t = t.clamp(0.0, 1.0);
+        let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         let inv = 1.0 - t;
 
         let max_limbs = a
@@ -277,7 +309,7 @@ impl Gait {
             .map(|i| {
                 let a_val = a.cycle.limb_phase_offsets.get(i).copied().unwrap_or(0.0);
                 let b_val = b.cycle.limb_phase_offsets.get(i).copied().unwrap_or(0.0);
-                inv * a_val + t * b_val
+                wrap_unit(a_val + t * shortest_arc(a_val, b_val))
             })
             .collect();
 
@@ -301,6 +333,29 @@ impl Gait {
     }
 }
 
+/// Signed shortest arc (cycles) from phase `a` to phase `b`, in (-0.5, 0.5];
+/// a tie (exactly half a cycle) goes forward.
+#[inline]
+fn shortest_arc(a: f32, b: f32) -> f32 {
+    let d = b - a;
+    if d > -0.5 && d <= 0.5 {
+        d // fast path: phases already in [0, 1) and within half a cycle
+    } else {
+        d - (d - 0.5).ceil()
+    }
+}
+
+/// Wrap a phase into [0, 1).
+#[inline]
+fn wrap_unit(x: f32) -> f32 {
+    if (0.0..1.0).contains(&x) {
+        return x;
+    }
+    let w = x - x.floor();
+    // `x - floor(x)` rounds up to 1.0 for tiny negative x.
+    if w >= 1.0 { 0.0 } else { w }
+}
+
 /// State machine for speed-dependent gait selection and smooth transitions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GaitController {
@@ -313,10 +368,13 @@ pub struct GaitController {
 }
 
 impl GaitController {
-    /// Create from a list of `(max_speed, Gait)` pairs. Sorted internally by speed.
+    /// Create from a list of `(max_speed, Gait)` pairs (m/s). Sorted internally by speed.
+    ///
+    /// `transition_duration` is in seconds; zero (or negative/NaN) switches
+    /// gaits instantly.
     #[must_use]
     pub fn new(mut gaits: Vec<(f32, Gait)>, transition_duration: f32) -> Self {
-        gaits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        gaits.sort_by(|a, b| a.0.total_cmp(&b.0));
         Self {
             gaits,
             current_speed: 0.0,
@@ -373,16 +431,25 @@ impl GaitController {
         if new_index != self.current_gait_index {
             self.previous_gait_index = self.current_gait_index;
             self.current_gait_index = new_index;
-            self.transition_progress = 0.0;
+            // A zero-length transition completes immediately.
+            self.transition_progress = if self.transition_duration > 0.0 {
+                0.0
+            } else {
+                1.0
+            };
         }
     }
 
-    /// Advance transition state by `dt` seconds.
+    /// Advance transition state by `dt` seconds. Non-positive or NaN `dt` is a no-op.
     pub fn update(&mut self, dt: f32) {
-        if self.transition_progress < 1.0 && self.transition_duration > 0.0 {
-            self.transition_progress =
-                (self.transition_progress + dt / self.transition_duration).min(1.0);
+        if dt.is_nan() || dt <= 0.0 || self.transition_progress >= 1.0 {
+            return;
         }
+        self.transition_progress = if self.transition_duration > 0.0 {
+            (self.transition_progress + dt / self.transition_duration).min(1.0)
+        } else {
+            1.0
+        };
     }
 
     /// Get the current effective gait (blended during transitions).
@@ -717,5 +784,205 @@ mod tests {
                 gait.name
             );
         }
+    }
+
+    // ── Footfall sequences (derived from limb_phase, not from the offsets) ──
+
+    const LF: usize = 0;
+    const RF: usize = 1;
+    const LH: usize = 2;
+    const RH: usize = 3;
+
+    /// Touchdown time of each limb as a fraction of the cycle, found by
+    /// scanning `limb_phase` for Swing → Stance transitions.
+    fn touchdowns(gait: &Gait) -> Vec<f32> {
+        let period = gait.cycle.cycle_duration_s;
+        let steps = 1000;
+        (0..gait.cycle.limb_phase_offsets.len())
+            .map(|limb| {
+                (0..steps)
+                    .find(|&k| {
+                        let t0 = (k as f32 - 1.0) / steps as f32 * period;
+                        let t1 = k as f32 / steps as f32 * period;
+                        gait.limb_phase(limb, t0) == GaitPhase::Swing
+                            && gait.limb_phase(limb, t1) == GaitPhase::Stance
+                    })
+                    .map_or(f32::NAN, |k| k as f32 / steps as f32)
+            })
+            .collect()
+    }
+
+    /// Fraction of the cycle with no limb on the ground.
+    fn flight_fraction(gait: &Gait) -> f32 {
+        let period = gait.cycle.cycle_duration_s;
+        let steps = 1000;
+        let airborne = (0..steps)
+            .filter(|&k| {
+                let t = k as f32 / steps as f32 * period;
+                (0..gait.cycle.limb_phase_offsets.len())
+                    .all(|limb| gait.limb_phase(limb, t) == GaitPhase::Swing)
+            })
+            .count();
+        airborne as f32 / steps as f32
+    }
+
+    /// Cycle-relative delay from limb `a`'s touchdown to limb `b`'s.
+    fn lag(td: &[f32], a: usize, b: usize) -> f32 {
+        (td[b] - td[a]).rem_euclid(1.0)
+    }
+
+    #[test]
+    fn offsets_are_touchdown_times() {
+        // An offset is the fraction of the cycle at which the limb touches down.
+        let gait = Gait::quadruped_gallop();
+        let td = touchdowns(&gait);
+        for (limb, &offset) in gait.cycle.limb_phase_offsets.iter().enumerate() {
+            assert!(
+                (td[limb] - offset).abs() < 0.002,
+                "limb {limb}: touchdown {} vs offset {offset}",
+                td[limb]
+            );
+        }
+    }
+
+    #[test]
+    fn quadruped_walk_is_lateral_sequence() {
+        // Horse walk: LH → LF → RH → RF, evenly spaced.
+        let td = touchdowns(&Gait::quadruped_walk());
+        assert!((lag(&td, LH, LF) - 0.25).abs() < 0.01, "{td:?}");
+        assert!((lag(&td, LF, RH) - 0.25).abs() < 0.01, "{td:?}");
+        assert!((lag(&td, RH, RF) - 0.25).abs() < 0.01, "{td:?}");
+        assert_eq!(flight_fraction(&Gait::quadruped_walk()), 0.0);
+    }
+
+    #[test]
+    fn canter_right_lead_sequence() {
+        // Right-lead canter: LH → (RH + LF diagonal together) → RF → suspension.
+        let gait = Gait::quadruped_canter();
+        let td = touchdowns(&gait);
+        assert!(
+            lag(&td, RH, LF).min(lag(&td, LF, RH)) < 0.01,
+            "diagonal pair {td:?}"
+        );
+        assert!(
+            lag(&td, LH, RH) > 0.0 && lag(&td, LH, RH) < lag(&td, LH, RF),
+            "{td:?}"
+        );
+        assert!(
+            flight_fraction(&gait) > 0.05,
+            "canter has a suspension phase"
+        );
+    }
+
+    #[test]
+    fn gallop_transverse_sequence() {
+        // Documented: RH → LH → RF → LF → flight (suspension after the lead fore).
+        let gait = Gait::quadruped_gallop();
+        let td = touchdowns(&gait);
+        let (lh, rf, lf) = (lag(&td, RH, LH), lag(&td, RH, RF), lag(&td, RH, LF));
+        assert!(0.0 < lh && lh < rf && rf < lf, "sequence {td:?}");
+        assert!(
+            flight_fraction(&gait) > 0.1,
+            "gallop has a suspension phase"
+        );
+        // The suspension follows the lead fore lift-off, before RH lands again.
+        let lift_off = td[LF] + gait.cycle.duty_factor;
+        let t = (lift_off + 0.02).rem_euclid(1.0) * gait.cycle.cycle_duration_s;
+        assert!((0..4).all(|limb| gait.limb_phase(limb, t) == GaitPhase::Swing));
+    }
+
+    #[test]
+    fn limb_phase_handles_negative_time_and_bad_duration() {
+        let w = Gait::human_walk();
+        // Negative time wraps like positive time (periodic).
+        for t in [-0.2_f32, -0.75, -3.1] {
+            assert_eq!(w.limb_phase(0, t), w.limb_phase(0, t + 1.0), "t={t}");
+            assert_eq!(w.limb_phase(1, t), w.limb_phase(1, t + 2.0), "t={t}");
+        }
+        let mut broken = Gait::human_walk();
+        broken.cycle.cycle_duration_s = 0.0;
+        assert_eq!(broken.limb_phase(0, 1.0), GaitPhase::Stance);
+        let placements = broken.foot_placements(1.0, Vec3::ZERO, Vec3::X);
+        assert!(placements.iter().all(|p| p.ground_position.is_finite()));
+        let placements = w.foot_placements(-0.3, Vec3::ZERO, Vec3::X);
+        assert!(placements.iter().all(|p| p.ground_position.is_finite()));
+    }
+
+    #[test]
+    fn foot_placements_stay_on_ground_plane_for_tilted_heading() {
+        let w = Gait::human_walk();
+        let placements = w.foot_placements(0.1, Vec3::ZERO, Vec3::new(1.0, 0.8, 0.0));
+        for p in placements.iter().filter(|p| p.phase == GaitPhase::Stance) {
+            assert!(
+                p.ground_position.y.abs() < 1e-6,
+                "stance foot lifted: {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn blend_phase_offsets_take_shortest_arc() {
+        // RH: 0.25 (walk) → 0.0 (trot) should pass through 0.125, not wrap
+        // the long way round; 0.75 → 0.0 should pass through 0.875.
+        let walk = Gait::quadruped_walk();
+        let trot = Gait::quadruped_trot();
+        let mid = Gait::blend(&walk, &trot, 0.5);
+        for limb in 0..4 {
+            let a = walk.cycle.limb_phase_offsets[limb];
+            let b = trot.cycle.limb_phase_offsets[limb];
+            let d = (b - a).rem_euclid(1.0);
+            let d = if d > 0.5 { d - 1.0 } else { d };
+            let expected = (a + 0.5 * d).rem_euclid(1.0);
+            let got = mid.cycle.limb_phase_offsets[limb];
+            assert!(
+                (got - expected).abs() < 1e-6,
+                "limb {limb}: {got} vs {expected}"
+            );
+            assert!((0.0..1.0).contains(&got));
+        }
+    }
+
+    #[test]
+    fn phase_helpers_wrap_any_input() {
+        for (a, b, expected) in [
+            (0.75_f32, 0.0_f32, 0.25_f32),
+            (0.0, 0.75, -0.25),
+            (0.0, 0.5, 0.5),
+            (0.5, 0.0, 0.5),
+            (0.1, 0.3, 0.2),
+            (2.25, -0.5, 0.25), // out-of-range inputs take the slow path
+        ] {
+            assert!((shortest_arc(a, b) - expected).abs() < 1e-6, "{a} -> {b}");
+        }
+        for (x, expected) in [(0.25_f32, 0.25_f32), (1.0, 0.0), (-0.25, 0.75), (3.5, 0.5)] {
+            assert!((wrap_unit(x) - expected).abs() < 1e-6, "{x}");
+        }
+        let w = wrap_unit(-1e-9);
+        assert!((0.0..1.0).contains(&w));
+    }
+
+    #[test]
+    fn controller_zero_duration_switches_instantly() {
+        // Regression: with transition_duration = 0 a transition never completed.
+        let mut ctrl = GaitController::new(
+            vec![(2.0, Gait::human_walk()), (10.0, Gait::human_run())],
+            0.0,
+        );
+        ctrl.set_speed(1.0);
+        ctrl.set_speed(5.0);
+        ctrl.update(0.016);
+        assert!(!ctrl.is_transitioning());
+        assert_eq!(ctrl.current_gait().name, "run");
+    }
+
+    #[test]
+    fn controller_ignores_invalid_dt() {
+        let mut ctrl = GaitController::bipedal_default();
+        ctrl.set_speed(5.0);
+        ctrl.update(0.1);
+        let progress = ctrl.transition_progress;
+        ctrl.update(-1.0);
+        ctrl.update(f32::NAN);
+        assert!((ctrl.transition_progress - progress).abs() < 1e-6);
     }
 }

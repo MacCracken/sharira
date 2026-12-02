@@ -19,12 +19,16 @@ raasta  → navigation (where to go)
 
 ## Features
 
-- **Skeleton** — bone hierarchies with parent-child navigation, mass computation, chain traversal
-- **Joints** — ball, hinge, pivot, saddle, fixed, planar — with axis limits, stiffness, damping
-- **Muscles** — full Hill muscle model (active force-length, passive tension, force-velocity, pennation angle), activation levels, antagonist detection
-- **Gaits** — walk, trot, canter, gallop, crawl, slither, hop, fly, swim — with duty factor, stride length, limb phasing
-- **Biomechanics** — center of mass, ground reaction force, cost of transport, balance margin
+- **Skeleton** — bone hierarchies with parent-child navigation, mass computation, chain traversal, structural validation
+- **Joints** — ball, hinge, pivot, saddle, fixed, planar — with axis limits, clamping, violation measurement, stiffness, damping
+- **Muscles** — Hill-type model (Gaussian active force-length, exponential passive tension, Hill/Katz force-velocity, pennation), activation dynamics, tendon (toe + linear region), moment arms
+- **Kinematics & IK** — forward kinematics, poses with slerp blending, analytic two-bone IK (pole vectors) and FABRIK (effector orientation), both verified by FK round trip
+- **Gaits** — walk, run, trot, canter, gallop presets with Hildebrand footfall timing, circular gait blending, speed-driven gait controller, foot placements
+- **Biomechanics** — center of mass, ground reaction force (per limb), cost of transport, support polygon, Zero Moment Point, stability margin
+- **Fatigue** — three-compartment motor-unit model (Xia & Frey-Law 2008) with closed-form endurance time
+- **Scaling & variation** — allometric skeletons from body mass (McMahon, Alexander), morphology presets and random variation
 - **Body Plans** — bipedal, quadruped, hexapod, octopod, serpentine, avian, aquatic, centipede
+- **Bridges** — primitive-value converters for impetus (physics), ushma (thermal), dravya (materials)
 
 ## Quick Start
 
@@ -32,8 +36,11 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-sharira = "0.1"
+sharira = "1.2"
 ```
+
+Requires Rust 1.100+ (edition 2024). Math types (`Vec3`, `Quat`, …) come from
+[hisab](https://crates.io/crates/hisab), re-exported as `sharira::hisab`.
 
 ```rust
 use sharira::{Skeleton, Bone, BoneId, Gait, Muscle, MuscleGroup};
@@ -63,21 +70,25 @@ let speed = walk.speed();
 
 ```toml
 [dependencies]
-sharira = { version = "0.1", features = ["logging"] }
+sharira = { version = "1.2", features = ["logging"] }
 ```
 
-| Feature   | Description                          |
-|-----------|--------------------------------------|
-| `logging` | Structured logging via `tracing`     |
+| Feature         | Description                                                          |
+|-----------------|----------------------------------------------------------------------|
+| `logging`       | `tracing-subscriber` initialization (`SHARIRA_LOG` env filter)       |
+| `soorat-compat` | Visualization data for the soorat renderer (`integration::soorat`)   |
+| `bioenergetics` | Energy-driven fatigue rates via rasayan (`bioenergetics` module)     |
 
 ## Dependencies
 
 | Crate     | Purpose                              |
 |-----------|--------------------------------------|
-| `hisab`   | Math primitives (vectors, matrices)  |
+| `hisab`   | Math primitives (vectors, quaternions, matrices, convex hull) |
 | `serde`   | Serialization / deserialization      |
 | `thiserror` | Error handling                     |
 | `tracing` | Structured logging                   |
+| `tracing-subscriber` | Optional (`logging`)      |
+| `rasayan` | Optional (`bioenergetics`): bioenergy state |
 
 ## Consumers
 
@@ -92,7 +103,7 @@ sharira = { version = "0.1", features = ["logging"] }
 ## Development
 
 ```bash
-make check      # fmt + clippy + test + audit
+make check      # fmt + clippy + test + audit + deny + doc
 make test       # cargo test --all-features
 make bench      # run benchmarks with history
 make coverage   # HTML coverage report

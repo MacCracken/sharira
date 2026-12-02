@@ -94,25 +94,43 @@ impl Muscle {
         ((k_pe * normalized).exp() - 1.0) / (k_pe.exp() - 1.0)
     }
 
-    /// Force-velocity factor (Hill 1938).
+    /// Force-velocity factor.
     ///
     /// `velocity` is in optimal-fiber-lengths per second (negative = shortening).
-    /// Returns force multiplier: <1.0 for shortening, up to ~1.4 for lengthening.
+    /// Returns a force multiplier in `[0, 1.4)`:
+    ///
+    /// - **Concentric** (Hill 1938): `(1 + v) / (1 − v/k)`, `k = a/F₀ = 0.25`,
+    ///   with `v = velocity / max_velocity`. Zero at (and beyond) `max_velocity`
+    ///   — a muscle cannot push, so it never goes negative.
+    /// - **Eccentric**: hyperbola `1 + (F_len − 1)·v / (v + c)` rising toward
+    ///   `F_len = 1.4` (Thelen 2003). `c` is chosen so the slope at `v = 0` is
+    ///   twice the concentric slope (Katz 1939), keeping the curve continuous
+    ///   and monotonic through isometric.
     #[must_use]
     #[inline]
     fn force_velocity(velocity_normalized: f32, max_velocity: f32) -> f32 {
-        if max_velocity <= 0.0 {
+        /// Hill curvature constant a/F₀ (dimensionless).
+        const K: f32 = 0.25;
+        /// Asymptotic lengthening force (× F_max, Thelen 2003).
+        const F_LEN: f32 = 1.4;
+        /// Eccentric/concentric slope ratio at isometric (Katz 1939).
+        const SLOPE_RATIO: f32 = 2.0;
+        /// Eccentric hyperbola constant: slope at v=0⁺ = SLOPE_RATIO × (1 + 1/K).
+        const C_ECC: f32 = (F_LEN - 1.0) / (SLOPE_RATIO * (1.0 + 1.0 / K));
+
+        if max_velocity.is_nan() || max_velocity <= 0.0 {
             return 1.0;
         }
         let v_norm = velocity_normalized / max_velocity;
+        if v_norm.is_nan() {
+            return 1.0;
+        }
         if v_norm <= 0.0 {
-            // Concentric (shortening): force decreases with speed
-            let k = 0.25; // curvature constant
-            (1.0 + v_norm) / (1.0 - v_norm / k)
+            // Concentric (shortening): force falls to zero at max velocity.
+            ((1.0 + v_norm) / (1.0 - v_norm / K)).max(0.0)
         } else {
-            // Eccentric (lengthening): force increases, capped at 1.4x
-            let eccentric_max = 1.4;
-            eccentric_max - (eccentric_max - 1.0) * (1.0 - v_norm).max(0.0)
+            // Eccentric (lengthening): force rises steeply, saturating at F_LEN.
+            1.0 + (F_LEN - 1.0) * v_norm / (v_norm + C_ECC)
         }
     }
 
@@ -143,9 +161,9 @@ impl Muscle {
         self.max_force_n * (self.activation * fl_active * fv + fl_passive) * pennation_cos
     }
 
-    /// Set activation level (clamped 0-1).
+    /// Set activation level (clamped 0-1; NaN is treated as 0).
     pub fn set_activation(&mut self, level: f32) {
-        self.activation = level.clamp(0.0, 1.0);
+        self.activation = unit_clamp(level);
         trace!(muscle = %self.name, activation = self.activation, "activation set");
     }
 
@@ -162,6 +180,7 @@ impl Muscle {
     }
 
     /// Set attachment offsets (origin and insertion points relative to their bones).
+    #[must_use]
     pub fn with_attachments(mut self, origin_offset: Vec3, insertion_offset: Vec3) -> Self {
         self.origin_offset = origin_offset;
         self.insertion_offset = insertion_offset;
@@ -174,7 +193,7 @@ impl Muscle {
     /// `a_new = (a + dt/tau * u) / (1 + dt/tau)`
     /// where tau = tau_activation if excitation > activation, else tau_deactivation.
     pub fn update_activation(&mut self, dt: f32) {
-        if dt <= 0.0 {
+        if dt.is_nan() || dt <= 0.0 {
             return;
         }
         let tau = if self.excitation > self.activation {
@@ -182,38 +201,54 @@ impl Muscle {
         } else {
             self.tau_deactivation
         };
-        if tau <= 0.0 {
-            self.activation = self.excitation.clamp(0.0, 1.0);
+        if tau.is_nan() || tau <= 0.0 {
+            self.activation = unit_clamp(self.excitation);
             return;
         }
         let ratio = dt / tau;
-        self.activation =
-            ((self.activation + ratio * self.excitation) / (1.0 + ratio)).clamp(0.0, 1.0);
+        self.activation = unit_clamp((self.activation + ratio * self.excitation) / (1.0 + ratio));
     }
 
-    /// Set excitation level (neural drive, clamped 0-1).
+    /// Set excitation level (neural drive, clamped 0-1; NaN is treated as 0).
     pub fn set_excitation(&mut self, level: f32) {
-        self.excitation = level.clamp(0.0, 1.0);
+        self.excitation = unit_clamp(level);
     }
+
+    /// Tendon strain (dimensionless) at which tendon force equals `max_force_n`
+    /// (Zajac 1989).
+    pub const TENDON_STRAIN_AT_MAX_FORCE: f32 = 0.033;
 
     /// Tendon force from current tendon length (series elastic element).
     ///
     /// Returns force in Newtons. Zero if tendon is slack (below slack length).
+    ///
+    /// Exponential toe region normalized so that force equals `max_force_n` at
+    /// 3.3% strain (Zajac 1989):
+    /// `F = F_max · (e^{kε} − 1) / (e^{k·0.033} − 1)`, `k = tendon_stiffness`.
+    /// Beyond 3.3% strain the tendon is in its linear region: force continues
+    /// along the tangent at that point (C¹-continuous) instead of growing
+    /// exponentially, so it stays finite for any finite length.
     #[must_use]
     #[inline]
     pub fn tendon_force(&self, tendon_length: f32) -> f32 {
-        if tendon_length <= self.tendon_slack_length || self.tendon_slack_length <= 0.0 {
+        const EPS0: f32 = Muscle::TENDON_STRAIN_AT_MAX_FORCE;
+        let slack = self.tendon_slack_length;
+        if slack.is_nan() || slack <= 0.0 || tendon_length.is_nan() || tendon_length <= slack {
             return 0.0;
         }
         let strain = (tendon_length - self.tendon_slack_length) / self.tendon_slack_length;
-        // Exponential tendon model: F_tendon = F_max * (exp(k * strain) - 1) / (exp(k * 0.033) - 1)
-        // Normalized so that at 3.3% strain, force = F_max
         let k = self.tendon_stiffness;
-        let norm = (k * 0.033).exp() - 1.0;
-        if norm <= 0.0 {
+        let norm = (k * EPS0).exp() - 1.0;
+        if norm.is_nan() || norm <= 0.0 {
             return 0.0;
         }
-        self.max_force_n * ((k * strain).exp() - 1.0) / norm
+        if strain <= EPS0 {
+            self.max_force_n * ((k * strain).exp() - 1.0) / norm
+        } else {
+            // Linear region: F_max at EPS0, slope dF/dε = F_max · k·e^{k·EPS0} / norm.
+            let slope = k * (k * EPS0).exp() / norm;
+            self.max_force_n * (1.0 + slope * (strain - EPS0))
+        }
     }
 
     /// Compute moment arm about a joint axis.
@@ -239,6 +274,12 @@ impl Muscle {
         let cross = joint_to_origin.cross(muscle_dir);
         cross.dot(joint_axis).abs()
     }
+}
+
+/// Clamp to `[0, 1]`, mapping NaN to 0 (`f32::clamp` passes NaN through).
+#[inline]
+fn unit_clamp(x: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
 }
 
 #[cfg(test)]
@@ -445,6 +486,86 @@ mod tests {
 
         let ma = Muscle::moment_arm(joint_pos, joint_axis, origin, insertion);
         assert!(ma < 0.001, "moment arm should be ~0 when aligned, got {ma}");
+    }
+
+    #[test]
+    fn force_velocity_never_negative() {
+        // Regression: shortening faster than max_velocity produced a negative
+        // (pushing) force.
+        let mut m = test_muscle();
+        m.activation = 1.0;
+        for v in [-10.0, -15.0, -100.0, f32::NEG_INFINITY] {
+            let f = m.force_at(0.3, v);
+            assert!(f >= 0.0, "force at v={v} should be >= 0, got {f}");
+        }
+        assert!(m.force_at(0.3, -10.0).abs() < 1e-3, "zero force at v_max");
+    }
+
+    #[test]
+    fn force_velocity_continuous_and_monotonic() {
+        let fv = |v: f32| Muscle::force_velocity(v, 10.0);
+        // Continuous through isometric.
+        assert!((fv(-1e-4) - 1.0).abs() < 1e-3);
+        assert!((fv(1e-4) - 1.0).abs() < 1e-3);
+        // Eccentric slope ≈ 2× concentric slope at v = 0 (Katz 1939).
+        let h = 1e-3;
+        let conc_slope = (fv(0.0) - fv(-h)) / h;
+        let ecc_slope = (fv(h) - fv(0.0)) / h;
+        assert!(
+            (ecc_slope / conc_slope - 2.0).abs() < 0.1,
+            "slope ratio {}",
+            ecc_slope / conc_slope
+        );
+        // Monotonic increasing across the whole range, bounded by 1.4.
+        let mut prev = fv(-10.0);
+        let mut v = -10.0;
+        while v <= 50.0 {
+            let f = fv(v);
+            assert!(f >= prev - 1e-6, "non-monotonic at v={v}");
+            assert!(f < 1.4, "eccentric force must stay below F_len, got {f}");
+            prev = f;
+            v += 0.05;
+        }
+        // Degenerate parameters fall back to isometric.
+        assert_eq!(Muscle::force_velocity(1.0, 0.0), 1.0);
+        assert_eq!(Muscle::force_velocity(f32::NAN, 10.0), 1.0);
+    }
+
+    #[test]
+    fn tendon_force_linear_region_is_finite_and_continuous() {
+        let m = test_muscle();
+        let slack = m.tendon_slack_length;
+        let eps0 = Muscle::TENDON_STRAIN_AT_MAX_FORCE;
+        // F_max at 3.3% strain.
+        let at_eps0 = m.tendon_force(slack * (1.0 + eps0));
+        assert!((at_eps0 - m.max_force_n).abs() / m.max_force_n < 1e-3);
+        // Continuous across the toe/linear boundary.
+        let below = m.tendon_force(slack * (1.0 + eps0 - 1e-5));
+        let above = m.tendon_force(slack * (1.0 + eps0 + 1e-5));
+        assert!((above - below).abs() / m.max_force_n < 0.01);
+        // Regression: exponential growth overflowed to infinity at large strain.
+        let huge = m.tendon_force(slack * 5.0);
+        assert!(huge.is_finite() && huge > m.max_force_n);
+        // Linear: equal strain increments give equal force increments.
+        let f1 = m.tendon_force(slack * 1.10);
+        let f2 = m.tendon_force(slack * 1.20);
+        let f3 = m.tendon_force(slack * 1.30);
+        assert!(((f3 - f2) - (f2 - f1)).abs() / (f2 - f1) < 1e-3);
+        assert_eq!(m.tendon_force(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn nan_inputs_do_not_poison_state() {
+        let mut m = test_muscle();
+        m.set_activation(f32::NAN);
+        assert_eq!(m.activation, 0.0);
+        m.set_excitation(f32::NAN);
+        assert_eq!(m.excitation, 0.0);
+        m.set_excitation(1.0);
+        m.update_activation(f32::NAN);
+        assert_eq!(m.activation, 0.0, "NaN dt must be a no-op");
+        m.update_activation(0.01);
+        assert!(m.activation > 0.0 && m.activation.is_finite());
     }
 
     #[test]

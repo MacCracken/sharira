@@ -14,6 +14,11 @@ use crate::pose::Pose;
 use crate::skeleton::{BoneId, Skeleton};
 
 /// Complete runtime body state.
+///
+/// The fields are public for direct access, but cached transforms are only
+/// invalidated by the methods: after mutating `skeleton` or `pose` directly,
+/// call [`Body::update`] before reading world-space values, or use
+/// [`Body::set_pose`] / [`Body::pose_mut`], which invalidate the cache.
 #[derive(Debug, Clone)]
 pub struct Body {
     pub skeleton: Skeleton,
@@ -43,6 +48,13 @@ impl Body {
     pub fn set_pose(&mut self, pose: Pose) {
         self.pose = pose;
         self.invalidate();
+    }
+
+    /// Mutable access to the pose. Invalidates cached transforms, since the
+    /// caller may change any joint.
+    pub fn pose_mut(&mut self) -> &mut Pose {
+        self.invalidate();
+        &mut self.pose
     }
 
     /// Add a joint to the body.
@@ -282,6 +294,19 @@ mod tests {
         let clamped = body.constrain_pose();
         assert_eq!(clamped, 0, "no joints should be clamped");
         assert!(body.is_updated(), "transforms should not be invalidated");
+    }
+
+    #[test]
+    fn pose_mut_invalidates() {
+        let mut body = Body::new(biped_skeleton());
+        body.update(Vec3::ZERO, Quat::IDENTITY);
+        let before = body.bone_world_position(BoneId(2)).unwrap();
+        body.pose_mut()
+            .set_joint(BoneId(1), Quat::from_rotation_z(0.5));
+        assert!(!body.is_updated(), "pose_mut must invalidate the FK cache");
+        body.update(Vec3::ZERO, Quat::IDENTITY);
+        let after = body.bone_world_position(BoneId(2)).unwrap();
+        assert!((after - before).length() > 0.01);
     }
 
     #[test]

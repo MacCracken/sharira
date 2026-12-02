@@ -6,8 +6,11 @@
 # Default (no features)
 cargo test
 
-# All features including soorat-compat
+# All features (soorat-compat, bioenergetics, logging)
 cargo test --all-features
+
+# No optional features (what most consumers build)
+cargo test --no-default-features
 
 # Specific module
 cargo test --all-features skeleton::
@@ -20,25 +23,30 @@ cargo test --all-features fatigue::
 
 | Category | Count | Location |
 |----------|-------|----------|
-| Unit tests (gait) | 23 | `src/gait.rs` |
-| Unit tests (muscle) | 18 | `src/muscle.rs` |
-| Unit tests (bridge) | 18 | `src/bridge.rs` |
-| Unit tests (biomechanics) | 17 | `src/biomechanics.rs` |
-| Unit tests (fatigue) | 14 | `src/fatigue.rs` |
-| Unit tests (joint) | 12 | `src/joint.rs` |
-| Unit tests (ik) | 12 | `src/ik.rs` |
-| Unit tests (allometry) | 12 | `src/allometry.rs` |
+| Unit tests (gait) | 33 | `src/gait.rs` |
+| Unit tests (muscle) | 22 | `src/muscle.rs` |
+| Unit tests (ik) | 21 | `src/ik.rs` |
+| Unit tests (fatigue) | 19 | `src/fatigue.rs` |
+| Unit tests (bridge) | 19 | `src/bridge.rs` |
+| Unit tests (biomechanics) | 19 | `src/biomechanics.rs` |
+| Unit tests (joint) | 14 | `src/joint.rs` |
+| Unit tests (allometry) | 14 | `src/allometry.rs` |
+| Unit tests (skeleton) | 12 | `src/skeleton.rs` |
 | Unit tests (morphology) | 11 | `src/morphology.rs` |
-| Unit tests (body) | 9 | `src/body.rs` |
+| Unit tests (soorat) | 10 | `src/integration/soorat.rs` (`soorat-compat`) |
+| Unit tests (body) | 10 | `src/body.rs` |
+| Unit tests (kinematics) | 9 | `src/kinematics.rs` |
 | Unit tests (pose) | 8 | `src/pose.rs` |
-| Unit tests (soorat) | 8 | `src/integration/soorat.rs` |
-| Unit tests (skeleton) | 7 | `src/skeleton.rs` |
-| Unit tests (kinematics) | 7 | `src/kinematics.rs` |
+| Unit tests (bioenergetics) | 7 | `src/bioenergetics.rs` (`bioenergetics`) |
 | Unit tests (preset) | 6 | `src/preset.rs` |
+| Unit tests (logging) | 1 | `src/logging.rs` (`logging`) |
 | Unit tests (error) | 1 | `src/error.rs` |
 | Integration tests | 6 | `tests/integration.rs` |
-| Doc tests | 1 | `src/fatigue.rs` |
-| **Total** | **190** | |
+| Doc tests | 2 | `src/fatigue.rs`, `src/logging.rs` (`logging`) |
+| **Total (`--all-features`)** | **244** | |
+
+`cargo test --no-default-features` runs 218 unit + 6 integration + 1 doc test;
+CI runs both configurations.
 
 ## Coverage
 
@@ -70,20 +78,28 @@ cargo bench --bench benchmarks
 Results:
 - `bench-history.csv` — timestamped benchmark results
 
-### Benchmark groups (10)
+### Benchmark groups (8 groups, 35 benchmarks)
 
-| Group | What it measures |
-|-------|-----------------|
-| skeleton_total_mass_100 | Mass summation over 100 bones |
-| skeleton_find_bone_100 | Name lookup in 100-bone skeleton |
-| skeleton_chain_to_root_100 | Chain traversal from leaf to root |
-| skeleton_children_100 | Child lookup for a bone |
-| muscle_current_force | Full Hill model force calculation |
-| center_of_mass_100 | Weighted CoM over 100 positions |
-| ground_reaction_force | GRF computation |
-| gait_limb_phase | Phase calculation for a limb |
-| gait_speed | Speed from stride/duration |
-| balance_margin | 1D stability margin |
+Run with `--all-features` (the script does this) so the `soorat-compat` benches are included.
+
+| Group | Benchmarks |
+|-------|-----------|
+| skeleton | total_mass, find_bone, chain_to_root, children, get_bone, validate, bone_direction (100 bones) |
+| muscle | current_force, force_at_with_velocity, activation_update |
+| biomech | center_of_mass_100, ground_reaction_force, support_polygon_4, zero_moment_point, stability_margin, balance_margin_1d |
+| gaits | limb_phase, speed, blend, controller_update, foot_placements_4_limbs |
+| kinematics | fk_biped_20, fk_chain_100, pose_blend_20, body_update_20, world_center_of_mass_100 |
+| ik | ik_two_bone, ik_fabrik_5_bone, ik_fabrik_5_bone_oriented (each asserts the solve succeeds) |
+| dynamics | fatigue_update, fatigue_time_to_exhaustion, allometric_skeleton_biped_70kg, apply_morphology_20 |
+| integration | soorat_skeleton_viz_20, soorat_muscle_overlay_19 (`soorat-compat`) |
+
+`bench-history.csv` columns: `timestamp,commit,branch,benchmark,estimate_ns`. A
+commit suffixed `-dirty` was measured on uncommitted changes; `pre-564770e-run1/2`
+are two early runs recorded before the CSV format existed; `4f6d306-criterion0.8`
+is the 1.1.0 baseline re-measured under the criterion 0.8 harness (with a valid
+`ik_two_bone` chain) for like-for-like comparison with 1.2.0. Compare runs under the
+same criterion version — `std::hint::black_box` (0.8) and criterion 0.5's
+`black_box` give different numbers for a few nanosecond-scale benches.
 
 ## Testing Patterns
 
@@ -114,7 +130,9 @@ Verify known physics properties:
 // Conservation: MR + MA + MF = 1.0 (fatigue compartments)
 // Hill model: force = 0 at zero activation
 // FK: identity pose preserves local transforms
-// IK: solve then FK should reach target
+// IK: solve then FK should reach target (two-bone, FABRIK, −Y limbs, rotated roots)
+// Fatigue: closed-form endurance time matches simulation within 5%
+// Gait: footfall order derived from limb_phase matches the documented sequence
 // Allometry: larger mass → larger bones
 // Stability: CoM inside polygon → positive margin
 ```

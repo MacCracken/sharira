@@ -1,6 +1,7 @@
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+/// Errors reported by sharira's fallible operations.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum ShariraError {
     #[error("invalid skeleton: {0}")]
@@ -17,6 +18,7 @@ pub enum ShariraError {
     IKError(String),
 }
 
+/// Result alias with [`ShariraError`].
 pub type Result<T> = std::result::Result<T, ShariraError>;
 
 #[cfg(test)]

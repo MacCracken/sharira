@@ -44,11 +44,28 @@ impl AxisLimit {
         }
     }
 
-    /// Clamp an angle to this limit.
+    /// Clamp an angle (radians) to this limit.
+    ///
+    /// Never panics (unlike `f32::clamp`): inverted limits (`min_rad > max_rad`,
+    /// e.g. from deserialized data) are treated as the same range in the right
+    /// order, a NaN bound leaves that side unbounded, and a NaN angle maps to
+    /// the neutral angle 0 clamped into the range.
     #[must_use]
     #[inline]
     pub fn clamp(&self, angle_rad: f32) -> f32 {
-        angle_rad.clamp(self.min_rad, self.max_rad)
+        let lo = if self.min_rad.is_nan() {
+            f32::NEG_INFINITY
+        } else {
+            self.min_rad
+        };
+        let hi = if self.max_rad.is_nan() {
+            f32::INFINITY
+        } else {
+            self.max_rad
+        };
+        let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+        let angle = if angle_rad.is_nan() { 0.0 } else { angle_rad };
+        angle.max(lo).min(hi)
     }
 
     /// Range of motion in degrees.
@@ -153,17 +170,30 @@ impl Joint {
     }
 
     /// Clamp a rotation quaternion to this joint's limits.
+    ///
+    /// A [`JointType::Fixed`] joint has no degrees of freedom and always
+    /// returns the identity rotation, whatever its `limits` say.
     #[must_use]
     #[inline]
     pub fn clamp_rotation(&self, rotation: Quat) -> Quat {
+        if self.joint_type == JointType::Fixed {
+            return Quat::IDENTITY;
+        }
         self.limits.clamp_rotation(rotation)
     }
 
     /// Compute angular violation (radians) of a rotation against this joint's limits.
     /// Returns 0.0 if within limits.
+    ///
+    /// For a [`JointType::Fixed`] joint, any rotation is a violation equal to
+    /// its rotation angle.
     #[must_use]
     #[inline]
     pub fn violation(&self, rotation: Quat) -> f32 {
+        if self.joint_type == JointType::Fixed {
+            // Angle of the shortest-arc rotation; `abs` folds the q / -q double cover.
+            return 2.0 * rotation.w.abs().min(1.0).acos();
+        }
         self.limits.violation(rotation)
     }
 
@@ -290,6 +320,52 @@ mod tests {
             rot.dot(clamped).abs() > 0.999,
             "free limits should not clamp"
         );
+    }
+
+    #[test]
+    fn axis_clamp_never_panics() {
+        // Regression: `f32::clamp` panics when min > max or a bound is NaN.
+        let inverted = AxisLimit {
+            min_rad: 1.0,
+            max_rad: -1.0,
+        };
+        assert!((inverted.clamp(2.0) - 1.0).abs() < 1e-6);
+        assert!((inverted.clamp(-2.0) + 1.0).abs() < 1e-6);
+        assert!((inverted.clamp(0.5) - 0.5).abs() < 1e-6);
+        let nan_bound = AxisLimit {
+            min_rad: f32::NAN,
+            max_rad: 1.0,
+        };
+        assert!(nan_bound.clamp(2.0) <= 1.0);
+        let ok = AxisLimit::new(0.0, 90.0);
+        assert!(ok.clamp(f32::NAN).is_finite());
+        // Through the quaternion path as well.
+        let limits = JointLimits {
+            x: Some(inverted),
+            y: Some(nan_bound),
+            z: None,
+        };
+        let q = limits.clamp_rotation(Quat::from_rotation_x(2.0));
+        assert!(q.is_finite());
+        assert!(limits.violation(Quat::from_rotation_x(2.0)).is_finite());
+    }
+
+    #[test]
+    fn fixed_joint_allows_no_rotation() {
+        let fixed = Joint {
+            name: "suture".into(),
+            joint_type: JointType::Fixed,
+            parent_bone: super::super::skeleton::BoneId(0),
+            child_bone: super::super::skeleton::BoneId(1),
+            limits: JointLimits::free(),
+            stiffness: 1.0,
+            damping: 1.0,
+        };
+        let rot = Quat::from_rotation_y(0.4);
+        assert_eq!(fixed.clamp_rotation(rot), Quat::IDENTITY);
+        assert!((fixed.violation(rot) - 0.4).abs() < 1e-4);
+        assert!(fixed.violation(Quat::IDENTITY) < 1e-6);
+        assert!(fixed.violation(-Quat::IDENTITY) < 1e-6);
     }
 
     #[test]

@@ -4,6 +4,89 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.2.0] - 2026-12-01
+
+P(-1) scaffold-hardening release: toolchain and dependency refresh, full audit, and repairs. Several models now match the literature they cite, which changes their outputs; each such change is listed under **Changed** with a migration note where callers could depend on the old values.
+
+### Changed
+- **MSRV 1.89 → 1.100** (edition 2024, already the latest edition). rasayan 1.2 requires 1.100. Consumers on older toolchains should stay on 1.1.x
+- **Dependencies**: hisab ≥ 1.4 with `default-features = false` and only `transforms`, `geo`, `num` (drops the unused `calc` module; `num` is listed because hisab 1.4's `transforms` uses it without enabling it); rasayan 1.0 → 1.2; tracing ≥ 0.1.41; tracing-subscriber ≥ 0.3.20. Dev-dependency criterion 0.5 → 0.8 (benches use `std::hint::black_box`)
+- **gait — phase offsets are footfall times (Hildebrand).** `limb_phase_offsets[i]` is now the fraction of the cycle at which limb *i* touches down, and `limb_phase` computes `time − offset` (was `time + offset`, so offsets meant "lead", contradicting the documented sequences). Walk, run and trot behave exactly as before (the quadruped walk's LH/RH offsets were relabeled 0.25 ↔ 0.75 to keep its lateral-sequence footfalls). **Migration:** for a custom asymmetric gait authored against 1.1, replace each offset `φ` with `(1 − φ) mod 1`
+- **gait** — `quadruped_canter` is now a real right-lead canter (LH → RH+LF → RF → suspension; 1.1 paired two ipsilateral feet and had no suspension) and `quadruped_gallop` has its gathered suspension after the lead fore, as documented
+- **gait** — `Gait::blend` interpolates phase offsets along the shorter way round the cycle (0.75 → 0.0 now passes 0.875 instead of 0.375)
+- **fatigue — `time_to_exhaustion` returns endurance time**: seconds until residual capacity drops below the load (task failure), from the closed-form solution of the model. `f32::INFINITY` for sustainable loads (≤ R/(F+R) ≈ 18% MVC with default rates), `0.0` at 100% MVC. 1.1 returned the rough `capacity / (demand·F)`, e.g. 139 s at 80% MVC where the model gives 29 s
+- **muscle** — eccentric force-velocity branch is a hyperbola rising toward 1.4×F_max with twice the concentric slope at isometric (Katz 1939); 1.1 used a linear ramp whose slope at isometric was 1/12 of the concentric slope rather than ~2×. Concentric branch unchanged except it no longer goes negative
+- **muscle** — tendon force is linear above 3.3% strain (tangent continuation of the exponential toe region) instead of growing exponentially without bound
+- **bridge** — `bone_to_box_inertia` puts the bone length along Y, matching `bone_to_cylinder_inertia` and the skeleton (1.1 used X). **Migration:** `[Ixx, Iyy]` values swap relative to 1.1 for the same inputs
+- **integration::soorat** — `BoneSegment` spans the bone itself (origin → origin + length along its direction) and carries that bone's name and mass; `MuscleViz` endpoints include the muscles' attachment offsets
+- **biomechanics** — `stability_margin` returns the exact Euclidean distance when the point is outside the polygon (1.1 returned the distance to the most-violated edge line, which underestimates near corners)
+- **joint** — `Joint::clamp_rotation` returns identity for `JointType::Fixed` joints, and `Joint::violation` reports any rotation of a fixed joint
+- **bioenergetics** — `MetabolicCoupling::tick` scales `FatigueState::DEFAULT_*` constants (same values as before) and ignores non-positive or non-finite `dt` and non-finite power
+- `logging::init()` no longer panics when a global subscriber is already installed
+- CI: `actions/checkout` v4 → v7, `codecov/codecov-action` v4 → v7, `softprops/action-gh-release` v2 → v3, prebuilt `cargo-audit`/`cargo-llvm-cov` via `taiki-e/install-action`, plus `--no-default-features` clippy and test runs
+- `scripts/bench-history.sh` benches with `--all-features` and marks runs on uncommitted code with a `-dirty` commit suffix
+- `cargo deny` license allowlist trimmed to licenses actually present; `homepage` manifest key removed (duplicated `repository`)
+
+### Added
+- **skeleton** — `Skeleton::validate()`: unique IDs, parents present and stored before children (rules out cycles), finite non-negative lengths/masses, finite transforms; `Skeleton::bone_direction()`: the axis a bone extends along, inferred from child offsets (else its own offset, else +Y) — the single convention IK, effector tips and the soorat export now share
+- **ik** — `IKTarget::orientation` is honored by `solve_fabrik` (effector bone world rotation); field docs state which solver uses which constraint
+- **biomechanics** — `ground_reaction_force_per_limb(mass, g, duty, limbs)`: `m·g / (n·β)` (Alexander 1984)
+- **body** — `Body::pose_mut()`, which invalidates cached transforms
+- **fatigue** — `FatigueState::DEFAULT_FATIGUE_RATE`, `DEFAULT_RECOVERY_RATE`, `RECRUITMENT_RATE`
+- **muscle** — `Muscle::TENDON_STRAIN_AT_MAX_FORCE` (Zajac 1989)
+- `logging::try_init()` returning whether the subscriber was installed
+- `pub use hisab` so consumers can name `Vec3`/`Quat` without a matching direct dependency
+- `ShariraError` derives `Clone`, `PartialEq`, `Eq` (its variants are now used, by `Skeleton::validate`)
+- Makefile `msrv` target; `make check` also runs `deny` and `doc`
+- Benchmarks: `skeleton_get_bone_100`, `skeleton_validate_100`, `skeleton_bone_direction_100`, `world_center_of_mass_100`, `ik_fabrik_5_bone_oriented`, `fatigue_time_to_exhaustion`, `soorat_skeleton_viz_20`, `soorat_muscle_overlay_19` (27 → 35)
+- Tests: FK round-trip checks for both IK solvers (+Y and −Y limbs, rotated roots, allometric skeletons, pole side, orientation); footfall sequences derived from `limb_phase`; fatigue endurance against simulation; regression tests for every fix below
+
+### Fixed
+- **IK solutions missed their targets** in common cases: the pole-vector bend axis was applied in the wrong frame for the second bone; both solvers assumed every bone extends along +Y (limbs hanging along −Y, as built by `allometric_skeleton`, were solved pointing the wrong way); FABRIK used `root_rotation` as the chain root's parent frame (wrong for any chain below a rotated bone); and segment lengths came from `Bone::length` rather than the actual joint spacing. Both solvers now derive chain geometry from the skeleton and are verified by FK round trip
+- **Fatigue model did not match Xia & Frey-Law 2008**: the active pool had a spurious `R·MA` drain and no target-load controller, so it ignored the load — a sustained 10% MVC hold drove capacity to ~0.2 within an hour (the model says ~0.55, sustainable). Now uses the published three-compartment ODE with the `L·(TL − MA)` / `L·MR` controller, integrated with implicit Euler (exact conservation, stable at any timestep)
+- **Panics**: `AxisLimit::clamp` (and through it every joint clamp) panicked on inverted or NaN limits, e.g. from deserialized data; `solve_two_bone` indexed `chain.joints[0..2]` without bounds checks; `IKChain::from_skeleton` used `expect`
+- **Infinite loops on cyclic hierarchies**: `Skeleton::chain_to_root` and `IKChain::from_skeleton` looped forever (growing a `Vec`) on a parent cycle
+- **muscle** — shortening faster than `max_velocity` produced a negative (pushing) force; NaN activation/excitation/`dt` poisoned the state
+- **gait** — negative times gave wrong phases (`fract()` of a negative number is negative); a zero cycle duration produced NaN foot positions; `GaitController` with `transition_duration = 0` never finished a transition (stuck on the old gait), and negative `dt` ran transitions backwards; `foot_placements` lifted stance feet off the ground when `heading` had a vertical component
+- **integration::soorat** — bone segments were drawn from the parent's origin to the bone's origin, so each was labeled with the wrong bone, roots had zero length, and leaf bones (hands, feet, head) were never drawn
+- **bridge** — box and cylinder inertia used different bone axes (X vs Y)
+- Benchmark `ik_two_bone` passed a three-bone chain and measured only the early `None` return (5 ns); it now solves a real two-bone chain, and every IK bench asserts its solve succeeds
+- `bench-history.csv` had no header and began with 20 raw `bencher` lines; those are kept as labeled CSV rows
+- MSRV CI job never tested the MSRV: `rust-toolchain.toml` (`channel = "stable"`) overrode the installed toolchain. Now uses `cargo +1.100`
+- Example computed the center of mass from local bone offsets; it now uses `Body` forward kinematics (and shows IK and fatigue endurance)
+- Docs: `ground_reaction_force` claimed to be bipedal (it is the single-supporting-limb value, 2× a biped's per-foot mean); `FatigueState::capacity` described a formula it does not use; README feature/flag/dependency tables and quick-start version (`0.1`), architecture module map, CLAUDE.md module list, CONTRIBUTING MSRV, SECURITY supported versions, roadmap milestones (1.1.0 shipped bioenergetics, not muscle wrapping)
+
+### Performance
+
+Criterion 0.8, `--all-features`, same machine. Baseline = 1.1.0 (4f6d306) from a clean `git archive`, re-run under the same criterion 0.8 harness and with a valid `ik_two_bone` chain; both runs are in `bench-history.csv` (`4f6d306-criterion0.8` vs `4f6d306-dirty`).
+
+| Benchmark | 1.1.0 | 1.2.0 | Change | Cause |
+|-----------|------:|------:|-------:|-------|
+| `skeleton_chain_to_root_100` | 2118 ns | 377 ns | −82% | `get_bone` O(1) when id == index (was a linear scan per step) |
+| `fk_biped_20` | 761 ns | 323 ns | −58% | `WorldTransforms` direct-indexed `Vec<u32>` instead of a SipHash `HashMap` |
+| `fk_chain_100` | 3649 ns | 1404 ns | −62% | same |
+| `body_update_20` | 1031 ns | 373 ns | −64% | FK lookup table + world CoM iterates matrices in bone order |
+| `ik_two_bone` | 775 ns | 463 ns | −40% | no full-skeleton FK; geometry from the chain's ancestry only |
+| `ik_fabrik_5_bone` | 1403 ns | 1041 ns | −26% | same |
+| `gait_blend` | 54 ns | 65 ns | +20% | circular (shortest-arc) phase interpolation; ~4 ns of it is the wrap (A/B on the same build), the rest build-to-build variation |
+| `fatigue_update` | 24 ns | 34 ns | +42% | corrected model: when the resting pool runs out, a second implicit solve (3×3 system, closed form) |
+
+New: `skeleton_validate_100` 516 ns, `skeleton_bone_direction_100` 54 ns, `skeleton_get_bone_100` < 1 ns, `world_center_of_mass_100` 89 ns, `ik_fabrik_5_bone_oriented` 1.28 µs, `fatigue_time_to_exhaustion` 8 ns, `soorat_skeleton_viz_20` 0.88 µs, `soorat_muscle_overlay_19` 0.74 µs. All other benchmarks within noise. `zero_moment_point` reads 6 ns under criterion 0.5 and 14 ns under 0.8 for identical code (harness `black_box` difference, not a regression).
+
+### Stats
+
+- `--all-features`: 236 unit + 6 integration + 2 doc-tests = **244 tests passing** (was 196)
+- `--no-default-features`: 218 unit + 6 integration + 1 doc-test = **225 passing**
+- 35 criterion benchmarks (was 27, one of which measured nothing)
+- Clippy clean with `--all-features` and `--no-default-features` (`-D warnings`); rustdoc `-D warnings` clean; `cargo audit` clean (0 vulnerabilities, 0 warnings); `cargo deny` clean; tests pass on MSRV 1.100
+
+## [1.1.0]
+
+### Added
+- **bioenergetics** — feature-gated (`bioenergetics`) rasayan coupling: `MetabolicCoupling` converts mechanical power to ATP demand and MET, ticks rasayan's `BioenergyState` (phosphocreatine/glycogen), and modulates `FatigueState` fatigue/recovery rates from energy availability and anaerobic state
+
 ## [1.0.0]
 
 ### Added

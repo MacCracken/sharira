@@ -9,15 +9,13 @@ all-features = true
 ignore = []
 
 [licenses]
+# Only licenses present in the dependency graph. Add new ones deliberately,
+# when a new dependency actually needs them.
 allow = [
     "MIT",
     "Apache-2.0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
     "Unicode-3.0",
     "GPL-3.0-only",
-    "Apache-2.0 WITH LLVM-exception",
 ]
 
 [bans]

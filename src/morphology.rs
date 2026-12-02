@@ -128,6 +128,7 @@ impl Morphology {
     }
 
     /// Add a per-bone scale override.
+    #[must_use]
     pub fn with_bone_scale(mut self, scale: BoneScale) -> Self {
         self.bone_scales.push(scale);
         self

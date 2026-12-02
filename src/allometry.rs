@@ -97,10 +97,11 @@ impl AllometricParams {
     }
 
     /// Compute a scaled value: `coefficient × mass^exponent`.
+    /// Returns 0 for a non-positive, NaN or infinite mass.
     #[must_use]
     #[inline]
     fn scale(coeff: f64, exp: f64, mass_kg: f64) -> f64 {
-        if mass_kg <= 0.0 {
+        if !mass_kg.is_finite() || mass_kg <= 0.0 {
             return 0.0;
         }
         coeff * mass_kg.powf(exp)
@@ -190,13 +191,20 @@ pub fn scale_skeleton(skeleton: &Skeleton, factor: f32) -> Skeleton {
 /// Generate a skeleton from body mass and body plan using allometric scaling.
 ///
 /// Creates a plausible skeleton with bone counts, lengths, and masses
-/// derived from power-law scaling relationships.
+/// derived from power-law scaling relationships. Bones are stored at the index
+/// matching their ID, parents first; limbs hang along −Y. A non-positive or
+/// non-finite mass yields zero-size bones.
 #[must_use]
 pub fn allometric_skeleton(
     mass_kg: f64,
     body_plan: BodyPlan,
     params: &AllometricParams,
 ) -> Skeleton {
+    let mass_kg = if mass_kg.is_finite() {
+        mass_kg.max(0.0)
+    } else {
+        0.0
+    };
     let mass_f = mass_kg as f32;
     let bone_len = params.bone_length(mass_kg) as f32;
     let total_bone_mass = params.bone_mass(mass_kg) as f32;
@@ -467,5 +475,46 @@ mod tests {
             (bmr - 84.7).abs() < 1.0,
             "BMR should match Kleiber's law, got {bmr:.1}"
         );
+    }
+
+    #[test]
+    fn invalid_mass_yields_zero_not_nan() {
+        let params = AllometricParams::mammalian();
+        assert_eq!(params.bone_length(f64::NAN), 0.0);
+        assert_eq!(params.heart_rate(f64::INFINITY), 0.0);
+        for mass in [f64::NAN, -5.0, f64::INFINITY] {
+            let s = allometric_skeleton(mass, BodyPlan::Quadruped, &params);
+            assert!(
+                s.bones().iter().all(|b| b.length.is_finite()
+                    && b.mass.is_finite()
+                    && b.local_position.is_finite()),
+                "mass {mass}"
+            );
+        }
+    }
+
+    #[test]
+    fn generated_skeletons_are_valid() {
+        let params = AllometricParams::mammalian();
+        for plan in [
+            BodyPlan::Bipedal,
+            BodyPlan::Quadruped,
+            BodyPlan::Hexapod,
+            BodyPlan::Octopod,
+            BodyPlan::Serpentine,
+            BodyPlan::Avian,
+            BodyPlan::Aquatic,
+            BodyPlan::Centipede,
+        ] {
+            let s = allometric_skeleton(25.0, plan, &params);
+            assert!(s.validate().is_ok(), "{plan:?}: {:?}", s.validate());
+            // IDs match storage index, so lookups take the O(1) path.
+            assert!(
+                s.bones()
+                    .iter()
+                    .enumerate()
+                    .all(|(i, b)| usize::from(b.id.0) == i)
+            );
+        }
     }
 }
