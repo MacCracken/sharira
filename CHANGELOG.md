@@ -24,6 +24,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **ADRs 001–006**: the port and its accepted decisions D1–D17; API divergences; correct rounding at both precisions;
   JSON byte-identical to serde_json and Rust's Debug text; two precision tiers, f32 first; glam's scalar path and
   owning the vector layer.
+- **The reference tooling** (`scripts/oracle/`, Python and MPFR only, no Rust): `golden.py`, `mpfr_ref.py` (exp, log,
+  sin, cos, acos, atan2, pow at both precisions), `rustsrc.py` (the spec's constants at their own precision),
+  `gen.py` and its committed digests; the corpus itself is generated, never committed.
+- **The shared math layer** (`[lib]`, `dist/sharira.cyr`): kimiya 2.0.1's correctly rounded primitives vendored by
+  `scripts/vendor_crmath.py`; `src/crf32.cyr` (correctly rounded binary32 `exp`, `ln`, `sin`, `cos`, `sin_cos`, `acos`,
+  `atan2`, and the f64 tier's wrappers); `src/mathx.cyr` (Rust's `min` / `max` / `clamp` NaN semantics, `rem_euclid`,
+  `powi`, the degree conversions and casts, at both precisions); the generated `src/constants.cyr`.
+- **The parity harness** (`tests/parity.tcyr`): 17,346 golden rows, all ok; **`scripts/gen_f64.py`**, the f64-tier
+  transform; **probe 0** (`scripts/probes/p0_math.cyr`), which found that Cyrius's `>>` is the logical shift and
+  `>>>` the arithmetic one.
 
 ## [1.2.0] - 2026-12-01
 

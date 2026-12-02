@@ -181,8 +181,10 @@ test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a 
   - every transcendental goes through `_shar_cr_<fn>f` (`src/crf32.cyr`);
   - widen only with `f32_to`, and only inside the math shims: an f32 assigned or passed to an f64 copies the bits
     silently;
-  - the f64 islands (allometry's power laws, the bridges, bioenergetics) are written in f64 from the start, and
-    their `as f32` / `as f64` casts are transcribed (narrowing rounds to nearest, widening is exact);
+  - the f64 islands (allometry's power laws, the bridges, bioenergetics) are written in f64 from the start and call
+    the f64 tier's own names (`_shar64_*` helpers, `_shar64_cr_*`, `SHAR64_*` constants), which the transform never
+    renames, so an island reads the same in both tiers. Rust's `as f64` / `as f32` between an island and f32 code are
+    `_shar_widen` (exact) and `_shar_narrow` (round to nearest), the only crossings an f32-tier module may write;
   - names are `shar_` / `Shar` / float `SHAR_`; enum members, error codes and integer constants are shared `SHAR_*`.
 - **f32 hygiene.** An f32 left operand reads its right operand's low 32 bits: `x * 0.5` is 0 and only warns. Write
   `x * f32_from(0.5)` or use a typed f32. Never `const K: f32` (refused); use a typed global `var`.
@@ -248,7 +250,7 @@ test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a 
 - **`&p.f` is refused** for a field, so a pointer to a nested struct field (a bone's `rot`, a muscle's
   `origin_offset`) comes **only from the generated `_shar_<type>_<field>_at(p)` helpers** (`src/layout_data.cyr`,
   written by `scripts/oracle/layout.py`).
-- **`p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes.** A typed `*ShBone` plus a byte offset lands in
+- **`p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes.** A typed `*SharBone` plus a byte offset lands in
   another bone, silently, and `--bounds` does not catch a write that stays inside the heap. Never add a byte offset to
   a typed pointer by hand.
 - The layout test checks every generated offset in every gate run, by writing through the field and reading at the
@@ -261,7 +263,7 @@ test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a 
 - Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
 - Never `alloc_reset`.
 - No struct of 8 bytes or less as a `Result` payload. No closures in `src/`, since a captured float is untyped.
-- Struct fields cannot be arrays. Use consecutive named fields (`ShMat4` as four `ShVec4` columns).
+- Struct fields cannot be arrays. Use consecutive named fields (`SharMat4` as four `SharVec4` columns).
 - Generics refuse `f32` as a type argument; that is why the f64 tier is generated.
 
 ### Generated data, names and build
@@ -275,6 +277,9 @@ test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a 
 - Build with `cyrius build`, not raw `cat file | cc5`; the manifest auto-resolves deps.
 - Source files only need project includes; the stdlib auto-resolves from `cyrius.cyml`.
 - `var buf[N]` = N **bytes**, not N entries.
+- **`>>` is the logical shift and `>>>` the arithmetic one** (probe 0; port-parity.md §0.2), the reverse of Java's
+  and JavaScript's. Rust's `u64 >>` (morphology's hash) is Cyrius `>>`; Rust's `i64 >>` is `>>>`. A wrong one
+  changes the result silently. Wrapping `+` / `*` are the low 64 bits, and `/` truncates toward zero, as in Rust.
 
 ## DO NOT
 

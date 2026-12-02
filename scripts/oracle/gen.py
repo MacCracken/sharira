@@ -1,0 +1,694 @@
+#!/usr/bin/env python3
+"""sharira's golden-row and data-file generator (port plan §5 steps 5–6; ADR 001).
+
+    python3 -I -B scripts/oracle/gen.py --write .      # write tests/golden/ (never committed) and the data files
+    python3 -I -B scripts/oracle/gen.py --check .      # regenerate in memory: golden digests and data files agree
+    python3 -I -B scripts/oracle/gen.py --digests .    # rewrite scripts/oracle/digests.txt (after a reviewed change)
+
+The reference is accuracy, at each value's precision (D1, ADR 005): an f32-tier row's outputs are its function with
+every f32 operation rounded to binary32 and every transcendental correctly rounded to binary32, and an f64-tier row's
+(and an f64 island's) the same in binary64 (MPFR, through mpfr_ref.py's binding), in the operation order of sharira
+1.2.0's source (glam 0.29.3's scalar path for its 3D math, D15). rust-old/ is the functional spec: rustsrc.py reads it
+as text; nothing here runs Rust. The Cyrius port is the second implementation: the parity harness replays every row
+against it.
+
+The golden corpus is not committed (D2): CI and local runs write it with `--write` before `cyrius test`.
+`scripts/oracle/digests.txt` (one sha256 per file) is committed, and `--check` requires the in-memory corpus to match
+it. With MPFR the only reference (no host libm), the digests are the same on every host.
+
+This is jantu's generator (port plan §1.1), with sharira's tiers and method set. Modules so far (M0 part 2a):
+`constants` (every scalar const of the spec's library code: an f32 const in both tiers, an f64 const, an f64 island,
+once at binary64, an integer once; class A) and `math` (each Rust float method the library calls, directly or through
+glam, over sharira's ranges, in both tiers: classes A, B and C). Before writing, `--write` and `--check` also prove D9:
+no float literal of the spec double-rounds through binary64.
+"""
+import hashlib
+import math
+import pathlib
+import re
+import struct
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import golden as g  # noqa: E402
+import mpfr_ref  # noqa: E402
+import rustsrc as rs  # noqa: E402
+
+ROOT = HERE.parents[1]
+MPFR = mpfr_ref.VERSION
+REGENERATE = "python3 -I -B scripts/oracle/gen.py --write ."
+DIGESTS = HERE / "digests.txt"
+NAN = math.nan
+INF = math.inf
+TWO63 = 9223372036854775808.0
+TWO64 = 18446744073709551616.0
+I64_MAX = 9223372036854775807
+F32_MAX = 3.4028234663852886e38
+F32_TINY = 1.1754943508222875e-38      # 2^-126
+F32_SUB = 1.401298464324817e-45        # 2^-149
+U32_MAX = 4294967295
+
+f32 = mpfr_ref.f32
+i = g.i
+
+
+def bits(x):
+    return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+
+def from_bits(b):
+    return struct.unpack("<d", struct.pack("<Q", b))[0]
+
+
+def bits32(x):
+    return struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+def from_bits32(b):
+    return struct.unpack("<f", struct.pack("<I", b))[0]
+
+
+class Tier:
+    """One precision: its token, its rounding, its name prefix and its correctly rounded primitives."""
+
+    def __init__(self, width):
+        self.width = width
+        self.ty = f"f{width}"
+        self.tok = g.g if width == 32 else g.f
+        self.rnd = f32 if width == 32 else (lambda x: x)
+        self.prefix = "SHAR_" if width == 32 else "SHAR64_"
+        self.const_fn = "const" if width == 32 else "const64"
+        self.exp = mpfr_ref.expf if width == 32 else mpfr_ref.exp
+        self.log = mpfr_ref.logf if width == 32 else mpfr_ref.log
+        self.sin = mpfr_ref.sinf if width == 32 else mpfr_ref.sin
+        self.cos = mpfr_ref.cosf if width == 32 else mpfr_ref.cos
+        self.acos = mpfr_ref.acosf if width == 32 else mpfr_ref.acos
+        self.atan2 = mpfr_ref.atan2f if width == 32 else mpfr_ref.atan2
+        if width == 32:
+            self.max, self.tiny, self.sub = F32_MAX, F32_TINY, F32_SUB
+            self.flip = lambda x: from_bits32(bits32(x) ^ 0x80000000)
+            self.clear = lambda x: from_bits32(bits32(x) & 0x7FFFFFFF)
+            self.qnan_neg = from_bits32(0xFFC00000)
+            self.snan = from_bits32(0x7F800001)
+        else:
+            self.max, self.tiny, self.sub = sys.float_info.max, sys.float_info.min, 5e-324
+            self.flip = lambda x: from_bits(bits(x) ^ 0x8000000000000000)
+            self.clear = lambda x: from_bits(bits(x) & 0x7FFFFFFFFFFFFFFF)
+            self.qnan_neg = from_bits(0xFFF8000000000000)
+            self.snan = from_bits(0x7FF0000000000001)
+
+    def next_up(self, x):
+        if self.width == 64:
+            return math.nextafter(x, INF)
+        if x != x or x == INF:
+            return x
+        if x == 0:
+            return F32_SUB
+        b = bits32(x)
+        return from_bits32(b + 1 if x > 0 else b - 1)
+
+    def next_down(self, x):
+        return -self.next_up(-x)
+
+    def specials(self):
+        return [0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, self.tiny, -self.tiny, self.sub, -self.sub, self.max,
+                -self.max, INF, -INF, NAN, self.qnan_neg, self.snan]
+
+
+T32 = Tier(32)
+T64 = Tier(64)
+TIERS = (T32, T64)
+
+
+# ── Rust 1.100's semantics, as port-parity.md §0 records them (port plan §5 step 4) ──
+
+def rmin(a, b):
+    """`a.min(b)`: a NaN b gives a; otherwise the smaller, b when they compare equal (±0)."""
+    if b != b:
+        return a
+    return a if a < b else b
+
+
+def rmax(a, b):
+    """`a.max(b)`: a NaN b gives a; otherwise the larger, b when they compare equal (±0)."""
+    if b != b:
+        return a
+    return a if a > b else b
+
+
+def rclamp(x, lo, hi):
+    """`x.clamp(lo, hi)` (lo <= hi): NaN stays NaN, a zero keeps its sign."""
+    if x < lo:
+        x = lo
+    if x > hi:
+        x = hi
+    return x
+
+
+def rceil(x):
+    """IEEE ceil, −0 kept: ceil(−0.5) is −0."""
+    if x != x or math.isinf(x) or x == 0:
+        return x
+    c = float(math.ceil(x))
+    return math.copysign(0.0, -1.0) if c == 0 and x < 0 else c
+
+
+def rfloor(x):
+    """IEEE floor, −0 kept: floor(−0.0) is −0, floor(0.5) is +0."""
+    if x != x or math.isinf(x) or x == 0:
+        return x
+    return float(math.floor(x))
+
+
+def as_u16(x):
+    """Rust's saturating `x as u16`: NaN and x <= −1 give 0, truncation inside, 65535 at and past u16::MAX."""
+    if x != x or x < 0.0:
+        return 0
+    if x >= 65535.0:
+        return 65535
+    return int(x)
+
+
+def fmod(x, y):
+    """C fmod, exact (Python's math.fmod is IEEE's), with Annex F's specials: Rust's `x % y` on floats."""
+    if x != x or y != y or math.isinf(x) or y == 0:
+        return NAN
+    if math.isinf(y):
+        return x
+    return math.fmod(x, y)
+
+
+def rem_euclid(t, x, y):
+    """Rust 1.100's `x.rem_euclid(y)` (core::f32/f64::math::rem_euclid): r = x % y; r < 0 gives r + |y|, rounded once
+    in the tier's format."""
+    r = fmod(x, y)
+    if r < 0.0:
+        return t.rnd(r + abs(y))
+    return r
+
+
+def powi(t, x, n):
+    """`x.powi(n)` in compiler-rt's `__powisf2` / `__powidf2` order (LLVM's constant expansion agrees for n = 2, 3, 4):
+    r = 1, then per bit of n from the lowest, r *= a when set, then a *= a; 1/r for a negative n. Each product rounds
+    in the tier's format."""
+    b, a, r = n, x, 1.0
+    while True:
+        if b & 1:
+            r = t.rnd(r * a)
+        b = int(b / 2)
+        if b == 0:
+            break
+        a = t.rnd(a * a)
+    return t.rnd(1.0 / r) if n < 0 else r
+
+
+# Rust 1.100's folded constants (core/src/num/f32.rs and f64.rs, read as text; port-parity.md §0).
+RADS_PER_DEG = {32: from_bits32(0x3C8EFA35), 64: from_bits(0x3F91DF46A2529D39)}
+PIS_IN_180 = {32: from_bits32(0x42652EE1), 64: from_bits(0x404CA5DC1A63C1F8)}
+
+
+# ── the grids' generator (rasayan's xorshift64*) ──
+
+LOG2_10 = 3.321928094887362
+
+
+class Rng:
+    def __init__(self, seed):
+        self.s = max(seed, 1)
+
+    def next(self):
+        x = self.s
+        x ^= x >> 12
+        x ^= (x << 25) & 0xFFFFFFFFFFFFFFFF
+        x ^= x >> 27
+        self.s = x
+        return (x * 0x2545F4914F6CDD1D) & 0xFFFFFFFFFFFFFFFF
+
+    def unit(self):
+        """Uniform in [0, 1): the top 53 bits as a fraction."""
+        return float(self.next() >> 11) * (1.0 / 9007199254740992.0)
+
+    def int(self, lo, hi):
+        return lo + self.next() % (hi - lo + 1)
+
+    def uniform(self, lo, hi):
+        return lo + (hi - lo) * self.unit()
+
+    def log_uniform(self, lo10, hi10):
+        """Roughly 10^u, u uniform in [lo10, hi10): a binary exponent drawn uniformly over the binades, times a
+        uniform mantissa in [1, 2); no transcendental."""
+        lo = math.floor(lo10 * LOG2_10)
+        hi = math.floor(hi10 * LOG2_10) - 1
+        k = self.int(max(lo, -1074), min(hi, 1023))
+        return (1.0 + self.unit()) * math.ldexp(1.0, k)
+
+
+# ── constants ──
+
+def upper_snake(name):
+    """`FatigueState` → `FATIGUE_STATE`; `DEFAULT_FATIGUE_RATE` stays."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+
+
+def cyr_base(it):
+    """`fatigue::FatigueState::DEFAULT_FATIGUE_RATE` → `FATIGUE_FATIGUE_STATE_DEFAULT_FATIGUE_RATE`; the module is its
+    Cyrius module (`integration::soorat::…` → `SOORAT_…`)."""
+    parts = it["path"].split("#")[0].split("::")
+    if "#" in it["path"]:
+        raise SystemExit(f"gen: {it['path']}: a repeated path needs a naming rule")
+    if parts[0] == "integration":
+        parts = parts[1:]
+    return "_".join(upper_snake(p) for p in parts[:-1]) + "_" + parts[-1]
+
+
+def doc_of(module, it):
+    """The item's Rust doc comment (its first paragraph), or its trailing `//` comment, as text lines."""
+    lines = rs.rust_text(module).split("\n")
+    at = it["line"] - 1
+    docs, k = [], at
+    while k > 0:
+        k -= 1
+        s = lines[k].strip()
+        if s.startswith("#["):
+            continue
+        if s.startswith("///"):
+            rest = s[3:]
+            docs.append((rest[1:] if rest.startswith(" ") else rest).rstrip())
+        else:
+            break
+    docs = docs[::-1]
+    if "" in docs:
+        docs = docs[: docs.index("")]
+    if not docs:
+        m = re.search(r";\s*//\s*(.*)$", lines[at])
+        if m:
+            docs = [m.group(1)]
+    return docs
+
+
+def scalar_items():
+    """[(item, {32: value, 64: value}, doc lines)] of every scalar const of the spec's library code; the coverage of all
+    const / static items is proved here (each is a row)."""
+    items = rs.all_items()
+    vals = {t: rs.const_values(t) for t in (32, 64)}
+    out = []
+    for it in items:
+        v = {t: vals[t][it["path"]] for t in (32, 64)}
+        if isinstance(v[32], tuple):
+            raise SystemExit(f"gen: {it['path']}: a tuple const needs a rule")
+        out.append((it, v, doc_of(it["path"].split("::")[0], it)))
+    if len(out) != len(items):
+        raise SystemExit("gen: constants coverage does not add up")
+    bases = [cyr_base(it) for it, _, _ in out]
+    if len(set(bases)) != len(bases):
+        raise SystemExit("gen: two constants map to one Cyrius name")
+    return out
+
+
+def constants():
+    """Every scalar const and static of the spec's library code, class A: an f32 const once per tier (`const` with a
+    binary32 output, `const64` with a binary64 one), an f64 const (an f64 island) once at binary64 (`const64`), an
+    integer const once (`const`)."""
+    m = g.Module("constants")
+    for it, vals, _ in scalar_items():
+        vis = f"{'pub' if it['pub'] else 'private'} {it['ty']}"
+        if it["ty"] == "f32":
+            for t in TIERS:
+                m.row(t.const_fn, "A", [g.s(it["path"])], [t.tok(vals[t.width])], f"{vis}, {t.ty} tier")
+        elif it["ty"] == "f64":
+            m.row("const64", "A", [g.s(it["path"])], [g.f(vals[64])], f"{vis}, both tiers (an f64 island)")
+        else:
+            m.row("const", "A", [g.s(it["path"])], [i(vals[32])], vis)
+    return m
+
+
+def f32_literal(v):
+    """A decimal whose Cyrius f32 initialization (the binary64 of the text, rounded to binary32) is exactly v (D9)."""
+    for prec in range(1, 10):
+        text = f"{v:.{prec - 1}e}"
+        if bits32(f32(float(text))) == bits32(v):
+            return rs.positional_literal(float(text)) if float(text) != 0 else ("-0.0" if bits32(v) >> 31 else "0.0")
+    raise SystemExit(f"gen: no f32 literal for {v!r} (needs a bit pattern, D9)")
+
+
+def constants_data():
+    """src/constants.cyr: every scalar const (D4 names; D9 values)."""
+    out = ["# sharira — constants", "#",
+           "# GENERATED by scripts/oracle/gen.py from sharira 1.2.0's source (rust-old/, read as text). Do not edit.",
+           f"# Regenerate: {REGENERATE}", "#",
+           "# Every scalar const of the spec's library code. An f32 const has one value per precision tier (D1, D9): the",
+           "# f32 tier's `SHAR_<MODULE>_<SCOPE>_<NAME>` is the nearest binary32 of its decimal text (a typed f32 global,",
+           "# since Cyrius refuses `const K: f32`), and the f64 tier's `SHAR64_…` the nearest binary64 of the same text.",
+           "# An f64 const belongs to an f64 island (the bridges) and is `SHAR64_…` alone, which both tiers read. An",
+           "# integer const is precision-free: one `const SHAR_…`. Each float is written as the shortest decimal that",
+           "# initializes it exactly (Cyrius has no exponent literals). tests/golden/constants.tsv pins every bit, and",
+           "# tests/parity_const.cyr replays it. Each comment is the first paragraph of the Rust doc comment.", ""]
+    for it, vals, doc in scalar_items():
+        base = cyr_base(it)
+        out += [f"# {d}" if d else "#" for d in doc]
+        out.append(f"# Rust: sharira::{it['path']} ({'pub ' if it['pub'] else ''}{it['ty']})")
+        if it["ty"] == "f32":
+            out.append(f"var SHAR_{base}: f32 = {f32_literal(vals[32])};")
+            out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(vals[64])};")
+        elif it["ty"] == "f64":
+            out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(vals[64])};")
+        else:
+            out.append(f"const SHAR_{base} = {vals[32]};")
+        out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def parity_const():
+    """tests/parity_const.cyr: the `const` / `const64` rows' dispatcher, one comparison per constant."""
+    out = ["# parity_const.cyr — the `const` and `const64` rows of tests/golden/constants.tsv, answered from",
+           "# src/constants.cyr.", "#", "# GENERATED by scripts/oracle/gen.py. Do not edit. Regenerate: " + REGENERATE, "",
+           "# 1 when the row named a constant and its outputs were filled, -1 for an unusable row, 0 for an unknown name.",
+           "# tier is 32 (`const`: the f32 tier's float, or an integer) or 64 (`const64`: the f64 tier's float, or an",
+           "# f64 island's).",
+           "fn _par_const(tier): i64 {",
+           "    if (_par_in_n != 1 || load64(_par_in_k) != 115) { return 0 - 1; }",
+           "    var np = load64(_par_in_v);",
+           "    var nl = load64(_par_in_l);"]
+    for it, vals, _ in scalar_items():
+        p = it["path"]
+        base = cyr_base(it)
+        if it["ty"] == "f32":
+            out.append(f"    if (tier == 32 && _par_eq(np, nl, \"{p}\") == 1) {{")
+            out.append(f"        var c32: f32 = SHAR_{base};")
+            out.append("        _par_got_g(load32(&c32));")
+            out.append("        return 1;")
+            out.append("    }")
+        if it["ty"] in ("f32", "f64"):
+            out.append(f"    if (tier == 64 && _par_eq(np, nl, \"{p}\") == 1) {{")
+            out.append(f"        var c64: f64 = SHAR64_{base};")
+            out.append("        _par_got_f(c64);")
+            out.append("        return 1;")
+            out.append("    }")
+        else:
+            out.append(f"    if (tier == 32 && _par_eq(np, nl, \"{p}\") == 1) {{")
+            out.append(f"        _par_got_i(SHAR_{base});")
+            out.append("        return 1;")
+            out.append("    }")
+    out += ["    return 0;", "}"]
+    for line in out:
+        if len(line) > 120:
+            raise SystemExit(f"gen: parity_const.cyr line over 120 columns: {line}")
+    return "\n".join(out) + "\n"
+
+
+# ── math ──
+
+def clamp_bounds():
+    """The distinct literal (lo, hi) pairs of the spec's `.clamp(lo, hi)` calls, each with lo <= hi (Rust panics
+    otherwise, so a row there could not be meant)."""
+    pairs = set()
+    for mod in rs.modules():
+        for m in re.finditer(r"\.clamp\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)", rs.module_src(mod)):
+            pairs.add((m.group(1), m.group(2)))
+    out = []
+    for lo, hi in sorted(pairs):
+        a, b = rs.decimal_to(lo, 32), rs.decimal_to(hi, 32)
+        if not a <= b:
+            raise SystemExit(f"gen: clamp({lo}, {hi}) has lo > hi")
+        out.append((lo, hi))
+    return out
+
+
+def math_rows():
+    """Each Rust float method sharira's library calls, directly or inside glam (port plan §8.1), in both tiers, over
+    special values, sharira's ranges and seeded draws. Classes: A for the exact ones, B for one correctly rounded
+    operation (sqrt, powi's products, the degree conversions), C for the correctly rounded transcendentals. `powf` and
+    the precision crossings run once: the f64 islands' pow is binary64 in both tiers, and `as f64` / `as f32` cross
+    from one tier's format to the other."""
+    m = g.Module("math")
+    bounds = clamp_bounds()
+    for t in TIERS:
+        rng = Rng(0x73686172 + t.width)  # "shar"
+        T, R = t.tok, t.rnd
+        fn = lambda name: f"{t.ty}::{name}"  # noqa: E731
+        sp = t.specials()
+
+        def draw(lo, hi):
+            return R(rng.uniform(lo, hi))
+
+        def draw_log(lo10, hi10):
+            return R(rng.log_uniform(lo10, hi10))
+
+        for x in sp:
+            m.row(fn("abs"), "A", [T(x)], [T(t.clear(x))])
+            m.row(fn("neg"), "A", [T(x)], [T(t.flip(x))], "Rust's -x: the sign bit flips")
+            m.row(fn("is_finite"), "A", [T(x)], [g.b(math.isfinite(x))])
+            m.row(fn("is_nan"), "A", [T(x)], [g.b(x != x)])
+
+        # min / max: every ordered pair of specials, then lengths, activations and angles.
+        for a in sp:
+            for b in sp:
+                m.row(fn("min"), "A", [T(a), T(b)], [T(rmin(a, b))])
+                m.row(fn("max"), "A", [T(a), T(b)], [T(rmax(a, b))])
+        for _ in range(300):
+            a, b = draw(-1.5, 1.5), draw(-1.5, 1.5)
+            m.row(fn("min"), "A", [T(a), T(b)], [T(rmin(a, b))])
+            m.row(fn("max"), "A", [T(a), T(b)], [T(rmax(a, b))])
+
+        # clamp: every literal bound pair the spec's `.clamp` calls use, at their edges and over the specials.
+        for lo_t, hi_t in bounds:
+            lo, hi = rs.decimal_to(lo_t, t.width), rs.decimal_to(hi_t, t.width)
+            for x in sp + [lo, hi, t.next_down(lo), t.next_up(lo), t.next_down(hi), t.next_up(hi)]:
+                m.row(fn("clamp"), "A", [T(x), T(lo), T(hi)], [T(rclamp(x, lo, hi))], f"clamp({lo_t}, {hi_t})")
+        for _ in range(200):
+            x = draw(-2.0, 2.0)
+            lo_t, hi_t = bounds[rng.int(0, len(bounds) - 1)]
+            lo, hi = rs.decimal_to(lo_t, t.width), rs.decimal_to(hi_t, t.width)
+            m.row(fn("clamp"), "A", [T(x), T(lo), T(hi)], [T(rclamp(x, lo, hi))], f"clamp({lo_t}, {hi_t})")
+
+        # floor and ceil: gait's circular wrap (`x − floor(x)`) and shortest arc (`d − ceil(d − 0.5)`).
+        ints = [0.0, 1.0, 2.0, 3.0, 100.0, 2.0 ** 22, 2.0 ** 23, 2.0 ** 24]
+        xs = list(sp)
+        for k in ints:
+            xs += [R(k), t.next_up(R(k)), t.next_down(R(k)), R(k + 0.5), R(-k), t.next_down(R(-k)), R(-k - 0.5)]
+        for x in xs:
+            m.row(fn("floor"), "A", [T(x)], [T(rfloor(x))])
+            m.row(fn("ceil"), "A", [T(x)], [T(rceil(x))])
+        for _ in range(200):
+            x = draw(-4.0, 4.0)
+            m.row(fn("floor"), "A", [T(x)], [T(rfloor(x))])
+            m.row(fn("ceil"), "A", [T(x)], [T(rceil(x))])
+
+        # rem_euclid (A: an exact remainder, then at most one rounded addition, which is exact here too): gait's cycle
+        # position (t / duration − offset).rem_euclid(1.0), around whole cycles and their neighbours, and the specials.
+        ys = list(sp)
+        for k in (1, 2, 3, 10, 1000, 2 ** 20):
+            for base in (float(k), -float(k)):
+                ys += [R(base), t.next_up(R(base)), t.next_down(R(base)), R(base + 0.25), R(base - 0.75)]
+        for x in ys:
+            m.row(fn("rem_euclid"), "A", [T(x), T(1.0)], [T(rem_euclid(t, x, 1.0))])
+        for x in sp:
+            for d in (0.0, -0.0, INF, NAN, -1.0, 0.5):
+                m.row(fn("rem_euclid"), "A", [T(x), T(d)], [T(rem_euclid(t, x, d))])
+        for _ in range(300):
+            x = draw(-50.0, 50.0) if rng.unit() < 0.7 else (1.0 if rng.unit() < 0.5 else -1.0) * draw_log(-6, 7)
+            m.row(fn("rem_euclid"), "A", [T(x), T(1.0)], [T(rem_euclid(t, x, 1.0))])
+
+        # `as u16` (A): allometry's spine count `(bone_count as f32 * 0.4).max(1.0) as u16`, and the saturation.
+        for x in sp + [R(v) for v in (0.4, 1.0, 1.6, 65534.5, 65535.0, 65536.0, 1e6, -0.9, -1.0, 1e30)]:
+            m.row(fn("as_u16"), "A", [T(x)], [i(as_u16(x))])
+        for _ in range(100):
+            x = R(R(float(rng.int(0, 400))) * R(0.4))
+            m.row(fn("as_u16"), "A", [T(x)], [i(as_u16(x))])
+
+        # Integer → float (`n as f32` / `as f64`): bone counts, and the binary32 rounding edges.
+        for n in [0, 1, 2, 3, 20, 100, 2 ** 24 - 1, 2 ** 24, 2 ** 24 + 1, 2 ** 24 + 3, 2 ** 31, U32_MAX]:
+            m.row(fn("from_int"), "A", [i(n)], [T(R(float(n)))])
+        for _ in range(100):
+            n = rng.int(0, U32_MAX)
+            m.row(fn("from_int"), "A", [i(n)], [T(R(float(n)))])
+
+        # sqrt (B, one correctly rounded operation): vector lengths, the two-bone law of cosines, specials.
+        for x in sp + [3.0, 10.0, 1e6]:
+            r = math.sqrt(x) if x == x and x >= 0 else (x if x == 0 or x != x else NAN)
+            m.row(fn("sqrt"), "B", [T(R(x))], [T(R(r))])
+        for _ in range(200):
+            x = draw_log(-8, 8) if rng.unit() < 0.7 else draw(0.0, 4.0)
+            m.row(fn("sqrt"), "B", [T(x)], [T(R(math.sqrt(x)))])
+
+        # powi (B): muscle's force-length `(r − 1).powi(2)`, morphology's `height.powi(3)`, the bridges' `.powi(2..4)`.
+        for x in sp + [R(v) for v in (3.0, 0.1, 1e10, 1e-20, 1.5)]:
+            for n in (2, 3, 4):
+                m.row(fn("powi"), "B", [T(x), i(n)], [T(powi(t, x, n))])
+        for _ in range(300):
+            x = draw(-3.0, 3.0) if rng.unit() < 0.6 else draw_log(-4, 4)
+            n = (2, 3, 4)[rng.int(0, 2)]
+            m.row(fn("powi"), "B", [T(x), i(n)], [T(powi(t, x, n))])
+
+        # to_radians / to_degrees (B: one multiplication by core's folded constant): joint limits in degrees.
+        for x in sp + [R(v) for v in (30.0, 45.0, 90.0, 180.0, 360.0, -170.0, 1e30)]:
+            m.row(fn("to_radians"), "B", [T(x)], [T(R(x * RADS_PER_DEG[t.width]))])
+            m.row(fn("to_degrees"), "B", [T(x)], [T(R(x * PIS_IN_180[t.width]))])
+        for _ in range(200):
+            x = draw(-360.0, 360.0)
+            m.row(fn("to_radians"), "B", [T(x)], [T(R(x * RADS_PER_DEG[t.width]))])
+            y = draw(-7.0, 7.0)
+            m.row(fn("to_degrees"), "B", [T(y)], [T(R(y * PIS_IN_180[t.width]))])
+
+        # exp (C): the force-length Gaussian exp(−(r − 1)²/0.45), the passive and tendon exponentials exp(k·ε); the
+        # subnormal and overflow ends.
+        ends = ([-103.97208, -103.98, -87.33655, 88.72283, 88.7229, -1e-7, -1e-10] if t.width == 32 else
+                [-745.1332191019411, -745.2, 709.78, 709.8, -1e-17, -6.43e-9, -1e-300])
+        for x in sp + [R(v) for v in ends]:
+            m.row(fn("exp"), "C", [T(x)], [T(t.exp(x))])
+        for _ in range(800):
+            x = -draw_log(-8, 2) if rng.unit() < 0.6 else draw(-20.0, 60.0)
+            m.row(fn("exp"), "C", [T(x)], [T(t.exp(x))])
+
+        # ln (C): fatigue's endurance time, ln((MF∞ − MF0)/(MF∞ − MF_fail)), ratios around 1 and over decades.
+        for x in sp + [R(v) for v in (1.0 + 2.0 ** -20, 1.0 - 2.0 ** -20, 0.1, 10.0, 1e-30, 1e30)]:
+            m.row(fn("ln"), "C", [T(x)], [T(t.log(x))])
+        for _ in range(500):
+            x = draw_log(-6, 6) if rng.unit() < 0.7 else draw(0.5, 2.0)
+            m.row(fn("ln"), "C", [T(x)], [T(t.log(x))])
+
+        # sin, cos and sin_cos (C): glam's half angles in from_axis_angle / from_euler (|θ/2| up to π and beyond), the
+        # pennation angle's cos, and wide bands.
+        for x in sp + [R(math.pi), R(math.pi / 2), R(math.pi / 4), R(2 * math.pi), R(1e6), R(1e22)]:
+            m.row(fn("sin"), "C", [T(x)], [T(t.sin(x))])
+            m.row(fn("cos"), "C", [T(x)], [T(t.cos(x))])
+            m.row(fn("sin_cos"), "C", [T(x)], [T(t.sin(x)), T(t.cos(x))])
+        for _ in range(400):
+            x = draw(-3.2, 3.2) if rng.unit() < 0.7 else draw(-100.0, 100.0)
+            m.row(fn("sin"), "C", [T(x)], [T(t.sin(x))])
+            y = draw(0.0, 1.6) if rng.unit() < 0.7 else draw(-100.0, 100.0)
+            m.row(fn("cos"), "C", [T(y)], [T(t.cos(y))])
+            z = draw(-3.2, 3.2)
+            m.row(fn("sin_cos"), "C", [T(z)], [T(t.sin(z)), T(t.cos(z))])
+
+        # acos (C): IK's rotation_between (a clamped dot product) and the joint violation 2·acos(min(|w|, 1)): ±1, the
+        # neighbours of ±1 and 0, the tiny band, and [−1, 1].
+        for x in sp + [t.next_down(1.0), t.next_up(-1.0), R(2.0 ** -60), R(-(2.0 ** -60)), R(0.5), R(-0.5)]:
+            m.row(fn("acos"), "C", [T(x)], [T(t.acos(x))])
+        for k in range(1, 24 if t.width == 32 else 53, 2):
+            x = R(1.0 - 2.0 ** -k)
+            m.row(fn("acos"), "C", [T(x)], [T(t.acos(x))])
+        for _ in range(500):
+            x = draw(-1.0, 1.0)
+            m.row(fn("acos"), "C", [T(x)], [T(t.acos(x))])
+
+        # atan2 (C): glam's Euler extraction atan2(m[j][k], m[k][k]) over rotation-matrix entries in [−1, 1], with
+        # signed zeros, axis-aligned and tiny quotients (|y/x| < 2^-59), and the specials.
+        pairs = [(a, b) for a in sp[:8] + [INF, -INF, NAN] for b in sp[:8] + [INF, -INF, NAN]]
+        pairs += [(R(1e-20), R(0.7)), (R(-1e-20), R(0.7)), (R(1e-20), R(-0.7)), (R(0.7), R(1e-20)),
+                  (R(3e-38), R(1.0)), (R(1e-45), R(1.0)), (R(1.0), R(1.0)), (R(-1.0), R(-1.0))]
+        for a, b in pairs:
+            m.row(fn("atan2"), "C", [T(a), T(b)], [T(t.atan2(a, b))])
+        for _ in range(800):
+            a, b = draw(-1.0, 1.0), draw(-1.0, 1.0)
+            if rng.unit() < 0.15:
+                a = R(a * 2.0 ** -rng.int(20, 70))
+            m.row(fn("atan2"), "C", [T(a), T(b)], [T(t.atan2(a, b))])
+
+    # The f64 islands' powf (C, binary64 in both tiers): allometry's coeff·mass^exp and the bridges' Kleiber,
+    # surface-area and bone-strength laws; with C99's specials.
+    rng = Rng(0x73686172)
+    T = g.f
+    exps = [0.0, -0.0, 0.5, 1.0, 0.75, 0.33, 0.425, 0.725, 1.88, -0.25, 2.0, INF, NAN]
+    bases = T64.specials()[:8] + [INF, NAN, 3.0, 70.0, 0.02, 175.0]
+    for a in bases:
+        for b in exps:
+            m.row("f64::powf", "C", [T(a), T(b)], [T(mpfr_ref.pow(a, b))])
+    for _ in range(800):
+        a = rng.log_uniform(-3, 5)
+        b = exps[rng.int(2, 10)] if rng.unit() < 0.6 else rng.uniform(-2.0, 2.0)
+        m.row("f64::powf", "C", [T(a), T(b)], [T(mpfr_ref.pow(a, b))])
+
+    # The crossings (A): Rust's `x as f64` from f32 (exact) and `x as f32` from f64 (one rounding to nearest even).
+    rng = Rng(0x73686172 + 1)
+    for x in T32.specials() + [f32(0.1), f32(1.0 / 3.0)]:
+        m.row("f32::as_f64", "A", [g.g(x)], [g.f(x)])
+    for x in T64.specials() + [0.1, 1.0 / 3.0, F32_MAX, 3.4028235677973366e38, 3.402823669209385e38, 1e-46, 7e-46]:
+        m.row("f64::as_f32", "A", [g.f(x)], [g.g(f32(x))])
+    for _ in range(300):
+        x = (1.0 if rng.unit() < 0.5 else -1.0) * rng.log_uniform(-40, 40)
+        m.row("f64::as_f32", "A", [g.f(x)], [g.g(f32(x))])
+    return m
+
+
+MODULES = [("constants", constants), ("math", math_rows)]
+
+
+def outputs():
+    """{relative path: text} of every generated file."""
+    bad = rs.double_rounding_literals()
+    if bad:
+        raise SystemExit(f"gen: D9: literals that double-round through binary64 need bit patterns: {bad}")
+    out = {}
+    for name, build in MODULES:
+        mod = build()
+        out[f"tests/golden/{name}.tsv"] = mod.render(MPFR, REGENERATE)
+    out["src/constants.cyr"] = constants_data()
+    out["tests/parity_const.cyr"] = parity_const()
+    out["tests/golden/modules.txt"] = (
+        "# sharira golden corpus: one module per line; tests/parity.tcyr replays each\n"
+        + "".join(f"{name}\n" for name, _ in MODULES))
+    return out
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_digests():
+    if not DIGESTS.exists():
+        return {}
+    d = {}
+    for line in DIGESTS.read_text().splitlines():
+        if line and not line.startswith("#"):
+            h, path = line.split(None, 1)
+            d[path] = h
+    return d
+
+
+def write_digests(files):
+    lines = ["# sha256 of each generated golden file (D2: the corpus is not committed; gen.py --check requires these).",
+             f"# MPFR {MPFR}; regenerate after a reviewed change: python3 -I -B scripts/oracle/gen.py --digests ."]
+    lines += [f"{digest(text)}  {path}" for path, text in sorted(files.items()) if path.startswith("tests/golden/")]
+    DIGESTS.write_text("\n".join(lines) + "\n")
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] not in ("--write", "--check", "--digests"):
+        print(__doc__)
+        return 2
+    mpfr_ref.self_checks()
+    files = outputs()
+    if argv[1] == "--write":
+        for path, text in files.items():
+            p = ROOT / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        print(f"gen: wrote {len(files)} files")
+        return 0
+    if argv[1] == "--digests":
+        write_digests(files)
+        print(f"gen: wrote {DIGESTS.relative_to(ROOT)}")
+        return 0
+    want = read_digests()
+    bad = 0
+    for path, text in sorted(files.items()):
+        if path.startswith("tests/golden/"):
+            if want.get(path) != digest(text):
+                print(f"gen --check: {path}: digest differs from scripts/oracle/digests.txt")
+                bad += 1
+        elif not (ROOT / path).exists() or (ROOT / path).read_text() != text:
+            print(f"gen --check: {path} is not current")
+            bad += 1
+    stale = set(want) - set(files)
+    for path in sorted(stale):
+        print(f"gen --check: digests.txt lists {path}, which gen.py no longer writes")
+        bad += 1
+    rows = sum(t.count("\n") - 5 for p, t in files.items() if p.endswith(".tsv"))
+    print(f"gen --check: {len(files)} files, {rows} golden rows, {bad} differences")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

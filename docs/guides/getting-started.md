@@ -42,7 +42,7 @@ Binding it to an untyped or `f64` variable reads the bits as the wrong value, si
 Vectors, quaternions and matrices come back through out pointers that the caller owns:
 
 ```cyrius
-var q: ShQuat;
+var q: SharQuat;
 shar_quat_from_axis_angle(&q, &axis, angle);
 ```
 

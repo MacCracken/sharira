@@ -1,0 +1,380 @@
+# crf32.cyr — sharira's correctly rounded transcendentals for both tiers (ADR 003; port plan §8.1).
+#
+# The f64 tier's `_shar64_cr_exp`, `_log`, `_pow`, `_sin`, `_cos`, `_sincos`, `_acos` and `_atan2` are the vendored
+# binary64 functions of src/crmath.cyr (kimiya 2.0.1's), under the names the f64 tier calls. The f32 tier's f64
+# islands (allometry's power laws, the bridges) call them by these same names: scripts/gen_f64.py's renaming never
+# touches a `_shar64_` name, so an island reads the same in both tiers.
+#
+# The f32 tier's `_shar_cr_expf`, `_logf`, `_sinf`, `_cosf`, `_sincosf`, `_acosf` and `_atan2f` give the binary32
+# nearest the exact result, for every binary32 argument, by soorat's method (soorat src/crf32.cyr, `_sr_cr_cosf`;
+# jantu's `_jnt_cr_*` on the same helpers):
+# - The correctly rounded binary64 result y is within half a binary64 ulp of the exact value v, and every binary32
+#   midpoint is a binary64 value. So narrowing y to binary32 (`f32_from`, round to nearest even) gives the correctly
+#   rounded binary32, unless y is itself a binary32 midpoint.
+# - Then v lies on one side of y (or is y, a tie), and the function's triple-double accurate path, accurate to
+#   2^-135 or better, says which: `_shar_*_side` returns the sign of v − y, and `_shar_f32_pick` takes that neighbour.
+#   A tie keeps `f32_from`'s nearest even, which is right for an exact value.
+# - Exact values: exp, ln, sin, cos, acos and atan2 are transcendental at every algebraic argument where their value
+#   is not 0 (Lindemann–Weierstrass; acos and atan2 take rational multiples of π, which are transcendental too), so
+#   v = y happens only at 0, which is no midpoint.
+# The narrowing's midpoint arguments are enumerated over all 2^32 inputs of each one-argument function at M0 part 3
+# (probe P3), and each becomes a golden row; atan2f gets a dense MPFR sweep. Rust 1.2.0's glibc `expf` etc. are not
+# correctly rounded everywhere (soorat measured `cosf` misrounding about 1 argument in 75): class F, measured, not
+# gated.
+
+# ── binary32 ordering and midpoints ──
+
+# A binary32 bit pattern as a signed integer in value order (−0 and +0 both 0), so ±1 steps to the next value.
+#must_use
+#pure
+fn _shar_f32_ord(b): i64 {
+    var u = b & 0xFFFFFFFF;
+    if ((u & 0x80000000) != 0) { return 0 - (u & 0x7FFFFFFF); }
+    return u;
+}
+
+# The inverse of _shar_f32_ord: the bit pattern (0 is +0).
+#must_use
+#pure
+fn _shar_f32_unord(o): i64 {
+    if (o < 0) { return (0 - o) | 0x80000000; }
+    return o;
+}
+
+# A binary32 bit pattern's value as an f64, with ±inf as ±2^128: the next value past ±f32::MAX in the rounding grid.
+#must_use
+#pure
+fn _shar_f32_val(b): f64 {
+    var u = b & 0xFFFFFFFF;
+    if ((u & 0x7FFFFFFF) == 0x7F800000) {
+        var big: f64 = 0x47F0000000000000;          # 2^128
+        if ((u & 0x80000000) != 0) { big = -big; }
+        return big;
+    }
+    var v: f64 = f32_to(u);
+    return v;
+}
+
+# 1 when the f64 y is exactly halfway between two adjacent binary32 values (normal, subnormal, or f32::MAX and the
+# overflow threshold 2^128), else 0. Their mean is exact in binary64 (25 significant bits, far from underflow).
+#must_use
+#pure
+fn _shar_f32_is_mid(y: f64): i64 {
+    if (y != y) { return 0; }
+    var ay: f64 = f64_abs(y);
+    var big: f64 = 0x47F0000000000000;              # 2^128: at or past it, y overflows binary32 outright
+    if (ay >= big) { return 0; }
+    var c = f32_from(y);
+    var cv: f64 = _shar_f32_val(c);
+    if (cv == y) { return 0; }
+    var n = 0;
+    if (y > cv) {
+        n = _shar_f32_unord(_shar_f32_ord(c) + 1);
+    } else {
+        n = _shar_f32_unord(_shar_f32_ord(c) - 1);
+    }
+    var nv: f64 = _shar_f32_val(n);
+    var s: f64 = cv + nv;
+    var m: f64 = s * 0.5;
+    if (m == y) { return 1; }
+    return 0;
+}
+
+# The binary32 result for the midpoint y, given side, the sign of v − y: the neighbour above (side 1) or below
+# (side −1), or the nearest even (side 0, a tie). Returns the bits (+inf past f32::MAX).
+#must_use
+#pure
+fn _shar_f32_pick(y: f64, side): i64 {
+    var c = f32_from(y);
+    if (side == 0) { return c; }
+    var cv: f64 = _shar_f32_val(c);
+    if (side > 0) {
+        if (cv > y) { return c; }
+        return _shar_f32_unord(_shar_f32_ord(c) + 1);
+    }
+    if (cv < y) { return c; }
+    return _shar_f32_unord(_shar_f32_ord(c) - 1);
+}
+
+# −1, 0 or 1 by the sign of d.
+#must_use
+#pure
+fn _shar_sign(d: f64): i64 {
+    if (d > 0.0) { return 1; }
+    if (d < 0.0) { return 0 - 1; }
+    return 0;
+}
+
+# The sign of T − y for a triple-double T = 2^e·(t0 + t1 + t2), normalised (t0 in [0.99, 2.01]), and a y within a
+# binary64 ulp of T. y·2^-e is exact (y is normal there), t0 − y·2^-e is exact (Sterbenz), and when it is non-zero it
+# outweighs t1 + t2, which is below half of t0's ulp.
+#must_use
+#pure
+fn _shar_td_side(e, t0: f64, t1: f64, t2: f64, y: f64): i64 {
+    var s: f64 = _shar_km_cr_pow2(0 - e);
+    var ys: f64 = y * s;
+    var d0: f64 = t0 - ys;
+    var tl: f64 = t1 + t2;
+    var d: f64 = d0 + tl;
+    return _shar_sign(d);
+}
+
+# The sign of (t0 + t1 + t2) − y for a triple-double of the value itself, within a binary64 ulp of y: t0 − y is exact
+# (Sterbenz), and when it is non-zero it outweighs t1 + t2.
+#must_use
+#pure
+fn _shar_td_side0(t0: f64, t1: f64, t2: f64, y: f64): i64 {
+    var d0: f64 = t0 - y;
+    var tl: f64 = t1 + t2;
+    var d: f64 = d0 + tl;
+    return _shar_sign(d);
+}
+
+# ── the accurate paths, stopped before their rounding ──
+
+# The sign of e^x − y, by kimiya's accurate exp core (2^-135 or better). For |x| ≥ 2^-30 within exp's range; below
+# that e^x is within 2^-30 of 1, where no binary32 midpoint lies, so the narrowing never asks.
+#must_use
+fn _shar_exp_side(x: f64, y: f64): i64 {
+    var buf: f64[3];
+    var e = _shar_km_exp_acc_core(x, 0.0, 0.0, &buf);
+    var s = _shar_td_side(e, buf[0], buf[1], buf[2], y);
+    return s;
+}
+
+# The sign of ln x − y for a finite x > 0 other than 1 (ln 1 = 0 is exact and no midpoint), by kimiya's accurate ln
+# (`_km_ln_acc_td`, the triple-double of ln x before its rounding). A binary32 x widens to a normal binary64.
+#must_use
+fn _shar_ln_side(x: f64, y: f64): i64 {
+    var buf: f64[3];
+    _shar_km_ln_acc_td(x, &buf);
+    var s = _shar_td_side0(buf[0], buf[1], buf[2], y);
+    return s;
+}
+
+# The sign of f(|x|) − y for f = sin (sel 0) or cos (sel 1), |x| ≥ 2^-27 as a bit pattern, by kimiya's accurate
+# reduction and evaluation (the triple-double ob[0..2], within a binary64 ulp of y, so ob[0] − y is exact).
+#must_use
+fn _shar_sc_side(ax, sel, y: f64): i64 {
+    var rb: f64[3];
+    var k = _shar_km_sc_reduce_acc(ax, &rb);
+    var ob: f64[6];
+    _shar_km_sc_acc_td((k + sel) & 3, rb[0], rb[1], rb[2], 0, &ob);
+    var s = _shar_td_side0(ob[0], ob[1], ob[2], y);
+    return s;
+}
+
+# The sign of sin x − y: sin x = −sin|x|, so the side is taken at |x| against −y and negated.
+#must_use
+fn _shar_sin_side(x: f64, y: f64): i64 {
+    var ax = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    if (x < 0.0) {
+        var ny: f64 = -y;
+        var sn = _shar_sc_side(ax, 0, ny);
+        return 0 - sn;
+    }
+    var sp = _shar_sc_side(ax, 0, y);
+    return sp;
+}
+
+# The sign of acos x − y for 2^-56 ≤ |x| < 1, by kimiya's accurate acos (`_km_acos_acc_td`, before its rounding).
+# Outside that range acos is a special value (0, π, or π/2 rounded), none of them a binary32 midpoint, so the
+# narrowing never asks there.
+#must_use
+fn _shar_acos_side(x: f64, y: f64): i64 {
+    var buf: f64[3];
+    _shar_km_acos_acc_td(x, &buf);
+    var s = _shar_td_side0(buf[0], buf[1], buf[2], y);
+    return s;
+}
+
+# The sign of atan2(y, x) − r for finite non-zero y and x, as kimiya's `_km_atan2_pos` computes it (acc = 1): the
+# octant (oct: 0 or 1 by x's sign, plus 2 when |y| > |x|), the quotient n/d of the smaller over the larger magnitude,
+# and the accurate atan core before its rounding (`_km_atan_acc_td`), compared with |r| and signed by y.
+# When |n/d| < 2^-59 (`_km_atan2_tiny`): an octant other than 0 rounds to π/2 or π, no binary32 midpoint; in octant 0
+# the value is q − q³/3 + … with q = n/d, and q³/3 is below 2^-119 of q, far inside any distance from a non-exact
+# quotient of two binary32 values to its binary64 rounding (at least 2^-77 of q), so the side is the sign of q − q0
+# for q0 = RN(n/d), which Dekker's remainder gives exactly. (An exact q has at most 24 significant bits and is no
+# midpoint, so it never reaches here.)
+#must_use
+fn _shar_atan2_side(y: f64, x: f64, r: f64): i64 {
+    var uy = load64(&y);
+    var ux = load64(&x);
+    var ay = uy & 0x7FFFFFFFFFFFFFFF;
+    var ax = ux & 0x7FFFFFFFFFFFFFFF;
+    var xneg = 0;
+    if (ux < 0) { xneg = 1; }
+    var nb = ay;
+    var db = ax;
+    var oct = xneg;
+    if (ay > ax) {
+        nb = ax;
+        db = ay;
+        oct = 2 + xneg;
+    }
+    var mn, en = _shar_km_frexp(nb);
+    var md, ed = _shar_km_frexp(db);
+    var s = 0;
+    if (en - ed <= 0 - 60) {
+        if (oct != 0) { return 0; }
+        var q0: f64 = mn / md;
+        var p, pe = _shar_km_two_prod(q0, md);
+        var r1: f64 = (mn - p) - pe;              # exact: md·(q − q0)
+        s = _shar_sign(r1);
+    } else {
+        var sc: f64 = _shar_km_cr_pow2(en - ed);
+        var n: f64 = mn * sc;                     # exact: n/d ≥ 2^-60
+        var buf: f64[3];
+        _shar_km_atan_acc_td(n, 0.0, 0.0, md, 0.0, 0.0, oct, &buf);
+        var ar: f64 = f64_abs(r);
+        s = _shar_td_side0(buf[0], buf[1], buf[2], ar);
+    }
+    if (uy < 0) { s = 0 - s; }                    # r = −|r| for y < 0: v − r flips with it
+    return s;
+}
+
+# ── the f32 tier: correctly rounded binary32 ──
+
+# e^x, correctly rounded to binary32, as bits. Mirrors `f32::exp`.
+#must_use
+fn _shar_cr_expf(x: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var y: f64 = _shar_km_cr_exp(xd);
+    if (_shar_f32_is_mid(y) == 0) { return f32_from(y); }
+    var s = _shar_exp_side(xd, y);
+    return _shar_f32_pick(y, s);
+}
+
+# ln x, correctly rounded to binary32, as bits. Mirrors `f32::ln`.
+#must_use
+fn _shar_cr_logf(x: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var y: f64 = _shar_km_cr_ln(xd);
+    if (_shar_f32_is_mid(y) == 0) { return f32_from(y); }
+    var s = _shar_ln_side(xd, y);
+    return _shar_f32_pick(y, s);
+}
+
+# sin x, correctly rounded to binary32, as bits. Mirrors `f32::sin`.
+#must_use
+fn _shar_cr_sinf(x: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var y: f64 = _shar_km_cr_sin(xd);
+    if (_shar_f32_is_mid(y) == 0) { return f32_from(y); }
+    var s = _shar_sin_side(xd, y);
+    return _shar_f32_pick(y, s);
+}
+
+# cos x, correctly rounded to binary32, as bits (soorat's `_sr_cr_cosf`, on the shared helpers). Mirrors `f32::cos`.
+#must_use
+fn _shar_cr_cosf(x: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var y: f64 = _shar_km_cr_cos(xd);
+    if (_shar_f32_is_mid(y) == 0) { return f32_from(y); }
+    var ax = load64(&xd) & 0x7FFFFFFFFFFFFFFF;
+    var s = _shar_sc_side(ax, 1, y);
+    return _shar_f32_pick(y, s);
+}
+
+# (sin x, cos x), each correctly rounded to binary32, as bits: one shared reduction (`_km_cr_sincos`), then each
+# narrowed and tie-broken on its own. Mirrors `f32::sin_cos`, which glam's quaternion constructors call.
+#must_use
+fn _shar_cr_sincosf(x: f32): (i64, i64) {
+    var xd: f64 = f32_to(x);
+    var ys, yc = _shar_km_cr_sincos(xd);
+    var sb = 0;
+    if (_shar_f32_is_mid(ys) == 0) {
+        sb = f32_from(ys);
+    } else {
+        var ss = _shar_sin_side(xd, ys);
+        sb = _shar_f32_pick(ys, ss);
+    }
+    var cb = 0;
+    if (_shar_f32_is_mid(yc) == 0) {
+        cb = f32_from(yc);
+    } else {
+        var ax = load64(&xd) & 0x7FFFFFFFFFFFFFFF;
+        var sc = _shar_sc_side(ax, 1, yc);
+        cb = _shar_f32_pick(yc, sc);
+    }
+    return (sb, cb);
+}
+
+# acos x, correctly rounded to binary32, as bits. Mirrors `f32::acos`.
+#must_use
+fn _shar_cr_acosf(x: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var y: f64 = _shar_km_cr_acos(xd);
+    if (_shar_f32_is_mid(y) == 0) { return f32_from(y); }
+    var s = _shar_acos_side(xd, y);
+    return _shar_f32_pick(y, s);
+}
+
+# atan2(y, x), correctly rounded to binary32, as bits. Mirrors `f32::atan2`, which glam's Euler extraction calls.
+#must_use
+fn _shar_cr_atan2f(y: f32, x: f32): i64 {
+    var yd: f64 = f32_to(y);
+    var xd: f64 = f32_to(x);
+    var r: f64 = _shar_km_cr_atan2(yd, xd);
+    if (_shar_f32_is_mid(r) == 0) { return f32_from(r); }
+    var s = _shar_atan2_side(yd, xd, r);
+    return _shar_f32_pick(r, s);
+}
+
+# ── the f64 tier: correctly rounded binary64 ──
+
+# e^x, correctly rounded. Mirrors `f64::exp`.
+#must_use
+fn _shar64_cr_exp(x: f64): f64 {
+    var r: f64 = _shar_km_cr_exp(x);
+    return r;
+}
+
+# ln x, correctly rounded. Mirrors `f64::ln`.
+#must_use
+fn _shar64_cr_log(x: f64): f64 {
+    var r: f64 = _shar_km_cr_ln(x);
+    return r;
+}
+
+# sin x, correctly rounded. Mirrors `f64::sin`.
+#must_use
+fn _shar64_cr_sin(x: f64): f64 {
+    var r: f64 = _shar_km_cr_sin(x);
+    return r;
+}
+
+# cos x, correctly rounded. Mirrors `f64::cos`.
+#must_use
+fn _shar64_cr_cos(x: f64): f64 {
+    var r: f64 = _shar_km_cr_cos(x);
+    return r;
+}
+
+# (sin x, cos x), each correctly rounded. Mirrors `f64::sin_cos`.
+#must_use
+fn _shar64_cr_sincos(x: f64): (f64, f64) {
+    var s, c = _shar_km_cr_sincos(x);
+    return (s, c);
+}
+
+# acos x, correctly rounded. Mirrors `f64::acos`.
+#must_use
+fn _shar64_cr_acos(x: f64): f64 {
+    var r: f64 = _shar_km_cr_acos(x);
+    return r;
+}
+
+# atan2(y, x), correctly rounded. Mirrors `f64::atan2`.
+#must_use
+fn _shar64_cr_atan2(y: f64, x: f64): f64 {
+    var r: f64 = _shar_km_cr_atan2(y, x);
+    return r;
+}
+
+# x^y, correctly rounded. Mirrors `f64::powf`.
+#must_use
+fn _shar64_cr_pow(x: f64, y: f64): f64 {
+    var r: f64 = _shar_km_cr_pow(x, y);
+    return r;
+}

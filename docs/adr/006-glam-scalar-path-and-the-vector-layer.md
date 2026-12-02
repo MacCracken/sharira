@@ -49,7 +49,7 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
 1. **glam 0.29.3's portable scalar path is the spec** for every vector, quaternion and matrix operation sharira calls:
    `src/f32/vec3.rs`, `src/f32/scalar/{quat,vec4,mat4}.rs`, `src/f32/mat3.rs` and `src/euler.rs`. The f64 tier follows
    `src/f64/{dvec3,dquat,dmat3,dmat4}.rs`, which share the order, so `gen_f64.py` stays a type substitution.
-2. **sharira owns `src/vecmath.cyr`**: `ShVec2`, `ShVec3`, `ShVec4`, `ShQuat`, `ShMat3` and `ShMat4` value structs.
+2. **sharira owns `src/vecmath.cyr`**: `SharVec2`, `SharVec3`, `SharVec4`, `SharQuat`, `SharMat3` and `SharMat4` value structs.
    - Each operation is passed by pointer, writes its result through an out pointer, and reads every input before
      writing (soorat's `math.cyr` convention).
    - Each function cites the glam file and line it transcribes. `scripts/oracle/glam.py` transcribes the same lines
@@ -98,7 +98,7 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
   twin to generate from.
 - **Depend on hisab 3.5 for the vector layer.** Rejected: it has no f32, it allocates on the heap per value, and its
   sine and cosine are not correctly rounded, so class C rows could not be gated at 0 ulp.
-- **Return vectors by value** (`fn shar_quat_mul(a, b): ShQuat`). Rejected: a struct-returning call stored into a
+- **Return vectors by value** (`fn shar_quat_mul(a, b): SharQuat`). Rejected: a struct-returning call stored into a
   field miscompiles at 6.7.18 (I/2026-11-09-field-store-of-struct-call-copies-a-field-argument), and the FK loop does
   exactly that.
 - **Cyrius operator overloading** (`ShQuat_mul` behind `a * b`). Rejected: it hides the operation order and returns

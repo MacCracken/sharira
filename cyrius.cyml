@@ -34,9 +34,20 @@ bioenergetics = ["rasayan"]
 
 # Test / bench / fuzz compiles only.
 [test]
-stdlib = ["assert", "bench"]
+stdlib = ["assert", "bench", "overflow"]
 
-# [lib] (the f32 tier, 2.0.0) is added when the first module lands at M1, in the order of port plan §5 step 3:
-# error, constants, layout_data, crmath_data, crmath, crf32, mathx, fmtf, json, logging, vecmath, then the modules in
-# milestone order, soorat last. [lib.bio] ([lib] + bioenergetics) at M4; [lib.f64], [lib.bio64] and [lib.dual] at M8
-# (2.1.0), from the generated src/f64/ modules (D1, D5).
+# The bundle (`cyrius distlib` writes dist/sharira.cyr), in dependency order; no src/ file includes another. Since M0
+# part 2a it holds the generated constants and the math layer both tiers share: the vendored correctly rounded binary64
+# primitives (src/crmath_data.cyr before src/crmath.cyr, which reads its tables; scripts/vendor_crmath.py), the
+# binary32 narrowing and the f64 tier's wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). M1a
+# adds the field layouts, error, fmtf, json and logging, M1b the vector layer, then each f32-tier module as it lands
+# (port plan §5 step 3), soorat last. [lib.bio] ([lib] + bioenergetics) at M4; [lib.f64], [lib.bio64] and [lib.dual]
+# at M8 (2.1.0), from the generated src/f64/ modules (D1, D5).
+[lib]
+modules = [
+    "src/constants.cyr",
+    "src/crmath_data.cyr",
+    "src/crmath.cyr",
+    "src/crf32.cyr",
+    "src/mathx.cyr",
+]

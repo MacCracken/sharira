@@ -1,0 +1,439 @@
+# mathx.cyr — sharira's Rust-semantics float helpers, at both precisions (port plan §8.1; port-parity.md §0).
+#
+# What Rust's float methods do that no Cyrius builtin does the same way. Two tiers (D1, ADR 005):
+# - `_shar_*` serve the f32 tier: each takes `: f32` parameters and returns the result's binary32 bits in an i64
+#   (Cyrius refuses `: f32` return types); a caller binds the result with `var r: f32 = _shar_…(…)`;
+# - `_shar64_*` serve the f64 tier, with the same names after the prefix, so scripts/gen_f64.py's transform of an f32
+#   module is a rename. The f32 tier's f64 islands (allometry's power laws, the bridges, bioenergetics) call the
+#   `_shar64_*` helpers by these names: the transform never renames a `_shar64_` name.
+# - `_shar_widen` / `_shar_narrow` are the only f32 ↔ f64 crossings an f32-tier module may make (Rust's `as f64` and
+#   `as f32`); in the f64 tier both are the identity.
+# This file is hand-written for both tiers; gen_f64.py never transforms it.
+#
+# The forms of `is_nan`, `is_finite`, `max`, `min` and `clamp` are rasayan 2.0.1's, mastishk's and jantu's (`_ry_*`,
+# `_msk_*`, `_jnt_*`), which their math rows proved on this toolchain; sharira's probe 0 confirms them on 6.7.18.
+# `to_radians`, `to_degrees` and `rem_euclid` transcribe Rust 1.100.0's core (library/core/src/num/f32.rs and f64.rs,
+# read as text: port-parity.md §0). `_shar_fmod_core` is mastishk's and jantu's exact remainder, transcribed from hisab
+# 3.5.0's `f64_fmod` (`hisab/src/f64_util.cyr:76`, fdlibm's e_fmod on integer bit operations).
+#   UPSTREAM(L2): cyrius:docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md
+#     replace with lib/math.cyr's f64_fmod / f64_rem_euclid once they ship; parity: the rem_euclid rows unchanged
+# Never use `%` on float values: it takes the integer remainder of the bit patterns, silently (port-parity.md §0).
+# The correctly rounded transcendentals are src/crmath.cyr (binary64) and src/crf32.cyr (binary32), ADR 003.
+
+# ── binary32: the f32 tier ──
+
+# 1 if x is a NaN, else 0: `x != x`, which is 1 exactly for every NaN pattern. Mirrors `f32::is_nan`.
+#must_use
+#pure
+#inline
+fn _shar_is_nan(x: f32): i64 {
+    return x != x;
+}
+
+# 1 if x is finite, else 0: its exponent bits are not all ones. Mirrors `f32::is_finite`.
+#must_use
+#pure
+#inline
+fn _shar_is_finite(x: f32): i64 {
+    return (load32(&x) & 0x7F800000) != 0x7F800000;
+}
+
+# The larger of a and b, as rustc 1.100.0 lowers `a.max(b)`: a NaN operand is ignored (NaN only when both are), and
+# equal operands, +0 and -0 included, give b. Mirrors `f32::max`. Returns the bits.
+#must_use
+#pure
+fn _shar_max(a: f32, b: f32): i64 {
+    if (b != b) { return a; }
+    if (a > b) { return a; }
+    return b;
+}
+
+# The smaller of a and b, with the same NaN and equal-operand rules as _shar_max. Mirrors `f32::min`. Returns the
+# bits.
+#must_use
+#pure
+fn _shar_min(a: f32, b: f32): i64 {
+    if (b != b) { return a; }
+    if (a < b) { return a; }
+    return b;
+}
+
+# Rust's `x.clamp(lo, hi)`: the same two comparisons in the same order, so a NaN x passes through and a zero keeps its
+# sign. Rust panics when lo > hi or a bound is NaN; every sharira call site of `f32::clamp` has literal bounds with
+# lo <= hi (`AxisLimit::clamp` is sharira's own, with its own NaN rules), so there is no such branch. Mirrors
+# `f32::clamp`. Returns the bits.
+#must_use
+#pure
+fn _shar_clamp(x: f32, lo: f32, hi: f32): i64 {
+    var r: f32 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# |x|: the sign bit cleared, NaN payloads kept. Mirrors `f32::abs`. Returns the bits.
+#must_use
+#pure
+#inline
+fn _shar_abs(x: f32): i64 {
+    return load32(&x) & 0x7FFFFFFF;
+}
+
+# √x correctly rounded to binary32: the correctly rounded binary64 square root, narrowed. Double rounding is harmless
+# here because 53 ≥ 2·24 + 2. Mirrors `f32::sqrt`. Returns the bits.
+#must_use
+#pure
+fn _shar_sqrt(x: f32): i64 {
+    var d: f64 = f32_to(x);
+    var s: f64 = f64_sqrt(d);
+    return f32_from(s);
+}
+
+# ⌊x⌋ in binary32, exact (through binary64, where every binary32 value and its floor are exact). Mirrors `f32::floor`.
+# Returns the bits.
+#must_use
+#pure
+fn _shar_floor(x: f32): i64 {
+    var d: f64 = f32_to(x);
+    var c: f64 = f64_floor(d);
+    return f32_from(c);
+}
+
+# ⌈x⌉ in binary32, exact. Mirrors `f32::ceil`. Returns the bits.
+#must_use
+#pure
+fn _shar_ceil(x: f32): i64 {
+    var d: f64 = f32_to(x);
+    var c: f64 = f64_ceil(d);
+    return f32_from(c);
+}
+
+# C's fmod(x, y) for binary32 operands, exact: the remainder of two binary32 values is itself a binary32 value, so the
+# exact binary64 remainder narrows exactly. Rust's `x % y` on f32. Returns the bits.
+#must_use
+#pure
+fn _shar_fmod(x: f32, y: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var yd: f64 = f32_to(y);
+    var r: f64 = _shar_fmod_core(load64(&xd), load64(&yd));
+    return f32_from(r);
+}
+
+# Rust's `x.rem_euclid(y)` (core::f32::math::rem_euclid): r = x % y; if r < 0, r + |y| (one binary32 addition),
+# else r. Mirrors `f32::rem_euclid`. Returns the bits.
+#must_use
+#pure
+fn _shar_rem_euclid(x: f32, y: f32): i64 {
+    var r: f32 = _shar_fmod(x, y);
+    var zero: f32 = f32_from(0.0);
+    if (r < zero) {
+        var ay: f32 = _shar_abs(y);
+        var s: f32 = r + ay;
+        return s;
+    }
+    return r;
+}
+
+# x^n for an integer n, in compiler-rt's `__powisf2` order (which LLVM's constant-exponent expansion matches for the
+# small exponents sharira uses): r = 1; per bit of |n| from the lowest, r *= a when the bit is set, then a *= a;
+# 1/r for a negative n. Every step is one binary32 multiplication. Mirrors `f32::powi`. Returns the bits.
+#must_use
+#pure
+fn _shar_powi(x: f32, n): i64 {
+    var b = n;
+    var a: f32 = x;
+    var r: f32 = f32_from(1.0);
+    loop {
+        if ((b & 1) != 0) { r = r * a; }
+        b = b / 2;
+        if (b == 0) { break; }
+        a = a * a;
+    }
+    if (n < 0) {
+        var one: f32 = f32_from(1.0);
+        var q: f32 = one / r;
+        return q;
+    }
+    return r;
+}
+
+# Rust's `x.to_radians()`: x · RADS_PER_DEG, the binary32 constant `consts::PI / 180.0` folded at compile time
+# (0x3C8EFA35). One binary32 multiplication. Returns the bits.
+#must_use
+#pure
+fn _shar_to_radians(x: f32): i64 {
+    var k: f32 = f32_to(0x3C8EFA35);
+    var r: f32 = x * k;
+    return r;
+}
+
+# Rust's `x.to_degrees()`: x · PIS_IN_180, the binary32 literal `57.2957795130823208767981548141051703_f32`
+# (0x42652EE1). One binary32 multiplication. Returns the bits.
+#must_use
+#pure
+fn _shar_to_degrees(x: f32): i64 {
+    var k: f32 = f32_to(0x42652EE1);
+    var r: f32 = x * k;
+    return r;
+}
+
+# Rust's saturating `x as u16` from an f32, in the port's i64: NaN and negatives (−inf included) are 0, anything
+# else truncates toward zero, and a value at or past 65535 is 65535 (ADR 002 row 8).
+#must_use
+#pure
+fn _shar_to_u16(x: f32): i64 {
+    var d: f64 = f32_to(x);
+    if (d != d) { return 0; }
+    if (d >= 65535.0) { return 65535; }
+    var t = f64_to(d);
+    if (t < 0) { return 0; }
+    return t;
+}
+
+# Rust's `n as f32` for an integer n: one rounding to nearest even. `f64_from` is exact below 2^53, which covers every
+# sharira integer (bone and limb counts), so the one rounding is `f32_from`'s. Returns the bits.
+#must_use
+#pure
+fn _shar_of_int(n): i64 {
+    var d: f64 = f64_from(n);
+    return f32_from(d);
+}
+
+# Rust's `x as f64` for an f32: exact. The only widening an f32-tier module may write (an f32 copied into an f64
+# otherwise keeps its bits silently).
+#must_use
+#pure
+fn _shar_widen(x: f32): f64 {
+    var d: f64 = f32_to(x);
+    return d;
+}
+
+# Rust's `x as f32` for an f64: one rounding to nearest even. The only narrowing an f32-tier module may write. Returns
+# the bits.
+#must_use
+#pure
+fn _shar_narrow(x: f64): i64 {
+    return f32_from(x);
+}
+
+# ── binary64: the f64 tier, and the f32 tier's f64 islands ──
+
+# 1 if x is a NaN, else 0. Mirrors `f64::is_nan`.
+#must_use
+#pure
+#inline
+fn _shar64_is_nan(x: f64): i64 {
+    return x != x;
+}
+
+# 1 if x is finite, else 0: `(x - x) == 0.0`. For every finite x, x − x is +0; for ±inf and NaN it is NaN, which
+# compares unequal. Mirrors `f64::is_finite`.
+#must_use
+#pure
+#inline
+fn _shar64_is_finite(x: f64): i64 {
+    return (x - x) == 0.0;
+}
+
+# The larger of a and b, with _shar_max's NaN and equal-operand rules. Mirrors `f64::max`.
+#must_use
+#pure
+fn _shar64_max(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a > b) { return a; }
+    return b;
+}
+
+# The smaller of a and b, with _shar_min's rules. Mirrors `f64::min`.
+#must_use
+#pure
+fn _shar64_min(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a < b) { return a; }
+    return b;
+}
+
+# Rust's `x.clamp(lo, hi)`, as _shar_clamp. Mirrors `f64::clamp`.
+#must_use
+#pure
+fn _shar64_clamp(x: f64, lo: f64, hi: f64): f64 {
+    var r: f64 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# |x|. Mirrors `f64::abs`.
+#must_use
+#pure
+fn _shar64_abs(x: f64): f64 {
+    var r: f64 = f64_abs(x);
+    return r;
+}
+
+# √x, correctly rounded. Mirrors `f64::sqrt`.
+#must_use
+#pure
+fn _shar64_sqrt(x: f64): f64 {
+    var s: f64 = f64_sqrt(x);
+    return s;
+}
+
+# ⌊x⌋, exact. Mirrors `f64::floor`.
+#must_use
+#pure
+fn _shar64_floor(x: f64): f64 {
+    var c: f64 = f64_floor(x);
+    return c;
+}
+
+# ⌈x⌉, exact. Mirrors `f64::ceil`.
+#must_use
+#pure
+fn _shar64_ceil(x: f64): f64 {
+    var c: f64 = f64_ceil(x);
+    return c;
+}
+
+# C's fmod(x, y), exact. Rust's `x % y` on f64.
+#must_use
+#pure
+fn _shar64_fmod(x: f64, y: f64): f64 {
+    var r: f64 = _shar_fmod_core(load64(&x), load64(&y));
+    return r;
+}
+
+# Rust's `x.rem_euclid(y)`, as _shar_rem_euclid in binary64. Mirrors `f64::rem_euclid`.
+#must_use
+#pure
+fn _shar64_rem_euclid(x: f64, y: f64): f64 {
+    var r: f64 = _shar64_fmod(x, y);
+    if (r < 0.0) {
+        var ay: f64 = f64_abs(y);
+        var s: f64 = r + ay;
+        return s;
+    }
+    return r;
+}
+
+# x^n in `__powidf2`'s order, as _shar_powi in binary64. Mirrors `f64::powi`.
+#must_use
+#pure
+fn _shar64_powi(x: f64, n): f64 {
+    var b = n;
+    var a: f64 = x;
+    var r: f64 = 1.0;
+    loop {
+        if ((b & 1) != 0) { r = r * a; }
+        b = b / 2;
+        if (b == 0) { break; }
+        a = a * a;
+    }
+    if (n < 0) {
+        var q: f64 = 1.0 / r;
+        return q;
+    }
+    return r;
+}
+
+# Rust's `x.to_radians()` in binary64: x · (`consts::PI / 180.0`, folded: 0x3F91DF46A2529D39).
+#must_use
+#pure
+fn _shar64_to_radians(x: f64): f64 {
+    var k: f64 = 0x3F91DF46A2529D39;
+    var r: f64 = x * k;
+    return r;
+}
+
+# Rust's `x.to_degrees()` in binary64: x · (`180.0 / consts::PI`, folded: 0x404CA5DC1A63C1F8).
+#must_use
+#pure
+fn _shar64_to_degrees(x: f64): f64 {
+    var k: f64 = 0x404CA5DC1A63C1F8;
+    var r: f64 = x * k;
+    return r;
+}
+
+# Rust's saturating `x as u16`, as _shar_to_u16.
+#must_use
+#pure
+fn _shar64_to_u16(x: f64): i64 {
+    if (x != x) { return 0; }
+    if (x >= 65535.0) { return 65535; }
+    var t = f64_to(x);
+    if (t < 0) { return 0; }
+    return t;
+}
+
+# Rust's `n as f64` for an integer n (exact below 2^53).
+#must_use
+#pure
+fn _shar64_of_int(n): f64 {
+    var d: f64 = f64_from(n);
+    return d;
+}
+
+# The f64 tier's `_shar_widen`: the identity.
+#must_use
+#pure
+fn _shar64_widen(x: f64): f64 {
+    return x;
+}
+
+# The f64 tier's `_shar_narrow`: the identity.
+#must_use
+#pure
+fn _shar64_narrow(x: f64): f64 {
+    return x;
+}
+
+# ── shared ──
+
+# C's fmod(x, y), exact, on f64 bit patterns: x − n·y for the integer n that truncates x / y, with x's sign. NaN for
+# x = ±inf, y = ±0 or a NaN operand (glibc's bits: x's or y's NaN quieted, else 0xFFF8000000000000); x for y = ±inf.
+# Transcribed from hisab 3.5.0's `f64_fmod` (as mastishk's `_msk_fmod` and jantu's `_jnt_fmod_core`): integer bit
+# operations only, so the bits are the same on every target and toolchain. The arguments and the result travel as
+# untyped words. UPSTREAM(L2).
+#must_use
+#pure
+fn _shar_fmod_core(x, y) {
+    var hy = y & 0x7FFF_FFFF_FFFF_FFFF;
+    var sx = x & 0x8000_0000_0000_0000;
+    var hx = x & 0x7FFF_FFFF_FFFF_FFFF;
+    if (hy == 0) {
+        if (hx > 0x7FF0_0000_0000_0000) { return x | 0x0008_0000_0000_0000; }
+        return 0xFFF8_0000_0000_0000;
+    }
+    if (hx >= 0x7FF0_0000_0000_0000 || hy > 0x7FF0_0000_0000_0000) {
+        if (hx > 0x7FF0_0000_0000_0000) { return x | 0x0008_0000_0000_0000; }
+        if (hy > 0x7FF0_0000_0000_0000) { return y | 0x0008_0000_0000_0000; }
+        return 0xFFF8_0000_0000_0000;
+    }
+    if (hx < hy) { return x; }
+    # Each magnitude is m * 2^(e - 1075): the implicit bit joins a normal mantissa, and a subnormal takes e = 1
+    # without it. y is normalised, so the loop's mx < 2*my holds from the start.
+    var ex = hx >> 52;
+    var mx = hx & 0x000F_FFFF_FFFF_FFFF;
+    if (ex == 0) { ex = 1; } else { mx = mx | 0x0010_0000_0000_0000; }
+    var ey = hy >> 52;
+    var my = hy & 0x000F_FFFF_FFFF_FFFF;
+    if (ey == 0) {
+        ey = 1;
+        while (my < 0x0010_0000_0000_0000) { my = my << 1; ey = ey - 1; }
+    } else { my = my | 0x0010_0000_0000_0000; }
+    # One step per binade of exponent gap: subtract my when it fits, then double (branchless: t's sign bit chooses).
+    var n = ex - ey;
+    var t = 0;
+    while (n > 0) {
+        t = mx - my;
+        mx = (t + (my & (0 - (t >> 63)))) << 1;
+        n = n - 1;
+    }
+    t = mx - my;
+    mx = t + (my & (0 - (t >> 63)));
+    if (mx == 0) { return sx; }
+    # Renormalise. The remainder is a whole multiple of y's quantum, so a subnormal result drops only zero bits.
+    while (mx < 0x0010_0000_0000_0000) { mx = mx << 1; ey = ey - 1; }
+    if (ey >= 1) { return sx | (ey << 52) | (mx & 0x000F_FFFF_FFFF_FFFF); }
+    return sx | (mx >> (1 - ey));
+}

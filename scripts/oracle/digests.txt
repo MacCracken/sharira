@@ -1,0 +1,5 @@
+# sha256 of each generated golden file (D2: the corpus is not committed; gen.py --check requires these).
+# MPFR 4.2.2; regenerate after a reviewed change: python3 -I -B scripts/oracle/gen.py --digests .
+726657c6a743586fd31bf51eaf4c8ea5d5f3443fcbe1bb6fb70c6c5bd3e07658  tests/golden/constants.tsv
+92625fdd720ead00c48efaea8a6eae4a9b4e14f8a0dea9b3cb8fddf87d776791  tests/golden/math.tsv
+a06df2bc00a553e0cbad038439c34e2fcc910fe17914d9a3d0e83cc92415b99d  tests/golden/modules.txt

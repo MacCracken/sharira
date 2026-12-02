@@ -105,13 +105,13 @@ D2–D14 follow jantu's accepted decisions wherever sharira does not differ. D15
 
 This plan re-probed what sharira adds, on the installed toolchain on 2026-12-02 (M0's P0 keeps the probe):
 
-- **Nested f32 structs work and pack:** `ShVec3` is 12 bytes, `ShQuat` 16, and a bone record `{id; parent; length:
-  f32; mass: f32; pos: ShVec3; rot: ShQuat}` is 52 bytes with no padding. `b.rot.x` reads and writes the field at f32.
+- **Nested f32 structs work and pack:** `SharVec3` is 12 bytes, `SharQuat` 16, and a bone record `{id; parent; length:
+  f32; mass: f32; pos: SharVec3; rot: SharQuat}` is 52 bytes with no padding. `b.rot.x` reads and writes the field at f32.
 - **glam's scalar `Quat * Quat`, written in Cyrius f32, gave bits identical to Python's binary32 per-operation model**
   (`0x3E3DEC78 0x3EBDEC78 0x3F0E715A 0x3F3851EC` for the sample).
 - **`&b.rot` is refused** ("the address of a field is not taken", G:1369–1374). A pointer to a nested field must be
   built from an untyped address plus a byte offset.
-- **A typed `*ShBone` plus an integer scales by `sizeof(ShBone)`.** `b2 + 36` meant bone 38, not byte 36. The probe
+- **A typed `*SharBone` plus an integer scales by `sizeof(SharBone)`.** `b2 + 36` meant bone 38, not byte 36. The probe
   wrote past its allocation **with no error**.
 - **Rule for sharira:** field addresses come only from generated helpers (`_shar_bone_rot_at(p)`), built from
   `scripts/oracle/layout.py`'s table. A layout test in every gate checks each offset, by writing through the field and
@@ -231,11 +231,12 @@ already uses or that the probe showed.
 | Rust feature | sharira's use | Cyrius 6.7.18 | Verdict |
 |---|---|---|---|
 | `f32` scalar | everything but the f64 islands | first-class scalar, bit-identical to binary32. Gaps: no `: f32` return, no `const K: f32`, f64-literal misread (warned), silent bit copy into f64 (jantu §1.2; I/2026-11-15-f32-returns-consts-and-f16) | the f32 tier's type, with jantu's conventions |
-| glam `Vec3` / `Quat` / `Mat4` fields | `Bone.local_position`, `local_rotation`, muscle offsets, IK targets | **nested structs, inline, f32-packed** (probe: 12 / 16 / 52 bytes); assignment copies; structs over 16 bytes return through a hidden pointer (G:1511–1962) | `ShVec3`, `ShQuat`, `ShMat4` value structs; `src/vecmath.cyr` by pointer |
+| glam `Vec3` / `Quat` / `Mat4` fields | `Bone.local_position`, `local_rotation`, muscle offsets, IK targets | **nested structs, inline, f32-packed** (probe: 12 / 16 / 52 bytes); assignment copies; structs over 16 bytes return through a hidden pointer (G:1511–1962) | `SharVec3`, `SharQuat`, `SharMat4` value structs; `src/vecmath.cyr` by pointer |
 | `&mut self.field` passed on | in-place quaternion and vector updates | **`&x.f` is refused** (G:1369–1374); **a typed pointer plus n scales by the pointee's size**, silently (probe) | generated `_shar_<type>_<field>_at(p)` byte-offset helpers, a layout test in every gate, `--bounds` runs (§0.3) |
 | `self.x = f(…)` with `f` returning a struct | every FK and IK update | `s.f = g(t.e)` stores the argument, not the result, when `g` returns a struct. Silent, **High** (I/2026-11-09-field-store-of-struct-call-copies-a-field-argument) | out-pointer style for every vecmath result (soorat's); any by-value call is bound to a local first (`CLAUDE.md` rule) |
 | Operator overloading | glam's `*`, `+`, `-` | `T_add`-style operator functions exist (G:1944) | not used: explicit `shar_quat_mul(out, a, b)` keeps the operation order visible and avoids struct returns into fields |
 | Float math | `exp` 6, `cos` 1, `acos` 2, `ln` 1, `powf` 6 (f64), `sqrt`, `powi` 10; glam's `sin_cos`, `atan2`, `sqrt` | builtins within 1 ulp, not correctly rounded; `sin` / `cos` the same bits everywhere, `exp` / `ln` / `atan` not (G:4734–4782). No public `fmod`, `is_nan`, `is_finite` | vendored correctly rounded set (kimiya), `crf32` narrowing for the f32 tier; `sqrt` / `floor` / `ceil` builtins (exact) |
+| Integer shifts and wrapping | morphology's u64 hash (`x >> 33`, `wrapping_add`, `as u32`) | **`>>` is the logical shift and `>>>` the arithmetic one** (probe 0, port-parity.md §0.2: `-9 >> 1` is 2⁶³ − 5, `-9 >>> 1` is −5); `+` / `*` wrap at 64 bits; `/` truncates toward zero | Rust's `u64 >>` is `>>`, `i64 >>` is `>>>` (`CLAUDE.md` rule) |
 | `rem_euclid` | gait's cycle position | no `fmod` (Pr/2026-12-02-exact-f64-fmod-and-rem-euclid, mastishk's) | exact `_shar_rem_euclid` on integer bit operations, `UPSTREAM(L2)` |
 | `min` / `max` / `clamp` | 38 sites, 1.2.0's NaN guards | `f64_min(a, b)` is `a < b ? a : b`: a NaN is ignored only as the first operand (I/2026-11-11-f64-min-max-drop-nan-only-as-first-operand) | `_shar_min` / `_shar_max` / `_shar_clamp` with Rust's rules |
 | Owned `Vec<T>` of structs | bones, joints, muscles, matrices, gaits, scales | `vec` holds 8-byte words and aborts on allocation failure (I/2026-11-11-vec-keeps-outgrown-buffer-and-aborts); `freelist` gives O(1) alloc/free | freelist-owned strided record arrays with fallible growth (D8) |
@@ -243,7 +244,7 @@ already uses or that the probe showed.
 | `Option<T>` fields and returns | `parent: Option<BoneId>`; `JointLimits`' three `Option<AxisLimit>`; `IKTarget`'s `Option<Quat>` / `Option<Vec3>`; `Pose`'s `Vec<Option<Quat>>`; `bone_direction`, `position`, `rotation` → `Option` | value-form `Option` / `Result` allocate nothing; small-struct `Result` payloads are read as addresses (I/2026-11-08-small-struct-result-payload-read-as-address) | a `−1` sentinel for `BoneId`; a presence flag beside each optional field; presence plus out-pointer for returns; never a struct payload in a `Result` |
 | Data-carrying enum | `ShariraError(String)` | no tagged unions (Pr/2026-12-02-data-carrying-enum-variants) | codes (D7) |
 | `#[non_exhaustive]` unit enums | `GaitPhase`, `GaitType`, `JointType`, `MuscleGroup`, `BodyPlan` | integer enums with global variant names; `match` needs a `_ =>` arm; an enum is no return type (G:6965–7460) | `SHAR_*` members, append-only, shared by both tiers |
-| Fixed arrays in structs | soorat's `[f32; 3]`; `Mat4`'s 16 floats | no array fields (Pr/2026-12-02-inline-fixed-array-struct-fields) | three named f32 fields; `ShMat4` as four `ShVec4` columns |
+| Fixed arrays in structs | soorat's `[f32; 3]`; `Mat4`'s 16 floats | no array fields (Pr/2026-12-02-inline-fixed-array-struct-fields) | three named f32 fields; `SharMat4` as four `SharVec4` columns |
 | Sorting | `sort_by(total_cmp)` (`GaitController::new`); `sort_unstable_by(partial_cmp…)` (the hull) | no stdlib sort over records | a stable insertion sort keyed by `total_cmp`'s bit order (gait); the hull's sort on finite points only (D11), where any correct sort gives the same hull |
 | Iterator chains, closures | `.sum()` 6, `fold` 1, `zip`, `filter_map`, `position` | closures capture floats untyped (I/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic) | explicit loops in the source's order, seeded as Rust's float `Sum` (−0.0) |
 | serde derives | 30 types | `#derive(Serialize)` writes f32 widened; decoder bugs (I/2026-11-07-derive-serialize-…, I/2026-11-12-…) | hand codecs (D6) |
@@ -424,7 +425,7 @@ lists. Each module's JSON codecs, `Debug` writers and `_eq` functions land in th
 | # | Rust 1.2.0 | Cyrius 2.0.0 (f32 tier) / 2.1.0 (f64 tier) | Golden comparison |
 |---|---|---|---|
 | 1 | f32 parameters and returns | **f32 tier:** the same types, but an f32 is returned as bits in an `i64` (Cyrius refuses `: f32` returns); callers bind `var r: f32 = shar_…(…)`. **f64 tier:** `shar64_*`, f64 throughout | each tier against its reference; 1.2.0's modelled bits as class F |
-| 2 | glam `Vec3` / `Quat` / `Mat4` by value; `pub use hisab` | `ShVec3` / `ShQuat` / `ShMat4` value structs passed by pointer, results through out pointers; no hisab re-export (D16) | component-wise |
+| 2 | glam `Vec3` / `Quat` / `Mat4` by value; `pub use hisab` | `SharVec3` / `SharQuat` / `SharMat4` value structs passed by pointer, results through out pointers; no hisab re-export (D16) | component-wise |
 | 3 | `ShariraError` variants with `String` payloads, `thiserror` Display text | `SHAR_ERR_*` codes; the detail in a level-gated event (D7) | code, class A; text not compared |
 | 4 | methods; `impl Default`; preset constructors (`Gait::human_walk`, `GaitController::bipedal_default`, …) | `shar_<type>_<method>(p, …)`; `shar_<type>_default(out)` and `shar_<type>_<preset>(out)` filled from generated data | per function |
 | 5 | `Vec`-owning types and `String` names | freelist-owned record arrays with `_drop`, names in the owner's string arena, fallible growth (D8) | element-wise; names as bytes, class A |
@@ -675,7 +676,7 @@ Every milestone ends with the full gate run:
 | Milestone | Modules | Key work | Golden grid (minimum) |
 |---|---|---|---|
 | **M1a Foundation** | primitives, mathx, error, logging, constants, layouts, json / fmtf | the vendored primitives and the six `crf32` functions; the NaN-semantic helpers, `_shar_rem_euclid`, the saturating casts; `SHAR_ERR_*`; `shar_log_init` / `try_init`; serde_json's f32 and f64 text; generated constants, defaults and field offsets | each primitive over sharira's ranges plus `cr_verify.py --quick` and P3's midpoint list; the helpers over NaN, ±inf, ±0; 9k+ floats' JSON text at each precision; every `SHARIRA_LOG` form |
-| **M1b The vector layer** | vecmath | the ~25 glam operations (§0.4) by pointer with out pointers; `ShVec2` / `ShVec3` / `ShQuat` / `ShMat3` / `ShMat4`; their JSON shapes (glam's arrays) | P4's 10⁶ rows per operation (class A against `glam.py`, B / C against MPFR); unit-norm invariants; aliasing (out = input) for every operation |
+| **M1b The vector layer** | vecmath | the ~25 glam operations (§0.4) by pointer with out pointers; `SharVec2` / `SharVec3` / `SharQuat` / `SharMat3` / `SharMat4`; their JSON shapes (glam's arrays) | P4's 10⁶ rows per operation (class A against `glam.py`, B / C against MPFR); unit-norm invariants; aliasing (out = input) for every operation |
 | **M2a Skeleton, joints, poses** | skeleton, joint, pose | owned bone arrays and names; `get_bone`'s fast path, `find_bone`, `children`, the cycle-guarded `chain_to_root`, `bone_direction`, `validate`; joint limits with 1.2.0's NaN rules, `clamp_rotation` through Euler angles, violations; pose storage and `blend` (`slerp`) | lookups over sparse and duplicate IDs; every validation failure; Euler round trips over the joint ranges; `blend` over `t` ∈ [0, 1] and antipodal quaternions |
 | **M2b Builders and scaling** | preset, allometry, morphology | the body-plan presets and `allometric_skeleton` (generated bone tables, f64 power laws narrowed to f32); morphology scales | every `BodyPlan` × masses from 0.001 to 10⁴ kg, NaN and ±inf masses; generated skeletons valid, with ID == index; bhava's `body_mass_to_bmr` |
 | **M2c Kinematics and the body** | kinematics, body | FK into a reused `WorldTransforms` with its sparse index; the world center of mass; `Body` update, cache invalidation through `pose_mut`, `constrain_pose`, `total_violation` | chains of 1–100 bones, sparse IDs, parents out of order, rotated roots; `Body` loops (class T) |
@@ -705,14 +706,15 @@ Every milestone ends with the full gate run:
 | `exp` (f32) | 6: muscle (force-length, tendon) | `_shar_cr_expf` (`crf32` over vendored `exp`) | `_shar64_cr_exp` | C |
 | `cos` (f32) | 1: pennation | `_shar_cr_cosf` | `_shar64_cr_cos` | C |
 | `acos` (f32) | 2: `rotation_between`, joint violation | `_shar_cr_acosf` | `_shar64_cr_acos` | C |
-| `ln` (f32) | 1: fatigue endurance | `_shar_cr_logf` | `_shar64_cr_ln` | C |
-| `powf` (f64) | 6: bridge 4, allometry 2 | `_shar_cr_pow` (f64 in both tiers) | `_shar64_cr_pow` | C |
+| `ln` (f32) | 1: fatigue endurance | `_shar_cr_logf` | `_shar64_cr_log` | C |
+| `powf` (f64) | 6: bridge 4, allometry 2 | `_shar64_cr_pow` (an f64 island: the f64 name in both tiers) | `_shar64_cr_pow` | C |
 | glam `sin_cos` | `from_axis_angle`, `from_euler` | `_shar_cr_sincosf` | `_shar64_cr_sincos` | C |
 | glam `atan2` | `to_euler` (three per call) | `_shar_cr_atan2f` | `_shar64_cr_atan2` | C |
 | glam `acos_approx` | `slerp` | transcribed polynomial (D15) | `_shar64_cr_acos` (D15) | B / C |
 | `sqrt` | 1 direct; glam's `length`, `normalize` family, `to_euler`, `from_mat3` | `f32_from(f64_sqrt(f32_to(x)))` (correctly rounded) | builtin `f64_sqrt` | B |
 | `powi` | 10: bridge 8, morphology, muscle | `_shar_powi` in `__powisf2` / `__powidf2`'s order | the same in f64 | B |
 | `floor`, `ceil` | gait | builtins through f64, exact | builtins | A |
+| Integer shifts and wrapping | morphology's u64 hash (`x >> 33`, `wrapping_add`, `as u32`) | **`>>` is the logical shift and `>>>` the arithmetic one** (probe 0, port-parity.md §0.2: `-9 >> 1` is 2⁶³ − 5, `-9 >>> 1` is −5); `+` / `*` wrap at 64 bits; `/` truncates toward zero | Rust's `u64 >>` is `>>`, `i64 >>` is `>>>` (`CLAUDE.md` rule) |
 | `rem_euclid` | gait's cycle position | `_shar_rem_euclid` (exact, `UPSTREAM(L2)`), then the f32 operations | the same in f64 | A for the remainder |
 | `min` / `max` / `clamp` | 7 / 12 / 19 | `_shar_min` / `_shar_max` / `_shar_clamp` with Rust's NaN semantics | `_shar64_*` | A |
 | `is_finite`, `is_nan`, `abs` | 15, 18, 15 | bit tests on the 32-bit pattern; `x & 0x7FFFFFFF` | on the 64-bit pattern; `f64_abs` | A |
@@ -755,13 +757,13 @@ first).
 | Rust | Cyrius |
 |---|---|
 | `BoneId(usize)` | an i64 index; `−1` for "no parent" |
-| `Bone`, `Joint`, `Muscle` (plain data with glam fields) | `ShBone`, `ShJoint`, `ShMuscle` with inline `ShVec3` / `ShQuat` fields; names in the owner's arena |
+| `Bone`, `Joint`, `Muscle` (plain data with glam fields) | `SharBone`, `SharJoint`, `SharMuscle` with inline `SharVec3` / `SharQuat` fields; names in the owner's arena |
 | `Skeleton`, `Body`, `Pose`, `WorldTransforms`, `IKChain`, `Gait`, `GaitController`, `Morphology` | freelist-owned record arrays with `shar_<type>_drop` (D8) |
 | `fn update(&mut self, …)` | `shar_<type>_<method>(p, …)` through a pointer; field addresses through `_at` helpers; by-value calls bound to locals before a field store |
 | `fn f(…) -> f32` | `fn shar_f(…): i64` returning the bits; callers write `var r: f32 = shar_f(…);` |
 | `-> Vec3` / `-> Quat` / `-> Mat4` | an out pointer |
 | `Option<T>` returns | presence (0 / 1) plus out-pointer |
-| `JointLimits { x: Option<AxisLimit>, … }` | `ShAxisLimit` fields with presence flags |
+| `JointLimits { x: Option<AxisLimit>, … }` | `SharAxisLimit` fields with presence flags |
 | `impl Default`, presets | `shar_<type>_default(out)`, `shar_<type>_<preset>(out)` from generated data |
 | unit enums | `SHAR_<ENUM>_<VARIANT>`, append-only, shared, returned as i64 |
 | `ShariraError` | `SHAR_ERR_*` (D7) |
@@ -810,7 +812,7 @@ Confirm each at 6.7.18 before drafting, and link the existing issue or proposal 
 - **L8 (new, hisab): an f32, value-type, glam-ordered tier,** with correctly rounded trigonometry. sharira then drops
   `vecmath.cyr` and, per CLAUDE.md's "own the stack", depends on hisab.
 - **L9: inline fixed-array struct fields** ([Pr/2026-12-02](../../../cyrius/docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md)):
-  `ShMat4` as `f32[16]`, soorat's `[f32; 3]`. sharira joins as a user.
+  `SharMat4` as `f32[16]`, soorat's `[f32; 3]`. sharira joins as a user.
 - **L10: data-carrying enum variants** ([Pr/2026-12-02](../../../cyrius/docs/development/proposals/2026-12-02-data-carrying-enum-variants.md)):
   `ShariraError`'s payloads. sharira joins as a user.
 - **Struct-copy and inlining costs** (I/2026-11-02-memcpy-memset-…, I/2026-11-11-inline-refuses-…): P9's numbers as
@@ -870,7 +872,7 @@ the code disagree.
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2 (steps 4–7) next | — | — | — | crates.io reverse dependencies: bhava, kiran |
+| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: probe 0, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) next | constants 21, math 17,325 (A 6,077, B 2,080, C 9,168): **17,346 ok** on x86_64 ELF and `--bounds` | — | — | crates.io reverse dependencies: bhava, kiran. Probe 0: `>>` is logical and `>>>` arithmetic in Cyrius |
 | M1a Foundation | — | — | 0 of 3 (2 unit, 1 doc) | — | |
 | M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |

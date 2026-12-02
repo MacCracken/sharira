@@ -17,9 +17,43 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | Milestone | Status |
 |---|---|
 | M0 part 1: steps 0–3 (freeze checks, scaffold, repairs, ADRs, manifest) | done 2026-12-02 |
-| M0 part 2: steps 4–7 (math check, reference tooling, data and code generation, parity harness) | next |
+| M0 part 2a: steps 4–7 on the shared math (math check, oracle core, vendored primitives, constants, harness) | done 2026-12-02 |
+| M0 part 2b: sharira's own generators (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) | next |
 | M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream drafts) | — |
 | M1a–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M0 part 2a, 2026-12-02** (`port-parity.md` §0–§2):
+- **Step 4, the math check:** `scripts/probes/p0_math.cyr`, jantu's probe 0 with mastishk's `powi` section, `as u16`
+  for `as usize`, and sharira's `floor`, degree-constant and integer sections. 126 of jantu's 130 lines reproduce
+  byte for byte. New: **`>>` is the logical shift and `>>>` the arithmetic one**, the reverse of Java's (now a
+  `CLAUDE.md` rule; morphology's u64 hash needs `>>`). `f64_to` does not saturate for `as u16`. Rust 1.100.0's
+  `to_radians` / `to_degrees` / `rem_euclid` were read from its core source as text.
+- **Step 5, the reference tooling** (`scripts/oracle/`, Python and MPFR only):
+  - `golden.py`: jantu's, the `g:` binary32 token;
+  - `mpfr_ref.py`: exp, log, sin, cos, acos, atan2 and pow at 24 and 53 bits; acos and atan2 are new to the family;
+  - `rustsrc.py`: each const at its own type's precision per tier (an `f64` island const stays binary64), names
+    within a fn or impl, `Type::NAME` paths and `u32::MAX`; D9's literal check;
+  - `gen.py` (`--write`, `--check`, `--digests`) and `digests.txt`. `tests/golden/` is ignored.
+- **Step 6, data and code generation:**
+  - `src/constants.cyr` (12 items: 9 f32 consts in both tiers, 2 f64 island consts, 1 integer) and
+    `tests/parity_const.cyr`; none of the spec's 388 float literals double-rounds (D9);
+  - `scripts/vendor_crmath.py`: kimiya 2.0.1's `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos` and `atan2` with
+    their accurate-path internals (72 functions, 50 tables, 1 constant), as `src/crmath*.cyr`;
+  - `src/crf32.cyr`: the six binary32 functions by narrowing, with the midpoint tie-break by each accurate path
+    (`logf`, `acosf` and `atan2f`'s sides new, atan2's tiny-quotient case by Dekker's remainder), and the f64 tier's
+    wrappers, which the f32 tier's f64 islands call too;
+  - `src/mathx.cyr`: the Rust-semantics helpers at both precisions, `rem_euclid` on the exact `fmod`, `powi` in
+    compiler-rt's order, core's degree constants, the saturating `as u16`, and the `_shar_widen` / `_shar_narrow`
+    crossings;
+  - `scripts/gen_f64.py`: jantu's transform, allowing f64 in the f32 tier for its islands; self-test and `--check`
+    (no module yet).
+- **Step 7, the parity harness:** `tests/parity.tcyr` on jantu's `parity_core.cyr` and `ulp.cyr`. `[lib]` holds the
+  constants and the math layer; `dist/sharira.cyr` is 5,320 lines.
+- **Corpus:** 17,346 rows (constants 21; math 17,325: A 6,077, B 2,080, C 9,168, both tiers), **all ok** on x86_64
+  ELF and `--bounds`. `mpfr_ref.py --check` agrees on all 9,168 class-C rows. The stdlib's `f64_exp`, `f64_sin` and
+  `f64_cos` are 1 ulp off on 4, 10 and 15 of their rows (shadow lines). `cyrius audit` is clean.
+- **CI** now installs MPFR, checks and regenerates the corpus, re-verifies class C, checks the vendored primitives,
+  the f64 transform and the bundle, and runs `cyrius test` and `test --bounds` after `deps --locked`.
 
 **M0 part 1, 2026-12-02:**
 - **Step 0:**
@@ -77,17 +111,19 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** the scaffold only (`src/main.cyr` and the test, bench and fuzz stubs).
+- **Cyrius port:** the shared math layer (`src/constants.cyr`, `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`,
+  `mathx.cyr`) in `[lib]`; no Rust module ported yet.
 
 ## Tests
 
-The smoke suite has 2 assertions. The Rust test ledger stands at 0 of 244 (236 unit, 6 integration, 2 doc).
+The smoke suite has 2 assertions, and the parity harness replays 17,346 golden rows. The Rust test ledger stands at
+0 of 244 (236 unit, 6 integration, 2 doc).
 
 ## Dependencies
 
 - **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math.
 - **optional**: rasayan 2.0.1 (`[deps.rasayan]`, `bioenergetics`).
-- **test stdlib**: assert, bench.
+- **test stdlib**: assert, bench, overflow.
 
 ## Consumers
 
@@ -96,9 +132,11 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 
 ## Next
 
-M0 part 2:
-- **Step 4:** the math check.
-- **Step 5:** the Python reference tooling in `scripts/oracle/`: `golden.py`, `mpfr_ref.py`, `glam.py`,
-  `libm_model.py`, `rustsrc.py`, `layout.py`, `gen.py`, `cr_verify.py`.
-- **Step 6:** data and code generation: `vendor_crmath.py`, `src/crf32.cyr`, `gen_f64.py`.
-- **Step 7:** the parity harness.
+M0 part 2b, sharira's own generators:
+- `scripts/oracle/glam.py`: glam 0.29.3's scalar operations, each citing its source line (D15), with the SSE2 orders
+  for class F;
+- `scripts/oracle/layout.py`: every struct's field offsets for both tiers, and the layout test;
+- `scripts/oracle/libm_model.py`: 1.2.0's x86_64 bits (glibc's f32 functions, glam's SSE2 order);
+- `scripts/oracle/cr_verify.py`: the dense MPFR sweep of the vendored primitives.
+
+Then M0 part 3: the three-target baselines, probes P0–P12 and the upstream drafts.
