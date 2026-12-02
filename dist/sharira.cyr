@@ -4932,7 +4932,7 @@ fn _shar64_cr_pow(x: f64, y: f64): f64 {
 # This file is hand-written for both tiers; gen_f64.py never transforms it.
 #
 # The forms of `is_nan`, `is_finite`, `max`, `min` and `clamp` are rasayan 2.0.1's, mastishk's and jantu's (`_ry_*`,
-# `_msk_*`, `_jnt_*`), which their math rows proved on this toolchain; sharira's probe 0 confirms them on 6.7.18.
+# `_msk_*`, `_jnt_*`), which their math rows proved on this toolchain; sharira's probe P1 confirms them on 6.7.18.
 # `to_radians`, `to_degrees` and `rem_euclid` transcribe Rust 1.100.0's core (library/core/src/num/f32.rs and f64.rs,
 # read as text: port-parity.md §0). `_shar_fmod_core` is mastishk's and jantu's exact remainder, transcribed from hisab
 # 3.5.0's `f64_fmod` (`hisab/src/f64_util.cyr:76`, fdlibm's e_fmod on integer bit operations).

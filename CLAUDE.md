@@ -95,8 +95,9 @@ cyrius deps --locked
 cyrius audit                    # never pipe it through tail: you would read tail's exit status
 ```
 
-`bash scripts/gates.sh` (from M0 step 8) runs all of the above. It also runs the reference-side checks, the layout
-test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a time, with logs in `build/gates/`.
+`bash scripts/gates.sh` runs all of the above, and `bash scripts/probes/run.sh` the probes. It also runs the
+reference-side checks, the layout test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a
+time, with logs in `build/gates/`.
 
 `cyrius test` must be **warning-free**. The float type diagnostics are warnings, not errors, and each one is a bug:
 - *f32 arithmetic with a non-f32 right operand* (an f64 literal or an integer read as f32 bits)

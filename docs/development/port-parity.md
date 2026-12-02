@@ -308,3 +308,22 @@ other change still shows.
 - P12's `MetabolicCoupling` rows: M4.
 
 P3, P6, P9, P10 and P12's resolution are M0 part 3b.
+
+## 7. The gates on three targets (M0 step 8, part 3a, 2026-12-02)
+
+`bash scripts/gates.sh` (mastishk's, adapted) runs every gate one step at a time, with logs in `build/gates/`.
+**First clean run, 2026-12-02: every step exits 0, 138 s.**
+
+| Gate | Result |
+|---|---|
+| The reference | `mpfr_ref.py` self-checks; `gen.py --check`, then `--write`; `mpfr_ref.py --check` (9,933 class-C rows); `vendor_crmath.py --check`; `glam.py`; `layout.py --check` and `--self-test`; `gen_f64.py --self-test` and `--check`; `libm_model.py --report` (measured) |
+| The sweep | `cr_verify.py --quick` on ELF, aarch64 and PE: all correctly rounded, identical on every target (120 s, most of the run) |
+| Build and bundle | `cyrius build` warning-free; `distlib --check` current |
+| The corpus | `cyrius test` on ELF, ELF `--bounds`, PE (wine) and aarch64 (qemu): **one parity summary line on all four**, 18,111 rows ok; the per-function lines identical to ELF's apart from the ungated builtin shadow lines |
+| Bench, fuzz | run clean (the scaffold's) |
+| Hygiene | fmt, lint and doc per file clean; `vet`; `deps --locked`; `cyrius audit` |
+| The probes | `scripts/probes/run.sh`: P0, P1, P2 and P8 against their references on all three targets, the five compile-time facts (§6) |
+| Skipped, with their milestone | coverage (M1: no public `shar_` fn yet), `surface_parity.py` and `rust_test_ledger.py` (M1), the example (M7), `deps --locked --features bioenergetics` (part 3b, probe P12) |
+
+The first full run failed one step, the per-file lint: a comment line of `p2_rem_euclid.cyr` over 120 characters. That
+is the kind of thing the gate is for. It was fixed, and the run repeated clean.

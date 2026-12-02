@@ -38,6 +38,10 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   function by function), `layout.py` (packed struct layouts, the field-address helpers, and a self-test against the
   compiler), `libm_model.py` (Rust 1.2.0's own bits with glibc, for class F) and `cr_verify.py` (every primitive
   against MPFR on about 10⁶ arguments, on x86_64 ELF, aarch64 and PE: all correctly rounded, identical everywhere).
+- **The gates and probes** (M0 part 3a): `scripts/gates.sh` runs every gate on x86_64 ELF, PE (wine) and aarch64
+  (qemu), one step at a time; `scripts/probes/run.sh` checks probes P0 (the language facts, which confirm the
+  struct-call-into-field miscompile still hits f32 vectors), P1 (the math check, pinned per target), P2 (`rem_euclid`
+  against its Python model) and P8 (float hygiene) on all three.
 - **binary32 `powf`** (`_shar_cr_powf`): allometry's limb offset is a binary32 `powf` in 1.2.0, which the plan had
   listed as f64.
 

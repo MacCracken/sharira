@@ -1,8 +1,9 @@
 # Probe 2 (port plan §5 step 9; P2): src/mathx.cyr's `_shar_rem_euclid` (binary32) and `_shar64_rem_euclid`
 # (binary64) — Rust's `x.rem_euclid(y)` on the exact `fmod` (UPSTREAM(L2)) — on 10^6 seeded arguments per precision,
 # against scripts/probes/p2_rem_euclid.py, which draws the same arguments from the same xorshift64* and computes Rust's
-# rem_euclid with Python's exact math.fmod. Both print the same lines: a count, an FNV-1a-64 digest of every result's
-# bits (a NaN as the canonical quiet NaN: class A matches any NaN), and the first 8 results. scripts/probes/run.sh requires them identical on x86_64 ELF, aarch64 and PE.
+# rem_euclid with Python's exact math.fmod. Both print the same lines: a count, an FNV-1a-64 digest of every
+# result's bits (a NaN as the canonical quiet NaN: class A matches any NaN), and the first 8 results.
+# scripts/probes/run.sh requires them identical on x86_64 ELF, aarch64 and PE.
 #
 # The arguments: half are raw bit patterns (every class: NaN, ±inf, ±0, subnormals, huge), half are whole numbers k
 # (|k| < 2^20) and their neighbours (k, k + 1 ulp, k − 1 ulp, k ± 0.25, k − 0.75); the divisor is 1.0 (gait's cycle

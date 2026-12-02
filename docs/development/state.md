@@ -19,9 +19,25 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M0 part 1: steps 0–3 (freeze checks, scaffold, repairs, ADRs, manifest) | done 2026-12-02 |
 | M0 part 2a: steps 4–7 on the shared math (math check, oracle core, vendored primitives, constants, harness) | done 2026-12-02 |
 | M0 part 2b: sharira's own generators (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) | done 2026-12-02 |
-| M0 part 3: steps 8–10 (three-target gates, probes P0–P12, upstream drafts) | next |
+| M0 part 3a: step 8 (`scripts/gates.sh`, the three-target baselines) and probes P0, P1, P2, P8 | done 2026-12-02 |
+| M0 part 3b: probes P3 (the 2³² midpoint scan), P6, P9, P10, P12 | next |
+| M0 part 3c: step 10, the upstream drafts | — |
 | M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream drafts) | — |
 | M1a–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M0 part 3a, 2026-12-02** (`port-parity.md` §6–§7):
+- **Step 8:** `scripts/gates.sh` runs every gate one step at a time. Its first clean run exits 0 on every step in
+  138 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64. Coverage, the parity ledgers, the
+  example and the `bioenergetics` lock report SKIP with their milestones.
+- **Probes** (`scripts/probes/run.sh`, on all three targets against their references):
+  - **P0**, the language facts (new): layouts, nested offsets, typed-pointer scaling, and four compile-time facts.
+    The struct-call-into-field miscompile still reproduces on sharira's f32 vectors, so the `CLAUDE.md` rule stays.
+  - **P1**, the math check (renamed from part 2a's `p0_math`): its output is pinned. aarch64 differs only in the sign
+    of 9 default NaNs (x86 negative, ARM positive, Rust unspecified), so it has its own pin.
+  - **P2**, `rem_euclid` on 2·10⁶ seeded arguments: identical to its Python model.
+  - **P8**, float hygiene: no FMA contraction, positional literals exact, negation's sign; exponent literals still
+    refused.
+- **Moved to their milestones:** P4 (M1b), P5 (M2c/M3), P7 (M1a), P11 (M1), P12's tick rows (M4).
 
 **M0 part 2b, 2026-12-02** (`port-parity.md` §1.1, §3–§5):
 - **`scripts/oracle/glam.py`:** glam 0.29.3's scalar path, every function cited by file and line, at either precision,
@@ -151,10 +167,12 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 
 ## Next
 
-M0 part 3:
-- **Step 8:** `scripts/gates.sh`, every gate on x86_64 ELF, PE (wine) and aarch64 (qemu), one target at a time,
-  and the three-target baselines of the corpus.
-- **Step 9:** probes P0–P12 (port plan §5). P3's exhaustive midpoint enumeration over all 2³² binary32 inputs is
-  among them.
-- **Step 10:** upstream drafts in `docs/development/issues/`. L7, the field address, has its evidence now; so does
-  an addendum on the shift operators.
+M0 part 3b:
+- **P3:** every binary32 argument (all 2³²) of `expf`, `logf`, `sinf`, `cosf` and `acosf` whose binary64 result is a
+  binary32 midpoint, each checked against MPFR and added as a golden row.
+- **P6:** f32 drift and stalls (port plan §3.2), Python only.
+- **P9:** cost of the correctly rounded primitives and of struct copies.
+- **P10:** bare-metal ELF and AGNOS userspace builds.
+- **P12:** rasayan 2.0.1 resolved and locked under `--features bioenergetics`, with no symbol collision.
+
+Then M0 part 3c: the upstream drafts.
