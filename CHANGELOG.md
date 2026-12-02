@@ -34,6 +34,17 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **The parity harness** (`tests/parity.tcyr`): 17,346 golden rows, all ok; **`scripts/gen_f64.py`**, the f64-tier
   transform; **probe 0** (`scripts/probes/p0_math.cyr`), which found that Cyrius's `>>` is the logical shift and
   `>>>` the arithmetic one.
+- **The rest of the reference tooling** (M0 part 2b): `scripts/oracle/glam.py` (glam 0.29.3's scalar path, cited
+  function by function), `layout.py` (packed struct layouts, the field-address helpers, and a self-test against the
+  compiler), `libm_model.py` (Rust 1.2.0's own bits with glibc, for class F) and `cr_verify.py` (every primitive
+  against MPFR on about 10⁶ arguments, on x86_64 ELF, aarch64 and PE: all correctly rounded, identical everywhere).
+- **binary32 `powf`** (`_shar_cr_powf`): allometry's limb offset is a binary32 `powf` in 1.2.0, which the plan had
+  listed as f64.
+
+### Fixed
+- **crf32**: `atan2f`'s midpoint tie-break returned a tie for an exact tiny quotient at a binary32 subnormal midpoint,
+  where the true value lies toward zero (`atan2f(3·2⁻¹⁴⁹, 2)` gave `0x00000002`, should be `0x00000001`); found by
+  `cr_verify.py`'s exact-quotient family before any module used it.
 
 ## [1.2.0] - 2026-12-01
 

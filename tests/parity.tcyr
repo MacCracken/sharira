@@ -81,6 +81,7 @@ fn _par_math32(fp, fl): i64 {
     if (_par_eq(fp, fl, "f32::min") == 1) { _par_got_g(_shar_min(x, y)); return 1; }
     if (_par_eq(fp, fl, "f32::rem_euclid") == 1) { _par_got_g(_shar_rem_euclid(x, y)); return 1; }
     if (_par_eq(fp, fl, "f32::atan2") == 1) { _par_got_g(_shar_cr_atan2f(x, y)); return 1; }
+    if (_par_eq(fp, fl, "f32::powf") == 1) { _par_got_g(_shar_cr_powf(x, y)); return 1; }
     if (_par_eq(fp, fl, "f32::clamp") == 1 && _par_in_n == 3) {
         var hi: f32 = _par_in(2);
         _par_got_g(_shar_clamp(x, y, hi));
@@ -221,7 +222,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f32::sin_cos") == 1 || _par_eq(fp, fl, "f64::sin_cos") == 1) { return 0; }
     if (_par_eq(fp, fl, "f32::acos") == 1 || _par_eq(fp, fl, "f64::acos") == 1) { return 0; }
     if (_par_eq(fp, fl, "f32::atan2") == 1 || _par_eq(fp, fl, "f64::atan2") == 1) { return 0; }
-    if (_par_eq(fp, fl, "f64::powf") == 1) { return 0; }
+    if (_par_eq(fp, fl, "f32::powf") == 1 || _par_eq(fp, fl, "f64::powf") == 1) { return 0; }
     return 0 - 1;
 }
 

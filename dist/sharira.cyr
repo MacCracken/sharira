@@ -4503,9 +4503,9 @@ fn _shar_km_acos_acc_td(x: f64, out) {
 # islands (allometry's power laws, the bridges) call them by these same names: scripts/gen_f64.py's renaming never
 # touches a `_shar64_` name, so an island reads the same in both tiers.
 #
-# The f32 tier's `_shar_cr_expf`, `_logf`, `_sinf`, `_cosf`, `_sincosf`, `_acosf` and `_atan2f` give the binary32
-# nearest the exact result, for every binary32 argument, by soorat's method (soorat src/crf32.cyr, `_sr_cr_cosf`;
-# jantu's `_jnt_cr_*` on the same helpers):
+# The f32 tier's `_shar_cr_expf`, `_logf`, `_sinf`, `_cosf`, `_sincosf`, `_acosf`, `_atan2f` and `_powf` give the
+# binary32 nearest the exact result, for every binary32 argument, by soorat's method (soorat src/crf32.cyr,
+# `_sr_cr_cosf`; jantu's `_jnt_cr_*` on the same helpers):
 # - The correctly rounded binary64 result y is within half a binary64 ulp of the exact value v, and every binary32
 #   midpoint is a binary64 value. So narrowing y to binary32 (`f32_from`, round to nearest even) gives the correctly
 #   rounded binary32, unless y is itself a binary32 midpoint.
@@ -4514,7 +4514,8 @@ fn _shar_km_acos_acc_td(x: f64, out) {
 #   A tie keeps `f32_from`'s nearest even, which is right for an exact value.
 # - Exact values: exp, ln, sin, cos, acos and atan2 are transcendental at every algebraic argument where their value
 #   is not 0 (Lindemann–Weierstrass; acos and atan2 take rational multiples of π, which are transcendental too), so
-#   v = y happens only at 0, which is no midpoint.
+#   v = y happens only at 0, which is no midpoint, and at atan2's exact tiny quotients (handled in its side). pow's
+#   exact cases come from kimiya's `_km_pow_exact` (see `_shar_pow_side`).
 # The narrowing's midpoint arguments are enumerated over all 2^32 inputs of each one-argument function at M0 part 3
 # (probe P3), and each becomes a golden row; atan2f gets a dense MPFR sweep. Rust 1.2.0's glibc `expf` etc. are not
 # correctly rounded everywhere (soorat measured `cosf` misrounding about 1 argument in 75): class F, measured, not
@@ -4692,8 +4693,10 @@ fn _shar_acos_side(x: f64, y: f64): i64 {
 # When |n/d| < 2^-59 (`_km_atan2_tiny`): an octant other than 0 rounds to π/2 or π, no binary32 midpoint; in octant 0
 # the value is q − q³/3 + … with q = n/d, and q³/3 is below 2^-119 of q, far inside any distance from a non-exact
 # quotient of two binary32 values to its binary64 rounding (at least 2^-77 of q), so the side is the sign of q − q0
-# for q0 = RN(n/d), which Dekker's remainder gives exactly. (An exact q has at most 24 significant bits and is no
-# midpoint, so it never reaches here.)
+# for q0 = RN(n/d), which Dekker's remainder gives exactly. An exact q (remainder 0) is the binary64 result itself,
+# and it can be a binary32 midpoint in the subnormal range ((2K+1)·2^-150, e.g. atan2f(3·2^-149, 2)); the value
+# atan q lies just below q, so the side is −1 there (kimiya's `_km_atan2_tiny` lowers an exact quotient by q0·2^-100
+# for the same reason). Found by scripts/oracle/cr_verify.py's exact-quotient family, M0 part 2b.
 #must_use
 fn _shar_atan2_side(y: f64, x: f64, r: f64): i64 {
     var uy = load64(&y);
@@ -4719,6 +4722,7 @@ fn _shar_atan2_side(y: f64, x: f64, r: f64): i64 {
         var p, pe = _shar_km_two_prod(q0, md);
         var r1: f64 = (mn - p) - pe;              # exact: md·(q − q0)
         s = _shar_sign(r1);
+        if (s == 0) { s = 0 - 1; }                # exact q: atan q < q
     } else {
         var sc: f64 = _shar_km_cr_pow2(en - ed);
         var n: f64 = mn * sc;                     # exact: n/d ≥ 2^-60
@@ -4728,6 +4732,27 @@ fn _shar_atan2_side(y: f64, x: f64, r: f64): i64 {
         s = _shar_td_side0(buf[0], buf[1], buf[2], ar);
     }
     if (uy < 0) { s = 0 - s; }                    # r = −|r| for y < 0: v − r flips with it
+    return s;
+}
+
+# The sign of x^y − r for x > 0 finite and 0 < |y| < 2^64, as kimiya's `_km_pow_pos_acc` computes x^y: an exact case
+# by `_km_pow_exact`, else e^(y·ln x) by the accurate ln and exp cores. r is the candidate for |x^y|. (jantu's
+# `_jnt_pow_side`.) Exact cases: `_km_pow_exact` returns RN(x^y), which is x^y itself whenever it could be a binary32
+# midpoint: an f64 midpoint x^y = a^p·2^n rounding onto one would need a^p ≡ ±1 (mod 2^29), impossible for a
+# binary32 x (a < 2^24) and p ≤ 34.
+#must_use
+fn _shar_pow_side(ax: f64, y: f64, r: f64): i64 {
+    var found, rx = _shar_km_pow_exact(ax, y);
+    if (found == 1) {
+        var dx: f64 = rx - r;
+        return _shar_sign(dx);
+    }
+    var lb: f64[3];
+    _shar_km_ln_acc_td(ax, &lb);
+    var z0, z1, z2 = _shar_km_td_mul_d(lb[0], lb[1], lb[2], y);
+    var eb: f64[3];
+    var e = _shar_km_exp_acc_core(z0, z1, z2, &eb);
+    var s = _shar_td_side(e, eb[0], eb[1], eb[2], r);
     return s;
 }
 
@@ -4816,6 +4841,21 @@ fn _shar_cr_atan2f(y: f32, x: f32): i64 {
     var r: f64 = _shar_km_cr_atan2(yd, xd);
     if (_shar_f32_is_mid(r) == 0) { return f32_from(r); }
     var s = _shar_atan2_side(yd, xd, r);
+    return _shar_f32_pick(r, s);
+}
+
+# x^y, correctly rounded to binary32, as bits. A negative result (x < 0, y an odd integer) is −|x|^y, so the side is
+# taken on magnitudes. Mirrors `f32::powf` (allometry's limb offset, `mass_f.powf(0.33)`).
+#must_use
+fn _shar_cr_powf(x: f32, y: f32): i64 {
+    var xd: f64 = f32_to(x);
+    var yd: f64 = f32_to(y);
+    var r: f64 = _shar_km_cr_pow(xd, yd);
+    if (_shar_f32_is_mid(r) == 0) { return f32_from(r); }
+    var ax: f64 = f64_abs(xd);
+    var ar: f64 = f64_abs(r);
+    var s = _shar_pow_side(ax, yd, ar);
+    if (r < 0.0) { s = 0 - s; }
     return _shar_f32_pick(r, s);
 }
 

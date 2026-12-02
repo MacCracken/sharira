@@ -42,6 +42,8 @@ SELF_TEST = "--self-test" in sys.argv
 # Hand-written files that serve both tiers (or neither): never transformed.
 SHARED = {"main", "constants", "crmath", "crmath_data", "crf32", "mathx", "error", "logging", "json", "fmtf",
           "layout_data"}
+# Files in src/f64/ another generator owns: scripts/oracle/layout.py writes the f64 tier's address helpers.
+OWNED_ELSEWHERE = {"layout_data.cyr"}
 # Functions with a hand-written f64 twin, by f32 name: `slerp` takes the correctly rounded acos in the f64 tier
 # (port plan D15, ADR 002 row 10); it joins this table when the vector layer lands (M1b).
 EXCEPTIONS = {}
@@ -232,7 +234,7 @@ def main():
         f64dir = os.path.join(ROOT, "src", "f64")
         if os.path.isdir(f64dir):
             for f in os.listdir(f64dir):
-                if os.path.join("src", "f64", f) not in files:
+                if f not in OWNED_ELSEWHERE and os.path.join("src", "f64", f) not in files:
                     stale.append(os.path.join("src", "f64", f) + " (no f32 source)")
         if stale:
             print(f"gen_f64: stale: {', '.join(sorted(stale))} (regenerate: python3 -I -B scripts/gen_f64.py .)")

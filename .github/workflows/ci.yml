@@ -51,6 +51,10 @@ jobs:
           python3 -I -B scripts/vendor_crmath.py . --check
           python3 -I -B scripts/gen_f64.py . --self-test
           python3 -I -B scripts/gen_f64.py . --check
+          python3 -I -B scripts/oracle/glam.py
+          python3 -I -B scripts/oracle/layout.py --check .
+          python3 -I -B scripts/oracle/layout.py --self-test .
+          python3 -I -B scripts/oracle/libm_model.py --report .
           cyrius distlib --check
 
       - name: Build

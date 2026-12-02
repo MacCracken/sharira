@@ -113,24 +113,78 @@ The `CLAUDE.md` rule follows from this.
     call them too.
 - **First check, 2026-12-02:** 14 values against Python's correctly rounded binary64 narrowed to binary32 (exact away
   from midpoints) agreed bit for bit, the tiny-quotient atan2 included.
-- **The corpus** then checks each function over thousands of arguments at 0 ulp (§2).
-- **Still to come (M0 part 3, probe P3):**
-  - the exhaustive midpoint enumeration over all 2³² inputs for the one-argument functions;
-  - a dense sweep for `atan2f` and the f64 `pow`.
+
+### 1.1 The dense sweep (M0 part 2b, 2026-12-02)
+
+`scripts/oracle/cr_verify.py` (mastishk's method, kimiya 2.0.1's argument families, sharira's call-site families)
+runs every vendored primitive on about 10⁶ arguments, and each binary32 function on about 2·10⁵, against MPFR:
+- on x86_64 ELF, aarch64 (qemu) and x86_64 PE (wine), one target at a time;
+- binary64: with the accurate path forced on about 10⁵ arguments each, and the fast path checked against the full
+  result wherever its rounding test passes;
+- binary32: with the binary64 value each narrows checked at 53 bits, and its midpoint flag against the script's own
+  test.
+
+The full run took 345 s; `--quick` (ELF + aarch64) takes about 40 s. **Every row is identical on all three targets:
+the same bits and the same fast-path flags.**
+
+| Function | Arguments | Accurate path forced | Mismatches | Fast/full differ |
+|---|---|---|---|---|
+| exp | 1,321,281 | 100,870 | 0 | 0 |
+| ln | 1,201,725 | 100,563 | 0 | 0 |
+| pow | 1,517,081 | 101,519 | 0 | 0 |
+| sin | 1,271,952 | 100,649 | 0 | 0 |
+| cos | 1,271,952 | 100,649 | 0 | 0 |
+| sincos (both outputs) | 1,271,952 | 100,649 | 0 | 0 |
+| acos | 1,176,731 | 100,615 | 0 | 0 |
+| atan2 | 1,177,126 | 101,340 | 0 | 0 |
+
+| binary32 | Arguments | Mismatches | Narrowed binary64: mismatches | Midpoints tie-broken |
+|---|---|---|---|---|
+| expf | 242,811 | 0 | 0 | 0 |
+| logf | 231,674 | 0 | 0 | 0 |
+| sinf | 204,276 | 0 | 0 | 4 |
+| cosf | 204,184 | 0 | 0 | 8 |
+| sincosf | 206,213 | 0 | 0 | 12 |
+| acosf | 231,436 | 0 | 0 | 0 |
+| atan2f | 216,202 | 0 (1,650 before the fix below) | 0 | 3,338 |
+| powf | 197,165 | 0 | 0 | 99 |
+
+The one-argument functions' samples include a screened near-midpoint section, and the 12 sin / cos midpoint arguments
+from jantu's all-2³² scan (all handled). The special values and published hard cases agree with MPFR everywhere.
+glibc differs from MPFR on some of them (reported, not gated): exp 1, pow 2, sin 2, cos 3, sinf 2, cosf 8.
+
+**A defect the sweep found, and its fix.** `_shar_atan2_side` mishandled exact tiny quotients. In octant 0, when y/x
+is exact and lands on a binary32 subnormal midpoint (2K+1)·2⁻¹⁵⁰, Dekker's remainder is 0, and the side function
+returned 0 (a tie), so `f32_from` rounded to even. The true value atan(q) is just below q, so the result must go
+toward zero: for example `atan2f(3·2⁻¹⁴⁹, 2)` is `0x00000001`, where the port gave `0x00000002`.
+- **Scope.** All 1,650 mismatches of the first full run were this case, with |x| ≥ 2. sharira's own call sites
+  (glam's Euler extraction, |x| ≤ 1) cannot reach it, but any `f32::atan2` caller can.
+- **The wrong premise.** The comment claimed an exact quotient "is no midpoint", which is false in the subnormal
+  range. kimiya's binary64 `_km_atan2_tiny` handles the same case by lowering an exact quotient by q0·2⁻¹⁰⁰.
+- **The fix:** an exact quotient's side is −1 before the flip for y's sign. With it, 0 mismatches on all three
+  targets.
+
+**A gap the sweep found.** `allometry.rs:286` calls `mass_f.powf(0.33)` on a binary32 `mass_f`: 1.2.0 has one binary32
+`powf`, which the plan had listed as f64. Part 2b added `_shar_cr_powf` (jantu's method, on kimiya's `_km_pow_exact`
+and accurate ln and exp cores), its golden rows, its parity dispatch and its sweep. The plan and ADR 003 are amended.
+
+**Still to come (M0 part 3, probe P3):** the exhaustive enumeration over all 2³² inputs of the one-argument binary32
+functions, listing every argument whose binary64 result is a binary32 midpoint.
 
 ## 2. The golden corpus and the harness (M0 steps 5–7, 2026-12-02)
 
-`python3 -I -B scripts/oracle/gen.py --write .` writes 17,346 rows:
+`python3 -I -B scripts/oracle/gen.py --write .` writes 18,111 rows (17,346 at part 2a; part 2b added the 765
+binary32 `powf` rows):
 - `constants`: 21, class A;
-- `math`: 17,325, both tiers (A 6,077, B 2,080, C 9,168).
+- `math`: 18,090, both tiers (A 6,077, B 2,080, C 9,933).
 
-`gen.py --check` reproduces them against `scripts/oracle/digests.txt`. `mpfr_ref.py --check` re-evaluates all 9,168
+`gen.py --check` reproduces them against `scripts/oracle/digests.txt`. `mpfr_ref.py --check` re-evaluates all 9,933
 class-C rows against MPFR 4.2.2, with 0 failed.
 
 `cyrius test tests/parity.tcyr` on x86_64 ELF:
 
 ```
-=== parity summary: 2 modules, 0 failing | rows: 17346 ok, 0 failed, 0 measured, 0 pending, 0 accepted (ADR 3: 0), 0 glibc-matching (failed) ===
+=== parity summary: 2 modules, 0 failing | rows: 18111 ok, 0 failed, 0 measured, 0 pending, 0 accepted (ADR 3: 0), 0 glibc-matching (failed) ===
 ```
 
 The same holds under `cyrius test --bounds`.
@@ -146,3 +200,62 @@ The same holds under `cyrius test --bounds`.
 
 `f64_max` / `f64_min` differ from Rust on 45 of their 624 rows each: the rows with a NaN second operand. `f64_clamp`
 agrees on all 272. The three-target baselines (x86_64 PE, aarch64) are M0 part 3.
+
+## 3. glam's scalar path, transcribed (M0 step 5, part 2b, 2026-12-02)
+
+`scripts/oracle/glam.py` transcribes the glam 0.29.3 operations sharira 1.2.0 calls, from the scalar path's files
+(`src/f32/vec3.rs`, `vec2.rs`, `scalar/vec4.rs`, `scalar/quat.rs`, `mat3.rs`, `scalar/mat4.rs`, `euler.rs`,
+`math.rs`), each cited by file and line, at binary32 or binary64. Points the transcription settled:
+- **`normalize` is `v · (1 / √(v·v))`**, not `v / |v|`; `try_normalize` and `normalize_or_zero` accept the reciprocal
+  only when it is finite and positive.
+- **`Quat * Vec3`** is `v·(w² − b·b) + b·(2(v·b)) + (b × v)·(2w)`; **`Quat * Quat`** is the four four-term sums in
+  glam's order; **`-q`** is `q · −1`.
+- **Euler XYZ.** `from_euler` negates the y angle and multiplies one component by −1 (parity even); `to_euler` goes
+  through `Mat3::from_quat`, switches branch at `cy > 16·ε`, and negates all three angles, so
+  `to_euler(IDENTITY)` is (−0, +0, −0), and the degenerate branch's third angle is −0.
+- **`slerp`** lerps above `dot > 1 − ε` and otherwise takes three separate `sin` calls around `acos_approx`. **glam's
+  f32 `acos_approx` is DirectXMath's 7-degree polynomial, but its f64 one is `acos(clamp(x, −1, 1))`**
+  (`src/f64/math.rs:116`): the f64 tier's `slerp` with the correctly rounded `acos` is glam's own `DQuat::slerp`, not a
+  divergence (D15 and ADR 006 amended). The polynomial's literals round to the nearest binary32 as rustc rounds them
+  (`1.5707963` is `0x3fc90fda`, one ulp below f32 π/2).
+- **`transform_point3` and `mul_vec4`** accumulate in different textual orders; IEEE addition commutes, so each
+  `a + res` is `res + a` exactly.
+
+Its self-checks (both precisions): unit-norm quaternions, a quarter turn about Z, Euler round trips, `from_mat3`
+inverting `Mat3::from_quat` up to sign, q·q⁻¹ = 1, `transform_point3` as rotate-then-translate, `Mat4` products,
+`slerp`'s ends and lerp branch, `acos_approx` within 2·10⁻⁶ of `acos` in binary32 and equal to it in binary64, and
+`to_euler(IDENTITY)`'s signed zeros. The bit-for-bit check against `src/vecmath.cyr` is probe P4 (M1b). glam's SSE2
+orders, for class F's x86_64 model, join there too.
+
+## 4. Field layouts (M0 step 5, part 2b, 2026-12-02)
+
+`scripts/oracle/layout.py` computes every struct's layout from its declaration, with the guide's rules: fields
+**packed** (no padding), the widths of "Field types (v6.6.10)", nested structs inline. Its `--self-test` compiled a
+sample with the project's toolchain:
+- probe 0's bone record, `SharVec3`, `SharQuat` and a mixed-width struct `{ a: u8; b: i64; c: f32; d: u16; e:
+  SharVec3; f: f64; }` (35 bytes);
+- their f64 twins (`Shar64Bone` 88 bytes, `Shar64Mixed` 51).
+
+**74 of 74 checks pass**, warning-free: every `sizeof`, every scalar field (nested ones by path, `b.local_rotation.x`)
+written through the field and read back at the model's offset, and every generated helper's address. The helpers'
+form — an untyped parameter and a `*T` return, `fn _shar_bone_local_rotation_at(p): *SharQuat { return p + 36; }` —
+compiles without the typed-pointer warning. The f64 tier's helpers go to `src/f64/layout_data.cyr`, because they name
+`Shar64*` types the f32 bundle does not have.
+
+## 5. Class F: Rust 1.2.0's own bits (M0 step 5, part 2b, 2026-12-02)
+
+`scripts/oracle/libm_model.py --report .` recomputes every class-C golden row with glibc 2.44's functions (x86_64),
+which is what sharira 1.2.0's float methods call, and compares them with the reference (measured, never gated):
+
+| Function | Rows | Misrounded by glibc | Max |
+|---|---|---|---|
+| `f32::cos` | 424 | 9 | 1 ulp |
+| `f32::sin_cos` | 424 | 9 (the cos half) | 1 ulp |
+| `f32::sin` | 424 | 2 | 1 ulp |
+| `f32::ln` | 524 | 2 | 1 ulp |
+| `f32::exp`, `f32::acos`, `f32::atan2`, `f32::powf` | 825, 536, 929, 765 | 0 | — |
+| `f64::powf` | 982 | 0 | — |
+
+glibc's `cosf` misrounds about 1 row in 47 here (soorat measured about 1 in 75 over its own arguments). Every such row
+is one where the port's f32 tier and Rust 1.2.0 differ in the last bit, by design (ADR 003). The model's other half,
+glam's SSE2 order, joins at M1b.

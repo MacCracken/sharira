@@ -61,8 +61,11 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
 4. **`slerp`**:
    - **f32 tier:** keeps glam's `acos_approx`, transcribed as the polynomial it is (class B), because it is the
      function's definition in 1.2.0.
-   - **f64 tier:** uses the correctly rounded `acos`, since an f32-grade polynomial is far below binary64 accuracy.
-     This is a hand-written exception in `gen_f64.py` and ADR 002 row 10.
+   - **f64 tier:** glam's own f64 definition: `acos_approx` is `acos(clamp(x, −1, 1))` at f64 (glam
+     `src/f64/math.rs:116`), the true arc cosine, here the correctly rounded one. So the f64 tier's `slerp` is glam's
+     `DQuat::slerp`, not a divergence; it is a hand-written exception in `gen_f64.py` only because the transform
+     cannot turn the f32 polynomial into it (ADR 002 row 10). *(Amended 2026-12-02, M0 part 2b: found while
+     transcribing glam for `scripts/oracle/glam.py`.)*
    - Probe P4 measures `acos_approx` against the correctly rounded `acosf` over every f32 in [−1, 1].
 5. **`convex_hull_2d` is transcribed** from hisab 1.4 into `src/biomechanics.cyr`, on finite points only (ADR 002
    row 11). On finite points any correct sort gives the same hull, so its unstable sort is no longer a hazard.

@@ -419,8 +419,8 @@ def math_rows():
     """Each Rust float method sharira's library calls, directly or inside glam (port plan §8.1), in both tiers, over
     special values, sharira's ranges and seeded draws. Classes: A for the exact ones, B for one correctly rounded
     operation (sqrt, powi's products, the degree conversions), C for the correctly rounded transcendentals. `powf` and
-    the precision crossings run once: the f64 islands' pow is binary64 in both tiers, and `as f64` / `as f32` cross
-    from one tier's format to the other."""
+    the precision crossings run once each: the f64 islands' pow is binary64 in both tiers, allometry's one f32 powf is
+    binary32 (the f64 tier's twin is the f64 pow), and `as f64` / `as f32` cross from one format to the other."""
     m = g.Module("math")
     bounds = clamp_bounds()
     for t in TIERS:
@@ -599,6 +599,20 @@ def math_rows():
         a = rng.log_uniform(-3, 5)
         b = exps[rng.int(2, 10)] if rng.unit() < 0.6 else rng.uniform(-2.0, 2.0)
         m.row("f64::powf", "C", [T(a), T(b)], [T(mpfr_ref.pow(a, b))])
+
+    # f32 powf (C, binary32): allometry's limb offset `mass_f.powf(0.33)` (mass_f = mass_kg as f32), the one binary32
+    # powf of 1.2.0's library; masses 1e-3 ... 1e4 kg, the exponent's neighbours, and C99's specials.
+    rng = Rng(0x73686172 + 2)
+    G = g.g
+    e32 = [f32(v) for v in (0.0, -0.0, 0.5, 1.0, 0.33, -0.33, 2.0, 3.0, -1.0, INF, NAN)]
+    b32 = T32.specials()[:8] + [INF, NAN, f32(3.0), f32(70.0), f32(0.02), f32(1e-3), f32(1e4)]
+    for a in b32:
+        for b in e32:
+            m.row("f32::powf", "C", [G(a), G(b)], [G(mpfr_ref.powf(a, b))])
+    for _ in range(600):
+        a = f32(rng.log_uniform(-3, 4))
+        b = f32(0.33) if rng.unit() < 0.6 else f32(rng.uniform(-2.0, 2.0))
+        m.row("f32::powf", "C", [G(a), G(b)], [G(mpfr_ref.powf(a, b))])
 
     # The crossings (A): Rust's `x as f64` from f32 (exact) and `x as f32` from f64 (one rounding to nearest even).
     rng = Rng(0x73686172 + 1)

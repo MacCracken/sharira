@@ -53,6 +53,9 @@ python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory: digest
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C and -T row against MPFR
 python3 -I -B scripts/vendor_crmath.py . --check  # src/crmath*.cyr against kimiya's tag
 python3 -I -B scripts/gen_f64.py . --check        # src/f64/ is the transform of the f32 tier
+python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
+python3 -I -B scripts/oracle/layout.py --check .  # the field-address helpers and the layout test are current
+python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives against MPFR, ELF + aarch64
 ```
 
 Generated files are never edited by hand: `src/constants.cyr`, `src/layout_data.cyr`, `src/<module>_data.cyr` and

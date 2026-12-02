@@ -18,9 +18,28 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 |---|---|
 | M0 part 1: steps 0–3 (freeze checks, scaffold, repairs, ADRs, manifest) | done 2026-12-02 |
 | M0 part 2a: steps 4–7 on the shared math (math check, oracle core, vendored primitives, constants, harness) | done 2026-12-02 |
-| M0 part 2b: sharira's own generators (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) | next |
+| M0 part 2b: sharira's own generators (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) | done 2026-12-02 |
+| M0 part 3: steps 8–10 (three-target gates, probes P0–P12, upstream drafts) | next |
 | M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream drafts) | — |
 | M1a–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M0 part 2b, 2026-12-02** (`port-parity.md` §1.1, §3–§5):
+- **`scripts/oracle/glam.py`:** glam 0.29.3's scalar path, every function cited by file and line, at either precision,
+  with pluggable transcendentals; self-checks at both. glam's f64 `acos_approx` is the true `acos(clamp)`, so the f64
+  tier's `slerp` is glam's own (D15, ADR 002 row 10, ADR 006 amended). The SSE2 orders join at M1b.
+- **`scripts/oracle/layout.py`:** packed layouts from the struct declarations; the `_at` helpers (f32 in
+  `src/layout_data.cyr`, f64 in `src/f64/layout_data.cyr`, which `gen_f64.py` leaves to it) and the layout test. Its
+  self-test passes 74 of 74 compiler checks on probe 0's bone record, a mixed-width struct and their f64 twins.
+- **`scripts/oracle/libm_model.py`:** Rust 1.2.0's x86_64 bits with glibc 2.44's functions; on the corpus glibc
+  misrounds `cosf` 9 of 424, `sinf` 2, `logf` 2 (class F, measured).
+- **`scripts/oracle/cr_verify.py`:** every primitive on about 10⁶ arguments (binary64) or 2·10⁵ (binary32), on ELF,
+  aarch64 and PE: all correctly rounded and identical on every target. It found two things, both fixed here:
+  - `atan2f`'s tie-break was wrong for exact tiny quotients at a binary32 subnormal midpoint (1,650 arguments, all
+    with |x| ≥ 2, unreachable from sharira's own call sites);
+  - allometry's `mass_f.powf(0.33)` is a binary32 `powf`, which the plan had listed as f64. `_shar_cr_powf` was added,
+    with 765 golden rows and its sweep (197,165 arguments, 99 midpoints).
+- **Corpus:** 18,111 rows, all ok on x86_64 ELF and `--bounds`; `mpfr_ref.py --check` agrees on all 9,933 class-C
+  rows. CI adds the glam, layout and class F checks. `cyrius audit` is clean.
 
 **M0 part 2a, 2026-12-02** (`port-parity.md` §0–§2):
 - **Step 4, the math check:** `scripts/probes/p0_math.cyr`, jantu's probe 0 with mastishk's `powi` section, `as u16`
@@ -116,7 +135,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 ## Tests
 
-The smoke suite has 2 assertions, and the parity harness replays 17,346 golden rows. The Rust test ledger stands at
+The smoke suite has 2 assertions, and the parity harness replays 18,111 golden rows. The Rust test ledger stands at
 0 of 244 (236 unit, 6 integration, 2 doc).
 
 ## Dependencies
@@ -132,11 +151,10 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 
 ## Next
 
-M0 part 2b, sharira's own generators:
-- `scripts/oracle/glam.py`: glam 0.29.3's scalar operations, each citing its source line (D15), with the SSE2 orders
-  for class F;
-- `scripts/oracle/layout.py`: every struct's field offsets for both tiers, and the layout test;
-- `scripts/oracle/libm_model.py`: 1.2.0's x86_64 bits (glibc's f32 functions, glam's SSE2 order);
-- `scripts/oracle/cr_verify.py`: the dense MPFR sweep of the vendored primitives.
-
-Then M0 part 3: the three-target baselines, probes P0–P12 and the upstream drafts.
+M0 part 3:
+- **Step 8:** `scripts/gates.sh`, every gate on x86_64 ELF, PE (wine) and aarch64 (qemu), one target at a time,
+  and the three-target baselines of the corpus.
+- **Step 9:** probes P0–P12 (port plan §5). P3's exhaustive midpoint enumeration over all 2³² binary32 inputs is
+  among them.
+- **Step 10:** upstream drafts in `docs/development/issues/`. L7, the field address, has its evidence now; so does
+  an addendum on the shift operators.

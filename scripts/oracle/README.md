@@ -16,18 +16,24 @@ python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against
 python3 -I -B scripts/vendor_crmath.py . --check     # src/crmath*.cyr against kimiya's 2.0.1 tag
 python3 -I -B scripts/gen_f64.py . --check           # src/f64/ is the transform of the f32 tier
 python3 -I -B scripts/gen_f64.py . --self-test       # the transform on its sample module
+python3 -I -B scripts/oracle/glam.py                 # glam's scalar path: self-checks at both precisions
+python3 -I -B scripts/oracle/layout.py --check .     # src/layout_data.cyr and tests/layout.tcyr are current
+python3 -I -B scripts/oracle/layout.py --self-test . # the layout model against the compiler, on a sample
+python3 -I -B scripts/oracle/libm_model.py --report .   # class F: where Rust 1.2.0's glibc bits differ (measured)
+python3 -I -B scripts/oracle/cr_verify.py --quick    # the vendored primitives against MPFR, ELF + aarch64
 ```
 
 | File | What it is |
 |---|---|
 | `golden.py` | Format 1: the token codec and the file writer. jantu's (mastishk's, rasayan 2.0.1's), with the binary32 `g:` token and Rust's f32 Debug text for its notes |
-| `mpfr_ref.py` | The MPFR binding: correctly rounded `exp`, `log`, `sin`, `cos`, `acos`, `atan2` and `pow` in binary64 and binary32 (`pow` used at binary64 only, by the f64 islands); the self-checks; `--check` |
+| `mpfr_ref.py` | The MPFR binding: correctly rounded `exp`, `log`, `sin`, `cos`, `acos`, `atan2` and `pow` in binary64 and binary32 (`pow` at binary64 for the f64 islands, at binary32 for allometry's limb offset); the self-checks; `--check` |
 | `rustsrc.py` | The spec's readers, from jantu's: `const` items evaluated at their own type's precision per tier (D9: rustc's literal rounding, through `mpfr_set_str`; an `f64` const stays binary64 in the f32 tier), names resolved within a fn or impl, `Type::NAME` paths and `u32::MAX`; the module paths (including `integration/`); every float literal for D9's double-rounding check |
 | `gen.py` | The generator: each module's input vectors, accurate outputs in both tiers, and generated files |
 | `digests.txt` | One sha256 per golden file (D2): `--check` requires the corpus to match it, on any host |
-
-`glam.py` (glam 0.29.3's scalar operations, D15), `layout.py` (field offsets for the `_at` helpers), `libm_model.py`
-(1.2.0's x86_64 bits for class F) and `cr_verify.py` (the dense MPFR sweep) join at M0 part 2b.
+| `glam.py` | glam 0.29.3's scalar path (D15), transcribed function by function with its file and line: Vec2/Vec3/Vec4, Quat (`from_axis_angle`, `from_rotation_*`, `from_euler` / `to_euler` XYZ, `from_mat3`, `mul_quat`, `mul_vec3`, `slerp` with `acos_approx`), Mat3 `from_quat`, Mat4 (`from_rotation_translation`, `mul_vec4`, `mul_mat4`, `transform_point3`); every operation rounded at the precision `Prec` carries, transcendentals through its hooks (MPFR's correctly rounded, or glibc's for class F). glam's f64 `acos_approx` is the true `acos(clamp)`, so the f64 tier's `slerp` is glam's own. The SSE2 orders join at M1b |
+| `layout.py` | The struct layouts (packed, the guide's sizes): `src/layout_data.cyr` (`_shar_<type>_<field>_at`, `_shar_<type>_at`), `src/f64/layout_data.cyr` once src/f64/ exists, and `tests/layout.tcyr`; `--self-test` proves the model against the compiler on a sample (probe 0's bone record, a mixed-width struct, their f64 twins) |
+| `libm_model.py` | Rust 1.2.0's x86_64 bits: glibc's `expf` / `logf` / `sinf` / `cosf` / `acosf` / `atan2f` and `pow` through ctypes, as callables and as glam.py hooks; `--report` measures where they differ from the reference on the corpus (class F, never gated) |
+| `cr_verify.py` | The dense MPFR sweep of the vendored primitives, binary64 and the binary32 narrowing, on x86_64 ELF, aarch64 (qemu) and PE (wine); `--quick` for routine runs |
 
 ## Format 1
 
@@ -50,12 +56,12 @@ One row per call: `fn <TAB> class <TAB> inputs <TAB> outputs <TAB> note`.
   - T: trajectory;
   - F: functional, measured, never gated.
 
-## What's generated (M0 part 2a)
+## What's generated (M0 part 2)
 
 | Output | Rows / lines | What it is |
 |---|---|---|
 | `tests/golden/constants.tsv` | 21 | Every scalar const of the spec's library code, class A: the 9 f32 consts once per tier (`const`: binary32, `const64`: binary64), the 2 f64 consts of the bridges' island once (`const64`), and `kinematics::NO_SLOT` once (an integer). `gen.py` proves the coverage of all 12 `const` / `static` items |
-| `tests/golden/math.tsv` | 17,325 | Each Rust float method the library calls, directly or inside glam (port plan §8.1), in both tiers (`f32::…`, `f64::…`): `abs`, `neg`, `is_finite`, `is_nan`, `min`, `max`, `clamp` (every literal bound pair of the spec's `.clamp` calls), `floor`, `ceil`, `rem_euclid`, `as_u16`, `from_int` (A); `sqrt`, `powi`, `to_radians`, `to_degrees` (B); `exp`, `ln`, `sin`, `cos`, `sin_cos`, `acos`, `atan2` (C, MPFR). Then the f64 islands' `f64::powf` (C) and the crossings `f32::as_f64`, `f64::as_f32` (A). Special values, sharira's ranges and seeded draws (xorshift64*): A 6,077, B 2,080, C 9,168 |
+| `tests/golden/math.tsv` | 18,090 | Each Rust float method the library calls, directly or inside glam (port plan §8.1), in both tiers (`f32::…`, `f64::…`): `abs`, `neg`, `is_finite`, `is_nan`, `min`, `max`, `clamp` (every literal bound pair of the spec's `.clamp` calls), `floor`, `ceil`, `rem_euclid`, `as_u16`, `from_int` (A); `sqrt`, `powi`, `to_radians`, `to_degrees` (B); `exp`, `ln`, `sin`, `cos`, `sin_cos`, `acos`, `atan2` (C, MPFR). Then the f64 islands' `f64::powf` (C), allometry's binary32 `f32::powf` (C), and the crossings `f32::as_f64`, `f64::as_f32` (A). Special values, sharira's ranges and seeded draws (xorshift64*): A 6,077, B 2,080, C 9,933 |
 | `tests/golden/modules.txt` | 2 | The module list the harness reads |
 | `src/constants.cyr` | 12 items | Every scalar const: an f32 one as a typed f32 global `SHAR_<MODULE>_<SCOPE>_<NAME>` and an f64 global `SHAR64_…`; an f64 one as `SHAR64_…` alone; an integer one as a shared `const SHAR_…`; under its Rust doc comment |
 | `tests/parity_const.cyr` | — | The harness's `const` / `const64` dispatcher, one comparison per constant |

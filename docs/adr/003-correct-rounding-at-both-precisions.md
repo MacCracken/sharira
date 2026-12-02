@@ -11,7 +11,7 @@ sharira 1.2.0 calls Rust std's float functions, which go to the host's glibc, di
 - `cos` (f32) at 1: pennation;
 - `acos` (f32) at 2: IK's `rotation_between` and the joint violation;
 - `ln` (f32) at 1: the fatigue endurance closed form;
-- `powf` (f64) at 6: the bridges (4) and allometry (2);
+- `powf` (f64) at 5: the bridges (4) and allometry's `scale`; (f32) at 1: allometry's limb offset `mass_f.powf(0.33)`;
 - inside glam: `sin_cos` (`Quat::from_axis_angle`, `from_euler`) and `atan2` (`to_euler`, three per call);
 - `sqrt` in glam's lengths and normalizations, `to_euler` and `from_mat3`.
 
@@ -31,13 +31,16 @@ glibc. Under ADR 001 the golden values are correctly rounded at each precision, 
      `scripts/vendor_crmath.py` (pramana's tool): the dependency closure of those roots, renamed `_km_` → `_shar_km_`,
      in `src/crmath.cyr` and `src/crmath_data.cyr`. `--check` re-derives both from the tag. The f64 tier calls them
      as `_shar64_cr_*`. The f64 `pow` of allometry and the bridges uses them in both tiers.
-   - **binary32**: `_shar_cr_expf`, `_shar_cr_logf`, `_shar_cr_cosf`, `_shar_cr_sincosf`, `_shar_cr_acosf` and
-     `_shar_cr_atan2f` in `src/crf32.cyr`, by soorat's method. Evaluate the correctly rounded binary64 function on the
-     widened argument and narrow it. The narrowing is the correctly rounded binary32 unless the binary64 result is
-     exactly an f32 midpoint; then the function's accurate path settles the tie.
+   - **binary32**: `_shar_cr_expf`, `_shar_cr_logf`, `_shar_cr_sinf`, `_shar_cr_cosf`, `_shar_cr_sincosf`,
+     `_shar_cr_acosf`, `_shar_cr_atan2f` and `_shar_cr_powf` in `src/crf32.cyr`, by soorat's method. Evaluate the
+     correctly rounded binary64 function on the widened argument and narrow it. The narrowing is the correctly rounded
+     binary32 unless the binary64 result is exactly an f32 midpoint; then the function's accurate path settles the tie.
+     *(Amended 2026-12-02, M0 part 2b: `_shar_cr_powf` added for allometry's binary32 `mass_f.powf(0.33)`, which the
+     first list missed; `atan2f`'s tie-break fixed for exact tiny quotients at a subnormal midpoint, which
+     `scripts/oracle/cr_verify.py` found.)*
      - Probe P3 enumerates every such argument over all 2³² inputs for the one-argument functions, and each becomes a
        golden row.
-     - `atan2f` gets a dense MPFR sweep over sharira's argument ranges.
+     - `atan2f` and `powf` get dense MPFR sweeps (two arguments: no exhaustive run).
    - `sqrt`, `floor` and `ceil` go through f64 (`f32_from(f64_sqrt(f32_to(x)))`), which is correctly rounded in
      binary32 too, since 53 ≥ 2·24 + 2.
    - `UPSTREAM(L1)` until ganita's correctly rounded tier lands, with a binary32 tier.

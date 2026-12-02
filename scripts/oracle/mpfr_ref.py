@@ -13,7 +13,8 @@ sharira has two precision tiers (port plan D1, ADR 005), and both are gated:
 
 The core is jantu's scripts/oracle/mpfr_ref.py (mastishk's, rasayan 2.0.1's, ushma's and kimiya's before it), with
 the primitives sharira's library calls, directly and through glam (port plan §8.1): exp, log, sin, cos, acos, atan2
-and pow; acos and atan2 are new here, and log1p goes. No Python package is needed: MPFR (libmpfr.so.6, MPFR 4.x) is
+and pow (binary64 for the f64 islands, binary32 for allometry's limb offset); acos and atan2 are new here, and log1p
+goes. No Python package is needed: MPFR (libmpfr.so.6, MPFR 4.x) is
 called through ctypes. Nothing here runs Rust (ADR 001).
 
 The accuracy check: for every class-C and -T row this evaluates the call with these primitives, independently of
@@ -133,6 +134,7 @@ def cosf(x): _need32(x); return _call(_F32, "cos", (x,))
 def acosf(x): _need32(x); return _call(_F32, "acos", (x,))
 def atan2f(y, x): _need32(y, x); return _call(_F32, "atan2", (y, x))
 def sin_cosf(x): return sinf(x), cosf(x)
+def powf(x, y): _need32(x, y); return _call(_F32, "pow", (x, y))
 
 
 def self_checks():
@@ -169,6 +171,10 @@ def self_checks():
     assert f32_bits(logf(2.0)) == 0x3F317218 and f32_bits(cosf(1.0)) == 0x3F0A5140
     assert f32_bits(sinf(1.0)) == 0x3F576AA4 and f32_bits(acosf(0.0)) == 0x3FC90FDB and acosf(1.0) == 0.0
     assert f32_bits(atan2f(1.0, 1.0)) == 0x3F490FDB and f32_bits(atan2f(0.0, -1.0)) == 0x40490FDB
+    assert f32_bits(powf(2.0, 10.0)) == 0x44800000
+    assert f32_bits(powf(f32(0.1), 2.0)) == f32_bits(f32(f32(0.1) ** 2))
+    # atan2 at a binary32 subnormal midpoint: the exact quotient 3·2^-150 rounds toward zero (atan q < q).
+    assert f32_bits(atan2f(3 * 2.0 ** -149, 2.0)) == 1
     # binary32's tiny decay: exp(-x) for x below half an ulp of 1 rounds to 1 (port plan §3.2's stall).
     assert expf(f32(-2.0 ** -26)) == 1.0 and expf(f32(-2.0 ** -24)) < 1.0
     # A binary32 argument is required.
@@ -185,7 +191,7 @@ CR_FN = {
     "f64::exp": exp, "f64::ln": log, "f64::sin": sin, "f64::cos": cos, "f64::sin_cos": sin_cos, "f64::acos": acos,
     "f64::atan2": atan2, "f64::powf": pow,
     "f32::exp": expf, "f32::ln": logf, "f32::sin": sinf, "f32::cos": cosf, "f32::sin_cos": sin_cosf, "f32::acos": acosf,
-    "f32::atan2": atan2f,
+    "f32::atan2": atan2f, "f32::powf": powf,
 }
 
 
