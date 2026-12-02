@@ -1,7 +1,8 @@
 # sharira Rust → Cyrius port plan
 
-> **Plan of record, proposed.** This plan ports sharira to Cyrius. Rust **1.2.0** (tag `1.2.0`, `9543df3`) is the
-> final Rust release. **Everything ports**: every module, feature, test, benchmark and the example.
+> **Plan of record** for porting sharira to Cyrius. The maintainer accepted D1–D17 (§0.2) on 2026-12-02, and
+> [ADR 001](../adr/001-cyrius-port-rust-spec-accuracy-reference.md) records them. Rust **1.2.0** (tag `1.2.0`,
+> `9543df3`) is the final Rust release. **Everything ports**: every module, feature, test, benchmark and the example.
 >
 > **Two references, two jobs.**
 > - **Functionality** comes from Rust 1.2.0 in `rust-old/`, read as text. It is the functional spec: which
@@ -16,14 +17,14 @@
 > partway through their ports. mastishk and jantu ([plan](../../../jantu/docs/development/jantu-port-plan.md),
 > accepted 2026-12-02) start there, and so does sharira.
 >
-> **Two precisions, f32 first (proposed, D1)**, as the maintainer decided for jantu on 2026-12-02 ("support both but
+> **Two precisions, f32 first (D1)**, as the maintainer decided for jantu on 2026-12-02 ("support both but
 > lean into matching rust for time being").
 > - **2.0.0 is the f32 tier.** It keeps 1.2.0's types, including its f64 islands, and rounds every operation and
 >   every transcendental correctly to its precision.
 > - **2.1.0 adds the f64 tier** (`shar64_*`), generated from the same source.
 >
-> **Status:** drafted 2026-12-02; **awaiting the maintainer's decisions on D1–D17** (§0.2). Nothing changes in the
-> repository until they are accepted; ADR 001 then records them. **Next:** the decisions, then M0 (§5).
+> **Status:** planned and accepted 2026-12-02 (D1–D17, ADR 001). **Next:** M0 (§5), starting with step 0, the
+> maintainer's freeze checks.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -67,11 +68,11 @@
 - **Three targets at every milestone**, run one at a time: x86_64 ELF, x86_64 PE (wine) and aarch64 (qemu).
 - **The maintainer does all git.** Each verified milestone part ends with a summary and a request to commit.
 
-### 0.2 Proposed (for the maintainer's decision)
+### 0.2 Accepted 2026-12-02 (the maintainer: "Accept D1–D17"; ADR 001)
 
 D2–D14 follow jantu's accepted decisions wherever sharira does not differ. D15–D17 are new to sharira.
 
-| # | Question | Proposal | Not chosen |
+| # | Question | Decision | Not chosen |
 |---|---|---|---|
 | D1 | **Precision.** 1.2.0 is f32 with f64 islands, and Cyrius 6.7.18 supports both precisions (jantu §0.3, probed again here, §1.2). | **Both precisions, f32 first** (§0.3).<br>• **2.0.0, the f32 tier:** 1.2.0's types, the f64 islands included. Every operation and transcendental is correctly rounded to the precision it runs in.<br>• **2.1.0, the f64 tier:** generated from the f32 source by `scripts/gen_f64.py`. | **f64 only** (mastishk's D1): matches hisab 3.5 and rasayan 2.0, but changes every type that kiran and bhava exchange.<br>**f32 only:** keeps f32 drift in long FK chains and long gait clocks (§3.2), with no way out. |
 | D2 | **The golden corpus in git** | **Generated, not committed** (pramana ADR 010, jantu D2).<br>• `gen.py` writes `tests/golden/` before `cyrius test`.<br>• `scripts/oracle/digests.txt` (one sha256 per file) is committed.<br>• MPFR is the only reference, so the digests are the same on every host. | Commit the corpus. rasayan's is 44 MB in git, plus a copy per regeneration. |
@@ -481,8 +482,7 @@ Nothing observable is dropped.
    - Restore the roadmap (rewritten for 2.x, §12), the README, the CHANGELOG, the workflows and `.gitignore` (`build/`,
      `tests/golden/`).
    - Keep `VERSION` at 1.2.0 until M7.
-   - Write the ADRs:
-     - 001: the port and D1–D17;
+   - ADR 001 (the port and D1–D17) is written (`docs/adr/`, 2026-12-02). Write the others:
      - 002: the divergences, §4.3;
      - 003: correct rounding at both precisions;
      - 004: JSON, D6;
@@ -868,7 +868,7 @@ the code disagree.
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | not started; D1–D17 proposed 2026-12-02 | — | — | — | |
+| M0 Prep + scaffold + tooling + probes | not started; D1–D17 accepted 2026-12-02 (ADR 001) | — | — | — | |
 | M1a Foundation | — | — | 0 of 3 (2 unit, 1 doc) | — | |
 | M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |
