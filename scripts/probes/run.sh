@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# sharira — the M0 step 9 probes (port plan §5 step 9; write-ups in docs/development/port-parity.md §6).
+#
+#   bash scripts/probes/run.sh            # build every probe, run each on every target, compare with its reference
+#   bash scripts/probes/run.sh --gate     # what scripts/gates.sh runs (the same, quieter)
+#
+# - Every probe builds on x86_64 with no warning line.
+# - Compile-time facts (-D): p0's P0_FIELD_ADDR, P0_F32_RET and P0_F32_CONST must stay compile errors with their
+#   messages; P0_F32_TRAP must build with exactly one warning (the f64 literal right of an f32); p8's P8_EXPONENT must
+#   stay a compile error.
+# - p0 (the language facts), p1 (the math check) and p8 (float hygiene) must reproduce their pinned output
+#   (scripts/probes/p<N>_*.expected, recorded 2026-12-02 on x86_64 ELF) on x86_64 ELF, aarch64 (qemu) and x86_64 PE
+#   (wine); p0 and p8 also check their own claims and exit 1 if one fails. p1 prints the raw bits of default NaNs,
+#   whose sign the hardware chooses (negative on x86_64, positive on aarch64; Rust leaves it unspecified and class A
+#   matches any NaN), so aarch64 has its own pin, scripts/probes/p1_math.expected-aarch64: those 9 lines only.
+# - p2 (rem_euclid) must print exactly what its Python reference prints (scripts/probes/p2_rem_euclid.py: Rust's
+#   rem_euclid on the exact math.fmod, nothing run in Rust) on all three targets.
+# - Targets run one at a time, and each run's line count must match its reference: wine can truncate output under load
+#   and still exit 0.
+# The probes that need ported modules join at their milestones: P4 (glam against src/vecmath.cyr) at M1b, P5 (memory)
+# at M2c/M3, P7 (JSON) at M1a, P11 (the f64 transform on a real module) at M1, P12's tick rows at M4. Everything is
+# written under build/probes/ (gitignored), never /tmp.
+set -u
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT" || exit 2
+OUT=build/probes
+mkdir -p "$OUT"
+FAILED=()
+
+python3 -I -B scripts/probes/p2_rem_euclid.py > "$OUT/p2.ref" || FAILED+=("reference p2")
+cp scripts/probes/p0_lang.expected "$OUT/p0.ref"
+cp scripts/probes/p1_math.expected "$OUT/p1.ref"
+cp scripts/probes/p8_hygiene.expected "$OUT/p8.ref"
+
+# Every probe builds warning-free, for each target.
+PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p8:p8_hygiene"
+for e in $PROBES; do
+    id=${e%%:*}
+    src=scripts/probes/${e##*:}.cyr
+    for t in elf aarch64 pe; do
+        case $t in elf) flag=""; bin="$OUT/$id" ;; aarch64) flag="--aarch64"; bin="$OUT/$id-a64" ;;
+            pe) flag="--win"; bin="$OUT/$id.exe" ;; esac
+        if ! cyrius build $flag "$src" "$bin" > "$OUT/$id-$t.build" 2>&1; then
+            FAILED+=("build $id ($t)")
+            grep -vE '^note' "$OUT/$id-$t.build" | head -3
+            continue
+        fi
+        w=$(grep -c 'warning' "$OUT/$id-$t.build")
+        [ "$w" -eq 0 ] || FAILED+=("build $id ($t): $w warning lines")
+    done
+    echo "probe build $id: elf, aarch64, pe"
+done
+
+# compile_fails <label> <-D name> <src> <message>: the variant must not build, and must say <message>.
+compile_fails() {
+    if cyrius build -D "$2" "$3" "$OUT/$1" > "$OUT/$1.build" 2>&1; then
+        FAILED+=("$1: compiled (it must be refused)")
+    elif grep -qF "$4" "$OUT/$1.build"; then
+        echo "probe $1: refused, as expected ($4)"
+    else
+        FAILED+=("$1: refused with another message")
+        grep -E 'error' "$OUT/$1.build" | head -2
+    fi
+}
+compile_fails p0-field-addr P0_FIELD_ADDR scripts/probes/p0_lang.cyr "the address of a field is not taken"
+compile_fails p0-f32-ret P0_F32_RET scripts/probes/p0_lang.cyr "type 'f32' cannot be a fn return type"
+compile_fails p0-f32-const P0_F32_CONST scripts/probes/p0_lang.cyr "a const takes no type annotation"
+compile_fails p8-exponent P8_EXPONENT scripts/probes/p8_hygiene.cyr "expected ';', got identifier 'e'"
+if cyrius build -D P0_F32_TRAP scripts/probes/p0_lang.cyr "$OUT/p0-trap" > "$OUT/p0-trap.build" 2>&1; then
+    w=$(grep -c 'f32 arithmetic with a non-f32 right operand' "$OUT/p0-trap.build")
+    all=$(grep -c 'warning' "$OUT/p0-trap.build")
+    echo "probe p0-trap: $w warning (expected 1 of 1)"
+    [ "$w" -eq 1 ] && [ "$all" -eq 1 ] || FAILED+=("p0-trap: $all warning lines, $w of the f32 trap; expected 1 of 1")
+else
+    FAILED+=("p0-trap: did not build")
+fi
+
+# Each probe on each target, against its reference, one run at a time.
+for e in $PROBES; do
+    id=${e%%:*}
+    for t in elf aarch64 pe; do
+        case $t in elf) cmd=("$OUT/$id") ;; aarch64) cmd=(qemu-aarch64 "$OUT/$id-a64") ;;
+            pe) cmd=(wine "$OUT/$id.exe") ;; esac
+        [ -e "${cmd[-1]}" ] || continue
+        ref="$OUT/$id.ref"
+        [ "$id-$t" = p1-aarch64 ] && ref=scripts/probes/p1_math.expected-aarch64
+        "${cmd[@]}" > "$OUT/$id-$t.out" 2> "$OUT/$id-$t.err"
+        rc=$?
+        tr -d '\r' < "$OUT/$id-$t.out" > "$OUT/$id-$t.txt"
+        if [ "$rc" -eq 0 ] && cmp -s "$OUT/$id-$t.txt" "$ref"; then
+            echo "probe $id ($t): identical to its reference ($(wc -l < "$ref") lines)"
+        else
+            echo "probe $id ($t): exit $rc, $(wc -l < "$OUT/$id-$t.txt") of $(wc -l < "$ref") lines; first difference:"
+            diff "$OUT/$id-$t.txt" "$ref" | head -4
+            FAILED+=("probe $id ($t)")
+        fi
+    done
+done
+
+if [ "${#FAILED[@]}" -gt 0 ]; then
+    echo "probes: FAILED: ${#FAILED[@]}"
+    printf '  %s\n' "${FAILED[@]}"
+    exit 1
+fi
+echo "probes: all ok"

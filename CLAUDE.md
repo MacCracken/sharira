@@ -280,7 +280,7 @@ test and the parity corpus on three targets (x86_64 ELF, PE, aarch64), one at a 
 - Build with `cyrius build`, not raw `cat file | cc5`; the manifest auto-resolves deps.
 - Source files only need project includes; the stdlib auto-resolves from `cyrius.cyml`.
 - `var buf[N]` = N **bytes**, not N entries.
-- **`>>` is the logical shift and `>>>` the arithmetic one** (probe 0; port-parity.md §0.2), the reverse of Java's
+- **`>>` is the logical shift and `>>>` the arithmetic one** (probe P1; port-parity.md §0.2), the reverse of Java's
   and JavaScript's. Rust's `u64 >>` (morphology's hash) is Cyrius `>>`; Rust's `i64 >>` is `>>>`. A wrong one
   changes the result silently. Wrapping `+` / `*` are the low 64 bits, and `/` truncates toward zero, as in Rust.
 

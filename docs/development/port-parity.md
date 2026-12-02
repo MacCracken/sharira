@@ -12,7 +12,7 @@ found.
 
 ## 0. Math check: the stdlib against Rust's float and integer semantics (M0 step 4, 2026-12-02)
 
-**Probe:** `scripts/probes/p0_math.cyr` (`cyrius build scripts/probes/p0_math.cyr build/p0_math && ./build/p0_math`,
+**Probe:** `scripts/probes/p1_math.cyr`, P1 (`cyrius build scripts/probes/p1_math.cyr build/p1 && ./build/p1`,
 Cyrius 6.7.18, x86_64 Linux). It is jantu's probe 0 (mastishk's and rasayan 2.0.1's before it) with three changes:
 - mastishk's `powi` section is back;
 - `as u16` replaces jantu's `as usize`;
@@ -259,3 +259,52 @@ which is what sharira 1.2.0's float methods call, and compares them with the ref
 glibc's `cosf` misrounds about 1 row in 47 here (soorat measured about 1 in 75 over its own arguments). Every such row
 is one where the port's f32 tier and Rust 1.2.0 differ in the last bit, by design (ADR 003). The model's other half,
 glam's SSE2 order, joins at M1b.
+
+## 6. The probes (M0 step 9, part 3a, 2026-12-02)
+
+`bash scripts/probes/run.sh` builds each probe warning-free for x86_64 ELF, aarch64 and PE, runs it on each target
+(one at a time), and compares its output with its reference. Results on Cyrius 6.7.18:
+
+| Probe | What it pins | Result |
+|---|---|---|
+| **P0** `p0_lang.cyr` | the language facts the port rests on (below) | its 16 lines identical on all three targets; its claims hold |
+| **P1** `p1_math.cyr` | the math check of §0 (numbered P0 at part 2a) | its 151 lines identical on ELF and PE; aarch64 differs only in the sign of 9 default NaNs (below) |
+| **P2** `p2_rem_euclid.cyr` | `_shar_rem_euclid` / `_shar64_rem_euclid` on 10⁶ seeded arguments each | identical to `p2_rem_euclid.py` (Rust's `rem_euclid` on Python's exact `math.fmod`) on all three targets: the same digest and first results |
+| **P8** `p8_hygiene.cyr` | float hygiene: no FMA contraction, long positional literals, negation's sign | all 11 checks pass, identical on all three targets |
+
+**P0's facts:**
+- f32 fields pack: a vector is 12 bytes, a quaternion 16, the bone record 52. A nested `b.rot.y` lands at the record's
+  byte 40.
+- A typed `*P0Bone` plus 2 is two records on (156 bytes from the base, with `b` at record 1), not two bytes.
+- **The struct-call-into-field miscompile still reproduces on sharira's shape:** `l.u = p0_half(l.v)` with f32
+  vectors stores 4.0, the argument, instead of 2.0, the result (I/2026-11-09-field-store-of-struct-call-copies-a-
+  field-argument). Binding the call to a local first stores 2.0. The `CLAUDE.md` rule, and the vector layer's
+  out-pointer form, stay mandatory.
+- Compile-time facts, checked with `-D`:
+  - `&b.rot` is refused ("the address of a field is not taken");
+  - `fn f(): f32` is refused ("type 'f32' cannot be a fn return type");
+  - `const K: f32` is refused ("a const takes no type annotation");
+  - an f64 literal to the right of an f32 builds with exactly one warning.
+
+**P1 on aarch64.** The 9 lines that differ all print a default NaN, from `0/0`, `sqrt(−1)`, the NaN-returning `min` /
+`max` / `clamp` / `ceil`, and the f32 `0/0`. x86_64's default NaN has the sign bit set (`0xfff8000000000000`,
+`0xffc00000`) and aarch64's has it clear (`0x7ff8…`, `0x7fc00000`). Rust leaves a NaN's sign and payload unspecified,
+and class A matches any NaN, so this is no divergence. P1 has its own aarch64 pin (`p1_math.expected-aarch64`), so any
+other change still shows.
+
+**P8:**
+- `(1 + 2⁻²⁷)² − (1 + 2⁻²⁶)` is 0 in binary64 (fused it would be 2⁻⁵⁴), and the binary32 analogue is 0: Cyrius
+  contracts no `a·b + c`, as neither Rust nor the Python model does.
+- `0.00000005670374419` (the Stefan–Boltzmann constant as `src/constants.cyr` writes it) and `0.039999999999999994`
+  (`C_ECC`'s binary64) parse to the nearest binary64.
+- An exponent literal is still a compile error.
+
+**Moved to their milestones** (they need ported modules):
+- P4 (glam.py against `src/vecmath.cyr` bit for bit, and `acos_approx` against `acosf` over every f32 in [−1, 1]):
+  M1b;
+- P5 (memory soaks): M2c and M3;
+- P7 (JSON): M1a;
+- P11 (the f64 transform on a real module): with the first f32 module, M1;
+- P12's `MetabolicCoupling` rows: M4.
+
+P3, P6, P9, P10 and P12's resolution are M0 part 3b.

@@ -1,0 +1,167 @@
+# Probe 2 (port plan §5 step 9; P2): src/mathx.cyr's `_shar_rem_euclid` (binary32) and `_shar64_rem_euclid`
+# (binary64) — Rust's `x.rem_euclid(y)` on the exact `fmod` (UPSTREAM(L2)) — on 10^6 seeded arguments per precision,
+# against scripts/probes/p2_rem_euclid.py, which draws the same arguments from the same xorshift64* and computes Rust's
+# rem_euclid with Python's exact math.fmod. Both print the same lines: a count, an FNV-1a-64 digest of every result's
+# bits (a NaN as the canonical quiet NaN: class A matches any NaN), and the first 8 results. scripts/probes/run.sh requires them identical on x86_64 ELF, aarch64 and PE.
+#
+# The arguments: half are raw bit patterns (every class: NaN, ±inf, ±0, subnormals, huge), half are whole numbers k
+# (|k| < 2^20) and their neighbours (k, k + 1 ulp, k − 1 ulp, k ± 0.25, k − 0.75); the divisor is 1.0 (gait's cycle
+# position) seven times in eight, else one of 0.5, 2.0, −1.0, +0, +inf, NaN, 3.0.
+#
+#   cyrius build scripts/probes/p2_rem_euclid.cyr build/probes/p2 && ./build/probes/p2
+
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+var p2_s = 0x9E3779B97F4A7C15;
+
+# rasayan's xorshift64*: the next 64-bit draw (`>>` is the logical shift: probe 1).
+#must_use
+fn p2_next(): i64 {
+    var x = p2_s;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    p2_s = x;
+    return x * 0x2545F4914F6CDD1D;
+}
+
+# FNV-1a 64 over the low `nb` bytes of v, from the lowest.
+#must_use
+fn p2_fnv(h, v, nb): i64 {
+    var r = h;
+    var i = 0;
+    while (i < nb) {
+        r = r ^ ((v >> (8 * i)) & 0xFF);
+        r = r * 0x100000001B3;
+        i = i + 1;
+    }
+    return r;
+}
+
+# The divisor's bits for a draw: 1.0 seven times in eight, else one of six others (binary32 or binary64 bits).
+#must_use
+fn p2_div(d, wide): i64 {
+    var pick = (d >> 61) & 7;
+    var k = (d >> 40) & 7;
+    if (pick != 0) {
+        if (wide == 1) { return 0x3FF0000000000000; }
+        return 0x3F800000;
+    }
+    if (wide == 1) {
+        if (k == 0) { return 0x3FE0000000000000; }
+        if (k == 1) { return 0x4000000000000000; }
+        if (k == 2) { return 0xBFF0000000000000; }
+        if (k == 3) { return 0; }
+        if (k == 4) { return 0x7FF0000000000000; }
+        if (k == 5) { return 0x7FF8000000000000; }
+        return 0x4008000000000000;
+    }
+    if (k == 0) { return 0x3F000000; }
+    if (k == 1) { return 0x40000000; }
+    if (k == 2) { return 0xBF800000; }
+    if (k == 3) { return 0; }
+    if (k == 4) { return 0x7F800000; }
+    if (k == 5) { return 0x7FC00000; }
+    return 0x40400000;
+}
+
+# A whole number k (|k| < 2^20) or a neighbour, as binary32 bits (sel 0 … 5: k, k + ulp, k − ulp, k + 0.25,
+# k − 0.25, k − 0.75); every value is exact in binary32.
+#must_use
+fn p2_near32(d): i64 {
+    var k = ((d >> 8) & 0x1FFFFF) - 0x100000;
+    var sel = (d >> 32) % 6;
+    var kd: f64 = f64_from(k);
+    var kf: f32 = f32_from(kd);
+    var b = load32(&kf);                          # the bits as an integer: `f32_from(..) + 1` would be f32 arithmetic
+    if (sel == 1) { return b + 1; }
+    if (sel == 2) { return b - 1; }
+    var o: f64 = 0.0;
+    if (sel == 3) { o = 0.25; }
+    if (sel == 4) { o = -0.25; }
+    if (sel == 5) { o = -0.75; }
+    var v: f64 = kd + o;
+    if (sel >= 3) { return f32_from(v); }
+    return b;
+}
+
+# The same in binary64 (sel 1 and 2 step the binary64 bits).
+#must_use
+fn p2_near64(d): i64 {
+    var k = ((d >> 8) & 0x1FFFFF) - 0x100000;
+    var sel = (d >> 32) % 6;
+    var kd: f64 = f64_from(k);
+    var b = load64(&kd);
+    if (sel == 1) { return b + 1; }
+    if (sel == 2) { return b - 1; }
+    var o: f64 = 0.0;
+    if (sel == 3) { o = 0.25; }
+    if (sel == 4) { o = -0.25; }
+    if (sel == 5) { o = -0.75; }
+    var v: f64 = kd + o;
+    return load64(&v);
+}
+
+# One precision's run: n draws, the digest of every result, the first 8 results.
+fn p2_run(wide, n) {
+    var h = 0xCBF29CE484222325;
+    var i = 0;
+    while (i < n) {
+        var d = p2_next();
+        var xb = 0;
+        if ((d & 1) == 0) {
+            if (wide == 1) { xb = p2_next(); } else { xb = p2_next() & 0xFFFFFFFF; }
+        } else {
+            if (wide == 1) { xb = p2_near64(p2_next()); } else { xb = p2_near32(p2_next()); }
+        }
+        var yb = p2_div(d, wide);
+        var rb = 0;
+        if (wide == 1) {
+            var x: f64 = 0.0;
+            var y: f64 = 0.0;
+            store64(&x, xb);
+            store64(&y, yb);
+            var r: f64 = _shar64_rem_euclid(x, y);
+            rb = load64(&r);
+            if ((rb & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { rb = 0x7FF8000000000000; }
+            h = p2_fnv(h, rb, 8);
+        } else {
+            var xf: f32 = f32_to(xb);
+            var yf: f32 = f32_to(yb);
+            rb = _shar_rem_euclid(xf, yf) & 0xFFFFFFFF;
+            if ((rb & 0x7FFFFFFF) > 0x7F800000) { rb = 0x7FC00000; }
+            h = p2_fnv(h, rb, 4);
+        }
+        if (i < 8) {
+            fmt_hex0x(xb);
+            print(" ", 1);
+            fmt_hex0x(yb);
+            print(" -> ", 4);
+            fmt_hex0x(rb);
+            println("");
+        }
+        i = i + 1;
+    }
+    print("count ", 6);
+    fmt_int(n);
+    print(" digest ", 8);
+    fmt_hex0x(h);
+    println("");
+    return 0;
+}
+
+# Runs both precisions.
+fn main() {
+    alloc_init();
+    println("## binary32: _shar_rem_euclid");
+    p2_run(0, 1000000);
+    println("## binary64: _shar64_rem_euclid");
+    p2_run(1, 1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,14 @@
+## no FMA contraction: a·b + c rounds the product first
+f64 (1 + 2^-27)^2 - (1 + 2^-26) (fused: 0x3c90000000000000) = 0x0: ok
+f64 the same through a bound product = 0x0: ok
+f32 (1 + 2^-12)^2 - (1 + 2^-11) (fused: 0x33800000) = 0x0: ok
+## long positional literals (src/constants.cyr's form)
+0.00000005670374419 (5.670374419e-8) = 0x3e6e714da268c0cc: ok
+0.039999999999999994 (C_ECC's binary64) = 0x3fa47ae147ae147a: ok
+0.98 = 0x3fef5c28f5c28f5c: ok
+f32_from(0.1) = 0x3dcccccd: ok
+## negation's sign: unary minus flips it, 0.0 - x does not
+f64 -(+0) = 0x8000000000000000: ok
+f64 0.0 - (+0) = 0x0: ok
+f32 -(+0) = 0x80000000: ok
+failed checks = 0

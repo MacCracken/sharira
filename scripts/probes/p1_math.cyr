@@ -1,5 +1,6 @@
-# Probe 0 (port plan §5 step 4): how the Cyrius 6.7.18 stdlib and builtins behave on the cases where sharira's Rust
-# spec relies on Rust 1.100's float and integer semantics, at both precisions: min / max / clamp on NaN and signed
+# Probe 1 (port plan §5 steps 4 and 9; P1): how the Cyrius 6.7.18 stdlib and builtins behave on the cases where
+# sharira's Rust spec relies on Rust 1.100's float and integer semantics, at both precisions: min / max / clamp on NaN
+# and signed
 # zeros, NaN comparisons, is_finite / is_nan as bit tests, powi's order, round ties, float -> integer conversion (`as
 # u16` here), ceil and floor, signed zeros through + - * /, `%` on float values, the f32 tier's binary32 behaviour, and
 # the integer operations morphology's hash and powi's loop lean on (`>>` against `>>>`, `/` on negatives, wrapping
@@ -10,7 +11,10 @@
 # mastishk's powi section back, `as u16` in place of `as usize`, and sharira's floor, rem_euclid, degree-constant and
 # integer sections.
 #
-#   cyrius build scripts/probes/p0_math.cyr build/p0_math && ./build/p0_math
+#   cyrius build scripts/probes/p1_math.cyr build/p1_math && ./build/p1_math
+#
+# scripts/probes/run.sh pins its output (scripts/probes/p1_math.expected, recorded 2026-12-02 on x86_64 ELF) and
+# requires the same lines on aarch64 and PE.
 
 # Print `label = 0x<bits>` for one f64 (an f64 travels as its i64 bit pattern).
 fn hx(label, bits) {

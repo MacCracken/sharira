@@ -32,7 +32,7 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   `atan2`, and the f64 tier's wrappers); `src/mathx.cyr` (Rust's `min` / `max` / `clamp` NaN semantics, `rem_euclid`,
   `powi`, the degree conversions and casts, at both precisions); the generated `src/constants.cyr`.
 - **The parity harness** (`tests/parity.tcyr`): 17,346 golden rows, all ok; **`scripts/gen_f64.py`**, the f64-tier
-  transform; **probe 0** (`scripts/probes/p0_math.cyr`), which found that Cyrius's `>>` is the logical shift and
+  transform; **the math probe** (`scripts/probes/p1_math.cyr`, P1), which found that Cyrius's `>>` is the logical shift and
   `>>>` the arithmetic one.
 - **The rest of the reference tooling** (M0 part 2b): `scripts/oracle/glam.py` (glam 0.29.3's scalar path, cited
   function by function), `layout.py` (packed struct layouts, the field-address helpers, and a self-test against the

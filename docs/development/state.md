@@ -42,7 +42,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
   rows. CI adds the glam, layout and class F checks. `cyrius audit` is clean.
 
 **M0 part 2a, 2026-12-02** (`port-parity.md` §0–§2):
-- **Step 4, the math check:** `scripts/probes/p0_math.cyr`, jantu's probe 0 with mastishk's `powi` section, `as u16`
+- **Step 4, the math check:** `scripts/probes/p0_math.cyr` (renamed `p1_math.cyr` at part 3a, the plan's P1), jantu's probe 0 with mastishk's `powi` section, `as u16`
   for `as usize`, and sharira's `floor`, degree-constant and integer sections. 126 of jantu's 130 lines reproduce
   byte for byte. New: **`>>` is the logical shift and `>>>` the arithmetic one**, the reverse of Java's (now a
   `CLAUDE.md` rule; morphology's u64 hash needs `>>`). `f64_to` does not saturate for `as u16`. Rust 1.100.0's

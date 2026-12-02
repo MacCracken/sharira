@@ -1,0 +1,129 @@
+# Probe 0 (port plan §5 step 9; P0): the Cyrius 6.7.18 language facts sharira's port is built on (port plan §0.3,
+# §1.2), kept as regression probes so that a toolchain change which affects one shows. Each line states a fact and
+# what this toolchain does; scripts/probes/run.sh pins the output (scripts/probes/p0_lang.expected) and requires the
+# same lines on x86_64 ELF, aarch64 and PE. The facts the port's correctness rests on (layouts, the scaling of typed
+# pointers) are also checked here, and the probe exits 1 if one fails.
+#
+# Compile-time facts, checked by run.sh with -D (each must stay refused, or stay a warning):
+# - P0_FIELD_ADDR: `&b.rot` is refused ("the address of a field is not taken"; CLAUDE.md "Field addresses");
+# - P0_F32_RET: `fn f(): f32` is refused (f32 results travel as bits in an i64);
+# - P0_F32_CONST: `const K: f32` is refused (typed globals instead);
+# - P0_F32_TRAP: an f64 literal right of an f32 compiles with exactly one warning (it reads the literal's low bits).
+#
+#   cyrius build scripts/probes/p0_lang.cyr build/probes/p0_lang && ./build/probes/p0_lang
+
+struct P0Vec3 { x: f32; y: f32; z: f32; }
+struct P0Quat { x: f32; y: f32; z: f32; w: f32; }
+struct P0Bone { id; parent; length: f32; mass: f32; pos: P0Vec3; rot: P0Quat; }
+struct P0Pair { v: P0Vec3; u: P0Vec3; }
+
+var p0_failed = 0;
+
+# Print `label = <decimal>` for an integer result.
+fn p0_dec(label, n) {
+    print(label, strlen(label));
+    print(" = ", 3);
+    fmt_int(n);
+    println("");
+    return 0;
+}
+
+# Print `label = 0x<bits>` for a bit pattern.
+fn p0_hex(label, b) {
+    print(label, strlen(label));
+    print(" = ", 3);
+    fmt_hex0x(b);
+    println("");
+    return 0;
+}
+
+# A claim the port relies on: printed, and counted when it fails.
+fn p0_claim(label, ok) {
+    print(label, strlen(label));
+    if (ok == 1) {
+        println(": ok");
+    } else {
+        println(": FAILED");
+        p0_failed = p0_failed + 1;
+    }
+    return 0;
+}
+
+# The record at index i of a strided P0Bone array: an untyped base, so the arithmetic is in bytes (layout.py's form).
+#must_use
+#pure
+fn p0_bone_at(base, i): *P0Bone {
+    return base + i * 52;
+}
+
+# Half of a vector's x, returned by value (the shape of every vector-layer result).
+#must_use
+fn p0_half(q: P0Vec3): P0Vec3 {
+    var r: P0Vec3;
+    r.x = q.x * f32_from(0.5);
+    r.y = q.y;
+    r.z = q.z;
+    return r;
+}
+
+#ifdef P0_F32_RET
+fn p0_bad_ret(x: f32): f32 {
+    return x;
+}
+#endif
+
+#ifdef P0_F32_CONST
+const P0_KF: f32 = 0.5;
+#endif
+
+# Runs the probe; returns the number of failed claims.
+fn main() {
+    alloc_init();
+    println("## layouts: f32 fields packed, nested structs inline");
+    p0_dec("sizeof(P0Vec3)", sizeof(P0Vec3));
+    p0_dec("sizeof(P0Quat)", sizeof(P0Quat));
+    p0_dec("sizeof(P0Bone)", sizeof(P0Bone));
+    p0_claim("claim: f32 fields packed (12, 16, 52 bytes)",
+      sizeof(P0Vec3) == 12 && sizeof(P0Quat) == 16 && sizeof(P0Bone) == 52);
+
+    println("## a nested f32 field written through the record, read at its byte offset");
+    var base = alloc(3 * 52 + 8);
+    var b: *P0Bone = p0_bone_at(base, 1);
+    var ry: f32 = f32_from(2.5);
+    b.rot.y = ry;
+    p0_hex("load32(record 1 + 36 + 4)", load32(base + 52 + 40));
+    p0_claim("claim: b.rot.y lands at the record's byte 40", load32(base + 52 + 40) == f32_from(2.5));
+
+    #ifdef P0_FIELD_ADDR
+    var q = &b.rot;
+    #endif
+
+    println("## a typed pointer plus an integer steps by the pointee's size");
+    var t2 = b + 2;
+    p0_dec("(b + 2) - base, with b a *P0Bone at record 1", t2 - base);
+    p0_claim("claim: b + 2 is record 3 (b + 2·52 bytes), not byte 2", t2 - base == 3 * 52);
+
+    println("## a struct-returning call stored into a field (I/2026-11-09-field-store-of-struct-call-...)");
+    var l: P0Pair;
+    l.v.x = f32_from(4.0);
+    l.v.y = f32_from(0.0);
+    l.v.z = f32_from(0.0);
+    l.u = p0_half(l.v);
+    p0_hex("l.u = p0_half(l.v): l.u.x (2.0 is 0x40000000; 4.0, the argument, is 0x40800000)", load32(&l + 12));
+    var t: P0Vec3 = p0_half(l.v);
+    l.u = t;
+    p0_hex("var t = p0_half(l.v); l.u = t: l.u.x", load32(&l + 12));
+    p0_claim("claim: binding the call to a local first stores the result (CLAUDE.md's rule)",
+      load32(&l + 12) == f32_from(2.0));
+
+    #ifdef P0_F32_TRAP
+    var tr: f32 = f32_from(3.0);
+    var tw: f32 = tr * 0.5;
+    #endif
+
+    p0_dec("failed claims", p0_failed);
+    return p0_failed;
+}
+
+var r = main();
+sys_exit_group(r);

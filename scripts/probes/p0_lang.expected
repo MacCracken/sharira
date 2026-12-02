@@ -1,0 +1,16 @@
+## layouts: f32 fields packed, nested structs inline
+sizeof(P0Vec3) = 12
+sizeof(P0Quat) = 16
+sizeof(P0Bone) = 52
+claim: f32 fields packed (12, 16, 52 bytes): ok
+## a nested f32 field written through the record, read at its byte offset
+load32(record 1 + 36 + 4) = 0x40200000
+claim: b.rot.y lands at the record's byte 40: ok
+## a typed pointer plus an integer steps by the pointee's size
+(b + 2) - base, with b a *P0Bone at record 1 = 156
+claim: b + 2 is record 3 (b + 2·52 bytes), not byte 2: ok
+## a struct-returning call stored into a field (I/2026-11-09-field-store-of-struct-call-...)
+l.u = p0_half(l.v): l.u.x (2.0 is 0x40000000; 4.0, the argument, is 0x40800000) = 0x40800000
+var t = p0_half(l.v); l.u = t: l.u.x = 0x40000000
+claim: binding the call to a local first stores the result (CLAUDE.md's rule): ok
+failed claims = 0

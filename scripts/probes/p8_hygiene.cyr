@@ -1,0 +1,76 @@
+# Probe 8 (port plan §5 step 9; P8): float hygiene on Cyrius 6.7.18 at both precisions: no FMA contraction (every
+# `a·b + c` rounds twice, as Rust's and as the Python model's), long positional literals parse to the nearest value
+# (src/constants.cyr writes its constants that way, since Cyrius has no exponent literal), and negation's sign. Each
+# expected bit pattern below is Python's (computed when this probe was written: IEEE binary64 arithmetic, binary32
+# through `struct`); the probe exits 1 if one differs. scripts/probes/run.sh also pins its output
+# (scripts/probes/p8_hygiene.expected) on x86_64 ELF, aarch64 and PE, and checks with -D P8_EXPONENT that an exponent
+# literal is still a compile error.
+#
+#   cyrius build scripts/probes/p8_hygiene.cyr build/probes/p8 && ./build/probes/p8
+
+var p8_failed = 0;
+
+# Print `label = 0x<bits>` and whether the bits are the expected ones.
+fn p8_check(label, got, want) {
+    print(label, strlen(label));
+    print(" = ", 3);
+    fmt_hex0x(got);
+    if (got == want) {
+        println(": ok");
+    } else {
+        print(": FAILED, want ", 15);
+        fmt_hex0x(want);
+        println("");
+        p8_failed = p8_failed + 1;
+    }
+    return 0;
+}
+
+# Runs the probe; returns the number of failed checks.
+fn main() {
+    alloc_init();
+    println("## no FMA contraction: a·b + c rounds the product first");
+    var a: f64 = 1.0000000074505806;                # 1 + 2^-27
+    var c: f64 = -1.0000000149011612;               # -(1 + 2^-26)
+    var p: f64 = a * a;
+    var s: f64 = a * a + c;
+    var s2: f64 = p + c;
+    p8_check("f64 (1 + 2^-27)^2 - (1 + 2^-26) (fused: 0x3c90000000000000)", load64(&s), 0);
+    p8_check("f64 the same through a bound product", load64(&s2), 0);
+    var a32: f32 = f32_from(1.000244140625);         # 1 + 2^-12
+    var c32: f32 = f32_from(-1.00048828125);         # -(1 + 2^-11)
+    var s32: f32 = a32 * a32 + c32;
+    p8_check("f32 (1 + 2^-12)^2 - (1 + 2^-11) (fused: 0x33800000)", load32(&s32), 0);
+
+    println("## long positional literals (src/constants.cyr's form)");
+    var sb: f64 = 0.00000005670374419;
+    p8_check("0.00000005670374419 (5.670374419e-8)", load64(&sb), 0x3E6E714DA268C0CC);
+    var ce: f64 = 0.039999999999999994;
+    p8_check("0.039999999999999994 (C_ECC's binary64)", load64(&ce), 0x3FA47AE147AE147A);
+    var em: f64 = 0.98;
+    p8_check("0.98", load64(&em), 0x3FEF5C28F5C28F5C);
+    var t01: f32 = f32_from(0.1);
+    p8_check("f32_from(0.1)", load32(&t01), 0x3DCCCCCD);
+
+    println("## negation's sign: unary minus flips it, 0.0 - x does not");
+    var z: f64 = 0.0;
+    var nz: f64 = -z;
+    var dz: f64 = 0.0 - z;
+    p8_check("f64 -(+0)", load64(&nz), 0x8000000000000000);
+    p8_check("f64 0.0 - (+0)", load64(&dz), 0);
+    var z32: f32 = f32_from(0.0);
+    var nz32: f32 = -z32;
+    p8_check("f32 -(+0)", load32(&nz32), 0x80000000);
+
+    #ifdef P8_EXPONENT
+    var e6: f64 = 1e-6;
+    #endif
+
+    print("failed checks = ", 16);
+    fmt_int(p8_failed);
+    println("");
+    return p8_failed;
+}
+
+var r = main();
+sys_exit_group(r);

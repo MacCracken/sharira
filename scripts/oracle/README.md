@@ -72,4 +72,5 @@ needs a bit pattern.
 
 Rust 1.100's semantics for `min`, `max`, `clamp`, `floor`, `ceil`, `rem_euclid`, `powi`, the degree conversions and
 the casts are recorded in `docs/development/port-parity.md` §0, from rasayan's, mastishk's and jantu's probe 0 and
-Rust 1.100.0's core source read as text; sharira's probe 0 reproduces them on this toolchain.
+Rust 1.100.0's core source read as text; sharira's probe P1 (`scripts/probes/p1_math.cyr`) reproduces them on this
+toolchain.
