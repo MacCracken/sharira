@@ -1,0 +1,882 @@
+# sharira Rust → Cyrius port plan
+
+> **Plan of record, proposed.** This plan ports sharira to Cyrius. Rust **1.2.0** (tag `1.2.0`, `9543df3`) is the
+> final Rust release. **Everything ports**: every module, feature, test, benchmark and the example.
+>
+> **Two references, two jobs.**
+> - **Functionality** comes from Rust 1.2.0 in `rust-old/`, read as text. It is the functional spec: which
+>   functions, types, constants, defaults, guards, check orders, events and tests exist.
+> - **Correct values** come from accuracy. Each golden value is the spec's formula evaluated in the spec's operation
+>   order with correctly rounded primitives (MPFR through Python). No golden value is "what Rust printed".
+>
+> **No Rust anywhere in the tooling, from day one.** Nothing compiles, runs or links the Rust crate, and no oracle
+> is written in Rust. Every generator, model, ledger and probe reference is Python: the standard library plus MPFR
+> through ctypes. rasayan ([ADR 0005](../../../rasayan/docs/adr/0005-accuracy-is-the-reference.md)) and pramana
+> ([ADR 010](../../../pramana/docs/decisions/010-python-proof-rust-tooling-removed.md)) reached this end state
+> partway through their ports. mastishk and jantu ([plan](../../../jantu/docs/development/jantu-port-plan.md),
+> accepted 2026-12-02) start there, and so does sharira.
+>
+> **Two precisions, f32 first (proposed, D1)**, as the maintainer decided for jantu on 2026-12-02 ("support both but
+> lean into matching rust for time being").
+> - **2.0.0 is the f32 tier.** It keeps 1.2.0's types, including its f64 islands, and rounds every operation and
+>   every transcendental correctly to its precision.
+> - **2.1.0 adds the f64 tier** (`shar64_*`), generated from the same source.
+>
+> **Status:** drafted 2026-12-02; **awaiting the maintainer's decisions on D1–D17** (§0.2). Nothing changes in the
+> repository until they are accepted; ADR 001 then records them. **Next:** the decisions, then M0 (§5).
+
+| Thing | Value | Source |
+|---|---|---|
+| Rust source (spec) | sharira **1.2.0** (`9543df3`, tagged)<br>• **2,617** library code lines (no tests, comments or blanks) in 20 files<br>• **157** public functions and methods<br>• 29 public structs; 6 public enums (five unit-only; `ShariraError` carries a `String`)<br>• 4 public constants; **30** serde types<br>• derives: `Debug` 35, `PartialEq` 15, `Copy` 8<br>• Features: `soorat-compat`, `bioenergetics`, `logging` (default: none) | `Cargo.toml`, `src/`, the counts in §4.1 |
+| Rust health, 2026-12-01 (rustc 1.100) | **236 unit, 6 integration and 2 doc tests** with all features (218 + 6 + 1 without). `fmt --check`, clippy `-D warnings` (both feature sets), rustdoc `-D warnings`, `cargo audit` and `cargo deny` all clean | the 1.2.0 release run, `docs/guides/testing.md` |
+| Correctness baseline | the **1.2.0** P(-1) audit:<br>• IK targets checked by an FK round trip (pole frames, −Y legs, rotated parents, FABRIK orientation)<br>• the Xia & Frey-Law 2008 fatigue model and its closed-form endurance<br>• Hildebrand footfall timing<br>• no panics on inverted or NaN limits; no hangs on parent cycles<br>• soorat segments along `bone_direction`; the box-inertia axes<br>• `Skeleton::validate`, `bone_direction`, `ground_reaction_force_per_limb` | `CHANGELOG.md` 1.2.0 |
+| Rust's math | **f32 with f64 islands.** 262 `f32` against 104 `f64` annotations; allometry, bridge and bioenergetics compute in f64.<br>**3D math is glam 0.29.3** (through hisab 1.4): `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`. On x86_64 glam runs SSE2 for `Quat` / `Vec4` / `Mat4`, on aarch64 NEON, elsewhere scalar, so 1.2.0's bits already differ by target.<br>Library call sites:<br>• transcendentals: `exp` 6 (muscle), `cos` 1 (pennation), `acos` 2 (IK, joint violation), `ln` 1 (fatigue endurance), `powf` 6 (bridge 4, allometry 2, both f64), `sqrt` 1, `powi` 10<br>• inside glam: `sin_cos` (`from_axis_angle` 2, `from_euler` 1), `atan2` + `sqrt` (`to_euler` 2), `sqrt` (`length` 8, `normalize` 5, `try_normalize` 6, `normalize_or_zero` 6, `from_mat3` 1), and the 7-degree polynomial `acos_approx` (`slerp` 1)<br>• NaN-sensitive: `clamp` / `max` / `min` 19 / 12 / 7; `is_nan` 18, `is_finite` 15, `abs` 15<br>• other: `rem_euclid`, `floor`, `ceil` 1 each (gait); `to_radians` 2, `to_degrees` 1; float `.sum()` 6 and one `fold`; `sort_by(total_cmp)` 1; `sort_unstable_by(partial_cmp)` 1 (inside hisab's `convex_hull_2d`)<br>• casts: `as f64` 26, `as f32` 11, `as usize` 5, `as u32` 2, `as u16` 1<br>No `mul_add` and no `exp_m1` | `grep` of non-test `src/`, glam 0.29.3 source |
+| Rust benchmark record | **35 criterion benches**, recorded 2026-12-02T00:29:30Z on the code tagged 1.2.0 (`bench-history.csv`, label `4f6d306-dirty`).<br>• `fk_chain_100` 1,431 ns, `ik_fabrik_5_bone` 945 ns, `ik_two_bone` 444 ns, `body_update_20` 354 ns<br>• `gait_blend` 61 ns, `fatigue_update` 29 ns, `muscle_current_force` 8 ns<br>• five report 0–1 ns: criterion measured an inlined constant | `bench-history.csv`, `benchmarks.md` |
+| Cyrius toolchain | **6.7.18** (installed; `~/.cyrius/current`) | `cyrius/VERSION` |
+| Cyrius libraries | **stdlib:** math, alloc, freelist, atomic, result, tagged, str, fmt, io, **bayan** (JSON), **sakshi** + log.<br>**Vendored:**<br>• correctly rounded `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos`, `atan2` (kimiya 2.0.1's; the same closure pramana and soorat vendor), narrowed to binary32 by soorat's `crf32.cyr` method<br>• NaN-semantic `min` / `max` / `clamp` (rasayan's `mathx.cyr`, soorat's f32 helpers)<br>• the shortest-digit f32 and f64 printer (`fmtf.cyr`)<br>**Optional:** rasayan **2.0.1** (Cyrius, f64, `ry_*`) for `bioenergetics` | sibling `cyrius.cyml` files |
+| Dependents | • **bhava 2.0.0** (Rust): optional `physiology` → `sharira = "1"`, `default-features = false`. It uses `bridge::body_mass_to_bmr` and the 10 `GaitType` variants (`src/physiology.rs`).<br>• **impetus 2.0.0** (Cyrius) deferred its sharira bridge "until a Cyrius consumer exists" (impetus plan).<br>• rasayan's roadmap lists sharira's move onto rasayan 2.0.<br>• soorat (Cyrius 1.2.0) and jantu take no sharira type.<br>• kiran has no local repo.<br>• The zugot recipe (`marketplace/sharira.cyml`) still names 1.1.0.<br>**No Cyrius consumer yet** | `~/Repos/*/Cargo.toml`, `cyrius.cyml`, port plans |
+| Upstream it depends on | **hisab 1.4** (Rust): glam 0.29.3 and `geo::convex_hull_2d`; its Cyrius successor, hisab 3.5.0, is f64-only (D16).<br>**rasayan 1.2** (optional): `energy`; its Cyrius successor is rasayan 2.0.1 (D17) | `Cargo.toml`, `Cargo.lock` |
+| Target | sharira **2.0.0** (f32 tier), then **2.1.0** (f64 tier), Cyrius | this document |
+
+---
+
+## 0. Decisions
+
+### 0.1 Already decided (maintainer), or carried from the sibling ports
+
+- **sharira ports to Cyrius like the other AGNOS libraries.** Rust 1.2.0 is the last Rust release.
+- **Rust is the functional spec, and accuracy is the reference.** The maintainer: "rust is the functionality parity
+  while we want accuracy".
+  - `rust-old/` is read as text. It is never compiled, run, linked or edited, and the maintainer deletes it after 2.0.
+  - Golden values come from correctly rounded evaluation (MPFR), never from Rust output.
+- **No Rust in the tooling.** The maintainer: oracles are "not in rust … we do not want to make it a additional
+  dependency".
+  - The tooling is Python: the standard library plus MPFR (`libmpfr.so.6`) through ctypes, as rasayan's, mastishk's
+    and jantu's `scripts/oracle/`.
+  - No Python packages, no `Cargo.lock` to track, no Rust toolchain to pin.
+- **Everything ports.** A Rust feature leaves the 2.0 scope only for a reason written against the language review
+  (§1.2): a capability 6.7.18 lacks, a measured cost, or nothing to test against.
+- **The spec is frozen.** Where 1.2.0 is wrong, the port does it right and an ADR 002 row records the divergence
+  (rasayan P2). There is no Rust 2.0.
+- **Correctly rounded primitives** at each tier's precision, giving the same bits on x86_64 ELF, x86_64 PE and aarch64.
+- **The range-edge sweep happens inside each milestone**, not as a library-wide audit afterwards (rasayan P3).
+- **Upstream requests never block the port.** Each gap gets three things: a local stand-in marked `UPSTREAM(Ln)`, a
+  row in the ledger (§10), and a drafted issue in `docs/development/issues/`.
+- **Performance is measured, not gated.** Every criterion bench gets a Cyrius twin. The Rust column is 1.2.0's
+  recorded run, because nothing re-runs Rust.
+- **Three targets at every milestone**, run one at a time: x86_64 ELF, x86_64 PE (wine) and aarch64 (qemu).
+- **The maintainer does all git.** Each verified milestone part ends with a summary and a request to commit.
+
+### 0.2 Proposed (for the maintainer's decision)
+
+D2–D14 follow jantu's accepted decisions wherever sharira does not differ. D15–D17 are new to sharira.
+
+| # | Question | Proposal | Not chosen |
+|---|---|---|---|
+| D1 | **Precision.** 1.2.0 is f32 with f64 islands, and Cyrius 6.7.18 supports both precisions (jantu §0.3, probed again here, §1.2). | **Both precisions, f32 first** (§0.3).<br>• **2.0.0, the f32 tier:** 1.2.0's types, the f64 islands included. Every operation and transcendental is correctly rounded to the precision it runs in.<br>• **2.1.0, the f64 tier:** generated from the f32 source by `scripts/gen_f64.py`. | **f64 only** (mastishk's D1): matches hisab 3.5 and rasayan 2.0, but changes every type that kiran and bhava exchange.<br>**f32 only:** keeps f32 drift in long FK chains and long gait clocks (§3.2), with no way out. |
+| D2 | **The golden corpus in git** | **Generated, not committed** (pramana ADR 010, jantu D2).<br>• `gen.py` writes `tests/golden/` before `cyrius test`.<br>• `scripts/oracle/digests.txt` (one sha256 per file) is committed.<br>• MPFR is the only reference, so the digests are the same on every host. | Commit the corpus. rasayan's is 44 MB in git, plus a copy per regeneration. |
+| D3 | **How many independent models** | **Two implementations plus the tests:**<br>• the Python model in `gen.py`: one model with a precision switch, written from the Rust text before the Cyrius module<br>• the Cyrius port<br>Guards against a misreading both share:<br>• every Rust test, ported<br>• the reference scenarios (§6.2)<br>• `mpfr_ref.py --check`, which re-evaluates every class C and T row<br>• **two invariants checked in both models:** every IK solution is run back through FK, and every quaternion stays unit to its precision's bound | A third full model (rasayan's `validate.py`): roughly doubles the Python work. |
+| D4 | **Names.** Cyrius has one global namespace, and the last duplicate definition wins. | **f32 tier:**<br>• `shar_*` functions, `Shar*` structs, `_shar_*` private helpers, `SHAR_*` float constants<br>• methods become `shar_<type>_<method>(p, …)`<br>**f64 tier:** `shar64_*`, `Shar64*`, `_shar64_*`, `SHAR64_*`.<br>**Shared by both tiers:** enum members, error codes and integer constants, as `SHAR_*`.<br>**`shar_`, `Shar`, `SHAR_`** (so the `64` forms too) **are unused** in every `*.cyr` and `*.cyml` under `~/Repos` (checked 2026-12-02). | `sr_` / `Sr*` / `SR_`: **soorat's** (`sr_mul_mat4`, `SrSkeleton`).<br>`shr_` / `Shr*`: shravan's.<br>`sh_`: too short to stay unique. |
+| D5 | **Bundles and features** | **2.0.0:**<br>• `[lib]`: the shared modules plus the f32 tier, `soorat` and `logging` included, with `dce = true`, so a consumer that never calls the soorat builders carries none of them<br>• `[lib.bio]`: `[lib]` plus `src/bioenergetics.cyr`, with rasayan as an optional `[deps.rasayan]` behind `[features] bioenergetics` (selah's optional-dependency pattern, rasayan P5)<br>**2.1.0:** `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` (both tiers, shared modules once).<br>`std` has no Cyrius counterpart. | A `[lib.soorat]` profile per tier: more profiles where DCE already gives the same opt-out. |
+| D6 | **JSON** (30 serde types) | **Hand codecs** (rasayan P7, jantu D6).<br>• **Readers** on bayan's value tree with serde's derive semantics. They take any number text, as the nearest binary32 or binary64.<br>• **Writers** on `str_builder` with the vendored `fmtf.cyr`.<br>• **The f32 tier writes serde_json's f32 text**, byte-identical to 1.2.0 both ways; the f64 tier writes f64 text.<br>**glam's serde shapes are kept:** `Vec3` `[x,y,z]`, `Vec2` `[x,y]`, `Quat` `[x,y,z,w]`, plus:<br>• `BoneId` is a bare number<br>• `Option` is `null`<br>• `speed_range` is `[lo,hi]`<br>• `Pose` is its `Vec<Option<Quat>>`<br>• `GaitController`'s gaits are `[[speed,{…}],…]`<br>• unit enums are variant names<br>• `MetabolicCoupling.energy` goes through rasayan 2.0.1's `ry_bioenergy_state_to_json` / `_from_json` | `#derive(Serialize)`: writes f32 widened (`0.10000000149011612`) and has open High-severity decoder bugs (I/2026-11-07-derive-serialize-…). |
+| D7 | **Errors** | `SHAR_ERR_*` codes, append-only and shared by both tiers.<br>• First the six `ShariraError` variants, then `SHAR_ERR_OUT_OF_MEMORY`, `SHAR_ERR_DESERIALIZE` and `SHAR_ERR_BUFFER_TOO_SMALL`.<br>• `shar_error_name` / `shar_error_message`.<br>• The `String` payload's detail (which bone, which parent) goes into a level-gated sakshi event (rasayan ADR 0002 row 1).<br>• Display text is not compared. | A "last error detail" string: no sibling precedent, and not thread-safe. |
+| D8 | **Memory.** Unlike jantu, sharira **owns collections**:<br>• `Skeleton` (bones, names), `Body` (skeleton, pose, joints, muscles), `Pose` (`Vec<Option<Quat>>`)<br>• `WorldTransforms` (`Vec<Mat4>`, `Vec<u32>` index), `IKChain`, `GaitCycle` (`Vec<f32>`), `Gait` (name)<br>• `GaitController` (`Vec<(f32, Gait)>`), `Morphology`, the soorat structures<br>The IK solvers build per-call scratch (`ChainGeometry`). | • **Owned arrays** are freelist-owned, growable arrays of fixed-stride records with `shar_<type>_drop`, built into caller storage. Growth is fallible (`SHAR_ERR_OUT_OF_MEMORY`) and never aborts; no stdlib `vec`, which aborts and keeps its outgrown buffer (I/2026-11-11-vec-keeps-…).<br>• **Names** are bytes copied into the owner's string arena.<br>• **Hot paths allocate nothing per call:** FK, `Body::update`, both IK solvers, gait and fatigue updates, muscle force. `WorldTransforms` is caller-owned and reused. IK scratch comes from the shared work-table pool (kimiya ADR 0007, pramana D11), sized by chain length.<br>• **Probe P5** proves zero heap growth. | Returning `alloc`'d pointers: they leak under the bump heap. Module-level scratch (soorat's): not reentrant across threads. |
+| D9 | **Numbers** | **f32-tier literals** are the nearest binary32 of their decimal text, as rustc rounds them. `rustsrc.py` checks every literal against MPFR at 24 bits, and `gen.py` writes the bit pattern for any that would double-round.<br>**f64 literals** are the binary64 of their text.<br>**Rust's f32 constants:**<br>• `PI`: `0x40490FDB`<br>• `f32::INFINITY` as bits<br>• `to_radians`: `x · (PI / 180)` with core's f32 constant<br>• `to_degrees`: `x · 57.2957795130823208767981548141051703_f32`<br>Each is transcribed as core defines it, not as an algebraic equivalent.<br>Cyrius has no exponent literal (`1e-6` is `0.000001`).<br>**Integer types** (`BoneId` / `usize`, `u8` dof, `u16` joint count, `u32`) become i64, saturated into the Rust range, so every function stays total. | Using f64 literal values in the f32 tier: breaks bit parity with 1.2.0. |
+| D10 | **Platforms** | Cyrius 6.7.18 targets: x86_64 Linux ELF, Windows PE, macOS and aarch64, plus a bare-metal ELF target and AGNOS userspace. It has **no WASM target**.<br>Both tiers are gated on the three standard targets. Probe P10 records whether `[lib]` builds for bare metal and AGNOS userspace.<br>1.2.0 is `std`-only, so nothing is lost; WASM becomes an L-row only if kiran asks. | Holding the port for a WASM backend. |
+| D11 | **The 1.2.0 backlog** (`roadmap.md`) and spec defects | 2.0.0 is a major release, so **API and defect fixes land in it** as ADR 002 rows:<br>• **`support_polygon` with a non-finite contact point.** Rust's `sort_unstable_by(partial_cmp…)` then has no total order, so the hull is unspecified, and since Rust 1.81 the sort may panic. The port drops non-finite points first, with rows at every position.<br>• **`GaitController::current_gait`** returns a pointer, which is the backlog's "without cloning" by construction.<br>**Model changes wait for 2.2**, after the f64 tier: hinge-aware IK, FABRIK pole vectors, segment centers of mass, DOF enforcement, Thelen activation-dependent time constants and length-dependent pennation. No new physics in 2.0 or 2.1. | Everything in a later release (two breaking releases).<br>Model changes in 2.0: mixes new physics into the parity proof. |
+| D12 | **Logging.** 1.2.0 installs a `tracing-subscriber` with `SHARIRA_LOG` and emits 10 `trace!` events and 1 `warn!` (the parent-cycle guard). | `shar_log_init()` and `shar_log_try_init(): Result`, shared by both tiers, on sakshi + `lib/log.cyr`.<br>• The 11 events keep their Rust target names and are level-gated (rasayan ADR 0002 row 7).<br>• `SHARIRA_LOG` takes level names and `sharira=<level>`; other `EnvFilter` syntax is refused with a warning (rasayan ADR 0002 row 8). | Dropping the events: the cycle warning is a safety signal. |
+| D13 | **`Debug`, `PartialEq`** (35 and 15 derives) | `shar_<type>_debug(sb, alternate)` on `fmtf.cyr`'s Debug form, with Rust's f32 Debug text in the f32 tier. `PartialEq` derives become `shar_<type>_eq`. Both are written in each module's part beside its JSON codecs (pramana D12, jantu D13). | Dropping `Debug`, leaving JSON as the only inspection format. |
+| D14 | **Rust users meanwhile** | bhava stays on crates.io sharira 1.2.x until it ports. M0 step 0 confirms 1.2.0 is on crates.io and moves the zugot recipe to 1.2.0. A deprecation notice for 1.2.x follows 2.0.0. | A Rust 1.2.x with D11's fixes first: delays the port for a Rust release. |
+| D15 | **Whose operation order is glam's?** glam 0.29.3 has scalar, SSE2, NEON and wasm32 paths that sum in different orders (§0.4). | **glam's portable scalar path is the spec** for every vector, quaternion and matrix operation sharira calls:<br>• `src/f32/vec3.rs`, `src/f32/scalar/{quat,vec4,mat4}.rs`, `mat3.rs`, `euler.rs`<br>• for the f64 tier, `src/f64/{dvec3,dquat,dmat3,dmat4}.rs`, which are scalar and share the order, so the transform stays mechanical<br>Class F (§6.1) models the SSE2 path to report where x86_64 1.2.0 differs.<br>**`slerp`'s `acos_approx`** is transcribed as glam's in the f32 tier: it is the function's definition. The f64 tier uses the correctly rounded `acos`, because an f32-grade polynomial is far below f64 accuracy. That is a hand-written exception in `gen_f64.py` and an ADR 002 row. P4 measures it. | The SSE2 path as the spec: x86-only, and no f64 twin.<br>The correctly rounded `acos` in the f32 tier too: changes `pose_blend`'s bits for no measured need (P4 decides if it should). |
+| D16 | **hisab.** The Cyrius hisab 3.5.0 is the AGNOS math library, but:<br>• it is **f64-only**<br>• its `HVec3` / `HQuat` / `Mat4` are **heap handles** (24 / 32 / 128 bytes per value), with `_into` forms that take handles<br>• its quaternion constructors call the stdlib `f64_sin` / `f64_cos` (≤ 1 ulp, not correctly rounded)<br>• its hardened algorithms (scaled lengths, exact cross products) define different operation orders from glam's | **hisab is not a 2.0 dependency** (kimiya ADR 0003, pramana ADR 008).<br>• sharira owns `src/vecmath.cyr`: the ~25 glam operations 1.2.0 calls, transcribed from the scalar path (D15), as value structs passed by pointer with out pointers (soorat's `math.cyr` convention).<br>• hisab 1.4's `convex_hull_2d` (Andrew's monotone chain, 40 lines) is transcribed into `biomechanics.cyr`.<br>• `pub use hisab` is not carried.<br>• Request **L8**: an f32, value-type, glam-ordered tier in hisab. sharira switches when it ships.<br>• At 2.1.0 the f64 tier may add `HVec3` / `HQuat` conversions if a consumer asks. | **Depend on hisab 3.5 for the f64 tier:** heap allocation in the FK hot path, no f32 tier, and hisab's sin / cos are not correctly rounded, so class C rows could not be 0 ulp. |
+| D17 | **rasayan** under `bioenergetics` | **rasayan 2.0.1 by tag**, optional (`[deps.rasayan]`, `[lib.bio]`).<br>• `MetabolicCoupling` calls `ry_bioenergy_state_set_exertion` / `_tick` / `_energy_available` / `_is_anaerobic`, `ry_met_from_power`, `ry_atp_demand_from_power`, `ry_fatigue_rate_from_energy` and `ry_recovery_rate_modifier`.<br>• Its f64 → f32 narrowing (`fatigue_multiplier as f32`) is transcribed as Rust's cast.<br>• The Python model reads rasayan 1.2.0's `energy.rs` as text (`rasayan/rust-old/src/energy.rs`, or the crates.io source). rasayan's own port gates those functions at 0 ulp against the same accuracy reference, so both agree by construction; P12 checks it. | Vendoring rasayan's energy functions: duplicates a maintained library. |
+
+### 0.3 D1 in detail: two precisions, f32 first
+
+**What Cyrius 6.7.18's `f32` can do.** jantu's plan (§0.3) probed it on 2026-12-02:
+- f32 is a first-class scalar: locals, parameters, globals and fields, packed at 4 bytes.
+- Single-precision `+ − × ÷` and comparisons are bit-identical to binary32.
+- `fn f(): f32` is refused; return the bits in an `i64` and bind them with `var r: f32`.
+- `const K: f32` is refused; use a typed global.
+- An f64 literal to the right of an f32 is misread, with a compile-time warning, so the no-warnings gate catches it.
+- An f32 assigned to an f64 copies the bits silently; widen with `f32_to`.
+- Generics refuse `f32` as a type argument.
+
+This plan re-probed what sharira adds, on the installed toolchain on 2026-12-02 (M0's P0 keeps the probe):
+
+- **Nested f32 structs work and pack:** `ShVec3` is 12 bytes, `ShQuat` 16, and a bone record `{id; parent; length:
+  f32; mass: f32; pos: ShVec3; rot: ShQuat}` is 52 bytes with no padding. `b.rot.x` reads and writes the field at f32.
+- **glam's scalar `Quat * Quat`, written in Cyrius f32, gave bits identical to Python's binary32 per-operation model**
+  (`0x3E3DEC78 0x3EBDEC78 0x3F0E715A 0x3F3851EC` for the sample).
+- **`&b.rot` is refused** ("the address of a field is not taken", G:1369–1374). A pointer to a nested field must be
+  built from an untyped address plus a byte offset.
+- **A typed `*ShBone` plus an integer scales by `sizeof(ShBone)`.** `b2 + 36` meant bone 38, not byte 36. The probe
+  wrote past its allocation **with no error**.
+- **Rule for sharira:** field addresses come only from generated helpers (`_shar_bone_rot_at(p)`), built from
+  `scripts/oracle/layout.py`'s table. A layout test in every gate checks each offset, by writing through the field and
+  reading at the offset, and the suites run under `--bounds`.
+
+**What "accurate" means in the f32 tier.** The two f32 siblings differ:
+- **jantu (accepted):** every `+ − × ÷ √` is rounded to binary32, exactly as Rust's f32 code, and only the
+  transcendentals change (correctly rounded).
+- **soorat:** each formula is evaluated in f64 and rounded once to f32. That is more accurate, and differs from Rust
+  on 1,149 of 1,436 `math.tsv` rows (soorat ADR 0002 #32).
+
+**This plan follows jantu,** for three reasons:
+- it is the maintainer's "lean into matching rust"
+- 1.2.0's own bits then differ only where glibc misrounds or glam's SIMD path reorders (class F)
+- the f64 transform stays a type substitution
+
+soorat's method is the alternative the maintainer can choose instead.
+
+**The two tiers.**
+
+| | **f32 tier** (2.0.0) | **f64 tier** (2.1.0) |
+|---|---|---|
+| Names | `shar_*`, `Shar*` | `shar64_*`, `Shar64*` |
+| API types | 1.2.0's: f32, with f64 in allometry, bridge and bioenergetics | every `f32` becomes `f64` |
+| What "accurate" means | every operation in the precision it runs in; every transcendental correctly rounded to it | the same, at binary64 |
+| Against Rust 1.2.0's own bits | identical, except where glibc misrounds a transcendental, where glam's SSE2/NEON order differs from the scalar path, and in the rows downstream of those | different in nearly every row past the 7th digit |
+| JSON | f32 text, byte-compatible with 1.x both ways | f64 text; 1.x documents still read |
+| Correctly rounded primitives | soorat's `crf32` method over vendored correctly rounded f64 | the vendored correctly rounded f64 directly |
+| Python reference | `gen.py --prec 32` (MPFR at 24 bits, binary32 range, `mpfr_subnormalize`) | `gen.py --prec 64` (MPFR at 53 bits) |
+| For | kiran, bhava, soorat-side visualization; anything that exchanges 1.x data | long simulations; the f64 stack (impetus 2.0, rasayan 2.0, mastishk 2.0) |
+
+**How one source serves both** (jantu §0.3):
+1. The f32 modules are hand-written to fixed conventions: f32 literals as `f32_from(<decimal>)`, typed globals or
+   generated bits; f32 results returned as bits in an `i64`; transcendentals through `_shar_cr_<fn>f`; widening only
+   through `f32_to`, inside the math shims; the f64 islands written as f64 from the start.
+2. `scripts/gen_f64.py` writes `src/f64/<module>.cyr`, and transforms the `.tcyr` suites and `.bcyr` benches the same
+   way. Its exception list names the hand-written functions (`slerp`, D15).
+3. `gen.py` is one Python model with `--prec 32` / `--prec 64`.
+4. From M1, every gate checks that `gen_f64.py --check` passes and that the f64 files compile. The f64 golden rows and
+   the shipping wait for M8 (2.1.0). Probe P11 proves the whole path on `fatigue` first.
+
+### 0.4 D15 in detail: glam's operation order
+
+- **What 1.2.0 runs.** hisab 1.4 builds glam 0.29.3 with default features, so on x86_64 `Quat`, `Vec4` and `Mat4` are
+  `__m128` types:
+  - `Quat * Vec3` goes through `mul_vec3a` (SSE2), and `Quat * Quat` through shuffles and sign masks;
+  - `Vec3` is always scalar;
+  - aarch64 builds take the NEON path.
+  1.2.0 has no single set of bits.
+- **What the port runs.** The scalar path is glam's portable definition, the same on every target, and the one its
+  f64 types share. Each of the ~25 operations sharira calls is transcribed in Python (`gen.py`'s `glam` module) and in
+  `src/vecmath.cyr` from the same file and line, with the source location in a comment. Probe P4 checks both
+  implementations bit for bit over 10⁶ seeded inputs per operation on three targets. It also records how often SSE2's
+  order changes a result: that is the class F (1) model.
+- **The operations** (1.2.0's library call sites):
+  - `Vec3`: `length`, `dot`, `cross`, `normalize`, `try_normalize`, `normalize_or_zero`, and `+ − ×` scalar or
+    component-wise;
+  - `Vec2` in the hull and ZMP;
+  - `Quat`: `from_axis_angle`, `from_euler(XYZ)`, `to_euler(XYZ)` (through `Mat3::from_quat` and glam's `atan2` /
+    `sqrt` extraction), `from_mat3`, `inverse` (the conjugate), `slerp` (with `acos_approx`), `Quat * Quat`,
+    `Quat * Vec3`;
+  - `Mat4`: `from_rotation_translation`, `col`, `truncate`, `transform_point3`, `Mat4 * Mat4`; `Mat3::from_cols`.
+- **Transcendentals inside glam** become the vendored correctly rounded ones: `sin_cos` → `_shar_cr_sincosf`,
+  `atan2` → `_shar_cr_atan2f`, `sqrt` → the correctly rounded `f64_sqrt` narrowed (exact for f32, since 53 ≥ 2·24 + 2).
+  `acos_approx` stays a polynomial (D15).
+
+---
+
+## 1. References and the language
+
+### 1.1 Porting models (method only; the Rust → Cyrius mapping comes from the Cyrius docs, §8)
+
+- **jantu** ([plan](../../../jantu/docs/development/jantu-port-plan.md), accepted 2026-12-02) is the **structural
+  template**: the same maintainer, the same day, an f32 library with bhava as a consumer, Python-only from day one. This
+  plan keeps its sections, classes and probe numbering where they apply.
+- **soorat** (in progress) is the model for f32 3D math:
+  - `src/math.cyr`: column-major matrices, vectors and quaternions by pointer with out pointers, inputs read before
+    outputs are written;
+  - `src/crf32.cyr`: correctly rounded f32 from correctly rounded f64, settling midpoints with the accurate path;
+  - `src/animation.cyr`: skeletons and joint matrices in Cyrius.
+- **rasayan 2.0.1** is the tooling template:
+  - `scripts/oracle/`: `golden.py` (TSV format 1), `gen.py`'s `stateful()` generator, `mpfr_ref.py`, `cr_verify.py`;
+  - the harness `tests/parity.tcyr`, `parity_core.cyr` and `ulp.cyr`;
+  - `scripts/gates.sh`, `surface_parity.py`, `rust_test_ledger.py`;
+  - `src/mathx.cyr`, `src/json.cyr`, `src/logging.cyr`;
+  - and the optional-dependency bundles (P5).
+- **pramana 2.0.1**:
+  - ADR 010 (corpus generated by Python, never committed, digests committed);
+  - `scripts/vendor_crmath.py` (copies a chosen closure from kimiya's tag and renames the prefix);
+  - ADR 008 (local stand-ins for library gaps);
+  - `dce = true`; `scripts/upstream_ledger.py`.
+- **kimiya 2.0.1**:
+  - where the correctly rounded `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos` and `atan2` come from;
+  - ADR 0003 (transcribe missing hisab routines), ADR 0006 (correct rounding as the target) and ADR 0007 (the shared
+    work-table pool).
+- **Cyrius 6.7.18** (`/home/macro/Repos/cyrius`): `docs/guides/cyrius-guide.md`, `docs/stdlib-reference.md`,
+  `docs/stdlib-modules.md`, `docs/platform-status.md`, `docs/development/ecosystem-migration.md`,
+  `docs/development/issues/`, `docs/development/proposals/`.
+- **vidya** (`/home/macro/Repos/vidya/content/cyrius/`):
+  - `language/core.cyml`: types (f32 is not a legal return type), nested struct literals, the field-chain rules;
+  - `language/features.cyml` and `language/tooling.cyml`: `cyrius port`, `distlib`, `deps`;
+  - `language/stdlib_modules.cyml`: freelist, bayan, sakshi.
+
+### 1.2 Language review: Cyrius 6.7.18 against sharira's Rust surface
+
+Reviewed 2026-12-02 against the guide, the stdlib, vidya's notes and the open issues. jantu's review, the same day,
+covers every row sharira shares with it; this table repeats those briefly and adds what sharira needs beyond jantu.
+
+Abbreviations:
+- **G**: `cyrius/docs/guides/cyrius-guide.md`
+- **I/**: `cyrius/docs/development/issues/`
+- **Pr/**: `cyrius/docs/development/proposals/`
+
+**The review found no language reason to drop any module or feature.** Every gap has a workaround a sibling port
+already uses or that the probe showed.
+
+| Rust feature | sharira's use | Cyrius 6.7.18 | Verdict |
+|---|---|---|---|
+| `f32` scalar | everything but the f64 islands | first-class scalar, bit-identical to binary32. Gaps: no `: f32` return, no `const K: f32`, f64-literal misread (warned), silent bit copy into f64 (jantu §1.2; I/2026-11-15-f32-returns-consts-and-f16) | the f32 tier's type, with jantu's conventions |
+| glam `Vec3` / `Quat` / `Mat4` fields | `Bone.local_position`, `local_rotation`, muscle offsets, IK targets | **nested structs, inline, f32-packed** (probe: 12 / 16 / 52 bytes); assignment copies; structs over 16 bytes return through a hidden pointer (G:1511–1962) | `ShVec3`, `ShQuat`, `ShMat4` value structs; `src/vecmath.cyr` by pointer |
+| `&mut self.field` passed on | in-place quaternion and vector updates | **`&x.f` is refused** (G:1369–1374); **a typed pointer plus n scales by the pointee's size**, silently (probe) | generated `_shar_<type>_<field>_at(p)` byte-offset helpers, a layout test in every gate, `--bounds` runs (§0.3) |
+| `self.x = f(…)` with `f` returning a struct | every FK and IK update | `s.f = g(t.e)` stores the argument, not the result, when `g` returns a struct. Silent, **High** (I/2026-11-09-field-store-of-struct-call-copies-a-field-argument) | out-pointer style for every vecmath result (soorat's); any by-value call is bound to a local first (`CLAUDE.md` rule) |
+| Operator overloading | glam's `*`, `+`, `-` | `T_add`-style operator functions exist (G:1944) | not used: explicit `shar_quat_mul(out, a, b)` keeps the operation order visible and avoids struct returns into fields |
+| Float math | `exp` 6, `cos` 1, `acos` 2, `ln` 1, `powf` 6 (f64), `sqrt`, `powi` 10; glam's `sin_cos`, `atan2`, `sqrt` | builtins within 1 ulp, not correctly rounded; `sin` / `cos` the same bits everywhere, `exp` / `ln` / `atan` not (G:4734–4782). No public `fmod`, `is_nan`, `is_finite` | vendored correctly rounded set (kimiya), `crf32` narrowing for the f32 tier; `sqrt` / `floor` / `ceil` builtins (exact) |
+| `rem_euclid` | gait's cycle position | no `fmod` (Pr/2026-12-02-exact-f64-fmod-and-rem-euclid, mastishk's) | exact `_shar_rem_euclid` on integer bit operations, `UPSTREAM(L2)` |
+| `min` / `max` / `clamp` | 38 sites, 1.2.0's NaN guards | `f64_min(a, b)` is `a < b ? a : b`: a NaN is ignored only as the first operand (I/2026-11-11-f64-min-max-drop-nan-only-as-first-operand) | `_shar_min` / `_shar_max` / `_shar_clamp` with Rust's rules |
+| Owned `Vec<T>` of structs | bones, joints, muscles, matrices, gaits, scales | `vec` holds 8-byte words and aborts on allocation failure (I/2026-11-11-vec-keeps-outgrown-buffer-and-aborts); `freelist` gives O(1) alloc/free | freelist-owned strided record arrays with fallible growth (D8) |
+| `String` fields | bone, joint, muscle, gait and morphology names; soorat labels | `Str` and byte strings; no owned-string type with a drop | bytes in the owner's string arena; lookups compare bytes (class A) |
+| `Option<T>` fields and returns | `parent: Option<BoneId>`; `JointLimits`' three `Option<AxisLimit>`; `IKTarget`'s `Option<Quat>` / `Option<Vec3>`; `Pose`'s `Vec<Option<Quat>>`; `bone_direction`, `position`, `rotation` → `Option` | value-form `Option` / `Result` allocate nothing; small-struct `Result` payloads are read as addresses (I/2026-11-08-small-struct-result-payload-read-as-address) | a `−1` sentinel for `BoneId`; a presence flag beside each optional field; presence plus out-pointer for returns; never a struct payload in a `Result` |
+| Data-carrying enum | `ShariraError(String)` | no tagged unions (Pr/2026-12-02-data-carrying-enum-variants) | codes (D7) |
+| `#[non_exhaustive]` unit enums | `GaitPhase`, `GaitType`, `JointType`, `MuscleGroup`, `BodyPlan` | integer enums with global variant names; `match` needs a `_ =>` arm; an enum is no return type (G:6965–7460) | `SHAR_*` members, append-only, shared by both tiers |
+| Fixed arrays in structs | soorat's `[f32; 3]`; `Mat4`'s 16 floats | no array fields (Pr/2026-12-02-inline-fixed-array-struct-fields) | three named f32 fields; `ShMat4` as four `ShVec4` columns |
+| Sorting | `sort_by(total_cmp)` (`GaitController::new`); `sort_unstable_by(partial_cmp…)` (the hull) | no stdlib sort over records | a stable insertion sort keyed by `total_cmp`'s bit order (gait); the hull's sort on finite points only (D11), where any correct sort gives the same hull |
+| Iterator chains, closures | `.sum()` 6, `fold` 1, `zip`, `filter_map`, `position` | closures capture floats untyped (I/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic) | explicit loops in the source's order, seeded as Rust's float `Sum` (−0.0) |
+| serde derives | 30 types | `#derive(Serialize)` writes f32 widened; decoder bugs (I/2026-11-07-derive-serialize-…, I/2026-11-12-…) | hand codecs (D6) |
+| `thiserror`, `tracing`, `tracing-subscriber` | `ShariraError`, 11 events, `logging::init` / `try_init` | sakshi spans and events, `lib/log.cyr`, `getenv` | D7, D12 |
+| Namespacing | 19 public modules, `pub use` re-exports | one namespace, last duplicate wins silently (I/2026-11-11-duplicate-fn-across-bundles-last-wins) | prefixes (D4) |
+| Attributes | `#[must_use]` on pure functions, `#[inline]` on hot paths | `#must_use`, `#inline`, `#pure`; an attribute before a `var` attaches to the next fn (I/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn); `#inline` refuses some numeric helpers (I/2026-11-11-inline-refuses-small-numeric-helpers) | attributes only directly on functions; inlining measured at P9 |
+| SIMD | glam's SSE2 / NEON | `f32v4`, `f32v8`, `f64v2`, `f64v4` with runtime gating (G:4783–5075) | scalar in 2.0; a SIMD path only where it is bit-identical to the scalar order (§9) |
+| Tests, benches, fuzz, coverage | 244 tests, 35 benches, 1 example | `.tcyr` (`--bounds`), `.bcyr`, `.fcyr` (`--poison`); `coverage` counts functions | port; 80% function coverage |
+| `cyrius port` | M0 | moves the Rust tree to `rust-old/` and scaffolds; overwrites `CLAUDE.md`, the roadmap, `state.md` and workflows, writes 0.1.0, leaves `bench` out of `[test] stdlib` (I/2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench) | M0 step 2 restores from git |
+
+---
+
+## 2. What is different about sharira
+
+1. **A 3D math layer under everything.** 1.2.0 never writes vector math itself; glam does, and its four code paths
+   disagree in the last bits (§0.4). The port owns that layer (`src/vecmath.cyr`, D15, D16) and proves it before any
+   module uses it (M1 part b).
+2. **Owned, growing, named data.** Skeletons gain bones through `add_bone`, bodies gain joints and muscles, and every
+   one of them carries a name. sharira is the first port in the family whose core types own collections and strings
+   (D8).
+3. **Modules depend on each other.**
+   - `skeleton` underlies `joint`, `pose`, `kinematics`, `body`, `ik`, `muscle`, `allometry`, `morphology` and
+     `soorat`;
+   - the IK and soorat tests build their fixtures with `allometric_skeleton`.
+   So the milestones follow dependency order (§7), unlike jantu's leaves.
+4. **Iterative and geometric algorithms, transcribed exactly** (rasayan P9):
+   - FABRIK: a data-dependent iteration count, a reachability test with `tolerance.max(1e-6)`, and the effector
+     orientation solve;
+   - the two-bone law of cosines with its pole-plane fallbacks;
+   - Andrew's monotone-chain hull and the Euclidean stability margin;
+   - the fatigue model's two regimes and closed-form endurance.
+   Golden rows record iteration counts and branch taken.
+5. **Stateful updates** become class T trajectories: `FatigueState::update`, the muscle activation dynamics,
+   `GaitController::update`, `Body::update` (with its cache invalidation through `pose_mut`), and
+   `MetabolicCoupling::tick` across the rasayan boundary.
+6. **Rust's NaN semantics are load-bearing.** The 1.2.0 audit added guards throughout:
+   - `x.is_nan() || x <= 0.0`, `unit_clamp` mapping NaN to 0;
+   - `AxisLimit::clamp`'s NaN-bound and inverted-bound rules;
+   - the `dt ≤ 0 or NaN` early returns.
+   Every NaN, ±inf and negative-input test becomes golden rows.
+7. **Order-sensitive code.**
+   - float sums (6) and one fold fix a summation order and a seed;
+   - `GaitController::new` sorts by `total_cmp` (stable, a total order over NaNs and signed zeros);
+   - the hull's unstable sort is only well defined on finite points (D11);
+   - `chain_to_root`'s cycle guard and `get_bone`'s O(1)-then-scan lookup define which bone wins on duplicate IDs.
+8. **Mixed precision.** The f64 islands meet the f32 core at `as f32` / `as f64` casts (37 sites). Each cast is
+   transcribed: widening is exact, narrowing rounds to nearest.
+9. **A cross-library boundary.** `bioenergetics` couples sharira's f32 `FatigueState` to rasayan's f64 energy state
+   (D17).
+10. **Consumers.**
+    - bhava's call shapes get dedicated rows: `body_mass_to_bmr` and the `GaitType` set.
+    - The impetus, ushma and dravya bridges (`bridge.rs`, pure value conversions) get rows over their inputs' edges.
+      impetus will consume them when it un-defers its bridge.
+11. **Determinism is a feature here.**
+    - 1.2.0's FK, IK and quaternion results differ between x86_64 (SSE2), aarch64 (NEON) and glibc versions.
+    - The port's are the same bits on every target, which kiran's lockstep simulation needs.
+12. **Two precisions from one source** (§0.3).
+
+---
+
+## 3. Accuracy: what Cyrius can do better than Rust
+
+### 3.1 Method
+
+- **The f32 tier's reference value** of a row is 1.2.0's formula, in the spec's operation order (glam's scalar path
+  for 3D math, D15), with:
+  - every f32 `+ − × ÷ √` rounded to binary32, and every f64 one to binary64; neither Rust nor Cyrius contracts to
+    FMA, which P8 confirms;
+  - every `exp`, `ln`, `pow`, `sin`, `cos`, `acos` and `atan2` correctly rounded to the precision of its operand:
+    MPFR at 24 bits with binary32's exponent range and `mpfr_subnormalize`, or 53 bits;
+  - literals as the nearest value of their decimal text at their type (D9);
+  - glam's `acos_approx` evaluated as the polynomial it is (D15).
+
+  Classes B, C and T compare at **0 ulp**.
+- **The f64 tier's reference** is the same formula in binary64, at 0 ulp. `slerp` uses the correctly rounded `acos`.
+- **Rust 1.2.0's own bits are modelled, not run.** `libm_model.py` takes the reference arithmetic and changes two
+  things, which is what 1.2.0 runs on x86_64 Linux:
+  - glibc's `expf`, `logf`, `sinf`, `cosf`, `acosf` and `atan2f` (and the f64 `pow`) through ctypes;
+  - glam's SSE2 order for `Quat * Quat`, `Quat * Vec3` and the `Mat4` products.
+
+  Class F lists every row where it differs from the reference.
+
+### 3.2 What f32 costs 1.2.0 (to be measured by probe P6)
+
+Rust's f32 loses accuracy where a per-step change falls below half an ulp of the state, or where error compounds
+along a chain. P6 measures each candidate in both tiers against the exact value, at `dt` 1/60, 1/30, 0.1 and 1:
+
+| Candidate | Why it may matter |
+|---|---|
+| FK along a 100-bone chain | about 100 compounded quaternion and matrix products; the effector's position error grows with chain length and reach |
+| repeated `pose_blend` / `slerp` | `acos_approx`'s error plus renormalization drift |
+| long gait clocks | `time_s` is f32. At t = 10⁶ s (11.6 days) an f32 ulp is 0.0625 s, 6% of a 1 s stride, so `limb_phase` jitters |
+| `FatigueState::update` at small `dt` | the implicit-Euler compartments' per-step transfer `dt·F·MA` against MF's ulp near 1 |
+| muscle activation dynamics | `dt / τ` with τ 10–40 ms at large `dt` |
+| FABRIK convergence | the tolerance test against f32 position noise; iteration counts in f32 against exact |
+
+The f32 tier keeps whatever P6 finds, because it matches 1.2.0. ADR 005 documents the findings and points long-running
+consumers to the f64 tier.
+
+### 3.3 Expected gains, Cyrius over Rust
+
+- **The f32 tier:**
+  - correctly rounded `expf`, `logf`, `sinf` / `cosf` (every quaternion from an angle), `acosf` and `atan2f`
+    (every Euler extraction in joint clamping); glibc's `cosf` alone misrounds about 1 argument in 75 (soorat P3);
+  - the same bits on all three targets, where 1.2.0 differs by target and libm (§2 item 11);
+  - NaN and ±inf handled exactly as specified.
+- **The f64 tier:** all of that at binary64, about 9 more significant digits, the correctly rounded `slerp`, and none
+  of the f32 drift P6 finds.
+- **No new physics in 2.0 or 2.1** (D11).
+
+### 3.4 What accuracy costs
+
+- **Correctly rounded transcendentals cost 39–138 ns** each (kimiya's measurements), against a few ns for glibc's f32
+  functions. The expensive sites are:
+  - `Joint::clamp_rotation` (`to_euler`: three `atan2f` and a `sqrt`; `from_euler`: three `sincosf`), and so
+    `Body::constrain_pose`;
+  - each IK joint's `rotation_between` (`acosf` and a `sincosf`);
+  - the Hill force-length and tendon curves (`expf`);
+  - the fatigue endurance closed form (`logf`).
+- **FK has no transcendental.** Its cost is scalar arithmetic against glam's SSE2 and struct copies (I/2026-11-02-
+  memcpy-memset-byte-loops-dominate-frame-copies). soorat's straight-line `mul_mat4` runs 115 ns, against the loop
+  form's 294.
+- **The vendored math is about the size of sharira.** The closure for eight functions with their tables, plus `crf32`,
+  is a few thousand lines, until ganita ships a correctly rounded tier (L1).
+- **One class of speedup is allowed: anything bit-identical.** For example, `sincos` for one angle instead of
+  separate `sin` and `cos`; reusing `WorldTransforms`; later, an f32-specific algorithm per function, checked against
+  `crf32` over all 2³² inputs.
+
+---
+
+## 4. Scope
+
+### 4.1 Everything, by milestone
+
+Each f32 module listed here gets a generated f64 twin at M8.
+
+| Milestone | Rust module | Code lines | Public fns | Unit tests | Doc tests | Benches | Cyrius module(s) (f32 tier) |
+|---|---|---|---|---|---|---|---|
+| M1a | *(correctly rounded primitives, NaN helpers)* | — | — | — | — | — | `src/crmath_data.cyr`, `src/crmath.cyr` (vendored), `src/crf32.cyr`, `src/mathx.cyr` |
+| M1a | *(JSON and Debug text)* | — | — | — | — | — | `src/fmtf.cyr` (vendored), `src/json.cyr` |
+| M1a | `error.rs` | 18 | — | 1 | — | — | `src/error.cyr` (shared) |
+| M1a | `logging.rs` | 9 | 2 | 1 | 1 | — | `src/logging.cyr` (shared) |
+| M1a | *(constants, defaults, field layouts)* | — | — | — | — | — | `src/constants.cyr`, `src/layout_data.cyr`, `src/<module>_data.cyr` (generated) |
+| M1b | *(glam 0.29.3's scalar path, D15)* | — | — | — | — | — | `src/vecmath.cyr` |
+| M2a | `skeleton.rs` | 189 | 15 | 12 | — | 7 | `src/skeleton.cyr` |
+| M2a | `joint.rs` | 167 | 12 | 14 | — | — | `src/joint.cyr` |
+| M2a | `pose.rs` | 78 | 7 | 8 | — | 1 | `src/pose.cyr` |
+| M2b | `preset.rs` | 49 | 4 | 6 | — | — | `src/preset.cyr` |
+| M2b | `allometry.rs` | 240 | 13 | 14 | — | 1 | `src/allometry.cyr` |
+| M2b | `morphology.rs` | 152 | 11 | 11 | — | 1 | `src/morphology.cyr` |
+| M2c | `kinematics.rs` | 105 | 7 | 9 | — | 3 | `src/kinematics.cyr` |
+| M2c | `body.rs` | 111 | 13 | 10 | — | 1 | `src/body.cyr` |
+| M3 | `ik.rs` | 291 | 5 | 21 | — | 3 | `src/ik.cyr` |
+| M4 | `muscle.rs` | 192 | 10 | 22 | — | 3 | `src/muscle.cyr` |
+| M4 | `fatigue.rs` | 115 | 7 | 19 | 1 | 2 | `src/fatigue.cyr` |
+| M4 | `bioenergetics.rs` | 67 | 4 | 7 | — | — | `src/bioenergetics.cyr` (`[lib.bio]`) |
+| M5 | `gait.rs` | 390 | 19 | 33 | — | 5 | `src/gait.cyr` |
+| M5 | `biomechanics.rs` | 128 | 8 | 19 | — | 6 | `src/biomechanics.cyr` (with the transcribed hull) |
+| M6 | `bridge.rs` | 116 | 15 | 19 | — | — | `src/bridge.cyr` |
+| M6 | `integration/soorat.rs` (+ `mod.rs`) | 166 | 5 | 10 | — | 2 | `src/soorat.cyr` |
+
+**Totals:** 157 of 157 public functions and methods, 236 unit tests, 2 doc tests, 6 integration tests (M7), 35
+benchmarks and 1 example (`basic.rs`, M7). `lib.rs` (34 lines of module wiring and re-exports) becomes the bundle
+lists. Each module's JSON codecs, `Debug` writers and `_eq` functions land in that module's part.
+
+### 4.2 Rust features → Cyrius
+
+| Rust feature | Cyrius |
+|---|---|
+| *(default: none)* | `[lib]` |
+| `soorat-compat` | `src/soorat.cyr` in `[lib]`; DCE drops it from consumers that never call it (D5) |
+| `bioenergetics` | `[lib.bio]`: `[lib]` + `src/bioenergetics.cyr` on rasayan 2.0.1, optional `[deps.rasayan]` (D5, D17) |
+| `logging` | `src/logging.cyr`, in every bundle: sakshi + `lib/log.cyr`, `SHARIRA_LOG` via `getenv` (D12) |
+| *(new)* f64 precision | `[lib.f64]`, `[lib.bio64]`, `[lib.dual]`, 2.1.0 (D1, D5) |
+
+### 4.3 API changes in the Cyrius version (seed for ADR 002)
+
+| # | Rust 1.2.0 | Cyrius 2.0.0 (f32 tier) / 2.1.0 (f64 tier) | Golden comparison |
+|---|---|---|---|
+| 1 | f32 parameters and returns | **f32 tier:** the same types, but an f32 is returned as bits in an `i64` (Cyrius refuses `: f32` returns); callers bind `var r: f32 = shar_…(…)`. **f64 tier:** `shar64_*`, f64 throughout | each tier against its reference; 1.2.0's modelled bits as class F |
+| 2 | glam `Vec3` / `Quat` / `Mat4` by value; `pub use hisab` | `ShVec3` / `ShQuat` / `ShMat4` value structs passed by pointer, results through out pointers; no hisab re-export (D16) | component-wise |
+| 3 | `ShariraError` variants with `String` payloads, `thiserror` Display text | `SHAR_ERR_*` codes; the detail in a level-gated event (D7) | code, class A; text not compared |
+| 4 | methods; `impl Default`; preset constructors (`Gait::human_walk`, `GaitController::bipedal_default`, …) | `shar_<type>_<method>(p, …)`; `shar_<type>_default(out)` and `shar_<type>_<preset>(out)` filled from generated data | per function |
+| 5 | `Vec`-owning types and `String` names | freelist-owned record arrays with `_drop`, names in the owner's string arena, fallible growth (D8) | element-wise; names as bytes, class A |
+| 6 | `Option<BoneId>`, `Option` fields, `Option` returns | `−1` sentinel; presence flags; presence plus out-pointer | presence and index class A |
+| 7 | `Vec<FootPlacement>`, `Vec<Vec2>` (hull), soorat builders returning owned structs | caller buffer plus count, or an owned array (D8) | element-wise |
+| 8 | `usize` / `u8` / `u16` / `u32` parameters and fields | i64, saturated into the Rust type's range (D9) | rows at 0, the maximum and just outside |
+| 9 | glam's per-target operation order | glam's scalar path on every target (D15) | class F (1) reports the SSE2 differences |
+| 10 | `slerp` (`acos_approx`) | f32 tier: unchanged. f64 tier: the correctly rounded `acos` (D15) | each tier against its reference |
+| 11 | `support_polygon` with a non-finite contact point: unspecified, may panic | non-finite points dropped before the hull (D11) | rows with NaN / ±inf at every position |
+| 12 | `GaitController::current_gait` clones | returns a pointer to the current gait, or blends into caller storage while transitioning (D11) | the gait, field by field |
+| 13 | 1.x JSON documents (f32 text, glam arrays) | f32 tier byte-compatible both ways; f64 tier reads 1.x and writes f64 text (D6) | reader and writer rows, class A |
+| 14 | the `logging` feature's `EnvFilter` directives | level names and `sharira=<level>`; other syntax refused with a warning (D12) | parsing rows, class A |
+| 15 | `#[non_exhaustive]` enums | integer `SHAR_*` members, append-only, shared by both tiers, returned as i64 | class A |
+| 16 | `derive(Debug)`, `derive(PartialEq)` | `shar_<type>_debug`, `shar_<type>_eq` (D13) | class A |
+| 17 | `bioenergetics` on rasayan 1.2 (Rust) | `[lib.bio]` on rasayan 2.0.1 (Cyrius); `MetabolicCoupling.energy` is an `RyBioenergyState` (D17) | the tick's state, class T |
+
+### 4.4 Not carried
+
+Rust mechanics only:
+- `#[inline]`; `#[must_use]`, which becomes `#must_use`
+- lifetimes and `Clone` / `Copy` derives (struct copies instead)
+- the `Hash` derive on `BoneId`, an integer in Cyrius
+- the `pub use hisab` re-export (D16)
+
+Nothing observable is dropped.
+
+---
+
+## 5. M0: prep, then initialize with `cyrius port`
+
+0. **Freeze the spec.** *Maintainer: git only.*
+   - 1.2.0 is tagged (`9543df3`). Publish it to crates.io if that hasn't happened, so bhava keeps building (D14), and
+     move the zugot recipe from 1.1.0 to 1.2.0.
+   - The 2026-12-02T00:29:30Z benchmark record (35 benches) becomes the Rust column of
+     `docs/benchmarks-rust-v-cyrius.md`.
+   - Check crates.io reverse dependencies and record them in the header table.
+1. **Scaffold.**
+   - Run `cyrius port --dry-run .`, then `cyrius port .`. It moves `Cargo.toml`, `src/`, `tests/`, `benches/`,
+     `examples/` and `target/` into `rust-old/`.
+   - Move by hand into `rust-old/`: `Makefile`, `deny.toml`, `rust-toolchain.toml`, `codecov.yml`,
+     `scripts/bench-history.sh`, `bench-history.csv`, `benchmarks.md`, `docs/architecture/overview.md` and the Rust
+     workflows.
+   - Add `rust-old/LINES_OF_SOURCE.txt`. Do not track `rust-old/Cargo.lock`: nothing builds the crate.
+2. **Repair what the scaffold overwrites** (an open issue at 6.7.18).
+   - Restore `CLAUDE.md`, merging this repo's process with the Cyrius rule translations (rasayan's and jantu's):
+     - cleanliness becomes `cyrius lint`, `fmt --check`, `vet`, `audit` and `doc --check`;
+     - `#must_use` on pure functions;
+     - "no unwrap or panic" becomes "no abort path";
+     - "every type is serde" becomes "every type has JSON codecs and a round-trip test";
+     - `SHAR_` enum members are append-only, and `#[non_exhaustive]` becomes the `_ =>` arm rule;
+     - bind every by-value call to a local before a field store;
+     - field addresses only through the generated `_at` helpers (§0.3);
+     - "Vec arena over HashMap" becomes "strided record arrays".
+     - Add §0.3's f32 conventions and a rule that `src/f64/` is generated and never edited.
+   - Restore the roadmap (rewritten for 2.x, §12), the README, the CHANGELOG, the workflows and `.gitignore` (`build/`,
+     `tests/golden/`).
+   - Keep `VERSION` at 1.2.0 until M7.
+   - Write the ADRs:
+     - 001: the port and D1–D17;
+     - 002: the divergences, §4.3;
+     - 003: correct rounding at both precisions;
+     - 004: JSON, D6;
+     - 005: the two tiers, D1, with P6's table;
+     - 006: glam's scalar path and owning the vector layer, D15 and D16.
+3. **`cyrius.cyml`.**
+   - `version = "${file:VERSION}"`, `cyrius = "6.7.18"`, `[build] dce = true`.
+   - `[deps] stdlib = […]`: every leaf the code calls (math, alloc, freelist, atomic, result, tagged, str, fmt, io,
+     bayan, sakshi, log).
+   - `[deps.rasayan]`: git, tag `2.0.1`, `modules = ["dist/rasayan.cyr"]`, `optional = true`;
+     `[features] bioenergetics = ["rasayan"]`.
+   - `[lib]`, in dependency order (no `src/` file includes another): error, constants, layout_data, crmath_data,
+     crmath, crf32, mathx, fmtf, json, logging, vecmath, then the modules in milestone order, soorat last.
+   - `[lib.bio]` is `[lib]` plus `bioenergetics`. `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` arrive at M8.
+   - `[test] stdlib = ["assert", "bench"]`.
+4. **Math check** (P1's scope). Compare Rust's and Cyrius's:
+   - NaN semantics for `min` / `max` / `clamp` and 1.2.0's `unit_clamp`;
+   - `is_finite` / `is_nan` as bit tests on 32- and 64-bit patterns;
+   - `floor`, `ceil`, `rem_euclid`;
+   - float → usize / u32 / u16 casts (saturating, NaN → 0) and integer → f32 casts;
+   - `total_cmp`'s order;
+   - the seed of Rust's float `Sum` (−0.0);
+   - `to_radians` / `to_degrees` (core's constants);
+   - `powi`'s multiplication order (`__powisf2` / `__powidf2`);
+   - signed zeros.
+5. **The reference tooling** (`scripts/oracle/`, Python only):
+   - `golden.py`: vendored from rasayan, TSV format 1 (`fn  class  inputs  outputs  note`; f32 as `g:<8 hex>`, f64 as
+     `f:<16 hex>`).
+   - `mpfr_ref.py`: the MPFR binding at 24 bits (binary32 range) and 53 bits.
+   - `glam.py`: glam 0.29.3's scalar operations (D15), each citing its source file and line, plus the SSE2 orders for
+     class F.
+   - `libm_model.py`: 1.2.0's x86_64 path (§3.1), class F.
+   - `rustsrc.py`: reads `rust-old/src` as text: `const` items, `Default` and preset literals, the bone names and
+     layouts the presets and `allometric_skeleton` build, doc examples, and every float literal (D9). It carries a
+     completeness proof that every `const` and literal-built default is covered.
+   - `layout.py`: every struct's field offsets for both tiers. It writes `src/layout_data.cyr` and the layout test.
+   - `gen.py`: per-module input vectors (edges, the Rust tests' cases, seeded grids on rasayan's xorshift64*), the
+     accurate outputs at `--prec 32` and `--prec 64`, the class F model, and the data files. `--check` regenerates in
+     memory and compares bytes.
+   - `cr_verify.py`: the dense MPFR sweep of the vendored primitives at both precisions (`--quick` for routine runs).
+   - `digests.txt` (D2).
+6. **Data and code generation**, never retyped:
+   - `src/constants.cyr` (fatigue's three rates, muscle's tendon strain, `PI`, `INFINITY`, per tier);
+   - `src/<module>_data.cyr`: every `Default`, preset and literal-built constructor, and the preset skeletons' bone
+     tables;
+   - `scripts/vendor_crmath.py`: the closure of `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos` and `atan2` from
+     kimiya's 2.0.1 tag, renamed to `_shar_km_`; `--check` in the gates;
+   - `src/crf32.cyr`: the six `_shar_cr_<fn>f` (`expf`, `logf`, `cosf`, `sincosf`, `acosf`, `atan2f`) after soorat's, each settling a midpoint with its function's accurate
+     path;
+   - `scripts/gen_f64.py` (§0.3) with `--check`.
+7. **The parity harness.** Copy rasayan's `tests/parity.tcyr`, `parity_core.cyr` and `ulp.cyr`, with jantu's f32
+   rows. Each row is ok, FAILED, measured, accepted or pending; the exit code is the number of failing modules.
+8. **Baselines on three targets** through `scripts/gates.sh`. Run targets one at a time and check for the summary
+   line: wine can truncate output under load and still exit 0.
+9. **Probes** (`scripts/probes/`, written up in `docs/development/port-parity.md`):
+   - **P0: the language facts.** jantu's f32 facts, plus §0.3's: nested f32 struct layout, the refused field address,
+     typed-pointer scaling, strided record arrays. Kept as regression probes, so a toolchain change that affects them
+     shows.
+   - **P1: math semantics** (step 4). Identical to the Python model on three targets, at both precisions.
+   - **P2: `_shar_rem_euclid`** against Python's `math.fmod` on 10⁶ arguments: huge, subnormal, ±0, both signs, exact
+     multiples of 1.
+   - **P3: the primitives.**
+     - `vendor_crmath.py --check` and `cr_verify.py --quick` on three targets.
+     - For the f32 narrowing: run `expf`, `logf`, `sinf`, `cosf` and `acosf` over **all 2³² inputs** on x86_64, and
+       list every argument whose f64 result is an f32 midpoint. Each becomes a golden row, checked against MPFR.
+     - `atan2f` and the f64 `pow` (two-argument, so no exhaustive run) get dense MPFR sweeps over sharira's argument ranges.
+     - The cost of each per call.
+   - **P4: glam.**
+     - `glam.py` and `src/vecmath.cyr` agree bit for bit on 10⁶ seeded inputs per operation on three targets.
+     - The SSE2 order's disagreement rate per operation (class F's model).
+     - `acos_approx` against the correctly rounded `acosf` over every f32 in [−1, 1] (D15's evidence).
+   - **P5: memory.**
+     - 10⁴ build-and-drop cycles of a 100-bone `Body`, with joints and muscles: zero heap growth after warm-up.
+     - 10⁶ frames of FK + two-bone IK + FABRIK + gait update: zero allocation.
+     - The out-of-memory path returns `SHAR_ERR_OUT_OF_MEMORY`.
+   - **P6: f32 drift and stalls** (§3.2), in both tiers. ADR 005's evidence.
+   - **P7: JSON.**
+     - Read 1.x documents: glam arrays, `Option` nulls, `BoneId`, tuples, `Pose`, `GaitController`, the nested
+       `BioenergyState`.
+     - Write serde_json's f32 text byte for byte, and f64 text for the f64 tier.
+     - Unknown fields ignored as serde does.
+   - **P8: float hygiene** (rasayan p12): literals, signed zeros, no FMA contraction in Cyrius or Python, at both
+     precisions.
+   - **P9: cost.** `fk_chain_100` and `ik_two_bone` skeletons against Rust's 1,431 and 444 ns; struct copies;
+     `#inline` on the vecmath helpers.
+   - **P10: platforms** (D10): build `[lib]` for bare-metal ELF and AGNOS userspace and list the missing stdlib leaves.
+   - **P11: the transform** (§0.3). `fatigue` hand-written in f32; `gen_f64.py` writes its f64 twin, tests and bench;
+     both tiers pass their golden rows on three targets.
+   - **P12: rasayan.** `[deps.rasayan]` at tag 2.0.1 resolves and locks; `[lib.bio]` builds with rasayan's bundle; no
+     symbol collides (`ry_` / `shar_`); `MetabolicCoupling::tick` rows from the Python model of rasayan 1.2.0's
+     `energy.rs` match the Cyrius pair bit for bit.
+10. **Draft upstream issues** found by the probes in `docs/development/issues/` (§10), for the maintainer to file.
+
+**M0 gate:**
+- `cyrius build` (both profiles) and `cyrius bench` run;
+- the harness runs on 0 modules with no warnings;
+- `gen.py --check`, `vendor_crmath.py --check`, `gen_f64.py --check`, the layout test and the digests agree;
+- `lint`, `fmt --check` and `audit` are clean;
+- ADRs 001–006 are written.
+
+---
+
+## 6. Parity policy
+
+### 6.1 Classes
+
+Each class applies to both tiers, against that tier's reference (§3.1).
+
+| Class | Tolerance | sharira examples |
+|---|---|---|
+| **A, exact** | bit-identical; equal integers, codes and bytes | constants and generated defaults; preset skeletons (bone counts, names, parents); enum values (`GaitPhase`, `GaitType`, `JointType`); `SHAR_ERR_*` codes; booleans (`is_updated`, reachability, validation outcomes); bone lookups and `chain_to_root` sequences; hull vertex order; IK and FABRIK iteration counts; JSON and Debug text |
+| **B, arithmetic** | ≤ 2 ulp, expected 0 | `+ − × ÷ √` only: FK matrices and positions, `world_center_of_mass`, `bone_direction`, the law-of-cosines elbow, FABRIK's position passes, the force-velocity curve, GRF per limb, CoT, ZMP, the hull and stability margin, allometric `as f32` narrowing, the bridge conversions, `powi`, gait phase arithmetic and `blend`'s circular interpolation |
+| **C, transcendental** | **0 ulp** against the MPFR-evaluated reference at the tier's precision | `from_axis_angle` and `from_euler` (`sincos`), `to_euler` (`atan2`), `rotation_between` and joint violation (`acos`), the force-length and tendon curves (`exp`), pennation (`cos`), endurance time (`ln`), Kleiber and allometric scaling (`pow`), and every row downstream of one |
+| **D, iterative** | relative ≤ 1e-12 | only where an ADR names a path that cannot be transcribed bit for bit. None are planned: FABRIK and the fatigue solve are transcribed exactly |
+| **T, trajectory** | the full state at chosen frames, bit for bit | `FatigueState` under scripted loads, muscle activation under scripted excitation, `GaitController` speed ramps and transitions, `Body` update/constrain loops, `MetabolicCoupling` ticks; `dt` from 1/240 to 1 s |
+| **F, functional (measured)** | none gated: maximum error per row family, plus every discrete flip | (1) The f32 tier against 1.2.0's bits as `libm_model.py` models them: identical except rows downstream of a glibc misrounding or an SSE2 reordering, each listed in ADR 005. (2) The f64 tier against the f32 tier: precision gained, every flip (a reachability verdict, a gait phase, a hull vertex, an iteration count) and P6's drift |
+
+- **A zero carries the reference's sign** in every class.
+- **Never widen a class to make a row pass.** A failure is a port defect, an upstream defect (draft the issue), or a
+  spec defect (the port does it right, with an ADR 002 row).
+- **Test every branch point on both sides:**
+  - **IK:**
+    - reach exactly at `reach + tolerance.max(1e-6)`;
+    - a collinear pole (the perpendicular-component fallbacks);
+    - `dot` at ±1 in `rotation_between` (the `any_perpendicular` branch);
+    - chains of 1, 2 and 3 bones;
+    - malformed and cyclic chains.
+  - **Muscle:** the tendon's exponential-to-linear switch at 3.3% strain; concentric versus eccentric at v = 0;
+    `v` at and past the maximum velocity.
+  - **Fatigue:** MR < 0, which selects regime 2; demand ≤ 0; capacity below the load; R = 0.
+  - **Gait:** `limb_cycle_position` at whole cycles ±1 ulp; duty-factor edges; a zero `transition_duration`; `dt`
+    ≤ 0 or NaN.
+  - **Joints:** NaN bounds, inverted bounds, `Fixed` joints; `w` at ±1 in the violation.
+  - **Skeletons:** duplicate IDs; a parent stored after its child; a missing parent; non-finite lengths and masses;
+    sparse IDs in FK.
+  - **Hull:** collinear and duplicate points; fewer than three points; non-finite points (D11).
+  - In the f32 tier, every literal D9 flags and every `crf32` midpoint P3 lists that falls in a function's range.
+
+### 6.2 Functional parity with Rust
+
+This is how "Rust is the functionality parity" is proven without running Rust:
+
+- **Surface parity.** `scripts/surface_parity.py` reads `rust-old/src` as text. Every `pub fn`, method, const, type
+  and enum member must have an f32-tier counterpart or an ADR 002 row. It is gated. At 2.1.0 it also checks that every
+  f32-tier function has its f64 twin.
+- **The Rust test ledger.** `scripts/rust_test_ledger.py` accounts for every unit, integration and doc test: each is
+  ported into an f32-tier `.tcyr` suite, or folded into golden rows, with the ledger naming the rows.
+  - It is gated: **244 of 244** at M7 (236 unit, 6 integration, 2 doc).
+  - The f64 tier runs the same suites, transformed.
+  - 1.2.0's own FK round-trip tests carry over as written, in the IK suite (+Y chains, −Y legs under a rotated root,
+    allometric skeletons, the pole side, orientation).
+- **Invariants, in both models and both tiers** (D3):
+  - every IK solution's effector, run back through FK, lands within the solver's tolerance or reports unreachable;
+  - quaternions from `from_axis_angle`, `from_euler`, `rotation_between` and `slerp` stay unit within the tier's
+    bound;
+  - fatigue's three compartments sum to 1 at every step.
+- **Reference scenarios** from the literature 1.2.0 implements, run in both tiers as `.tcyr` tests plus class B, C
+  and T rows:
+  - Hill-type muscle: Thelen 2003 force-length, Katz 1939 eccentric slope, Zajac 1989 tendon strain at F_max;
+  - Xia & Frey-Law 2008 three-compartment fatigue, with the endurance curve 1.2.0 checks (80% MVC: 20–40 s; 50%:
+    90–180 s);
+  - Hildebrand footfall sequences for walk, trot, canter and gallop;
+  - Alexander 1984 peak GRF per limb;
+  - the cart-table ZMP;
+  - the allometric scaling exponents 1.2.0 documents.
+- **Consumer call shapes:**
+  - bhava's `body_mass_to_bmr` and `GaitType` set;
+  - the bridges' impetus, ushma and dravya conversions;
+  - rasayan's `MetabolicCoupling::tick` session (the shape rasayan pinned at its M2);
+  - the example's output (`docs/examples/basic.cyr` plus `.expected`).
+
+---
+
+## 7. Milestones
+
+Every milestone ends with the full gate run:
+
+- `cyrius build` on every bundle; `cyrius test` and `test --bounds` with no warnings.
+- The full corpus on ELF, PE and aarch64 through `scripts/gates.sh`; `cyrius bench` against the Rust record.
+- `vet`, `lint`, `fmt --check`, `doc --check` and `audit`; `coverage --exec` at 80% or more.
+- `fuzz --poison --bounds` on every reader of untrusted input: the JSON decoders, `SHARIRA_LOG`, skeleton building
+  from arbitrary bone tables, and the soorat builders.
+- `distlib --all` and `--check`; `deps --locked`; `vendor_crmath.py --check`; the layout test.
+- `gen_f64.py --check`, and the generated f64 files compile (from M1; their golden rows are gated from M8).
+- Surface parity and the test ledger (§6.2); the milestone's range-edge sweep; its JSON, Debug and `_eq` writers.
+- The CHANGELOG and `state.md`.
+
+| Milestone | Modules | Key work | Golden grid (minimum) |
+|---|---|---|---|
+| **M1a Foundation** | primitives, mathx, error, logging, constants, layouts, json / fmtf | the vendored primitives and the six `crf32` functions; the NaN-semantic helpers, `_shar_rem_euclid`, the saturating casts; `SHAR_ERR_*`; `shar_log_init` / `try_init`; serde_json's f32 and f64 text; generated constants, defaults and field offsets | each primitive over sharira's ranges plus `cr_verify.py --quick` and P3's midpoint list; the helpers over NaN, ±inf, ±0; 9k+ floats' JSON text at each precision; every `SHARIRA_LOG` form |
+| **M1b The vector layer** | vecmath | the ~25 glam operations (§0.4) by pointer with out pointers; `ShVec2` / `ShVec3` / `ShQuat` / `ShMat3` / `ShMat4`; their JSON shapes (glam's arrays) | P4's 10⁶ rows per operation (class A against `glam.py`, B / C against MPFR); unit-norm invariants; aliasing (out = input) for every operation |
+| **M2a Skeleton, joints, poses** | skeleton, joint, pose | owned bone arrays and names; `get_bone`'s fast path, `find_bone`, `children`, the cycle-guarded `chain_to_root`, `bone_direction`, `validate`; joint limits with 1.2.0's NaN rules, `clamp_rotation` through Euler angles, violations; pose storage and `blend` (`slerp`) | lookups over sparse and duplicate IDs; every validation failure; Euler round trips over the joint ranges; `blend` over `t` ∈ [0, 1] and antipodal quaternions |
+| **M2b Builders and scaling** | preset, allometry, morphology | the body-plan presets and `allometric_skeleton` (generated bone tables, f64 power laws narrowed to f32); morphology scales | every `BodyPlan` × masses from 0.001 to 10⁴ kg, NaN and ±inf masses; generated skeletons valid, with ID == index; bhava's `body_mass_to_bmr` |
+| **M2c Kinematics and the body** | kinematics, body | FK into a reused `WorldTransforms` with its sparse index; the world center of mass; `Body` update, cache invalidation through `pose_mut`, `constrain_pose`, `total_violation` | chains of 1–100 bones, sparse IDs, parents out of order, rotated roots; `Body` loops (class T) |
+| **M3 Inverse kinematics** | ik | `ChainGeometry` with contiguity checks and the parent frame; two-bone (law of cosines, pole, fallbacks); FABRIK with effector orientation; `IKChain::from_skeleton` with its cycle guard; scratch from the pool (D8) | targets on, inside and outside reach (±1 ulp of the reach test); poles collinear, opposite and perpendicular; orientations; the FK round-trip invariant on every row; 1.2.0's malformed and cyclic chains |
+| **M4 Muscle and energy** | muscle, fatigue, bioenergetics | the Hill model (force-length, force-velocity, tendon); activation dynamics; the Xia & Frey-Law two-regime update and closed-form endurance; `MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`) | force grids over length × velocity × activation with every branch; endurance across 1–100% MVC; fatigue sessions at several `dt` (T); `MetabolicCoupling` sessions (T) |
+| **M5 Locomotion and balance** | gait, biomechanics | gait cycles and presets, `limb_phase` and the cycle position, foot placements, circular `blend`, the controller's sort and transitions; GRF, CoT, ZMP, the transcribed hull and stability margin | footfall sequences per gait over many cycles; time near whole cycles; blends across the wrap; controller speed ramps (T); hulls of 0–64 points, collinear, duplicate and non-finite (D11) |
+| **M6 Bridges and visualization** | bridge, soorat | the impetus / ushma / dravya conversions; the soorat structures, freelist-owned, built into caller storage; DCE confirmed to drop them | every bridge over its inputs' edges; visualizations of every preset skeleton and muscle set; JSON of every structure |
+| **M7 Release 2.0.0 (f32 tier)** | all | the 6 integration tests; the ledger at 244 of 244; the surface diff at zero; `docs/benchmarks-rust-v-cyrius.md` with 35 twins; `docs/examples/basic.cyr` plus `.expected`; `docs/guides/migration-2.0.md` (§4.3, bits-in-an-`i64` returns, D4 names, profiles); README, usage guide and architecture overview rewritten for Cyrius; `VERSION` 2.0.0 | the full f32 corpus green on ELF, PE and aarch64, both profiles; the class F (1) report in ADR 005 |
+| **M8 Release 2.1.0 (f64 tier)** | all, generated | every module's f64 twin, tests and benches from `gen_f64.py`; `slerp`'s hand-written f64 form; `[lib.f64]`, `[lib.bio64]`, `[lib.dual]`; f64 JSON and Debug text; the class F (2) report with P6's table in both tiers; `docs/guides/precision.md`; `VERSION` 2.1.0 | the full f64 corpus (`gen.py --prec 64`) green on ELF, PE and aarch64 at 0 ulp; both tiers linked together through `[lib.dual]` |
+
+**Order:**
+- **M1a → M1b → M2a → M2b → M2c → M3.** IK needs the skeleton, joints, poses and FK, and its tests need
+  `allometric_skeleton`.
+- **M4, M5 and M6 in any order after M2c.** soorat needs muscles and gaits, so M6 follows M4 and M5 in practice.
+- **Then M7, and M8 as an additive release.**
+- Each milestone splits into verified parts, a module per part (CLAUDE.md task sizing). M3 is one large module; it
+  splits into geometry, two-bone and FABRIK parts.
+
+---
+
+## 8. Rust → Cyrius mapping
+
+### 8.1 Math functions
+
+| Rust | Call sites | f32 tier | f64 tier | Class |
+|---|---|---|---|---|
+| `exp` (f32) | 6: muscle (force-length, tendon) | `_shar_cr_expf` (`crf32` over vendored `exp`) | `_shar64_cr_exp` | C |
+| `cos` (f32) | 1: pennation | `_shar_cr_cosf` | `_shar64_cr_cos` | C |
+| `acos` (f32) | 2: `rotation_between`, joint violation | `_shar_cr_acosf` | `_shar64_cr_acos` | C |
+| `ln` (f32) | 1: fatigue endurance | `_shar_cr_logf` | `_shar64_cr_ln` | C |
+| `powf` (f64) | 6: bridge 4, allometry 2 | `_shar_cr_pow` (f64 in both tiers) | `_shar64_cr_pow` | C |
+| glam `sin_cos` | `from_axis_angle`, `from_euler` | `_shar_cr_sincosf` | `_shar64_cr_sincos` | C |
+| glam `atan2` | `to_euler` (three per call) | `_shar_cr_atan2f` | `_shar64_cr_atan2` | C |
+| glam `acos_approx` | `slerp` | transcribed polynomial (D15) | `_shar64_cr_acos` (D15) | B / C |
+| `sqrt` | 1 direct; glam's `length`, `normalize` family, `to_euler`, `from_mat3` | `f32_from(f64_sqrt(f32_to(x)))` (correctly rounded) | builtin `f64_sqrt` | B |
+| `powi` | 10: bridge 8, morphology, muscle | `_shar_powi` in `__powisf2` / `__powidf2`'s order | the same in f64 | B |
+| `floor`, `ceil` | gait | builtins through f64, exact | builtins | A |
+| `rem_euclid` | gait's cycle position | `_shar_rem_euclid` (exact, `UPSTREAM(L2)`), then the f32 operations | the same in f64 | A for the remainder |
+| `min` / `max` / `clamp` | 7 / 12 / 19 | `_shar_min` / `_shar_max` / `_shar_clamp` with Rust's NaN semantics | `_shar64_*` | A |
+| `is_finite`, `is_nan`, `abs` | 15, 18, 15 | bit tests on the 32-bit pattern; `x & 0x7FFFFFFF` | on the 64-bit pattern; `f64_abs` | A |
+| `to_radians`, `to_degrees` | 2, 1 | core's f32 constants (D9) | core's f64 constants | B |
+| `as f32` / `as f64` | 11 / 26 | `f32_from` (round to nearest) / `f32_to` (exact) | identity in the f64 tier where both sides become f64 | A |
+| `as usize` / `as u32` / `as u16` | 5 / 2 / 1 | saturating like Rust's cast (NaN → 0) | the same | A |
+| `PI`, `INFINITY` | 1, 6 | `0x40490FDB`, `0x7F800000` as typed globals | binary64 constants | A |
+| `iter().sum()`, `fold` | 6, 1 | left-to-right loops seeded as Rust's `Sum` (P1) | the same in f64 | B |
+| `sort_by(total_cmp)` | 1 | stable insertion sort on `total_cmp`'s bit order | the same | A |
+
+### 8.2 glam operations (D15)
+
+All take pointers and write results through out pointers; an out pointer may alias an input (every input is read
+first).
+
+| glam 0.29.3 (scalar path) | Cyrius f32 tier |
+|---|---|
+| `Vec3::length`, `dot`, `cross` | `shar_vec3_length(a): i64` (bits), `shar_vec3_dot`, `shar_vec3_cross(out, a, b)` |
+| `normalize` (`self * (1 / length)`), `try_normalize`, `normalize_or_zero` | `shar_vec3_normalize(out, a)`, `shar_vec3_try_normalize(out, a): i64` (presence), `shar_vec3_normalize_or_zero(out, a)` |
+| `Vec3` `+ − ×`; `Vec2::new` | `shar_vec3_add` / `_sub` / `_scale` / `_mul(out, …)` |
+| `Quat::from_axis_angle`, `from_euler(XYZ)`, `to_euler(XYZ)`, `from_mat3` | `shar_quat_from_axis_angle(out, axis, angle)`, `shar_quat_from_euler_xyz(out, a, b, c)`, `shar_quat_to_euler_xyz(q, ox, oy, oz)`, `shar_quat_from_mat3(out, m)` |
+| `Quat * Quat`, `Quat * Vec3`, `inverse`, `slerp` | `shar_quat_mul(out, a, b)`, `shar_quat_rotate(out, q, v)`, `shar_quat_inverse(out, q)`, `shar_quat_slerp(out, a, b, t)` |
+| `Mat4::from_rotation_translation`, `col`, `truncate`, `transform_point3`, `Mat4 * Mat4`; `Mat3::from_cols` | `shar_mat4_from_rotation_translation(out, q, t)`, `shar_mat4_col(out, m, i)`, `shar_vec4_truncate(out, v)`, `shar_mat4_transform_point3(out, m, p)`, `shar_mat4_mul(out, a, b)`, `shar_mat3_from_cols(out, c0, c1, c2)` |
+
+### 8.3 Libraries
+
+| Rust | Cyrius |
+|---|---|
+| `hisab` 1.4 → glam 0.29.3 | `src/vecmath.cyr`, glam's scalar path (D15, D16) |
+| `hisab::geo::convex_hull_2d` | transcribed into `src/biomechanics.cyr` (D16) |
+| `rasayan` 1.2 (`energy`) | rasayan 2.0.1, `[deps.rasayan]`, `[lib.bio]` (D17) |
+| `serde` + `serde_json` | hand codecs: bayan to read, `str_builder` + vendored `fmtf.cyr` to write (D6) |
+| `thiserror` | `SHAR_ERR_*`, `shar_error_name` / `_message` (D7) |
+| `tracing` + `tracing-subscriber` | sakshi events + `lib/log.cyr`, `SHARIRA_LOG` (D12) |
+| glibc's f32 / f64 transcendentals | the vendored correctly rounded f64, narrowed by `src/crf32.cyr` (§8.1) |
+| `criterion` | `cyrius bench` (`*.bcyr`): all 35 benchmarks twinned in the f32 tier; the f64 tier's twins generated |
+
+### 8.4 Types and idioms
+
+| Rust | Cyrius |
+|---|---|
+| `BoneId(usize)` | an i64 index; `−1` for "no parent" |
+| `Bone`, `Joint`, `Muscle` (plain data with glam fields) | `ShBone`, `ShJoint`, `ShMuscle` with inline `ShVec3` / `ShQuat` fields; names in the owner's arena |
+| `Skeleton`, `Body`, `Pose`, `WorldTransforms`, `IKChain`, `Gait`, `GaitController`, `Morphology` | freelist-owned record arrays with `shar_<type>_drop` (D8) |
+| `fn update(&mut self, …)` | `shar_<type>_<method>(p, …)` through a pointer; field addresses through `_at` helpers; by-value calls bound to locals before a field store |
+| `fn f(…) -> f32` | `fn shar_f(…): i64` returning the bits; callers write `var r: f32 = shar_f(…);` |
+| `-> Vec3` / `-> Quat` / `-> Mat4` | an out pointer |
+| `Option<T>` returns | presence (0 / 1) plus out-pointer |
+| `JointLimits { x: Option<AxisLimit>, … }` | `ShAxisLimit` fields with presence flags |
+| `impl Default`, presets | `shar_<type>_default(out)`, `shar_<type>_<preset>(out)` from generated data |
+| unit enums | `SHAR_<ENUM>_<VARIANT>`, append-only, shared, returned as i64 |
+| `ShariraError` | `SHAR_ERR_*` (D7) |
+| iterator chains and closures | explicit loops in the source's order |
+| f32 literals | `f32_from(<decimal>)`, typed globals, or generated bit patterns (D9) |
+| `#[must_use]`, `#[inline]` | `#must_use` (and `#pure` where it holds) directly above a `fn`, never above a `var` or `const` |
+
+---
+
+## 9. Performance expectations
+
+- **The Rust column** is the 1.2.0 record (35 benches, 2026-12-02, this host). It is not re-run.
+- **Cyrius twins** do each criterion bench's work, measured pinned at each milestone, with both columns in
+  `docs/benchmarks-rust-v-cyrius.md`. Where Rust measured an inlined constant (0–1 ns: `skeleton_get_bone_100`,
+  `gait_speed`, `gait_controller_update`, `ground_reaction_force`, `balance_margin_1d`), the twin's number stands
+  alone. At 2.1.0 the f64 tier's generated twins get a third column.
+- **What to expect** from the siblings:
+  - rasayan's arithmetic twins ran 5–10× Rust, with a median of 6.2× across 48;
+  - FK and body updates should land in that band: scalar against glam's SSE2, plus struct copies (P9);
+  - functions with correctly rounded transcendentals cost more: joint clamping (six `sincosf` / `atan2f` calls), IK
+    (`acosf` + `sincosf` per joint), muscle force (`expf`).
+- **A slow row is a finding to file with its numbers, not a gate.** Bit-identical speedups are in scope: `f32v4`
+  paths only where they reproduce the scalar order exactly, reuse of `WorldTransforms`, `sincos` over separate calls.
+  Anything that changes a value is not.
+
+---
+
+## 10. Upstream requests and the ledger
+
+Confirm each at 6.7.18 before drafting, and link the existing issue or proposal where one is open:
+
+- **L1: a shared correctly rounded math tier with binary32** (ganita's open issue). sharira would carry another
+  private copy after impetus, kimiya, ushma, rasayan, pramana, soorat, mastishk and jantu. It adds `acos`, `atan2` and
+  `sincos` at both precisions to the set the tier must cover.
+- **L2: an exact `f64_fmod` / `f64_rem_euclid`.** mastishk's proposal
+  ([Pr/2026-12-02-exact-f64-fmod-and-rem-euclid](../../../cyrius/docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md));
+  sharira joins as a user.
+- **L3: the Rust-shaped float surface** (rasayan's addendum to I/2026-11-11-f64-min-max-…): NaN-correct `min` / `max`,
+  `is_nan`, `is_finite`, saturating unsigned conversions, for f32 as well as f64.
+- **L5: `f32` as a generic type argument** (jantu's), which would retire `gen_f64.py`.
+- **L6: `: f32` returns and `f32` constants** (soorat's open issue I/2026-11-15-f32-returns-consts-and-f16); sharira
+  joins as a requester.
+- **L7 (new): the address of a field.** `&p.f` on a `*T`, or an `offsetof(T, f)`, so in-place updates of nested
+  struct fields need no generated offsets. Also a warning when a typed pointer is offset by a literal in a
+  declaration of another pointer type (P0 shows the silent scaling).
+- **L8 (new, hisab): an f32, value-type, glam-ordered tier,** with correctly rounded trigonometry. sharira then drops
+  `vecmath.cyr` and, per CLAUDE.md's "own the stack", depends on hisab.
+- **L9: inline fixed-array struct fields** ([Pr/2026-12-02](../../../cyrius/docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md)):
+  `ShMat4` as `f32[16]`, soorat's `[f32; 3]`. sharira joins as a user.
+- **L10: data-carrying enum variants** ([Pr/2026-12-02](../../../cyrius/docs/development/proposals/2026-12-02-data-carrying-enum-variants.md)):
+  `ShariraError`'s payloads. sharira joins as a user.
+- **Struct-copy and inlining costs** (I/2026-11-02-memcpy-memset-…, I/2026-11-11-inline-refuses-…): P9's numbers as
+  an addendum.
+- Anything P0–P12 find. (L4, a WASM target, is not requested: 1.2.0 never built for WASM.)
+
+`scripts/upstream_ledger.py --check` (pramana's) lists every `UPSTREAM(Ln)` stand-in and fails when a ledger row and
+the code disagree.
+
+---
+
+## 11. Risks
+
+| Risk | Mitigation |
+|---|---|
+| The Python model and the port share a misreading (no Rust run to catch it) | all 244 Rust tests ported; the IK FK-round-trip, unit-quaternion and compartment-sum invariants in both models (D3); the reference scenarios (§6.2); `mpfr_ref.py --check`; class F (1) against modelled 1.2.0 bits, which must agree on every row a misrounding or SSE2 reordering does not touch; models written from the Rust text, not from the Cyrius module |
+| glam transcribed wrongly (25 operations, four code paths) | one cited source path (D15); P4's 10⁶ rows per operation on three targets before any module uses them (M1b); algebraic invariants as tests |
+| A nested-field pointer built wrong (silent typed-pointer scaling, P0) | field addresses only through generated `_at` helpers; the layout test in every gate; `--bounds` on every suite; the `CLAUDE.md` rule |
+| A struct-returning call stored into a field (silent, High) | out-pointer style throughout vecmath; the `CLAUDE.md` rule; P0 keeps the repro |
+| Owned arrays leak or are used after `_drop` | freelist ownership with one owner per array; P5's soak; `_drop` tests; fuzzing skeleton construction under `--poison` |
+| An f32 result (bits in an `i64`) bound to an untyped or f64 variable | the migration guide, getting-started guide and example bind `var r: f32`; L6 would remove the shape |
+| The f64 tier drifts from the f32 source | `src/f64/` generated, never edited; `gen_f64.py --check` in every gate from M1; P11 before any module |
+| A literal double-rounds on its way to f32 | `rustsrc.py` checks every literal at 24 bits (D9) |
+| A `crf32` midpoint mishandled | P3's exhaustive enumeration for the one-argument functions; dense sweeps for `atan2f` and the f64 `pow`; each midpoint a golden row |
+| Class T amplifies a 1-ulp difference over long runs | transcribe operation for operation, no algebraic "simplifications"; no FMA contraction (P8) |
+| rasayan 2.0.1 and sharira disagree at the boundary | P12; rasayan's own corpus pins its functions; `MetabolicCoupling` sessions as class T |
+| The vendored math outgrows sharira and drifts from its source | `vendor_crmath.py --check` against kimiya's tag in every gate; L1 retires it |
+| bhava and kiran stay on Rust 1.2.x | D14: the spec is unaffected; their own ports decide their move |
+| Python effort | rasayan's `gen.py` is 2,755 lines for a library 2.6× sharira's size; `glam.py` is shared by every module; `stateful()` covers the T sessions |
+
+---
+
+## 12. After 2.0.0
+
+- **2.0.x** (no API change):
+  - delete `rust-old/` (the maintainer);
+  - retire `surface_parity.py` and `rust_test_ledger.py` (their records stay);
+  - move the zugot recipe to the Cyrius bundle;
+  - follow the upstream drafts;
+  - bit-identical performance work;
+  - a deprecation notice for crates.io 1.2.x.
+- **2.1.0**: the f64 tier (M8).
+- **2.2.x**: the 1.2.0 model backlog (D11), with a benchmark regression gate against the Cyrius record:
+  - hinge-aware IK and FABRIK pole vectors;
+  - segment centers of mass (Dempster / Winter);
+  - DOF enforcement for hinge, pivot and saddle joints;
+  - Thelen's activation-dependent time constants and length-dependent pennation.
+- **2.3.x onward**: the 1.x roadmap's milestones, renumbered:
+  - muscle wrapping and proprioception, the respiratory system, the circulatory system, the injury and damage model,
+    and multi-body coordination;
+  - kiran and impetus integration guides;
+  - hisab's f32 tier (L8) replacing `vecmath.cyr` when it ships.
+
+---
+
+## 13. Tracking
+
+| Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
+|---|---|---|---|---|---|
+| M0 Prep + scaffold + tooling + probes | not started; D1–D17 proposed 2026-12-02 | — | — | — | |
+| M1a Foundation | — | — | 0 of 3 (2 unit, 1 doc) | — | |
+| M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
+| M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |
+| M2b Builders and scaling | — | — | 0 of 31 | 0 of 2 | |
+| M2c Kinematics and the body | — | — | 0 of 19 | 0 of 4 | |
+| M3 Inverse kinematics | — | — | 0 of 21 | 0 of 3 | |
+| M4 Muscle and energy | — | — | 0 of 49 (48 unit, 1 doc) | 0 of 5 | |
+| M5 Locomotion and balance | — | — | 0 of 52 | 0 of 11 | |
+| M6 Bridges and visualization | — | — | 0 of 29 | 0 of 2 | |
+| M7 Release 2.0.0 (f32 tier) | — | — | 0 of 6 integration; 244 of 244 in all | 35 of 35 | |
+| M8 Release 2.1.0 (f64 tier) | — | — | the 244, transformed | 35 generated | |
