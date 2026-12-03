@@ -55,6 +55,7 @@ python3 -I -B scripts/vendor_crmath.py . --check  # src/crmath*.cyr against kimi
 python3 -I -B scripts/vendor_str_debug.py . --check # src/str_debug_data.cyr against pravash's tag
 python3 -I -B scripts/gen_f64.py . --check        # src/f64/ is the transform of the f32 tier
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
+python3 -I -B scripts/oracle/logging_xcheck.py .  # SHARIRA_LOG's forms against Rust's filter (rasayan's record)
 python3 -I -B scripts/oracle/layout.py --check .  # the field-address helpers and the layout test are current
 python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives against MPFR, ELF + aarch64
 python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree

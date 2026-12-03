@@ -24,8 +24,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M0 part 3c: step 10, the upstream requests (filed) and the conversion ledger | done 2026-12-02 |
 | M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream requests) | done 2026-12-02 (parts 3a–3c) |
 | M1a part 1: error, rustc's str escape set, surface parity, the Rust-test ledger, coverage | done 2026-12-02 |
-| M1a part 2: logging, `SHARIRA_LOG`, fuzz | next |
+| M1a part 2: logging, `SHARIRA_LOG`, fuzz | done 2026-12-02 |
+| M1a part 3: the JSON layer and `fmtf` (probe P7) | next |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1a part 2, 2026-12-02** (`port-parity.md` §9; ADR 002 row 14 as built):
+- **`src/logging.cyr`:** `SHARIRA_LOG` (level words and `sharira=<level>`; anything else refused with one warning,
+  `warn` applied), `shar_log_init` / `shar_log_try_init` (once only, `Err(AlreadyInitialized)` after), the level gates,
+  the event builders (integer, bool and text fields; float fields at part 3 with `fmtf`), and the failure-site event
+  carrying an error's Display text at DEBUG. The 11 events land with their modules; the 5 spans are not carried.
+- **Rows:** 140 logging rows, class A, all ok. `logging_xcheck.py` checks them against Rust's filter as rasayan
+  recorded it: the 59 read forms give Rust's level; 53 refused forms are the accepted divergence.
+- **Tests:** both Rust tests as written, plus 92 more assertions; the fuzz harness runs 50,000 inputs through the
+  reader and every text writer.
+- **A gap closed:** `rustsrc.library_part` dropped ik.rs (the part 1 bug, in the generators). Fixed, the corpus gains
+  ik.rs's `clamp(-1.0, 1.0)` pair (48 rows) and D9 checks 406 literals; the corpus is 19,337 rows.
 
 **M1a part 1, 2026-12-02** (`port-parity.md` §8; ADR 002 row 3 and ADR 004 amended):
 - **`src/error.cyr`:** the `SHAR_ERR_*` codes (variant order, then four Cyrius-only ones, `ALREADY_INITIALIZED` new
@@ -142,7 +155,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
   - `gen.py` (`--write`, `--check`, `--digests`) and `digests.txt`. `tests/golden/` is ignored.
 - **Step 6, data and code generation:**
   - `src/constants.cyr` (12 items: 9 f32 consts in both tiers, 2 f64 island consts, 1 integer) and
-    `tests/parity_const.cyr`; none of the spec's 388 float literals double-rounds (D9);
+    `tests/parity_const.cyr`; none of the spec's 388 float literals double-rounds (D9; 406 since M1a part 2, ik.rs's included);
   - `scripts/vendor_crmath.py`: kimiya 2.0.1's `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos` and `atan2` with
     their accurate-path internals (72 functions, 50 tables, 1 constant), as `src/crmath*.cyr`;
   - `src/crf32.cyr`: the six binary32 functions by narrowing, with the midpoint tie-break by each accurate path
@@ -218,13 +231,14 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
 - **Cyrius port:** the shared math layer (`src/constants.cyr`, `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`,
-  `mathx.cyr`) and `error.rs` (`src/error.cyr`, with rustc's str escape set `src/str_debug_data.cyr`) in `[lib]`.
+  `mathx.cyr`), `error.rs` (`src/error.cyr`, with rustc's str escape set `src/str_debug_data.cyr`) and `logging.rs`
+  (`src/logging.cyr`) in `[lib]`.
 
 ## Tests
 
-The smoke suite has 2 assertions, `tests/error.tcyr` 73, and the parity harness replays 19,149 golden rows. The Rust
-test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 1 of 244 (236 unit, 6 integration, 2 doc),
-with logging's 2 due at M1a part 2.
+The smoke suite has 2 assertions, `tests/error.tcyr` 73, `tests/logging.tcyr` 94, the layout test 5, and the parity
+harness replays 19,337 golden rows; the fuzz harness runs 50,000 inputs. The Rust test ledger
+(`docs/development/rust-test-ledger.md`, generated) stands at 3 of 244 (236 unit, 6 integration, 2 doc): M1a's three.
 
 ## Dependencies
 
@@ -243,8 +257,6 @@ The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, 
 filed), uncommitted: committing them there is the maintainer's.
 
 M1a's remaining parts (port plan §7):
-- **part 2:** logging (`shar_log_init` / `shar_log_try_init`, every `SHARIRA_LOG` form, the failure-site event that
-  carries an error's text), its two Rust tests, and fuzzing the variable;
 - **part 3:** the JSON layer and `fmtf` (probe P7: serde_json's f32 and f64 text, 9k+ floats per precision);
 - **part 4:** Debug's primitives (an f32's `{:?}`, the `{:#?}` layout), after jantu lands its own;
 - the generated defaults and field offsets arrive with the first structs (M1b).

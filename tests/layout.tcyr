@@ -9,6 +9,7 @@ include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
+include "src/logging.cyr"
 include "src/layout_data.cyr"
 
 # Checks every size, field offset and record address; returns the number of failed assertions.

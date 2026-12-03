@@ -45,8 +45,6 @@ MILESTONE = {
 }
 # Due tests a later part of their milestone ports, with that part (a stale entry is an error).
 LATER = {
-    ("src/logging.rs", "repeated_init_does_not_panic"): "M1a part 2",
-    ("src/logging.rs", "doc try_init"): "M1a part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

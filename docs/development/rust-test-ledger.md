@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 1 ported, 2 at a later part of their milestone; 35 at M2a, 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 3 ported; 35 at M2a, 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -23,24 +23,19 @@
 | `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
 | `src/joint.rs` | 14 | 0 | 0 | 0 | 0 | 14 (M2a) |
 | `src/kinematics.rs` | 9 | 0 | 0 | 0 | 0 | 9 (M2c) |
-| `src/logging.rs` | 1 | 1 | 0 | 0 | 2 | — |
+| `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
 | `src/morphology.rs` | 11 | 0 | 0 | 0 | 0 | 11 (M2b) |
 | `src/muscle.rs` | 22 | 0 | 0 | 0 | 0 | 22 (M4) |
 | `src/pose.rs` | 8 | 0 | 0 | 0 | 0 | 8 (M2a) |
 | `src/preset.rs` | 6 | 0 | 0 | 0 | 0 | 6 (M2b) |
 | `src/skeleton.rs` | 12 | 0 | 0 | 0 | 0 | 12 (M2a) |
 | `tests/integration.rs` | 6 | 0 | 0 | 0 | 0 | 1 (M2a), 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **1** | **0** | **2** | |
-
-## Due at a later part of their milestone
-
-| Rust test | Ported at |
-|---|---|
-| `src/logging.rs` `doc try_init` | M1a part 2 |
-| `src/logging.rs` `repeated_init_does_not_panic` | M1a part 2 |
+| **Total** | **242** | **2** | **3** | **0** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
 | `src/error.rs` `error_display` | `tests/error.tcyr` `error_display` |
+| `src/logging.rs` `doc try_init` | `tests/logging.tcyr` `doc_try_init` |
+| `src/logging.rs` `repeated_init_does_not_panic` | `tests/logging.tcyr` `repeated_init_does_not_panic` |

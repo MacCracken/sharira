@@ -26,6 +26,9 @@
 # - `error` rows: src/error.cyr's message of each code (by Rust variant name), ShariraError's Display and Debug
 #   (`{:?}` and `{:#?}`) over texts in every escaping branch, and Rust's `{:?}` of a str (rustc's own escape set,
 #   src/str_debug_data.cyr), class A.
+# Added at M1a part 2:
+# - `logging` rows: the level src/logging.cyr's shar_log_level_of gives sharira's events from SHARIRA_LOG (unset, or
+#   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -35,6 +38,7 @@ include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
+include "src/logging.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -229,6 +233,35 @@ fn _par_math64(fp, fl): i64 {
     return 0;
 }
 
+# ── logging rows ────────────────────────────────────────────────────────────────────
+
+# The golden name of a level (`LevelFilter.<NAME>`).
+#must_use
+fn _par_level_name(level): i64 {
+    if (level == LOG_TRACE) { return "LevelFilter.TRACE"; }
+    if (level == LOG_DEBUG) { return "LevelFilter.DEBUG"; }
+    if (level == LOG_INFO) { return "LevelFilter.INFO"; }
+    if (level == LOG_WARN) { return "LevelFilter.WARN"; }
+    if (level == LOG_ERROR) { return "LevelFilter.ERROR"; }
+    return "LevelFilter.OFF";
+}
+
+# One `logging::init` row: the variable `n:` (unset) or `s:<value>`, and the level shar_log_level_of applies.
+fn _par_logging(fp, fl): i64 {
+    if (_par_eq(fp, fl, "logging::init") != 1 || _par_in_n != 1) { return 0; }
+    var env = 0;
+    var lw[8];
+    store64(&lw, 0);
+    if (load64(_par_in_k) == 115) {
+        env = _par_in_bytes(0, &lw);
+        if (env == 0) { return 0 - 1; }
+    } elif (load64(_par_in_k) != 110) {
+        return 0 - 1;
+    }
+    _par_got_e(_par_level_name(shar_log_level_of(env, load64(&lw))));
+    return 1;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -242,6 +275,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
         return r;
     }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
+    if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
     return 0;
 }
 

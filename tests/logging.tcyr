@@ -1,0 +1,256 @@
+# sharira — src/logging.cyr: SHARIRA_LOG, init and try_init, and the event helpers
+# Stdlib auto-included via cyrius.cyml
+#
+# logging.rs's `repeated_init_does_not_panic` and `try_init`'s doc example run here as they are written: the first
+# install takes, and every later one is refused, as Rust's global subscriber is set once. tests/golden/logging.tsv pins
+# the port's level for 139 SHARIRA_LOG forms and the variable unset, and logging_xcheck.py compares them with Rust's
+# own filter (port-parity.md §9); the forms the port must read are pinned here by name too, and so are the ones it
+# refuses, so a reader that read a refused form, or refused a read one, fails here by name. The level each value gives
+# sakshi, the one warning a refused value emits, the event helpers' text and gates, and the failure-site event are
+# checked through _shar_log_install and sakshi's emit hook.
+
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+
+# The level sharira's events get from a SHARIRA_LOG value given as a C string.
+fn lv(s) {
+    return shar_log_level_of(s, strlen(s));
+}
+
+# shar_log_parse of a C string: the level, or -1 when the port refuses it.
+fn lp(s) {
+    return shar_log_parse(s, strlen(s));
+}
+
+# Rust's doc example of `try_init`: the first call may succeed; any later one reports the existing subscriber.
+# rust src/logging.rs: doc try_init
+fn doc_try_init() {
+    test_group("logging: the try_init doc example");
+    var t, v = shar_log_try_init();
+    assert_eq(is_err_result(t), 0, "the first try_init installs");
+    var env = getenv("SHARIRA_LOG");
+    var en = 0;
+    if (env != 0) { en = strlen(env); }
+    assert_eq(v, shar_log_level_of(env, en), "and returns the level SHARIRA_LOG gives");
+    var t2, v2 = shar_log_try_init();
+    assert_eq(is_err_result(t2), 1, "try_init().is_err() once installed");
+    assert_eq(v2, SHAR_ERR_ALREADY_INITIALIZED, "with AlreadyInitialized");
+    return 0;
+}
+
+# Rust's `repeated_init_does_not_panic`: init twice, then try_init reports the subscriber already set.
+# rust src/logging.rs: repeated_init_does_not_panic
+fn repeated_init_does_not_panic() {
+    test_group("logging: repeated_init_does_not_panic");
+    var before = sakshi_get_level();
+    assert_eq(shar_log_init(), 0, "init() returns");
+    assert_eq(shar_log_init(), 0, "init() again returns, and changes nothing");
+    assert_eq(sakshi_get_level(), before, "the installed level is kept");
+    var t, v = shar_log_try_init();
+    assert_eq(is_err_result(t), 1, "try_init().is_err()");
+    assert_eq(v, SHAR_ERR_ALREADY_INITIALIZED, "with AlreadyInitialized");
+    return 0;
+}
+
+# The forms the port reads, each with the level sharira's events get: the last sharira item's, else the last word's.
+fn read_forms() {
+    test_group("logging: the forms the port reads");
+    assert_eq(lp("trace"), LOG_TRACE, "trace");
+    assert_eq(lp("DEBUG"), LOG_DEBUG, "DEBUG");
+    assert_eq(lp("Info"), LOG_INFO, "Info");
+    assert_eq(lp("warn"), LOG_WARN, "warn");
+    assert_eq(lp("ERROR"), LOG_ERROR, "ERROR");
+    assert_eq(lp("off"), SHAR_LOG_OFF, "off");
+    assert_eq(lp("0"), SHAR_LOG_OFF, "0 is off");
+    assert_eq(lp("1"), LOG_ERROR, "1 is error");
+    assert_eq(lp("5"), LOG_TRACE, "5 is trace");
+    assert_eq(lp("05"), LOG_TRACE, "leading zeros");
+    assert_eq(lp("0000000000000000000005"), LOG_TRACE, "many leading zeros");
+    assert_eq(lp(""), SHAR_LOG_OFF, "an empty list is off");
+    assert_eq(lp(","), SHAR_LOG_OFF, "a list of empty items is off");
+    assert_eq(lp("debug,info"), LOG_INFO, "the last word wins");
+    assert_eq(lp("debug,,info"), LOG_INFO, "empty items are skipped");
+    assert_eq(lp(",debug"), LOG_DEBUG, "a leading empty item");
+    assert_eq(lp("sharira=debug"), LOG_DEBUG, "sharira=debug sets sharira's level");
+    assert_eq(lp("sharira"), LOG_TRACE, "sharira alone enables every level");
+    assert_eq(lp("sharira="), LOG_TRACE, "sharira= alone too");
+    assert_eq(lp("info,sharira=debug"), LOG_DEBUG, "a sharira item wins over a word");
+    assert_eq(lp("sharira=debug,warn"), LOG_DEBUG, "whichever comes first");
+    assert_eq(lp("sharira=debug,sharira=warn"), LOG_WARN, "the last sharira item wins");
+    assert_eq(lp("sharira=+3"), LOG_INFO, "after sharira=, a + is read");
+    assert_eq(lp("sharira=03,error"), LOG_INFO, "after sharira=, leading zeros");
+    assert_eq(lp("sharira=OFF,debug"), SHAR_LOG_OFF, "sharira=OFF wins over a word");
+    return 0;
+}
+
+# The forms the port refuses: lp gives -1, and sharira's events get warn.
+fn refused_forms() {
+    test_group("logging: the forms the port refuses");
+    assert_eq(lp(" "), 0 - 1, "a blank");
+    assert_eq(lp("6"), 0 - 1, "6 is no level");
+    assert_eq(lp("-1"), 0 - 1, "-1");
+    assert_eq(lp("+3"), 0 - 1, "a + outside sharira=");
+    assert_eq(lp("deb"), 0 - 1, "a short name");
+    assert_eq(lp("warning"), 0 - 1, "warning is no level");
+    assert_eq(lp(" debug"), 0 - 1, "a leading blank");
+    assert_eq(lp("debug\n"), 0 - 1, "a trailing newline");
+    assert_eq(lp("Sharira=debug"), 0 - 1, "the crate's name is case-sensitive");
+    assert_eq(lp("sharirax=debug"), 0 - 1, "another target that starts with sharira");
+    assert_eq(lp("sharir=debug"), 0 - 1, "a prefix of sharira");
+    assert_eq(lp("other=debug"), 0 - 1, "another crate");
+    assert_eq(lp("sharira::ik=debug"), 0 - 1, "a module");
+    assert_eq(lp("sharira=verbose"), 0 - 1, "a bad level after sharira=");
+    assert_eq(lp("sharira=6"), 0 - 1, "6 after sharira=");
+    assert_eq(lp("sharira==debug"), 0 - 1, "sharira==");
+    assert_eq(lp("[span]=debug"), 0 - 1, "a span directive");
+    assert_eq(lp("debug info"), 0 - 1, "a blank inside");
+    assert_eq(lp("d\xC3\xA9bug"), 0 - 1, "a non-ASCII letter");
+    assert_eq(lp("debug\xFF"), 0 - 1, "a byte that is not UTF-8");
+    assert_eq(lv("verbose"), LOG_WARN, "a refused value gives warn");
+    assert_eq(lv("sharira::ik=debug"), LOG_WARN, "a module gives warn");
+    assert_eq(shar_log_level_of(0, 0), LOG_WARN, "the variable unset gives warn");
+    return 0;
+}
+
+# ── the level sakshi gets, the refusal's warning, and the events ──
+
+var _ev_buf[512];
+var _ev_len = 0;
+var _ev_count = 0;
+var _ev_level = 0;
+
+# sakshi's emit hook: keeps the last event's message and level.
+fn _ev_hook(ts, level, category, msg, msg_len, extra) {
+    var n = msg_len;
+    if (n > 512) { n = 512; }
+    memcpy(&_ev_buf, msg, n);
+    _ev_len = msg_len;
+    _ev_level = level;
+    _ev_count = _ev_count + 1;
+    return 0;
+}
+
+# 1 if the last captured event's message contains the C string `needle`.
+fn _ev_has(needle) {
+    var n = strlen(needle);
+    var k = 0;
+    while (k + n <= _ev_len) {
+        if (memeq(&_ev_buf + k, needle, n) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 if the last captured event's message is the C string `want`.
+fn _ev_is(want) {
+    var n = strlen(want);
+    if (_ev_len != n) { return 0; }
+    return memeq(&_ev_buf, want, n);
+}
+
+# _shar_log_install of a C string.
+fn inst(s) {
+    return _shar_log_install(s, strlen(s));
+}
+
+# Each level reaches lib/log.cyr and sakshi; off puts sakshi below FATAL; a refused value warns once, at the level
+# it falls back to, and a read one does not.
+fn installed_levels() {
+    test_group("logging: the level sakshi gets");
+    assert_eq(inst("trace"), LOG_TRACE, "trace applied");
+    assert_eq(sakshi_get_level(), SK_TRACE, "sakshi at TRACE");
+    assert_eq(log_level(), LOG_TRACE, "lib/log.cyr at TRACE");
+    assert_eq(inst("debug"), LOG_DEBUG, "debug applied");
+    assert_eq(sakshi_get_level(), SK_DEBUG, "sakshi at DEBUG");
+    assert_eq(inst("info"), LOG_INFO, "info applied");
+    assert_eq(sakshi_get_level(), SK_INFO, "sakshi at INFO");
+    assert_eq(inst("error"), LOG_ERROR, "error applied");
+    assert_eq(sakshi_get_level(), SK_ERROR, "sakshi at ERROR");
+    assert_eq(inst("off"), SHAR_LOG_OFF, "off applied");
+    assert_eq(sakshi_get_level(), SK_FATAL - 1, "off puts sakshi below FATAL");
+    assert_eq(_shar_log_install(0, 0), LOG_WARN, "unset: warn applied");
+    assert_eq(sakshi_get_level(), SK_WARN, "sakshi at WARN");
+    sakshi_set_emit_hook(&_ev_hook);
+    var before = _ev_count;
+    inst("debug");
+    assert_eq(_ev_count, before, "a read value warns nothing");
+    before = _ev_count;
+    assert_eq(inst("verbose"), LOG_WARN, "a refused value applies warn");
+    assert_eq(_ev_count, before + 1, "and warns once");
+    assert_eq(_ev_has("SHARIRA_LOG refused"), 1, "naming SHARIRA_LOG");
+    before = _ev_count;
+    assert_eq(inst("sharira=trace"), LOG_TRACE, "sharira=trace is read");
+    assert_eq(_ev_count, before, "with no warning");
+    assert_eq(sakshi_get_level(), SK_TRACE, "and sakshi at TRACE");
+    sakshi_clear_emit_hook();
+    return 0;
+}
+
+# The gates follow the level; an event's text is `<target>: <message> <key>=<value> …`, built in the caller's buffer.
+fn events() {
+    test_group("logging: the event helpers");
+    inst("trace");
+    assert_eq(_shar_trace_on(), 1, "TRACE passes at trace");
+    assert_eq(_shar_debug_on(), 1, "DEBUG passes at trace");
+    assert_eq(_shar_warn_on(), 1, "WARN passes at trace");
+    inst("warn");
+    assert_eq(_shar_trace_on(), 0, "TRACE is filtered at warn");
+    assert_eq(_shar_debug_on(), 0, "DEBUG is filtered at warn");
+    assert_eq(_shar_warn_on(), 1, "WARN passes at warn");
+    inst("off");
+    assert_eq(_shar_warn_on(), 0, "WARN is filtered at off");
+    inst("trace");
+    sakshi_set_emit_hook(&_ev_hook);
+    var h[24];
+    var b[_SHAR_EV_CAP];
+    var e = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "adding bone");
+    _shar_ev_i(e, "bone_id", 3);
+    _shar_ev_s(e, "name", "left_femur", 10);
+    _shar_ev_b(e, "root", 0);
+    _shar_trace(e);
+    assert_eq(_ev_is("sharira::skeleton: adding bone bone_id=3 name=left_femur root=false"), 1, "a trace event's text");
+    assert_eq(_ev_level, SK_TRACE, "at TRACE");
+    var e2 = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "parent cycle");
+    _shar_ev_i(e2, "bone_id", 0 - 7);
+    _shar_warn(e2);
+    assert_eq(_ev_is("sharira::skeleton: parent cycle bone_id=-7"), 1, "a warn event's text, a negative integer");
+    assert_eq(_ev_level, SK_WARN, "at WARN");
+    sakshi_clear_emit_hook();
+    return 0;
+}
+
+# The failure site: with DEBUG on, the error's Display text as one DEBUG event; at warn, nothing; either way the code.
+fn fail_event() {
+    test_group("logging: the failure-site event");
+    sakshi_set_emit_hook(&_ev_hook);
+    inst("debug");
+    var before = _ev_count;
+    assert_eq(_shar_fail_text(SHAR_ERR_BONE_NOT_FOUND, "femur", 5), SHAR_ERR_BONE_NOT_FOUND, "returns the code");
+    assert_eq(_ev_count, before + 1, "one event at debug");
+    assert_eq(_ev_is("bone not found: femur"), 1, "the error's Display text");
+    assert_eq(_ev_level, SK_DEBUG, "at DEBUG");
+    inst("warn");
+    before = _ev_count;
+    assert_eq(_shar_fail_text(SHAR_ERR_INVALID_SKELETON, "cycle", 5), SHAR_ERR_INVALID_SKELETON, "returns the code");
+    assert_eq(_ev_count, before, "no event at warn");
+    sakshi_clear_emit_hook();
+    return 0;
+}
+
+# Runs every group; returns the number of failed assertions. The doc example runs first: it needs the first install.
+fn main() {
+    alloc_init();
+    doc_try_init();
+    repeated_init_does_not_panic();
+    read_forms();
+    refused_forms();
+    installed_levels();
+    events();
+    fail_event();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

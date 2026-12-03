@@ -778,7 +778,128 @@ def error_rows():
     return m
 
 
-MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows)]
+# ── logging (M1a part 2): the level SHARIRA_LOG gives sharira's events ──
+#
+# logging.rs builds `EnvFilter::try_from_env("SHARIRA_LOG").unwrap_or_else(|_| EnvFilter::new("warn"))`
+# (tracing-subscriber 0.3). The port reads the directives whose effect is one level for every sharira target, and
+# refuses the rest (ADR 002 row 14). This is that grammar, mastishk's (from rasayan 2.0.1's scripts/oracle/validate.py,
+# whose rows came from Rust's own filter): a comma-separated list of level words (a name in any ASCII case, or a
+# decimal 0-5; after `sharira=` an optional `+`) and `sharira`, `sharira=`, `sharira=<word>` items, the last sharira item
+# winning over the last word; no item at all gives OFF. A value outside the grammar is refused and `warn` applies; so
+# does a variable that is not UTF-8, which Rust's `env::var` refuses. Each row's output is the level the port applies;
+# the refused rows are noted, and scripts/oracle/logging_xcheck.py compares every form with what Rust's filter gave it
+# for rasayan.
+
+LOG_NAMES = {b"trace": "TRACE", b"debug": "DEBUG", b"info": "INFO", b"warn": "WARN", b"error": "ERROR", b"off": "OFF"}
+LOG_DIGITS = {0: "OFF", 1: "ERROR", 2: "WARN", 3: "INFO", 4: "DEBUG", 5: "TRACE"}
+CRATE = b"sharira"
+# The modules whose library code emits a tracing event (port plan D12: 10 `trace!` and 1 `warn!`).
+EVENT_MODULES = ["bioenergetics", "fatigue", "ik", "muscle", "skeleton"]
+
+
+def event_targets():
+    """`sharira::<module>` for each module whose library code emits a tracing event, sorted; checked against
+    EVENT_MODULES, and the events against D12's count."""
+    out, events = [], 0
+    for path in sorted((ROOT / "rust-old/src").glob("*.rs")):
+        lib = rs.strip_comments(rs.library_part(path.read_text()))
+        n = len(re.findall(r"\b(?:tracing::)?(?:trace|debug|info|warn|error)!\(", lib))
+        if n:
+            out.append(f"sharira::{path.stem}")
+            events += n
+    if out != [f"sharira::{m}" for m in EVENT_MODULES] or events != 11:
+        raise SystemExit(f"gen: the spec's events changed: {events} in {out}")
+    return out
+
+
+def log_word(w, plus):
+    if plus and w.startswith(b"+"):
+        w = w[1:]
+    if re.fullmatch(rb"[0-9]+", w):
+        return LOG_DIGITS.get(int(w))
+    return LOG_NAMES.get(w.lower()) if w.isascii() else None
+
+
+def log_list(text, empty):
+    """The level of a list in the grammar, or None outside it."""
+    target = word = None
+    for item in text.split(b","):
+        if not item:
+            continue
+        if item.startswith(CRATE):
+            rest = item[len(CRATE):]
+            if rest in (b"", b"="):
+                target = "TRACE"
+            elif rest.startswith(b"="):
+                target = log_word(rest[1:], True)
+                if target is None:
+                    return None
+            else:
+                return None
+        else:
+            word = log_word(item, False)
+            if word is None:
+                return None
+    return target or word or empty
+
+
+def log_level_of(env):
+    """(level, refused): the level logging applies for SHARIRA_LOG `env` (None: unset), and whether the port refused
+    the variable (then 1.2.0's default, `warn`, applies)."""
+    if env is None:
+        return "WARN", False
+    try:
+        env.decode("utf-8")
+        lv = log_list(env, "OFF")
+    except UnicodeDecodeError:
+        lv = None
+    return ("WARN", True) if lv is None else (lv, False)
+
+
+# SHARIRA_LOG forms: rasayan 2.0.1's forms (tests/golden/logging.tsv there), in its row order, through mastishk's
+# list: the crate's name and its prefixes (`sharir`, `sha`, `s`) carried over to sharira's, and its modules to
+# sharira's (`skeleton` has events, `pose` none, `bio` is a prefix of `bioenergetics`).
+def _c(s):
+    return s.replace(b"{c}", CRATE).replace(b"{p}", CRATE[:-1])
+
+
+LOG_ENV_FORMS = [_c(s) for s in [
+    b"trace", b"TRACE", b"Trace", b"debug", b"DEBUG", b"Debug", b"info", b"INFO", b"Info", b"warn", b"WARN", b"Warn",
+    b"error", b"ERROR", b"Error", b"off", b"OFF", b"Off", b"", b" ", b"\t", b",", b",,",
+    b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"-1", b"deb", b"inf", b"err", b"warning", b"verbose", b"all", b"none",
+    b"infoo", b"debug!", b"tracee", b"05", b"003", b"0000000000000000000005", b"99999999999999999999999", b"+3", b"+",
+    b"-0", b"1.0", b" debug", b"debug ", b"\tdebug", b"debug\t", b"debug\n", b" debug ", b"de bug",
+    b"{c}=trace", b"{c}=debug", b"{c}=info", b"{c}=warn", b"{c}=error", b"{c}=off", b"{c}=DEBUG", b"{c}=Warn",
+    b"{c}=3", b"{c}", b"{c}=", b"=debug", b"{c}==debug", b"{c}=debug=info", b"Sharira=debug", b"SHARIRA=debug",
+    b"{c} =debug", b"{c}= debug", b" {c}=debug", b"{c}=debug ", b"{c}=verbose", b"{c}:debug", b"{c}=+3", b"{c}=03",
+    b"{c}=+", b"{c}=6", b"{c}=-1", b"{c}=0", b"{c}=OFF,debug", b"{c},warn", b"{c}=,info",
+    b"other=debug", b"bhava=trace", b"{c}x=debug", b"{p}=debug", b"s=trace", b"sha=warn", b"::=debug",
+    b"{c}::skeleton=debug", b"{c}::pose=trace", b"{c}::bio=trace", b"{c}::bioenergetics=trace", b"{c}::skeleton", b"{c}::=trace",
+    b"{c}::muscle=warn,{c}=trace",
+    b"debug,info", b"info,debug", b"warn,trace", b"info,{c}=debug", b"{c}=debug,warn", b"warn,{c}=trace",
+    b"{c}=debug,{c}=warn", b"{c}=warn,{c}=debug", b"debug,", b",debug", b"debug,,info", b"other=trace,{c}=error",
+    b"{c}=trace,other=off", b"{c}::gait=trace,{c}=warn", b"debug,{c}=off", b"off,{c}::skeleton=trace",
+    b"[span]=debug", b"{c}[span]=debug", b"{c}[{x}]=debug", b"[{x=1}]=trace", b"{c}[]=debug", b"[", b"{c}[",
+    b"{c}[span", b"]=debug", b"{c}[{x=]=debug", b"{c}=debug;info", b"debug info", b"=", b"==", b"{c}==", b"info=",
+    b"/debug", "débug".encode(), "{c}=débug".encode(), "शरीर=debug".encode(),
+    b"debug\xff", b"\xfe",
+]]
+
+
+def logging_rows():
+    """logging.rs (M1a part 2): `init` (and `try_init`, which builds the same filter) over every SHARIRA_LOG form and
+    the variable unset. Class A; one LevelFilter per row, the level every one of sharira's event targets gets."""
+    event_targets()
+    m = g.Module("logging")
+    m.row("logging::init", "A", [g.NONE], [g.e("LevelFilter", "WARN")])
+    for env in LOG_ENV_FORMS:
+        lv, refused = log_level_of(env)
+        m.row("logging::init", "A", [g.sb(env)], [g.e("LevelFilter", lv)],
+              "refused by the port: warn (ADR 002 row 14)" if refused else None)
+    return m
+
+
+MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows)]
 
 
 def outputs():

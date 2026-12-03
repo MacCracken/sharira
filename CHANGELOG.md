@@ -23,6 +23,10 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   architecture overview and testing guide moved to `rust-old/docs/`.
 
 ### Added
+- **logging** (M1a part 2): `shar_log_init` / `shar_log_try_init` on sakshi and `lib/log.cyr`, reading `SHARIRA_LOG`
+  (level words and `sharira=<level>`; other syntax refused with one warning, `warn` applied; ADR 002 row 14), the
+  event helpers and the failure-site event. 140 golden rows, checked against Rust's filter by
+  `scripts/oracle/logging_xcheck.py` (rasayan's record); `tests/logging.tcyr` with both Rust tests; the fuzz harness.
 - **error** (M1a part 1): `SHAR_ERR_*` codes and `ShariraError`'s value as the record `SharError`, with thiserror's
   Display, the derived Debug (`{:?}` and `{:#?}`) and equality, written into caller buffers (ADR 002 row 3, amended).
   A String's Debug text uses rustc's own escape set, vendored from pravash 2.0.1 by `scripts/vendor_str_debug.py`
@@ -75,6 +79,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   - P12 links rasayan 2.0.1 with sharira, pins its output on three targets, and checks that no name collides.
 
 ### Fixed
+- **Reference tooling**: `rustsrc.library_part` cut each Rust file at its first `#[cfg(test)]`, which drops ik.rs (a
+  `#[cfg(test)] use` at line 11); the corpus gains ik.rs's `clamp(-1.0, 1.0)` rows (48) and D9 checks 406 literals.
 - **crf32**: `atan2f`'s midpoint tie-break returned a tie for an exact tiny quotient at a binary32 subnormal midpoint,
   where the true value lies toward zero (`atan2f(3·2⁻¹⁴⁹, 2)` gave `0x00000002`, should be `0x00000001`); found by
   `cr_verify.py`'s exact-quotient family before any module used it.

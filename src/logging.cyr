@@ -1,0 +1,314 @@
+# logging.cyr — sharira's logging setup (Rust 1.2.0's `logging.rs`, the `logging` feature) and the helpers its 11
+# `tracing` events port through (D12, ADR 002 row 14), on lib/log.cyr and sakshi. Shared by both precision tiers.
+# mastishk's src/logging.cyr (rasayan 2.0.1's before it), with sharira's names, jantu's `init` / `try_init` pair and
+# 1.2.0's `warn` default.
+#
+# 1.2.0's `try_init` builds `EnvFilter::try_from_env("SHARIRA_LOG").unwrap_or_else(|_| EnvFilter::new("warn"))`
+# (tracing-subscriber 0.3) and installs it as the process's global subscriber; `init` does the same and ignores the
+# result. The port sets sakshi's level, which every library on sakshi shares, as Rust's subscriber is the process's.
+#
+# ── SHARIRA_LOG ──
+# The port reads the directives whose effect is one level for every sharira target (ADR 002 row 14). A value is a
+# comma-separated list of items, each empty, a level word, or `sharira` / `sharira=` / `sharira=<level word>`. A level
+# word is a level name in any ASCII case (`trace` `debug` `info` `warn` `error` `off`) or a decimal 0–5 (`0` off …
+# `5` trace, leading zeros allowed; after `sharira=` a leading `+` too, as Rust's `usize` parse takes it). `sharira`
+# and `sharira=` enable every level, as Rust reads a target with no level. The level is the last `sharira` item's when
+# there is one, else the last level word's; a list with no item at all (`""`, `","`) is OFF, as Rust's filter with no
+# directive enables nothing.
+#
+# Anything else (blanks, another target, a per-module one such as `sharira::ik=debug`, a prefix of `sharira`, span and
+# field directives, misspelled levels) is refused with one warning, and `warn` applies. Rust reads some of those as
+# directives the port doesn't carry (a misspelled level is a target there, so sharira goes silent), and refuses the
+# rest itself, falling back to `warn` too. So does a variable that is not UTF-8, which Rust's `env::var` refuses.
+# tests/golden/logging.tsv pins the port's level for every form; scripts/oracle/logging_xcheck.py compares the forms
+# with what Rust's own filter gave the same forms for rasayan (port-parity.md §9).
+#
+# ── one subscriber ──
+# Rust keeps the first global subscriber: a later `init` changes nothing, and a later `try_init` returns an error.
+# The port keeps the same rule for its own calls (a flag, set by the first call). A level the host set on sakshi
+# directly is not seen: the host's own setup is sakshi's business, as tracing's is in Rust.
+#
+# ── events ──
+# 1.2.0 emits 11 events (10 `trace!`, 1 `warn!`, the parent-cycle guard) under its module targets (`sharira::ik`, …),
+# and opens 5 `#[instrument]` spans, which are not carried: sakshi's span calls never test the level (mastishk's probe
+# P7). Each event ports with its module as a block that tests the level first and builds the event only when it
+# passes, in a str_builder over a stack buffer (_SHAR_EV_CAP), never grown, so an event allocates nothing:
+#
+#     if (_shar_trace_on() == 1) {
+#         var h[24];
+#         var b[_SHAR_EV_CAP];
+#         var e = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "adding bone");
+#         _shar_ev_i(e, "bone_id", id);
+#         _shar_ev_s(e, "name", np, nl);
+#         _shar_trace(e);
+#     }
+#
+# The text is what Rust's fmt layer prints after the level: `<target>: <message> <key>=<value> …`; a `%` text as
+# Display writes a String. The line format is sakshi's and is not compared; each event's text is pinned in its
+# module's tests. Float fields (`activation`, `dist_to_goal`) are Display text, `_shar_ev_f`, which joins with
+# src/fmtf.cyr at M1a part 3.
+#
+# A fallible function's failure site emits the error's Display text as one DEBUG event (_shar_fail_text), so the
+# detail a Rust caller reads from the error's String costs nothing unless asked for (D7, ADR 002 row 3).
+#
+# Levels are lib/log.cyr's LOG_TRACE … LOG_ERROR, and SHAR_LOG_OFF for off.
+
+# The level that lets no event through: lib/log.cyr's LOG_FATAL + 1 (Rust's LevelFilter::OFF).
+const SHAR_LOG_OFF = 6;
+
+# The bytes of one event's text: every event's text fits, and a longer one is cut.
+const _SHAR_EV_CAP = 2048;
+
+# 1 once sharira has installed its level (the first shar_log_init or shar_log_try_init), as Rust's global subscriber
+# is set once.
+var _shar_log_installed = 0;
+
+# ── SHARIRA_LOG ──
+
+# Rust's `LevelFilter::from_str` on the non-empty text [p, p + n): a level name in any case or a decimal 0–5, with a
+# leading `+` only when `plus` is 1. The LOG_* level (SHAR_LOG_OFF for `off` and 0), or -1.
+#must_use
+fn _shar_log_word(p, n, plus): i64 {
+    if (n <= 0) { return 0 - 1; }
+    var k = 0;
+    if (plus == 1 && load8(p) == 43) { k = 1; }
+    if (k < n) {
+        var digits = 1;
+        var v = 0;
+        var j = k;
+        while (j < n) {
+            var c = load8(p + j);
+            if (c < 48 || c > 57) {
+                digits = 0;
+                break;
+            }
+            if (v <= 5) { v = v * 10 + (c - 48); }
+            j = j + 1;
+        }
+        if (digits == 1) {
+            if (v == 0) { return SHAR_LOG_OFF; }
+            if (v == 1) { return LOG_ERROR; }
+            if (v == 2) { return LOG_WARN; }
+            if (v == 3) { return LOG_INFO; }
+            if (v == 4) { return LOG_DEBUG; }
+            if (v == 5) { return LOG_TRACE; }
+            return 0 - 1;
+        }
+    }
+    if (n < 3 || n > 5) { return 0 - 1; }
+    var buf[8];
+    var i = 0;
+    while (i < n) {
+        var ch = load8(p + i);
+        if (ch >= 65 && ch <= 90) { ch = ch + 32; }
+        store8(&buf + i, ch);
+        i = i + 1;
+    }
+    if (n == 5 && memeq(&buf, "trace", 5) == 1) { return LOG_TRACE; }
+    if (n == 5 && memeq(&buf, "debug", 5) == 1) { return LOG_DEBUG; }
+    if (n == 4 && memeq(&buf, "info", 4) == 1) { return LOG_INFO; }
+    if (n == 4 && memeq(&buf, "warn", 4) == 1) { return LOG_WARN; }
+    if (n == 5 && memeq(&buf, "error", 5) == 1) { return LOG_ERROR; }
+    if (n == 3 && memeq(&buf, "off", 3) == 1) { return SHAR_LOG_OFF; }
+    return 0 - 1;
+}
+
+# The level a SHARIRA_LOG value [p, p + n) names: LOG_TRACE … LOG_ERROR or SHAR_LOG_OFF (also for a value with no
+# item, `""` or `","`), or -1 when the port refuses it (the header's rules). Changes nothing.
+#must_use
+fn shar_log_parse(p, n): i64 {
+    var global = 0 - 1;
+    var target = 0 - 1;
+    var at = 0;
+    while (at <= n) {
+        var end = at;
+        while (end < n && load8(p + end) != 44) { end = end + 1; }
+        var len = end - at;
+        if (len > 0) {
+            var q = p + at;
+            if (len >= 7 && memeq(q, "sharira", 7) == 1) {
+                # `sharira` and `sharira=` enable every level; `sharira=<level word>` sets one; any other text after
+                # `sharira` is another target (`shariraX`, `sharira::ik`, `sharira[span]`), refused.
+                if (len == 7) {
+                    target = LOG_TRACE;
+                } elif (load8(q + 7) != 61) {
+                    return 0 - 1;
+                } elif (len == 8) {
+                    target = LOG_TRACE;
+                } else {
+                    var lv = _shar_log_word(q + 8, len - 8, 1);
+                    if (lv < 0) { return 0 - 1; }
+                    target = lv;
+                }
+            } else {
+                var gl = _shar_log_word(q, len, 0);
+                if (gl < 0) { return 0 - 1; }
+                global = gl;
+            }
+        }
+        at = end + 1;
+    }
+    if (target >= 0) { return target; }
+    if (global >= 0) { return global; }
+    return SHAR_LOG_OFF;
+}
+
+# The level sharira's subscriber applies for a SHARIRA_LOG value [env, env + env_len) (env 0: the variable is unset):
+# the value's when the port reads it, else WARN (Rust's `EnvFilter::new("warn")`). Changes nothing.
+#must_use
+fn shar_log_level_of(env, env_len): i64 {
+    if (env != 0) {
+        var lv = shar_log_parse(env, env_len);
+        if (lv >= 0) { return lv; }
+    }
+    return LOG_WARN;
+}
+
+# Applies a level to lib/log.cyr and sakshi. SHAR_LOG_OFF sets sakshi below its FATAL level, so no event passes.
+fn _shar_log_apply(level): i64 {
+    if (level >= SHAR_LOG_OFF) {
+        log_set_level(SHAR_LOG_OFF);
+        sakshi_set_level(SK_FATAL - 1);
+        return level;
+    }
+    log_init(level);
+    return level;
+}
+
+# Applies the level a SHARIRA_LOG value [env, env + env_len) gives (env 0: unset), WARN for a value the port refuses,
+# then emits one warning for a refused value (after the level is applied, so OFF or ERROR hides it). Returns the level
+# applied. shar_log_try_init's body, apart from the once-only rule.
+fn _shar_log_install(env, env_len): i64 {
+    var lv = shar_log_level_of(env, env_len);
+    _shar_log_apply(lv);
+    if (env != 0 && shar_log_parse(env, env_len) < 0) {
+        log_warn("sharira: SHARIRA_LOG refused (not a list of levels or sharira=<level>): warn used");
+    }
+    return lv;
+}
+
+# Installs sharira's log level from SHARIRA_LOG, or WARN when the variable is unset or names what the port refuses
+# (with one warning). Ok(the level applied: LOG_TRACE … LOG_ERROR or SHAR_LOG_OFF) the first time;
+# Err(SHAR_ERR_ALREADY_INITIALIZED), changing nothing, once sharira's level is installed. Mirrors `logging::try_init`.
+fn shar_log_try_init(): Result {
+    if (_shar_log_installed == 1) { return Err(SHAR_ERR_ALREADY_INITIALIZED); }
+    _shar_log_installed = 1;
+    var env = getenv("SHARIRA_LOG");
+    var en = 0;
+    if (env != 0) { en = strlen(env); }
+    return Ok(_shar_log_install(env, en));
+}
+
+# Installs sharira's log level as shar_log_try_init does, and does nothing once it is installed: it never fails.
+# Returns 0. Mirrors `logging::init`.
+fn shar_log_init(): i64 {
+    var t, v = shar_log_try_init();
+    return 0;
+}
+
+# ── events ──
+
+# 1 when TRACE events pass: the gate a `trace!` block tests before it builds anything.
+#must_use
+#inline
+fn _shar_trace_on(): i64 {
+    return sakshi_get_level() >= SK_TRACE;
+}
+
+# 1 when DEBUG events pass (the failure-site events).
+#must_use
+#inline
+fn _shar_debug_on(): i64 {
+    return sakshi_get_level() >= SK_DEBUG;
+}
+
+# 1 when WARN events pass (the parent-cycle guard's `warn!`).
+#must_use
+#inline
+fn _shar_warn_on(): i64 {
+    return sakshi_get_level() >= SK_WARN;
+}
+
+# Starts an event's text, `<target>: <message>` (C strings), in a str_builder over the caller's buffer: header `hdr`
+# (24 bytes) on `buf` of `cap` bytes (_SHAR_EV_CAP at every event). Returns the builder. The appenders never grow it:
+# an event allocates nothing, at any value.
+fn _shar_ev(hdr, buf, cap, target, msg): i64 {
+    var sb = shar_sb_on(hdr, buf, cap);
+    _shar_sb_cstr(sb, target);
+    _shar_sb_fit(sb, ": ", 2);
+    _shar_sb_cstr(sb, msg);
+    return sb;
+}
+
+# Appends ` <key>=`.
+fn _shar_ev_key(sb, key) {
+    _shar_sb_byte(sb, 32);
+    _shar_sb_cstr(sb, key);
+    _shar_sb_byte(sb, 61);
+    return 0;
+}
+
+# Appends the field ` <key>=<n>`, an integer (Rust's `bone_id = bone.id.0`, `bones = self.bones.len()`, `iteration`).
+fn _shar_ev_i(sb, key, n) {
+    var hd[24];
+    var v[32];
+    var t = shar_sb_on(&hd, &v, 32);
+    str_builder_add_int(t, n);
+    _shar_ev_key(sb, key);
+    _shar_sb_fit(sb, load64(t), load64(t + 8));
+    return 0;
+}
+
+# Appends the field ` <key>=true` or ` <key>=false`.
+fn _shar_ev_b(sb, key, b) {
+    _shar_ev_key(sb, key);
+    if (b != 0) {
+        _shar_sb_fit(sb, "true", 4);
+    } else {
+        _shar_sb_fit(sb, "false", 5);
+    }
+    return 0;
+}
+
+# Appends the field ` <key>=<text>`: the `n` bytes at `p` as Display writes a String (Rust's `name = %bone.name`,
+# `skeleton = %self.name`; _shar_text_display). Cut at the buffer's end if it does not fit.
+fn _shar_ev_s(sb, key, p, n) {
+    _shar_ev_key(sb, key);
+    _shar_text_display(sb, p, n);
+    return 0;
+}
+
+# Emits the event built in `sb` at TRACE (Rust's `tracing::trace!`).
+fn _shar_trace(sb) {
+    sakshi_trace(load64(sb), load64(sb + 8));
+    return 0;
+}
+
+# Emits the event built in `sb` at DEBUG.
+fn _shar_debug(sb) {
+    sakshi_debug(load64(sb), load64(sb + 8));
+    return 0;
+}
+
+# Emits the event built in `sb` at WARN (Rust's `tracing::warn!`).
+fn _shar_warn(sb) {
+    sakshi_warn(load64(sb), load64(sb + 8));
+    return 0;
+}
+
+# The refusal `code` with the text [p, p + n) as its payload (InvalidSkeleton's first violation, BoneNotFound's bone),
+# for `return Err(..)`: with DEBUG on it first emits the error's Display text (`invalid skeleton: …`) as one DEBUG
+# event, built on the stack, so it never allocates (a longer text is cut at _SHAR_EV_CAP). Returns `code`.
+#must_use
+fn _shar_fail_text(code, p, n): i64 {
+    if (_shar_debug_on() == 1) {
+        var hdr[24];
+        var buf[_SHAR_EV_CAP];
+        var e: SharError;
+        shar_error_new(&e, code, p, n);
+        var sb = shar_sb_on(&hdr, &buf, _SHAR_EV_CAP);
+        shar_error_display(sb, &e);
+        sakshi_debug(load64(sb), load64(sb + 8));
+    }
+    return code;
+}

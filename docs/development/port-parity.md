@@ -47,7 +47,8 @@ core source as text: `library/core/src/num/f32.rs` and `f64.rs` at tag `1.100.0`
 - **f32.** The binary32 table of jantu's §0.2 reproduces line for line: arithmetic, NaN and signed zeros, literals,
   the exact widening `f32_to`, the silent bit copy `var y: f64 = <f32>`, integer → f32 with one rounding, and the
   double-rounded literal `1.0000000596046448` (`0x3f800000`, where rustc gives `0x3f800001`), which is why D9 checks
-  every f32 literal (none of sharira's 388 double-rounds).
+  every f32 literal (none of sharira's 406 double-rounds; 388 before M1a part 2, when the library-part cut still
+  dropped ik.rs).
 
 ### 0.2 sharira's additions
 
@@ -493,3 +494,66 @@ the escape set's two directions (U+3164 escaped, U+FF9E written).
 (19,149 rows). The first run failed three steps, each fixed: `layout.py --check` (the first struct's helpers were not
 yet generated), a comment line of `error.cyr` over 120 characters, and `cyrius audit` (the generated layout test's
 undocumented `main`).
+
+## 9. M1a part 2: logging (2026-12-02)
+
+**`src/logging.cyr`** (D12, ADR 002 row 14): mastishk's module (rasayan 2.0.1's before it) with sharira's names,
+jantu's `init` / `try_init` pair and 1.2.0's `warn` default.
+- **`SHARIRA_LOG`.** sharira emits events under its own targets, so a `sharira=<level>` item sets its level, as in
+  mastishk. jantu emits none, so there that item reaches no event. The grammar takes a comma-separated list of level
+  words and `sharira` / `sharira=` / `sharira=<word>` items: the last `sharira` item wins over the last word, and no
+  item at all gives OFF. Anything else is refused with one warning, and `warn` applies.
+- **One subscriber.** `shar_log_try_init` returns `Err(SHAR_ERR_ALREADY_INITIALIZED)` after the first install, and
+  `shar_log_init` ignores that.
+- **Events.** The level gates (`_shar_trace_on`, `_debug_on`, `_warn_on`, each a single `#inline` return) and the
+  builders: an event's text built in a stack buffer, never grown, `<target>: <message> <key>=<value> …`, with integer,
+  bool and text fields. Float fields (`activation`, `dist_to_goal`) need `fmtf`'s Display text and join at part 3.
+  The 11 events themselves land with their modules. The 5 `#[instrument]` spans are not carried: sakshi's span calls
+  never test the level.
+- **The failure site.** `_shar_fail_text(code, text, len)` emits the error's Display text (`bone not found: femur`)
+  as one DEBUG event when DEBUG is on, and returns the code, so the detail of 1.2.0's String costs nothing unless
+  asked for (D7).
+
+**Rows** (`tests/golden/logging.tsv`, class A, 140): `logging::init` with the variable unset (`warn`) and over 139
+forms, all ok. The forms are rasayan's, in rasayan's row order, taken from mastishk's list with the crate, its prefixes
+and its modules renamed. 80 of them the port refuses. `gen.py` also checks the spec's events: 11 (10 `trace!`,
+1 `warn!`) in 5 modules (bioenergetics, fatigue, ik, muscle, skeleton).
+
+**Against Rust's own filter** (`scripts/oracle/logging_xcheck.py`, mastishk's, in the gates and CI). rasayan 2.0.1
+committed, for the same 140 forms under its own crate name, the level Rust's filter gave every rasayan target; its
+generator compiled the same `EnvFilter` statement. No Rust runs here.
+
+| Form | Count |
+|---|---|
+| read by the grammar, and giving exactly Rust's level | 59 |
+| unset or refused, where Rust falls back to its default too | 28 |
+| refused, where Rust reads directives the port doesn't carry (ADR 002 row 14) | 53 |
+| not the same form under both names, or a read form whose level differs | 0 |
+
+Two kinds of divergence fall in the 53:
+- a misspelled level (`deb`, `warning`, ` debug`) is a target to Rust, so the crate goes silent (OFF), where the port
+  warns and applies `warn`;
+- a prefix of the crate's name (`sharir=debug`, `s=trace`) matches its targets in Rust.
+
+**`tests/logging.tcyr`** (94 assertions): `try_init`'s doc example and `repeated_init_does_not_panic` as written, every
+read form by name and every refused one, the level each install gives `lib/log.cyr` and sakshi, the refusal's single
+warning (through sakshi's emit hook), the gates at each level, two events' exact text and level, and the failure-site
+event at DEBUG and its silence at WARN.
+
+**Fuzz** (`tests/sharira.fcyr`, `cyrius fuzz --poison --bounds`): 50,000 seeded inputs, a quarter random bytes and the
+rest mutated seeds, run through `shar_log_parse` / `shar_log_level_of` and every text writer (a str's `{:?}` and
+Display, ShariraError's Display and Debug). Each writer goes into a buffer of random capacity with guard bytes past it.
+All pass in 0.34 s: 7,372 inputs read as `SHARIRA_LOG` values, and 4,764 Debug texts cut at their buffer with nothing
+written past it.
+
+**A corpus gap closed.** `rustsrc.library_part` cut each Rust file at its first `#[cfg(test)]`, the bug part 1 fixed
+in the surface script. Here it hid ik.rs's library code from the generators. Fixed, it adds:
+- the `clamp(-1.0, 1.0)` bound pair of ik.rs's law of cosines and `rotation_between`, 24 rows per tier that M0's
+  corpus lacked (math is now 18,172 rows, A 6,125);
+- 18 float literals for D9's check (406 in all, none double-rounding).
+
+The corpus is now 19,337 rows. The cyrius section that quoted 388 literals was corrected.
+
+**The gates:** every step exits 0 on the first run, in 152 s: one parity summary line on ELF, ELF `--bounds`, PE and
+aarch64 (19,337 rows); coverage 11 of 11 public functions; surface parity complete for error and logging; the Rust-test
+ledger at M1a's 3 of 3.

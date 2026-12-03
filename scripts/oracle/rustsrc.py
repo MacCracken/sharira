@@ -81,9 +81,10 @@ def rust_text(module):
 
 
 def library_part(text):
-    """A Rust source file up to its first `#[cfg(test)]` line (mastishk's tests sit at the end of each file)."""
-    at = text.find("\n#[cfg(test)]")
-    return text if at < 0 else text[: at + 1]
+    """A Rust source file up to its test module: the `#[cfg(test)]` line followed by `mod tests`. Not the first
+    `#[cfg(test)]`: ik.rs has a `#[cfg(test)] use` at line 11, above all its items (M1a part 1)."""
+    m = re.search(r"\n#\[cfg\(test\)\]\s*\nmod tests", text)
+    return text if m is None else text[: m.start() + 1]
 
 
 def strip_comments(src):
