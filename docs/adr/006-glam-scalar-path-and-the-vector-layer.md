@@ -76,7 +76,11 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
    row 11). On finite points any correct sort gives the same hull, so its unstable sort is no longer a hazard.
 6. **Class F models the SSE2 order.** `scripts/oracle/libm_model.py` transcribes glam's SSE2 order for the operations
    where it differs, so ADR 005's class F report names every row where x86_64 1.2.0 differs from the reference
-   because of glam's order rather than libm.
+   because of glam's order rather than libm. *(As built, M1b part 3b: in its own module,
+   `scripts/oracle/glam_sse2.py`, beside glam.py; libm_model.py keeps glibc's half. Of the operations 1.2.0 calls,
+   the SSE2 path changes `Quat::dot` and `normalize`, `Quat * Quat` and `slerp` (whose sines come from glam's
+   `m128_sin` polynomial); `Quat * Vec3` and the Mat4 products compute the scalar expression in every lane.
+   `scripts/probes/p4_sse2.py` gives each operation's disagreement rate over P4's inputs, port-parity.md §16.)*
 7. **Field addresses come only from generated helpers.** `scripts/oracle/layout.py` computes every struct's field
    offsets for both tiers and writes `src/layout_data.cyr` with `_shar_<type>_<field>_at(p)` helpers. A layout test in
    every gate checks each offset by writing through the field and reading at the offset. *(As built, M1b part 1:

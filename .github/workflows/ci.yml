@@ -57,12 +57,14 @@ jobs:
           python3 -I -B scripts/gen_f64.py . --self-test
           python3 -I -B scripts/gen_f64.py . --check
           python3 -I -B scripts/oracle/glam.py
+          python3 -I -B scripts/oracle/glam_sse2.py
           python3 -I -B scripts/oracle/logging_xcheck.py .
           python3 -I -B scripts/oracle/json_xcheck.py .
           python3 -I -B scripts/oracle/debug_xcheck.py .
           python3 -I -B scripts/oracle/layout.py --check .
           python3 -I -B scripts/oracle/layout.py --self-test .
           python3 -I -B scripts/oracle/libm_model.py --report .
+          python3 -I -B scripts/probes/p4_sse2.py --check --blocks 2
           python3 -I -B scripts/upstream_ledger.py --check
           cyrius distlib --check
 

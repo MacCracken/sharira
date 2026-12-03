@@ -61,6 +61,7 @@ PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_fmtf.py . --check
 PAT='MISMATCH|DIFFER|cr_verify:|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets elf,aarch64,pe
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam.py
+PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam_sse2.py
 PAT='logging_xcheck' run python3 -I -B scripts/oracle/logging_xcheck.py .
 PAT='json_xcheck' run python3 -I -B scripts/oracle/json_xcheck.py .
 PAT='debug_xcheck' run python3 -I -B scripts/oracle/debug_xcheck.py .
@@ -72,6 +73,9 @@ PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --check
 PAT='gen_f64|warn|error' run python3 -I -B scripts/gen_f64.py . --build
 # Class F, measured and never gated: where Rust 1.2.0's glibc bits differ from the reference.
 PAT='misrounded' TAILN=10 run python3 -I -B scripts/oracle/libm_model.py --report .
+# Class F: glam's SSE2 order (1.2.0 on x86_64) against the scalar path, P4's first 2·10⁴ inputs per operation
+# reproduce scripts/probes/p4_sse2.expected's counts (the full run: --check without --blocks, about 3 minutes).
+PAT='p4_sse2|differ|Traceback' run python3 -I -B scripts/probes/p4_sse2.py --check --blocks 2
 
 # ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────
 PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/sharira

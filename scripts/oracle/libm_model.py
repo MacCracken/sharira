@@ -13,9 +13,11 @@ supplies exactly that:
   how many rows each function misrounds (and the first few arguments). Measured, never gated (class F); ADR 005's
   report draws on it.
 
-Two parts of 1.2.0's x86_64 behaviour are not modelled yet: glam's SSE2 operation order for `Quat`, `Vec4` and `Mat4`
-(they join with the vector layer's rows at M1b), and the `libm` crate's functions in a no-std build (sharira 1.2.0 is
-std-only, so none). Nothing here runs Rust (ADR 001). Stdlib plus mpfr_ref.py and glam.py.
+The other half of 1.2.0's x86_64 behaviour, glam's SSE2 operation order for `Quat`, `Vec4` and `Mat4`, is
+glam_sse2.py (M1b part 3b): its `REPLACES` names the glam.py functions whose SSE2 form differs, and
+scripts/probes/p4_sse2.py measures how often each changes a result. Not modelled: the `libm` crate's functions in a
+no-std build (sharira 1.2.0 is std-only, so none) and glam's NEON order on aarch64 (class F (1) models x86_64 Linux,
+port plan §3.1). Nothing here runs Rust (ADR 001). Stdlib plus mpfr_ref.py and glam.py.
 """
 import ctypes
 import ctypes.util

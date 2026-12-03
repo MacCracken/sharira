@@ -61,6 +61,9 @@ rust for time being".
    24 bits for f32 primitives; `--prec 64` uses binary64 and 53 bits throughout.
 5. **Class F (measured, not gated)**: the f32 tier against 1.2.0's modelled bits (`libm_model.py`: glibc's functions
    and glam's SSE2 order), and the f64 tier against the f32 tier, with every discrete flip listed here at M8.
+   *(As built, M1b part 3b: the SSE2 order is `glam_sse2.py`. Its first discrete flip is measured: on near-equal unit
+   quaternions the SSE2 `dot` can land on the other side of `slerp`'s 1 − EPSILON test, so x86_64 1.2.0 takes the
+   other branch; port-parity.md §16.)*
 6. **Names and bundles**: enum members, error codes and integer constants are `SHAR_*`, shared. `[lib]` and
    `[lib.bio]` are the f32 tier; `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` arrive with the f64 tier.
 

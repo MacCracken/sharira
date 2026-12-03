@@ -922,8 +922,75 @@ build there, warning-free.
 
 **Still to come (part 3b):** the SSE2 order's disagreement rate per operation. glam's x86_64 build, which 1.2.0 runs,
 uses SSE2 for `Quat`, `Vec4` and `Mat4`. The plan of record counts how often its order changes a result (class F's
-model, measured and never gated), so glam's SSE2 paths need transcribing first.
+model, measured and never gated), so glam's SSE2 paths need transcribing first. *(Done in part 3b, §16.)*
 
 **The gates:** every step exits 0 in 349 s, with the same parity line on all four runs (145,300 rows). The probe step
 now includes P4's prefix, identical to its 176 reference lines on ELF, aarch64 and PE, and the two milestone variants
 building warning-free.
+
+## 16. M1b part 3b: glam's SSE2 order, class F's model (2026-12-03)
+
+**Why.** sharira 1.2.0 on x86_64 runs glam's SSE2 path for `Quat`, `Vec4` and `Mat4`, and the port follows glam's
+scalar path (D15). Class F (1) has to say where 1.2.0's own x86_64 bits differ from the port's, so the SSE2 order is
+modelled, and each operation's disagreement rate measured. Measured, never gated.
+
+**The model:** `scripts/oracle/glam_sse2.py`, every SSE2 function 1.2.0's calls reach, transcribed lane by lane from
+glam 0.29.3's `src/sse2.rs` and `src/f32/sse2/{vec4,vec3a,quat,mat4}.rs`. An `__m128` is four binary32 lanes, and
+the shuffles, masks and bit operations are written as glam writes them. Reading the two paths side by side sorts the
+operations sharira calls into three groups:
+
+| Group | Operations |
+|---|---|
+| The SSE2 order differs | `Quat::dot` and `normalize` (Vec4's: (x·x′ + z·z′) + (y·y′ + w·w′), and `normalize` divides by the length where the scalar path multiplies by its reciprocal); `Quat * Quat` (rtm's `quat_mul`, the 16 products summed as two pairs of pairs); `slerp` (its far branch takes the three sines from glam's `m128_sin`, DirectXMath's 11-degree polynomial, and divides by sin θ) |
+| Different code, the same arithmetic | `Quat * Vec3` (`mul_vec3a`: `dot3` and `Vec3A::cross` give each lane the scalar path's expression), `Quat::inverse` (a sign-bit xor), `Mat4 * Mat4` and `transform_point3` (column splats, in the scalar path's order) |
+| The same text | `Vec2`, `Vec3`, `Mat3`; the `Quat` constructors, `to_euler`, `from_mat3`; `Mat4::from_rotation_translation`, `col`; Vec4's `+`, `× f32`, `truncate`, `is_finite` |
+
+So 1.2.0's x86_64 `slerp` calls no glibc function: its sines are glam's polynomial. `Quat::lerp`'s SSE2 form (a
+sign-mask bias) is never reached, since `slerp` calls `lerp_impl` directly.
+
+The self-checks, in every gate:
+- glam's own `m128_sin` test, transcribed: 16,386 angles from −π to π, each within 1e-6 of MPFR's `sinf`;
+- `m128_round`'s ties to even and specials;
+- hand-derived inputs where the orders give other bits: `(1, 1, −1, 1)·(1, 2⁻²⁴, 1, 2⁻²⁴)` is 2⁻²⁴ left to right and
+  2⁻²³ in pairs, and lane x of `mul_quat` likewise;
+- `mul_quat`'s lanes equal their closed forms, and the second group equals glam.py's bits, on 2,000 draws each.
+
+**The measurement:** `scripts/probes/p4_sse2.py`. Both paths evaluate the same inputs, 10⁶ per operation and stratum,
+and every input whose outputs differ is counted (NaN equals NaN, as in class A), with its largest distance in ulps and
+its largest absolute difference. There are two strata:
+- **p4**, P4's own inputs (special values, huge and tiny components, raw and unit quaternions, slerp's s over the
+  whole range). Each run checks that the scalar side's block digests equal `p4_glam.expected`'s.
+- **unit**, what FK, IK and pose blending pass: unit quaternions, components in [−2, 2), rotation-and-translation
+  matrices, slerp's s in [0, 1]. Half of slerp's ends lie within 2⁻⁹ rad of its start, near-equal poses that straddle
+  its 1 − EPSILON branch test.
+
+| Operation | unit: inputs that differ | largest absolute difference | p4: inputs that differ |
+|---|---|---|---|
+| `Quat::dot` | 403,555 (40.4%) | 1.19·10⁻⁷ (2⁻²³) | 80,078 (8.0%) |
+| `Quat::normalize` | 327,429 (32.7%), at most 2 ulp | 2⁻²³ | 372,928 (37.3%), at most 4 ulp |
+| `Quat * Quat` | 765,605 (76.6%) | 2⁻²³ | 171,695 (17.2%); 1 NaN against a number |
+| `Quat::slerp` | 698,472 (69.8%) | 2.98·10⁻⁷ (5·2⁻²⁴) | 592,958 (59.3%); 5,506 NaN against a number |
+| `Quat * Vec3`, `inverse`, `Mat4 * Mat4`, `transform_point3` | 0 | — | 0 |
+
+- **On unit inputs the paths stay close.** No component is more than 2⁻²³ apart, `slerp`'s 5·2⁻²⁴ apart. The ulp
+  maxima are large (up to 196,608 for `dot`) only on components near zero, where a cancellation leaves a tiny value
+  whose last bits both orders get differently.
+- **`slerp`'s branches** (unit): 28% of the lerp branch's inputs differ (the division in `normalize`), and 78.8% of
+  the sine branch's (`m128_sin` is not correctly rounded, and sin θ divides).
+- **A discrete flip.** In 26,006 unit inputs (2.6%, all near-equal pairs, about one in twenty of them) the SSE2 and
+  scalar dots fall on opposite sides of 1 − EPSILON. There x86_64 1.2.0 interpolates by the other formula, still within
+  the 2.98·10⁻⁷ above. In the p4 stratum: 2 flips. This is the first entry of ADR 005's flip list.
+- **NaN against a number** happens only in the p4 stratum, on inputs 1.2.0's callers never pass:
+  - `slerp` with |s| above 10⁶ or s NaN: θ·s is far outside [−π, π], where `m128_sin`'s range reduction gives a NaN
+    (glam documents its error growing there);
+  - one `Quat * Quat` whose components are ±f32::MAX: one grouping meets ∞ − ∞ and the other does not.
+
+The full run takes 3 min on 16 cores, and `scripts/probes/p4_sse2.expected` (32 lines) holds it, with each
+operation's first two blocks. **In every gate** `p4_sse2.py --check --blocks 2` recomputes the prefix (2·10⁴ inputs
+per operation and stratum) against those lines. That checks the model is unchanged and the inputs are still P4's.
+
+**It bites.** With the SSE2 `dot4` summed left to right instead, exactly the six `dot`, `normalize` and `slerp` prefix
+lines change (`normalize` then differs by its division alone, at most 1 ulp), and no other operation's.
+
+**The gates:** every step exits 0 in 368 s, with the same parity line on all four runs (145,300 rows); the SSE2
+self-checks take 1.8 s and the prefix 6.8 s.

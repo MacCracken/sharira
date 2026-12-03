@@ -31,9 +31,23 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1b part 1: the vector types, Vec2/Vec3/Vec4, `acos_approx`, the first generated module (P11's path) | done 2026-12-02 |
 | M1b part 2: Quat, Mat3, Mat4 (`from_euler` / `to_euler`, `from_mat3`, `slerp`, the products); core constants | done 2026-12-02 |
 | M1b part 3a: probe P4 (10⁶ inputs per operation on three targets; `acos_approx` over every f32 in [−1, 1]) | done 2026-12-02 |
-| M1b part 3b: glam's SSE2 order and its disagreement rate (class F's model) | next |
-| M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | — |
+| M1b part 3b: glam's SSE2 order and its disagreement rate (class F's model) | done 2026-12-03 |
+| M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | next |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1b part 3b, 2026-12-03** (`port-parity.md` §16):
+- **The SSE2 model:** `scripts/oracle/glam_sse2.py` transcribes, lane by lane, every function of glam 0.29.3's SSE2
+  path that 1.2.0's calls reach on x86_64 (`dot4`, Vec4 `normalize`, rtm's `mul_quat`, `mul_vec3a`, `slerp` with
+  `m128_sin`, the Mat4 products). Its self-checks include glam's own `m128_sin` test and hand-derived reorderings.
+- **The rate:** `scripts/probes/p4_sse2.py`, both paths over P4's own inputs and over a unit stratum, 10⁶ inputs per
+  operation each. Only `Quat::dot`, `normalize`, `Quat * Quat` and `slerp` differ: on unit inputs in 40%, 33%, 77% and
+  70% of results, by at most 2⁻²³ (`slerp` 5·2⁻²⁴). `Quat * Vec3`, `inverse` and the Mat4 products are identical
+  everywhere.
+- **A discrete flip:** on near-equal quaternions the SSE2 `dot` lands on the other side of `slerp`'s 1 − EPSILON test
+  for 2.6% of unit inputs, so x86_64 1.2.0 takes the other branch. It is the first entry of ADR 005's flip list.
+- **Gates:** `glam_sse2.py`'s self-checks and the measurement's 2·10⁴-input prefix (`--check --blocks 2`) run in every
+  gate and in CI; summing the SSE2 `dot4` left to right fails exactly the `dot`, `normalize` and `slerp` lines. Every
+  step exits 0 in 368 s.
 
 **M1b part 3a, 2026-12-02** (`port-parity.md` §15):
 - **Probe P4:** `scripts/probes/p4_glam.py` and `p4_glam.cyr` draw the same seeded inputs (xorshift64*, blocks of 10⁴
@@ -341,8 +355,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1b part 3b: glam 0.29.3's SSE2 paths for the operations 1.2.0 runs through `Quat`, `Vec4` and `Mat4` on x86_64
-(`Quat * Quat`, `Quat * Vec3` through `Vec3A`, `dot`, `normalize`, `slerp`, `Mat4 * Mat4`, `transform_point3`, …),
-transcribed in Python from glam's source, and how often each order changes a result against the scalar path over P4's
-inputs: class F's x86_64 model, measured and never gated. Then part 4: the vector types' JSON shapes (glam's arrays)
-and Debug, and the `f32v4` column product for `Mat4 * Mat4`, measured as an A/B.
+M1b part 4: the vector types' JSON shapes (glam's arrays: `Vec3` as `[x, y, z]`, `Quat` as `[x, y, z, w]`, `Mat4` as
+16 column-major floats) and Debug (glam's `Vec3(x, y, z)` / `Quat(x, y, z, w)` forms), each with golden rows in both
+tiers and round-trip tests; and the `f32v4` column product for `Mat4 * Mat4`, measured as an A/B against the scalar
+form and kept only if it is bit-identical (it is the scalar path's order lane by lane, as part 3b found for SSE2).

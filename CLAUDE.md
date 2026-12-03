@@ -57,6 +57,7 @@ python3 -I -B scripts/vendor_fmtf.py . --check     # src/fmtf.cyr against selah'
 python3 -I -B scripts/gen_f64.py . --check        # src/f64/ and tests/f64/ are the transform of the f32 tier
 python3 -I -B scripts/gen_f64.py . --build        # the f64 tier compiles, warning-free, as [lib.f64] will take it
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
+python3 -I -B scripts/oracle/glam_sse2.py         # glam's SSE2 path (1.2.0 on x86_64, class F), self-checks
 python3 -I -B scripts/oracle/logging_xcheck.py .  # SHARIRA_LOG's forms against Rust's filter (rasayan's record)
 python3 -I -B scripts/oracle/json_xcheck.py .     # the JSON models against serde_json (selah's, rasayan's, pravash's)
 python3 -I -B scripts/oracle/debug_xcheck.py .    # the Debug models against rustc's recorded text (pravash's, selah's)

@@ -33,6 +33,14 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
 
 ### Added
+- **glam's SSE2 path, class F's model** (M1b part 3b): `scripts/oracle/glam_sse2.py` transcribes, lane by lane, the
+  SSE2 functions sharira 1.2.0 runs on x86_64 (`dot4`, Vec4 `normalize`, rtm's `mul_quat`, `mul_vec3a`, `slerp` with
+  glam's `m128_sin` polynomial, the Mat4 products), with glam's own `m128_sin` test among its self-checks.
+  `scripts/probes/p4_sse2.py` runs both paths over P4's inputs and a unit stratum, 10⁶ each (`p4_sse2.expected`):
+  only `Quat::dot`, `normalize`, `Quat * Quat` and `slerp` differ, on unit inputs by at most 2⁻²³ (`slerp` 5·2⁻²⁴),
+  and 2.6% of unit `slerp` inputs take the other branch on x86_64 (class F's first discrete flip, ADR 005).
+  `Quat * Vec3`, `inverse` and the Mat4 products are identical. Measured, never gated; the self-checks and a
+  2·10⁴-input prefix run in every gate and in CI.
 - **Probe P4** (M1b part 3a): `scripts/probes/p4_glam.py` and `p4_glam.cyr` draw the same seeded inputs and digest the
   outputs of 88 vector operations (both tiers) × 10⁶ inputs: identical to the Python model on x86_64 ELF, aarch64 and
   PE (`p4_glam.expected`), with a 2·10⁴-input prefix in every gate. `p4_acos.cyr` sweeps glam's f32 `acos_approx`

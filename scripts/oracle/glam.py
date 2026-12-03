@@ -14,8 +14,8 @@ read as text), with every operation rounded in the source's order at the precisi
 value to binary32 (the f32 tier) or leaves it (the f64 tier). A binary32 `+ − × ÷ √` computed in binary64 and rounded
 once is the binary32 result exactly (53 ≥ 2·24 + 2). The transcendentals glam calls go through `P`'s hooks: the
 reference (`Prec(32)` / `Prec(64)`) uses MPFR's correctly rounded functions (ADR 003); `libm_model.py` passes glibc's
-to model Rust 1.2.0's own bits (class F). glam's SSE2 orders, for class F's x86_64 model, join with the vector layer's
-rows at M1b.
+to model Rust 1.2.0's own bits (class F). glam's SSE2 path, which 1.2.0 runs on x86_64, is glam_sse2.py (class F's
+model of the operation order; M1b part 3b).
 
 Vectors are tuples: Vec2 (x, y), Vec3 (x, y, z), Vec4 (x, y, z, w), Quat (x, y, z, w), Mat3 and Mat4 as tuples of
 columns (`x_axis`, `y_axis`, …). Python's `-x` is IEEE negation (the sign bit flips, −0 included), as Rust's `Neg`.

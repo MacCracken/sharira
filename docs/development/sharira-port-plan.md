@@ -163,7 +163,10 @@ soorat's method is the alternative the maintainer can choose instead.
   - `Quat * Vec3` goes through `mul_vec3a` (SSE2), and `Quat * Quat` through shuffles and sign masks;
   - `Vec3` is always scalar;
   - aarch64 builds take the NEON path.
-  1.2.0 has no single set of bits.
+  1.2.0 has no single set of bits. *(Measured, M1b part 3b: of the operations 1.2.0 calls, the SSE2 path orders only
+  `Quat`'s `dot`, `normalize`, `Quat * Quat` and `slerp` differently, and `slerp` takes its sines from glam's own
+  `m128_sin` polynomial. `mul_vec3a`, `Vec3A::cross` and the Mat4 products compute the scalar path's expression in
+  every lane, and agree with it on every P4 input; `scripts/oracle/glam_sse2.py`, port-parity.md §16.)*
 - **What the port runs.** The scalar path is glam's portable definition, the same on every target, and the one its
   f64 types share. Each of the ~25 operations sharira calls is transcribed in Python (`gen.py`'s `glam` module) and in
   `src/vecmath.cyr` from the same file and line, with the source location in a comment. Probe P4 checks both
@@ -326,7 +329,10 @@ already uses or that the probe showed.
 - **Rust 1.2.0's own bits are modelled, not run.** `libm_model.py` takes the reference arithmetic and changes two
   things, which is what 1.2.0 runs on x86_64 Linux:
   - glibc's `expf`, `logf`, `sinf`, `cosf`, `acosf` and `atan2f` (and the f64 `pow`) through ctypes;
-  - glam's SSE2 order for `Quat * Quat`, `Quat * Vec3` and the `Mat4` products.
+  - glam's SSE2 order for `Quat * Quat`, `Quat * Vec3` and the `Mat4` products. *(As built, M1b part 3b:
+    `glam_sse2.py`, whose `REPLACES` stands in for glam.py's functions. Of these only `Quat * Quat` orders differently;
+    `Quat::dot`, `normalize` and `slerp` join it, `slerp` through glam's `m128_sin`, so 1.2.0's x86_64 `slerp` calls
+    no glibc function at all.)*
 
   Class F lists every row where it differs from the reference.
 
@@ -578,7 +584,12 @@ Nothing observable is dropped.
      - *(As built, M1b part 3a: compared by digest, not as golden rows: `scripts/probes/p4_glam.py` and
        `p4_glam.cyr` draw the same inputs and fold the outputs into FNV-1a digests, `p4_glam.expected` committed; 88
        operations, all identical on the three targets; the gates run a 2·10⁴-input prefix. `acos_approx` is within 3
-       ulp of `acosf` everywhere, so D15's polynomial stays. The SSE2 rate is part 3b.)*
+       ulp of `acosf` everywhere, so D15's polynomial stays. The SSE2 rate is part 3b.)* *(As built, M1b part 3b:
+       `scripts/oracle/glam_sse2.py` transcribes the SSE2 path lane by lane, and `scripts/probes/p4_sse2.py` runs both
+       paths over P4's inputs and over a unit stratum, 10⁶ each. Only `Quat::dot`, `normalize`, `Quat * Quat` and
+       `slerp` differ: on unit inputs in 33–77% of results, never by more than 2⁻²³ (`slerp` 5·2⁻²⁴). 2.6% of unit
+       `slerp` inputs take the other branch on x86_64, the first discrete flip. `p4_sse2.expected` committed, its
+       prefix in every gate.)*
    - **P5: memory.**
      - 10⁴ build-and-drop cycles of a 100-bone `Body`, with joints and muscles: zero heap growth after warm-up.
      - 10⁶ frames of FK + two-bone IK + FABRIK + gait update: zero allocation.
@@ -915,7 +926,7 @@ filed requests:
 |---|---|---|---|---|---|
 | M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: the math probe, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b done 2026-12-02 (`glam.py`, `layout.py` with its compiler self-test, `libm_model.py`, `cr_verify.py`: every primitive correctly rounded and identical on ELF, aarch64 and PE; it found and the part fixed an `atan2f` tie-break defect, and added the binary32 `powf` the plan had missed); part 3a done 2026-12-02 (step 8: `scripts/gates.sh`, every step clean on three targets in 138 s; probes P0, P1, P2, P8; P4, P5, P7, P11 moved to their milestones); part 3b done 2026-12-02 (P3: 22 binary32 midpoints over all 2³² inputs, 34 golden rows; P6: ADR 005's table; P9: FK skeleton 12× Rust, `#inline` refuses every vector helper; P10: AGNOS and bare-metal builds; P12: rasayan 2.0.1 locked, no name shared); part 3c done 2026-12-02 (step 10: §10 as the ledger table, L1–L3 and L5–L11, checked by `scripts/upstream_ledger.py`; 13 requests filed upstream after a duplicate check: new issues L7 (cyrius), L8 (hisab) and jantu's f32 generics (cyrius, L5), and ten sections in open issues and proposals; `docs/development/issues/README.md` records them). **M0 done**; M1a next | constants 21, math 18,124 (A 6,077, B 2,080, C 9,967): **18,145 ok** on x86_64 ELF, `--bounds`, PE and aarch64 | — | — | crates.io reverse dependencies: bhava, kiran. Probe P1: `>>` is logical and `>>>` arithmetic in Cyrius. glam's f64 `slerp` is the true `acos` (D15 amended) |
 | M1a Foundation | part 1 done 2026-12-02 (`src/error.cyr` and `SharError`; rustc's str escape set vendored; `surface_parity.py` and `rust_test_ledger.py`; coverage on); part 2 done 2026-12-02 (`src/logging.cyr`: `SHARIRA_LOG`, `init` / `try_init`, the event helpers and the failure-site event; `logging_xcheck.py` against Rust's filter; the fuzz harness; ik.rs's `clamp(-1, 1)` rows restored); part 3a done 2026-12-02 (`src/fmtf.cyr` vendored from selah 1.0.1; `src/json.cyr`'s writers; the float event fields; `decimal_to`'s subnormal double rounding fixed); part 3b done 2026-12-02 (`src/json.cyr`'s readers; `json_xcheck.py` against serde_json's recorded text; P7's checks covered; the JSON fuzz; ledger L13–L16); part 4 done 2026-12-02 (`src/debug.cyr`: the f32 and f64 `{:?}` and core::fmt's struct, tuple and list layout; `debug_xcheck.py` against rustc's recorded text). **M1a done** | error 1,004, logging 140, json 42,571, debug 25,482 (A): **87,390 ok** | 3 of 3 | — | |
-| M1b The vector layer | part 1 done 2026-12-02 (`src/vecmath.cyr`: the six types and the Vec2 / Vec3 / Vec4 operations; `acos_approx` as a `src/mathx.cyr` pair; the first generated module, `src/f64/vecmath.cyr` with its suite and bench in `tests/f64/`, from `gen_f64.py` in jantu's M1 form with `--build`; `layout.py`'s three files and a layout test per tier); part 2 done 2026-12-02 (Quat, Mat3, Mat4: `from_euler` / `to_euler`, `from_mat3`, `slerp`, the products; Rust core's constants per tier, `SHAR_CORE_*`; `Mat4::col` past 3 returns 0, ADR 002 row 18); part 3a done 2026-12-02 (probe P4: 88 operations × 10⁶ seeded inputs, bit for bit with `glam.py` on ELF, aarch64 and PE, the prefix in every gate; `acos_approx` within 3 ulp of `acosf` over every f32 in [−1, 1]); part 3b (glam's SSE2 order, class F) next | vecmath 57,902 (both tiers, every vector result also with its out pointer aliasing each input), constants 29: **145,300 ok** in the corpus | — (glam has no sharira tests); `tests/vecmath.tcyr` 92 assertions per tier | — | `tests/vecmath.bcyr` (both tiers, transformed; part 2: `Quat * Quat` 57 ns, `Mat4 * Mat4` 144 ns, `slerp` 529 ns, minimum of three runs) |
+| M1b The vector layer | part 1 done 2026-12-02 (`src/vecmath.cyr`: the six types and the Vec2 / Vec3 / Vec4 operations; `acos_approx` as a `src/mathx.cyr` pair; the first generated module, `src/f64/vecmath.cyr` with its suite and bench in `tests/f64/`, from `gen_f64.py` in jantu's M1 form with `--build`; `layout.py`'s three files and a layout test per tier); part 2 done 2026-12-02 (Quat, Mat3, Mat4: `from_euler` / `to_euler`, `from_mat3`, `slerp`, the products; Rust core's constants per tier, `SHAR_CORE_*`; `Mat4::col` past 3 returns 0, ADR 002 row 18); part 3a done 2026-12-02 (probe P4: 88 operations × 10⁶ seeded inputs, bit for bit with `glam.py` on ELF, aarch64 and PE, the prefix in every gate; `acos_approx` within 3 ulp of `acosf` over every f32 in [−1, 1]); part 3b done 2026-12-03 (glam's SSE2 path in `glam_sse2.py`; `Quat::dot`, `normalize`, `Quat * Quat` and `slerp` differ from the scalar path, within 2⁻²³ on unit inputs, and 2.6% of unit `slerp` inputs flip branch; `Quat * Vec3` and the Mat4 products identical over P4's inputs); part 4 (JSON, Debug, the `f32v4` product) next | vecmath 57,902 (both tiers, every vector result also with its out pointer aliasing each input), constants 29: **145,300 ok** in the corpus | — (glam has no sharira tests); `tests/vecmath.tcyr` 92 assertions per tier | — | `tests/vecmath.bcyr` (both tiers, transformed; part 2: `Quat * Quat` 57 ns, `Mat4 * Mat4` 144 ns, `slerp` 529 ns, minimum of three runs) |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |
 | M2b Builders and scaling | — | — | 0 of 31 | 0 of 2 | |
 | M2c Kinematics and the body | — | — | 0 of 19 | 0 of 4 | |
