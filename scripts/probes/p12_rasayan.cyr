@@ -1,0 +1,66 @@
+# Probe 12 (port plan §5 step 9, D17): rasayan 2.0.1 as sharira's optional `[deps.rasayan]`. `cyrius deps --features
+# bioenergetics` resolves it at its tag (commit-pinned in cyrius.lock) and vendors dist/rasayan.cyr as
+# lib/rasayan.cyr. This probe compiles sharira's [lib] math layer and rasayan's bundle into one program, as [lib.bio]
+# will (M4), and calls every rasayan function sharira 1.2.0's `MetabolicCoupling` calls (rust-old/src/bioenergetics.rs:
+# `met_from_power`, `set_exertion`, `tick`, `energy_available`, `fatigue_rate_from_energy`, `is_anaerobic`,
+# `recovery_rate_modifier`, `atp_demand_from_power`), one coupling step at rest and one at a sprint, plus one sharira
+# primitive. run.sh requires the build to be warning-free and the output identical on x86_64 ELF, aarch64 and PE
+# (pinned: scripts/probes/p12_rasayan.expected); scripts/probes/p12_names.py checks that no top-level name of rasayan's
+# bundle collides with one of sharira's. The tick rows against the Python model of rasayan 1.2.0's energy.rs are M4's.
+#
+#   cyrius deps --features bioenergetics
+#   cyrius build scripts/probes/p12_rasayan.cyr build/probes/p12 && ./build/probes/p12
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "lib/rasayan.cyr"
+
+# One line: `<label> = 0x<binary64 bits>`.
+fn p12_line(label, x: f64) {
+    print(label, strlen(label));
+    print(" = ", 3);
+    fmt_hex0x(load64(&x));
+    println("");
+    return 0;
+}
+
+# One MetabolicCoupling::tick's rasayan calls at a mechanical power (W), a body mass (kg) and a step (s).
+fn p12_step(p: *RyBioenergyState, power: f64, mass: f64, dt_s: f64) {
+    var met: f64 = ry_met_from_power(power, mass);
+    p12_line("met_from_power", met);
+    ry_bioenergy_state_set_exertion(p, met);
+    var dt_min: f64 = dt_s / 60.0;
+    ry_bioenergy_state_tick(p, dt_min);
+    p12_line("phosphocreatine after tick", p.phosphocreatine);
+    p12_line("glycogen after tick", p.glycogen);
+    var avail: f64 = ry_bioenergy_state_energy_available(p);
+    p12_line("energy_available", avail);
+    var fm: f64 = ry_fatigue_rate_from_energy(avail, 3.0);
+    p12_line("fatigue_rate_from_energy(.., 3.0)", fm);
+    var an = ry_bioenergy_state_is_anaerobic(p);
+    var rm: f64 = ry_recovery_rate_modifier(an, 0.3);
+    p12_line("recovery_rate_modifier(.., 0.3)", rm);
+    p12_line("atp_demand_from_power", ry_atp_demand_from_power(power));
+    return 0;
+}
+
+# A resting and a sprinting step from rasayan's default state, then one sharira primitive in the same program.
+fn main() {
+    alloc_init();
+    var s: RyBioenergyState;
+    ry_bioenergy_state_default(&s);
+    p12_step(&s, 50.0, 70.0, 0.016666666666666666);
+    p12_step(&s, 900.0, 70.0, 1.0);
+    var x: f32 = f32_from(-0.5);
+    var e = _shar_cr_expf(x);
+    print("sharira _shar_cr_expf(-0.5) = ", 30);
+    fmt_hex0x(e);
+    println("");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

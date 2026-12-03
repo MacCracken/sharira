@@ -173,18 +173,18 @@ functions, listing every argument whose binary64 result is a binary32 midpoint.
 
 ## 2. The golden corpus and the harness (M0 steps 5–7, 2026-12-02)
 
-`python3 -I -B scripts/oracle/gen.py --write .` writes 18,111 rows (17,346 at part 2a; part 2b added the 765
-binary32 `powf` rows):
+`python3 -I -B scripts/oracle/gen.py --write .` writes 18,145 rows (17,346 at part 2a; part 2b added the 765
+binary32 `powf` rows, and part 3b probe P3's 34 midpoint rows, §6):
 - `constants`: 21, class A;
-- `math`: 18,090, both tiers (A 6,077, B 2,080, C 9,933).
+- `math`: 18,124, both tiers (A 6,077, B 2,080, C 9,967).
 
-`gen.py --check` reproduces them against `scripts/oracle/digests.txt`. `mpfr_ref.py --check` re-evaluates all 9,933
+`gen.py --check` reproduces them against `scripts/oracle/digests.txt`. `mpfr_ref.py --check` re-evaluates all 9,967
 class-C rows against MPFR 4.2.2, with 0 failed.
 
 `cyrius test tests/parity.tcyr` on x86_64 ELF:
 
 ```
-=== parity summary: 2 modules, 0 failing | rows: 18111 ok, 0 failed, 0 measured, 0 pending, 0 accepted (ADR 3: 0), 0 glibc-matching (failed) ===
+=== parity summary: 2 modules, 0 failing | rows: 18145 ok, 0 failed, 0 measured, 0 pending, 0 accepted (ADR 3: 0), 0 glibc-matching (failed) ===
 ```
 
 The same holds under `cyrius test --bounds`.
@@ -249,18 +249,22 @@ which is what sharira 1.2.0's float methods call, and compares them with the ref
 
 | Function | Rows | Misrounded by glibc | Max |
 |---|---|---|---|
-| `f32::cos` | 424 | 9 | 1 ulp |
-| `f32::sin_cos` | 424 | 9 (the cos half) | 1 ulp |
-| `f32::sin` | 424 | 2 | 1 ulp |
-| `f32::ln` | 524 | 2 | 1 ulp |
-| `f32::exp`, `f32::acos`, `f32::atan2`, `f32::powf` | 825, 536, 929, 765 | 0 | — |
+| `f32::cos` | 432 | 13 | 1 ulp |
+| `f32::sin_cos` | 436 | 15 | 1 ulp |
+| `f32::sin` | 428 | 4 | 1 ulp |
+| `f32::ln` | 532 | 5 | 1 ulp |
+| `f32::exp`, `f32::acos`, `f32::atan2`, `f32::powf` | 825, 538, 929, 765 | 0 | — |
 | `f64::powf` | 982 | 0 | — |
 
-glibc's `cosf` misrounds about 1 row in 47 here (soorat measured about 1 in 75 over its own arguments). Every such row
-is one where the port's f32 tier and Rust 1.2.0 differ in the last bit, by design (ADR 003). The model's other half,
-glam's SSE2 order, joins at M1b.
+On the drawn rows (part 2b) glibc's `cosf` misrounds about 1 in 47; soorat measured about 1 in 75 over its own
+arguments. Every such row is one where the port's f32 tier and Rust 1.2.0 differ in the last bit, by design (ADR 003).
+The model's other half, glam's SSE2 order, joins at M1b.
 
-## 6. The probes (M0 step 9, part 3a, 2026-12-02)
+**On P3's midpoint rows (part 3b)**, the hardest arguments there are, glibc misrounds half: 4 of the 8 `cosf`, 3 of
+the 8 `logf` and 2 of the 4 `sinf`, but neither `acosf` row. That is 9 more misrounded rows (the counts above include
+them).
+
+## 6. The probes (M0 step 9, parts 3a and 3b, 2026-12-02)
 
 `bash scripts/probes/run.sh` builds each probe warning-free for x86_64 ELF, aarch64 and PE, runs it on each target
 (one at a time), and compares its output with its reference. Results on Cyrius 6.7.18:
@@ -271,6 +275,11 @@ glam's SSE2 order, joins at M1b.
 | **P1** `p1_math.cyr` | the math check of §0 (numbered P0 at part 2a) | its 151 lines identical on ELF and PE; aarch64 differs only in the sign of 9 default NaNs (below) |
 | **P2** `p2_rem_euclid.cyr` | `_shar_rem_euclid` / `_shar64_rem_euclid` on 10⁶ seeded arguments each | identical to `p2_rem_euclid.py` (Rust's `rem_euclid` on Python's exact `math.fmod`) on all three targets: the same digest and first results |
 | **P8** `p8_hygiene.cyr` | float hygiene: no FMA contraction, long positional literals, negation's sign | all 11 checks pass, identical on all three targets |
+| **P10** `p10_platform.cyr` | `[lib]`'s modules on the targets beyond the gated three (D10) | builds warning-free for AGNOS userspace (`--agnos`, 104,992 bytes) and the bare-metal kernel target (`--target=x86_64-bare-metal-elf`, 86,952 bytes, a multiboot2 image); neither runs here. Its hosted builds print the same 3 values on all three targets |
+| **P12** `p12_rasayan.cyr`, `p12_names.py` | rasayan 2.0.1 as `[deps.rasayan]` (D17) | resolves at its tag and locks by commit; sharira's math layer and rasayan's bundle build into one program warning-free, and its 15 lines are identical on all three targets; no top-level name collides |
+| **P3** `p3_midpoints.cyr` | every binary32 argument of `exp`, `ln`, `sin`, `cos`, `acos` whose correctly rounded binary64 value is a binary32 midpoint (all 2³² inputs, x86_64) | 22 arguments (exp 0, ln 8, sin 4, cos 8, acos 2), pinned in `scripts/oracle/midpoints32.tsv`; their 34 class-C rows pass at 0 ulp on all three targets |
+| **P6** `p6_drift.py` | what binary32 costs 1.2.0 against binary64 (port plan §3.2), in Python and MPFR | fatigue stalls on about half its 60 Hz steps; the gait phase is off 0.06 cycles at 10⁶ s; FK, activation and slerp negligible. ADR 005 has the table |
+| **P9** `p9_cost.bcyr` | what correct rounding, record copies, `#inline` and the FK and IK skeletons cost | measured, never gated (below); `run.sh` requires all 38 benches to report, warning-free |
 
 **P0's facts:**
 - f32 fields pack: a vector is 12 bytes, a quaternion 16, the bone record 52. A nested `b.rot.y` lands at the record's
@@ -299,6 +308,104 @@ other change still shows.
   (`C_ECC`'s binary64) parse to the nearest binary64.
 - An exponent literal is still a compile error.
 
+**P3, the binary32 midpoints** (ADR 003). `crf32` narrows a correctly rounded binary64 value to binary32. That is
+correct except where the binary64 value is exactly a binary32 midpoint; there the accurate path decides the side.
+`p3_midpoints.cyr` walked every finite binary32 pattern per function (five scans in parallel, one per core) and listed
+those arguments:
+
+| Function | Midpoints | Scan |
+|---|---|---|
+| `expf` | 0 | 161 s |
+| `logf` | 8: 3.08·10⁻²⁰, 0.01179, 9.473, 5.80·10⁷, 2.35·10⁸, 1.28·10²³, 3.99·10²³, 5.50·10²⁸ | 274 s |
+| `sinf` | 4: ±9,830.398 and ±1.30·10³¹ | 1,563 s |
+| `cosf` | 8: ±3.45·10¹⁵, ±1.10·10¹⁹, ±1.73·10²⁰, ±2.64·10³⁵ | 1,563 s |
+| `acosf` | 2: 1.59·10⁻⁸ and 2.49·10⁻⁴ | 245 s |
+
+- sin's come in ± pairs because sin is odd, and cos's because cos is even.
+- The sin and cos scans take six times longer because their large arguments go through the Payne–Hanek reduction.
+- `sincosf` narrows the same two values, so each sin or cos argument is also a `sin_cos` row.
+- `gen.py` reads the list, checks each binary64 against MPFR, checks that it is a midpoint, and checks the counts. It
+  writes 34 class-C rows; the corpus is now 18,145 rows.
+- All 34 pass at 0 ulp on ELF, ELF `--bounds`, PE and aarch64, so the tie-break is gated at every argument that
+  reaches it.
+- Four lie inside the ranges the call sites reach and the corpus draws: `logf` at 0.01179 and 9.473, and `acosf` at
+  1.6·10⁻⁸ and 2.5·10⁻⁴ (a dot product near 0 in IK's `rotation_between`). The other 18 are far outside: sin and
+  cos only at |x| ≥ 9,830, and `logf` beyond 10⁷ or below 10⁻¹⁹.
+- The rest of P3 ran at part 2b: `vendor_crmath.py --check`, and `cr_verify.py --quick` on three targets (in every
+  gate run), with the dense sweeps for `atan2f` and the binary64 `pow`. The per-call cost is P9's.
+
+**P6, binary32 against binary64** (`python3 -I -B scripts/probes/p6_drift.py`; ADR 005 has the full table):
+- `FatigueState::update` at dt 1/60 s, demand 0.3 for an hour: 103,698 of 216,000 steps stall in binary32, the pools
+  differ by up to 5.0·10⁻⁴, and MF settles at 0.817950 against binary64's 0.818048. At dt 1 s: 1,866 stalls,
+  4.5·10⁻⁶.
+- `limb_cycle_position`: the phase error is 9.7·10⁻⁴ cycles at 10⁴ s, 5.9·10⁻² at 10⁶ s (11.6 days) and 0.42 at
+  10⁷ s, the time's ulp over the 0.6 s duration.
+- FK tip error 2.5·10⁻⁶ m on 100 bones, 5.0·10⁻⁵ m on 500; activation ≤ 3.7·10⁻⁷; repeated `slerp` keeps the norm
+  within 4.8·10⁻⁷ of 1.
+- The f32 tier keeps all of it, as 1.2.0 has it (ADR 005); the f64 tier removes it.
+
+**P9, cost** (`taskset -c 3 cyrius bench scripts/probes/p9_cost.bcyr`, two runs agreeing within 2 ns; the loop
+floor is 2–3 ns, not subtracted). Correct rounding, per call, over 1,024 varied arguments:
+
+| binary32 (`crf32`) | ns | binary64 (`crmath`) | ns | stdlib builtin (not correctly rounded) | ns |
+|---|---|---|---|---|---|
+| `expf` | 72 | `exp` | 45 | `f64_exp` | 20 |
+| `logf` | 88 | `ln` | 53 | `f64_ln` | 22 |
+| `sinf` / `cosf` | 110 | `sin` / `cos` | 83 / 87 | `f64_sin` / `f64_cos` | 35 / 37 |
+| `sincosf` (both) | 158 | `sincos` (both) | 116 | — | — |
+| `acosf` | 162 | `acos` | 141 | — | — |
+| `atan2f` | 140 | `atan2` | 119 | — | — |
+| `powf` | 154 | `pow` | 133 | — | — |
+
+- binary32 costs 21–35 ns more than binary64: the widening, the midpoint test and the narrowing around the same
+  binary64 call. That is a bit-identical speedup to try later (port plan §3.4).
+- Correct rounding costs 2–2.5× the stdlib's x87 builtins.
+- The helpers: `_shar_clamp` 7 ns, `_shar_rem_euclid` 20, `_shar_powi(x, 3)` 12.
+- Record copies by struct assignment: 3 ns for a 52-byte bone, 8 ns for a 64-byte `Mat4`.
+
+**The skeletons** have 1.2.0's operation counts in glam's scalar order, on out-pointer helpers over packed records;
+the bit-exact forms are M1b's and M3's:
+
+| Bench | Cyrius | Rust 1.2.0 | Ratio | Where the time goes |
+|---|---|---|---|---|
+| `fk_chain_100` | 17.3 µs | 1,431 ns | 12× | per bone: `Quat * Quat` 21 ns, `Mat4::from_rotation_translation` 25 ns, `Mat4 * Mat4` 111 ns |
+| `ik_two_bone` | 1.10 µs | 444 ns | 2.5× | two `acosf` and two `sincosf`, about 640 ns; the rest is scalar vector work |
+
+- The `Mat4` product costs the same in binary32 and binary64 (111 and 112 ns), and the same with `a`'s 16 entries
+  read into locals once (115 ns). So the cost is scalar float arithmetic as the compiler emits it (about 1 ns per
+  operation, 112 per product), not the precision, the loads or the calls. glam's SSE2 does the product in a few ns.
+  soorat measured 115 ns for its straight-line form, so the vector layer's helpers land in this band whatever their
+  shape.
+- FK will be about 12× Rust until the compiler's float codegen improves; the f64 tier costs the same. This is
+  upstream's to fix (I/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops gets sharira's numbers as an
+  addendum, part 3c). The port changes no formula to recover it, since only bit-identical speedups are allowed.
+- **`#inline`** takes only a body that is one `return` expression, at most 32 tokens, with at most 2 parameters and no
+  `*T` parameter. On `x * x + y` it saves 3 ns per call (5 → 2 ns, the loop floor). Every out-pointer vector helper
+  has three parameters, two of them `*T`, so none qualifies; the scalar shims in `mathx` that are one expression can
+  use it. These are the refusals of I/2026-11-11-inline-refuses-small-numeric-helpers, which gets sharira's numbers
+  as an addendum.
+
+**P10, platforms (D10).** The math layer (`constants`, `crmath_data`, `crmath`, `crf32`, `mathx`) needs no stdlib leaf
+that the two extra targets lack. AGNOS userspace builds unchanged. The bare-metal kernel target builds with
+`-D P10_BARE`, which writes the results to a global instead of stdout and calls `main()` as a statement; a kernel image
+has no host output and no `sys_exit_group`. Nothing in `[lib]` reads the host either, so the same holds when the later
+modules land, except `logging`, which writes through sakshi; it is checked at M1a. Neither image runs here (no AGNOS
+host or bare-metal harness), so P10 records that they build, not that they compute.
+
+**P12, rasayan 2.0.1 (D17).**
+- `cyrius deps --features bioenergetics` resolves `[deps.rasayan]` at tag 2.0.1 and pins its commit
+  (`f04fea29…`) in `cyrius.lock`, now 41 entries. It vendors `dist/rasayan.cyr` as `lib/rasayan.cyr`, plus the stdlib
+  leaves rasayan's bundle needs and sharira's `[lib]` does not (`bayan`, `chrono`, `hashseed`, `log`, `sakshi`,
+  `slice`, `unicode/`). `cyrius deps --locked --features bioenergetics` is now a gate step.
+- The probe calls every rasayan function 1.2.0's `MetabolicCoupling` calls (`ry_met_from_power`, `_set_exertion`,
+  `_tick`, `_energy_available`, `ry_fatigue_rate_from_energy`, `_is_anaerobic`, `ry_recovery_rate_modifier`,
+  `ry_atp_demand_from_power`) for a resting step (50 W, 1/60 s) and a sprinting one (900 W, 1 s), plus one sharira
+  primitive. Its 15 lines are pinned (`p12_rasayan.expected`) and identical on all three targets.
+- `p12_names.py`: rasayan's bundle defines 1,480 top-level names (fns, globals, consts, structs, enums and enum
+  members) and sharira's `src/` 214; they share none. A shared name would be a silent wrong call, since Cyrius keeps
+  the last of two definitions (I/2026-11-11-duplicate-fn-across-bundles-last-wins). The check reruns in every gate.
+- The tick rows against the Python model of rasayan 1.2.0's `energy.rs` are M4's, with the coupling.
+
 **Moved to their milestones** (they need ported modules):
 - P4 (glam.py against `src/vecmath.cyr` bit for bit, and `acos_approx` against `acosf` over every f32 in [−1, 1]):
   M1b;
@@ -307,23 +414,25 @@ other change still shows.
 - P11 (the f64 transform on a real module): with the first f32 module, M1;
 - P12's `MetabolicCoupling` rows: M4.
 
-P3, P6, P9, P10 and P12's resolution are M0 part 3b.
 
-## 7. The gates on three targets (M0 step 8, part 3a, 2026-12-02)
+## 7. The gates on three targets (M0 step 8, parts 3a and 3b, 2026-12-02)
 
 `bash scripts/gates.sh` (mastishk's, adapted) runs every gate one step at a time, with logs in `build/gates/`.
-**First clean run, 2026-12-02: every step exits 0, 138 s.**
+**First clean run, part 3a: every step exits 0, 138 s. Part 3b's: every step exits 0, 167 s** (the probe step grew
+from about 10 s to 19 s with P9, P10 and P12).
 
 | Gate | Result |
 |---|---|
-| The reference | `mpfr_ref.py` self-checks; `gen.py --check`, then `--write`; `mpfr_ref.py --check` (9,933 class-C rows); `vendor_crmath.py --check`; `glam.py`; `layout.py --check` and `--self-test`; `gen_f64.py --self-test` and `--check`; `libm_model.py --report` (measured) |
-| The sweep | `cr_verify.py --quick` on ELF, aarch64 and PE: all correctly rounded, identical on every target (120 s, most of the run) |
+| The reference | `mpfr_ref.py` self-checks; `gen.py --check`, then `--write`; `mpfr_ref.py --check` (9,967 class-C rows); `vendor_crmath.py --check`; `glam.py`; `layout.py --check` and `--self-test`; `gen_f64.py --self-test` and `--check`; `libm_model.py --report` (measured) |
+| The sweep | `cr_verify.py --quick` on ELF, aarch64 and PE: all correctly rounded, identical on every target (120–141 s, most of the run) |
 | Build and bundle | `cyrius build` warning-free; `distlib --check` current |
-| The corpus | `cyrius test` on ELF, ELF `--bounds`, PE (wine) and aarch64 (qemu): **one parity summary line on all four**, 18,111 rows ok; the per-function lines identical to ELF's apart from the ungated builtin shadow lines |
+| The corpus | `cyrius test` on ELF, ELF `--bounds`, PE (wine) and aarch64 (qemu): **one parity summary line on all four**, 18,145 rows ok; the per-function lines identical to ELF's apart from the ungated builtin shadow lines |
 | Bench, fuzz | run clean (the scaffold's) |
-| Hygiene | fmt, lint and doc per file clean; `vet`; `deps --locked`; `cyrius audit` |
-| The probes | `scripts/probes/run.sh`: P0, P1, P2 and P8 against their references on all three targets, the five compile-time facts (§6) |
-| Skipped, with their milestone | coverage (M1: no public `shar_` fn yet), `surface_parity.py` and `rust_test_ledger.py` (M1), the example (M7), `deps --locked --features bioenergetics` (part 3b, probe P12) |
+| Hygiene | fmt, lint and doc per file clean (probes and the P9 bench included); `vet`; `deps --locked`, and `deps --locked --features bioenergetics` (from part 3b); `cyrius audit` |
+| The probes | `scripts/probes/run.sh`: P0, P1, P2, P8, P10 and P12 against their references on all three targets, the five compile-time facts, P10's two extra builds, P12's name check, and P9's 38 benches reporting (§6) |
+| Skipped, with their milestone | coverage (M1: no public `shar_` fn yet), `surface_parity.py` and `rust_test_ledger.py` (M1), the example (M7) |
 
-The first full run failed one step, the per-file lint: a comment line of `p2_rem_euclid.cyr` over 120 characters. That
-is the kind of thing the gate is for. It was fixed, and the run repeated clean.
+Part 3a's first full run failed one step, the per-file lint: a comment line of `p2_rem_euclid.cyr` over 120 characters.
+That is the kind of thing the gate is for. It was fixed, and the run repeated clean. Part 3b's first run failed the
+probe step on a bug in the check itself: it counted P9's benches by their `ns avg` lines, and the three skeletons
+report in µs. The count now takes any unit.

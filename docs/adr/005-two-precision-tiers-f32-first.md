@@ -1,6 +1,6 @@
 # 005 — Two precision tiers, f32 first
 
-**Status**: Accepted (probe P6's table is appended at M0 part 3)
+**Status**: Accepted; probe P6's measurements appended (M0 part 3b, 2026-12-02)
 **Date**: 2026-12-02
 
 ## Context
@@ -74,7 +74,7 @@ rust for time being".
   - The f32 tier keeps 1.2.0's f32 drift.
 - **Neutral**
   - The model-change backlog (D11) moves to 2.2, after the f64 tier.
-  - Probe P6 (M0 part 3) measures every candidate above in both tiers; its table is appended here.
+  - Probe P6 measured every candidate of port plan §3.2 in both tiers; its table is below ("What f32 costs").
 
 ## Alternatives considered
 
@@ -86,3 +86,30 @@ rust for time being".
 - **Two hand-written tiers.** Rejected: it doubles every review, and the copies would drift.
 - **Generic functions over the precision.** Not possible at 6.7.18 (`f32` is refused as a type argument); revisit if
   L5 ships.
+
+## What f32 costs: probe P6 (M0 part 3b, 2026-12-02)
+
+`scripts/probes/p6_drift.py` (Python and MPFR only) runs each candidate of port plan §3.2 from 1.2.0's source text
+twice from the same inputs: every operation rounded to binary32 (the f32 tier, and 1.2.0) and to binary64 (the f64
+tier). binary64's own error is about 2⁻²⁹ of binary32's, so the difference is binary32's error. A **stall** is a step
+where the binary32 state does not move while the binary64 one does: the step's change fell below half an ulp of the
+state.
+
+| Candidate | Setting | binary32 against binary64 | Reading |
+|---|---|---|---|
+| `FatigueState::update` | demand 0.3, one hour, dt 1/60 s | max difference 5.0·10⁻⁴ in a pool; **103,698 of 216,000 steps stall**; MF at 1 h 0.817950 against 0.818048 | the worst case: about half the frames at 60 Hz move nothing, and MF settles 1.0·10⁻⁴ (0.012 %) low |
+| | dt 1/30, 0.1, 1 s | 1.8·10⁻⁴, 1.1·10⁻⁵, 4.5·10⁻⁶; stalls 54,624, 17,491, 1,866 | the error falls with larger steps, which move more per step |
+| | demand 0.8, dt 1/60 to 1 s | 9.7·10⁻⁵ down to 1.5·10⁻⁶; the same stalls and the same MF at 1 h | at saturation both demands reach the same equilibrium MF ≈ F / (F + R) |
+| `Muscle::update_activation` | excitation 0 → 1 → 0, dt 1/240 to 0.1 s | ≤ 3.7·10⁻⁷ | negligible; at dt 1/240 binary32 stops one ulp below 1 (0.99999970) |
+| `limb_cycle_position` | duration 0.6 s, offset 0.25 | phase error 3.9·10⁻⁷ cycles at 1 s, 9.7·10⁻⁴ at 10⁴ s (2.8 h), 6.6·10⁻³ at 10⁵ s, **5.9·10⁻² at 10⁶ s (11.6 days), 0.42 at 10⁷ s** | `time_s` is binary32: the phase is quantized to the time's ulp over the duration, as §3.2 predicted; past about a day of simulated time the gait visibly jitters |
+| FK chain, 0.1 m bones | N = 5, 20, 100, 500 | tip error 2.5·10⁻⁸, 6.8·10⁻⁸, **2.5·10⁻⁶ m**, 5.0·10⁻⁵ m (2.5·10⁻⁷, 1.0·10⁻⁶ of the reach) | grows faster than linearly with N; harmless for skeletons (under 100 bones), visible only on long synthetic chains |
+| `slerp` blending | `q = slerp(q, target, 0.1)` for 10⁴ frames, the target moving | the norm stays within 4.8·10⁻⁷ of 1 (binary64 6.7·10⁻¹⁶); both converge exactly | no drift: each slerp renormalizes |
+
+FABRIK's convergence in binary32 is measured at M3, with the IK model.
+
+**What the f32 tier does with this.** Nothing: it keeps 1.2.0's behaviour, stalls included, because its contract is
+1.2.0's (Decision 1). The two findings a consumer can feel are the fatigue model at 60 Hz (MF settles 0.012 % low, and
+half the frames advance nothing) and the gait clock past a day of simulated time. Both are 1.2.0's own behaviour. The
+f64 tier removes both: binary64's ulp at 10⁶ s is 1.2·10⁻¹⁰ s. The precision guide (M8, `docs/guides/precision.md`)
+points long-running consumers there, and a consumer on the f32 tier can wrap its clock (pass `time_s` modulo a
+multiple of the cycle) without leaving 1.2.0's API.

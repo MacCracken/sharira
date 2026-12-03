@@ -1,0 +1,65 @@
+# Probe 3 (port plan §5 step 9; P3): every binary32 argument of a one-argument function whose correctly rounded
+# binary64 value is exactly a binary32 midpoint — the only arguments where src/crf32.cyr's narrowing needs its
+# accurate-path tie-break (ADR 003). One function per build, chosen with -D: P3_EXP, P3_LOG, P3_SIN, P3_COS, P3_ACOS
+# (sincosf narrows the same sin and cos values). It walks all 2^32 bit patterns, skipping NaN and ±inf, and prints
+# `0x<argument bits> 0x<binary64 bits>` per midpoint, then the count. Each listed argument becomes a golden row
+# (scripts/oracle/midpoints32.tsv, read by gen.py), so the parity harness gates the tie-break on every target.
+#
+#   cyrius build -D P3_SIN scripts/probes/p3_midpoints.cyr build/probes/p3-sin && ./build/probes/p3-sin
+#
+# On x86_64 the exp, ln and acos scans take 3–5 minutes each and sin and cos 26 (their large arguments take the
+# Payne–Hanek reduction). scripts/probes/run.sh does not run it: the list is pinned (port-parity.md §6 has the run).
+
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+
+# The binary64 value the narrowing rounds, for one binary32 argument widened to xd.
+#must_use
+fn p3_value(xd: f64): f64 {
+    var y: f64 = 0.0;
+    #ifdef P3_EXP
+    y = _shar_km_cr_exp(xd);
+    #endif
+    #ifdef P3_LOG
+    y = _shar_km_cr_ln(xd);
+    #endif
+    #ifdef P3_SIN
+    y = _shar_km_cr_sin(xd);
+    #endif
+    #ifdef P3_COS
+    y = _shar_km_cr_cos(xd);
+    #endif
+    #ifdef P3_ACOS
+    y = _shar_km_cr_acos(xd);
+    #endif
+    return y;
+}
+
+# Scans every finite binary32 pattern; prints each midpoint and the count.
+fn main() {
+    alloc_init();
+    var n = 0;
+    var b = 0;
+    while (b < 0x100000000) {
+        if ((b & 0x7F800000) != 0x7F800000) {
+            var xd: f64 = f32_to(b);
+            var y: f64 = p3_value(xd);
+            if (_shar_f32_is_mid(y) == 1) {
+                fmt_hex0x(b);
+                print(" ", 1);
+                fmt_hex0x(load64(&y));
+                println("");
+                n = n + 1;
+            }
+        }
+        b = b + 1;
+    }
+    print("count ", 6);
+    fmt_int(n);
+    println("");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

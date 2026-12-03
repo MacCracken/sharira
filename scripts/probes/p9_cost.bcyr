@@ -1,0 +1,1237 @@
+# Probe 9 (port plan §3.4, §5 step 9; P9): what correct rounding costs per call, against the stdlib builtins it
+# replaces, what a record copy costs, what `#inline` buys a vector helper, and two skeletons of 1.2.0's benches before
+# their modules exist: `fk_chain_100` (Rust 1,431 ns) and `ik_two_bone` (Rust 444 ns). Each function bench calls its
+# function on 1,024 varied arguments read from a buffer (x in [0.01, 3), y in [0.1, 2), acos's argument in [-1, 1)),
+# folds every result into a sink so nothing is dropped, and is read against the "load only" floor (the same loop with
+# no call). The skeletons have the operation count of glam's scalar path and of 1.2.0's solver, not its bits (the
+# bit-exact transcriptions are M1b's src/vecmath.cyr and M3's ik). Measurements, never gates: run.sh requires every
+# bench to report, warning-free, and a run is recorded in port-parity.md §6.
+#
+#   cyrius bench scripts/probes/p9_cost.bcyr
+
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+struct P9Vec3 { x: f32; y: f32; z: f32; }
+struct P9Vec4 { x: f32; y: f32; z: f32; w: f32; }
+struct P9Bone { id; parent; length: f32; mass: f32; pos: P9Vec3; rot: P9Vec4; }
+struct P9Mat4 { c0: P9Vec4; c1: P9Vec4; c2: P9Vec4; c3: P9Vec4; }
+struct P9DVec4 { x: f64; y: f64; z: f64; w: f64; }
+struct P9DMat4 { c0: P9DVec4; c1: P9DVec4; c2: P9DVec4; c3: P9DVec4; }
+
+var p9_sink = 0;
+var p9_x32 = 0;
+var p9_y32 = 0;
+var p9_a32 = 0;
+var p9_x64 = 0;
+var p9_y64 = 0;
+var p9_a64 = 0;
+
+# The argument buffers: 1,024 binary32 and binary64 values each, from a fixed linear sequence.
+fn p9_fill() {
+    p9_x32 = alloc(4096);
+    p9_y32 = alloc(4096);
+    p9_a32 = alloc(4096);
+    p9_x64 = alloc(8192);
+    p9_y64 = alloc(8192);
+    p9_a64 = alloc(8192);
+    var i = 0;
+    while (i < 1024) {
+        var fi: f64 = f64_from(i);
+        var t: f64 = fi / 1024.0;
+        var xd: f64 = 0.01 + t * 2.99;
+        var yd: f64 = 0.1 + t * 1.9;
+        var ad: f64 = t * 2.0 - 1.0;
+        store32(p9_x32 + 4 * i, f32_from(xd));
+        store32(p9_y32 + 4 * i, f32_from(yd));
+        store32(p9_a32 + 4 * i, f32_from(ad));
+        store64(p9_x64 + 8 * i, load64(&xd));
+        store64(p9_y64 + 8 * i, load64(&yd));
+        store64(p9_a64 + 8 * i, load64(&ad));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The floor: the loop and the argument loads, no call.
+fn p9_load_only(n) {
+    var b = bench_new("load only (the floor)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        p9_sink = p9_sink ^ load32(p9_x32 + 4 * j) ^ load64(p9_x64 + 8 * j);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# expf (crf32)
+fn p9_b32_0(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("expf (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_expf(x);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# logf (crf32)
+fn p9_b32_1(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("logf (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_logf(x);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# sinf (crf32)
+fn p9_b32_2(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("sinf (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_sinf(x);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# cosf (crf32)
+fn p9_b32_3(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("cosf (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_cosf(x);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# sincosf (crf32, both)
+fn p9_b32_4(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("sincosf (crf32, both)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        var sb, cb = _shar_cr_sincosf(x);
+        p9_sink = p9_sink ^ sb ^ cb;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# acosf (crf32)
+fn p9_b32_5(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("acosf (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_acosf(xa);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# atan2f (crf32)
+fn p9_b32_6(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("atan2f (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_atan2f(x, y);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# powf (crf32)
+fn p9_b32_7(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("powf (crf32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_cr_powf(x, y);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# clamp (mathx f32)
+fn p9_b32_8(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("clamp (mathx f32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_clamp(x, lo, hi);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# rem_euclid (mathx f32)
+fn p9_b32_9(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("rem_euclid (mathx f32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_rem_euclid(x, one);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# powi 3 (mathx f32)
+fn p9_b32_10(n) {
+    var lo: f32 = f32_from(0.25);
+    var hi: f32 = f32_from(1.5);
+    var one: f32 = f32_from(1.0);
+    var b = bench_new("powi 3 (mathx f32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var x: f32 = load32(p9_x32 + 4 * j);
+        var y: f32 = load32(p9_y32 + 4 * j);
+        var xa: f32 = load32(p9_a32 + 4 * j);
+        p9_sink = p9_sink ^ _shar_powi(x, 3);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# exp (crmath f64)
+fn p9_b64_0(n) {
+    var b = bench_new("exp (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_exp(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# f64_exp builtin
+fn p9_b64_1(n) {
+    var b = bench_new("f64_exp builtin");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = f64_exp(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# log (crmath f64)
+fn p9_b64_2(n) {
+    var b = bench_new("log (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_log(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# f64_ln builtin
+fn p9_b64_3(n) {
+    var b = bench_new("f64_ln builtin");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = f64_ln(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# sin (crmath f64)
+fn p9_b64_4(n) {
+    var b = bench_new("sin (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_sin(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# f64_sin builtin
+fn p9_b64_5(n) {
+    var b = bench_new("f64_sin builtin");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = f64_sin(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# cos (crmath f64)
+fn p9_b64_6(n) {
+    var b = bench_new("cos (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_cos(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# f64_cos builtin
+fn p9_b64_7(n) {
+    var b = bench_new("f64_cos builtin");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = f64_cos(xd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# sincos (crmath f64, both)
+fn p9_b64_8(n) {
+    var b = bench_new("sincos (crmath f64, both)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var s, c = _shar64_cr_sincos(xd);
+        var r: f64 = s + c;
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# acos (crmath f64)
+fn p9_b64_9(n) {
+    var b = bench_new("acos (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_acos(ad);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# atan2 (crmath f64)
+fn p9_b64_10(n) {
+    var b = bench_new("atan2 (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_atan2(xd, yd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# pow (crmath f64)
+fn p9_b64_11(n) {
+    var b = bench_new("pow (crmath f64)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var xd: f64 = 0.0;
+        var yd: f64 = 0.0;
+        var ad: f64 = 0.0;
+        store64(&xd, load64(p9_x64 + 8 * j));
+        store64(&yd, load64(p9_y64 + 8 * j));
+        store64(&ad, load64(p9_a64 + 8 * j));
+        var r: f64 = _shar64_cr_pow(xd, yd);
+        p9_sink = p9_sink ^ load64(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# A 52-byte bone-shaped record copied by struct assignment (a pose or body frame copy).
+fn p9_copy_bone(n) {
+    var src: P9Bone;
+    var dst: P9Bone;
+    src.parent = 0;
+    var b = bench_new("record copy (52-byte bone)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        src.id = i;
+        dst = src;
+        p9_sink = p9_sink ^ dst.id;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# A 64-byte 4x4 matrix copied by struct assignment (a world transform).
+fn p9_copy_mat4(n) {
+    var src: P9Mat4;
+    var dst: P9Mat4;
+    var b = bench_new("record copy (64-byte Mat4)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        store64(_p9_c3_at(&src), i);
+        dst = src;
+        p9_sink = p9_sink ^ load64(_p9_c3_at(&dst));
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# The address of a P9Mat4's last column (48 bytes in), from an untyped pointer.
+fn _p9_c3_at(p) {
+    return p + 48;
+}
+
+# Record i of a strided array at base (the probe's stand-ins for layout.py's generated helpers).
+#must_use
+fn _p9_v3_at(base, i): *P9Vec3 {
+    return base + 12 * i;
+}
+
+#must_use
+fn _p9_v4_at(base, i): *P9Vec4 {
+    return base + 16 * i;
+}
+
+#must_use
+fn _p9_m4_at(base, i): *P9Mat4 {
+    return base + 64 * i;
+}
+
+#must_use
+fn _p9_dcol(p, k): *P9DVec4 {
+    return p + 32 * k;
+}
+
+# The address of column k (0..3) of the P9Mat4 at p.
+#must_use
+fn _p9_col(p, k): *P9Vec4 {
+    return p + 16 * k;
+}
+
+# Quat * Quat, glam's scalar operation count (16 products, 12 sums); every input is read before out is written.
+fn _p9_quat_mul(out: *P9Vec4, a: *P9Vec4, b: *P9Vec4) {
+    var ax: f32 = a.x;
+    var ay: f32 = a.y;
+    var az: f32 = a.z;
+    var aw: f32 = a.w;
+    var bx: f32 = b.x;
+    var by: f32 = b.y;
+    var bz: f32 = b.z;
+    var bw: f32 = b.w;
+    var x: f32 = aw * bx + ax * bw + ay * bz - az * by;
+    var y: f32 = aw * by - ax * bz + ay * bw + az * bx;
+    var z: f32 = aw * bz + ax * by - ay * bx + az * bw;
+    var w: f32 = aw * bw - ax * bx - ay * by - az * bz;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    out.w = w;
+    return 0;
+}
+
+# Quat * Vec3, glam's scalar form: v·(w² − b·b) + b·(2 v·b) + (b × v)·2w.
+fn _p9_quat_rotate(out: *P9Vec3, q: *P9Vec4, v: *P9Vec3) {
+    var qx: f32 = q.x;
+    var qy: f32 = q.y;
+    var qz: f32 = q.z;
+    var qw: f32 = q.w;
+    var vx: f32 = v.x;
+    var vy: f32 = v.y;
+    var vz: f32 = v.z;
+    var two: f32 = f32_from(2.0);
+    var k1: f32 = qw * qw - (qx * qx + qy * qy + qz * qz);
+    var k2: f32 = (vx * qx + vy * qy + vz * qz) * two;
+    var k3: f32 = qw * two;
+    var cx: f32 = qy * vz - qz * vy;
+    var cy: f32 = qz * vx - qx * vz;
+    var cz: f32 = qx * vy - qy * vx;
+    out.x = vx * k1 + qx * k2 + cx * k3;
+    out.y = vy * k1 + qy * k2 + cy * k3;
+    out.z = vz * k1 + qz * k2 + cz * k3;
+    return 0;
+}
+
+# The quaternion's conjugate (its inverse, for a unit quaternion).
+fn _p9_quat_conj(out: *P9Vec4, q: *P9Vec4) {
+    var x: f32 = q.x;
+    var y: f32 = q.y;
+    var z: f32 = q.z;
+    out.x = -x;
+    out.y = -y;
+    out.z = -z;
+    out.w = q.w;
+    return 0;
+}
+
+# v / |v| (one correctly rounded sqrt and one division).
+fn _p9_v3_normalize(out: *P9Vec3, v: *P9Vec3) {
+    var x: f32 = v.x;
+    var y: f32 = v.y;
+    var z: f32 = v.z;
+    var d: f32 = x * x + y * y + z * z;
+    var l: f32 = _shar_sqrt(d);
+    var one: f32 = f32_from(1.0);
+    var r: f32 = one / l;
+    out.x = x * r;
+    out.y = y * r;
+    out.z = z * r;
+    return 0;
+}
+
+# a × b.
+fn _p9_v3_cross(out: *P9Vec3, a: *P9Vec3, b: *P9Vec3) {
+    var ax: f32 = a.x;
+    var ay: f32 = a.y;
+    var az: f32 = a.z;
+    var bx: f32 = b.x;
+    var by: f32 = b.y;
+    var bz: f32 = b.z;
+    out.x = ay * bz - az * by;
+    out.y = az * bx - ax * bz;
+    out.z = ax * by - ay * bx;
+    return 0;
+}
+
+# a · b, as bits.
+#must_use
+fn _p9_v3_dot(a: *P9Vec3, b: *P9Vec3): i64 {
+    var d: f32 = a.x * b.x + a.y * b.y + a.z * b.z;
+    return load32(&d);
+}
+
+# Quat::from_axis_angle: one correctly rounded sin_cos of angle/2.
+fn _p9_quat_from_axis_angle(out: *P9Vec4, axis: *P9Vec3, angle: f32) {
+    var half: f32 = f32_from(0.5);
+    var h: f32 = angle * half;
+    var sb, cb = _shar_cr_sincosf(h);
+    var s: f32 = sb;
+    var c: f32 = cb;
+    out.x = axis.x * s;
+    out.y = axis.y * s;
+    out.z = axis.z * s;
+    out.w = c;
+    return 0;
+}
+
+# Mat4::from_rotation_translation, glam's quat-to-axes form (9 products, 12 sums).
+fn _p9_mat4_from_rt(out: *P9Mat4, q: *P9Vec4, t: *P9Vec3) {
+    var x: f32 = q.x;
+    var y: f32 = q.y;
+    var z: f32 = q.z;
+    var w: f32 = q.w;
+    var x2: f32 = x + x;
+    var y2: f32 = y + y;
+    var z2: f32 = z + z;
+    var xx: f32 = x * x2;
+    var xy: f32 = x * y2;
+    var xz: f32 = x * z2;
+    var yy: f32 = y * y2;
+    var yz: f32 = y * z2;
+    var zz: f32 = z * z2;
+    var wx: f32 = w * x2;
+    var wy: f32 = w * y2;
+    var wz: f32 = w * z2;
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    out.c0.x = one - (yy + zz);
+    out.c0.y = xy + wz;
+    out.c0.z = xz - wy;
+    out.c0.w = zero;
+    out.c1.x = xy - wz;
+    out.c1.y = one - (xx + zz);
+    out.c1.z = yz + wx;
+    out.c1.w = zero;
+    out.c2.x = xz + wy;
+    out.c2.y = yz - wx;
+    out.c2.z = one - (xx + yy);
+    out.c2.w = zero;
+    out.c3.x = t.x;
+    out.c3.y = t.y;
+    out.c3.z = t.z;
+    out.c3.w = one;
+    return 0;
+}
+
+# Mat4 * Vec4: ((c0·x + c1·y) + c2·z) + c3·w per component, glam's scalar order.
+fn _p9_mat4_mul_vec4(out: *P9Vec4, a: *P9Mat4, v: *P9Vec4) {
+    var x: f32 = v.x;
+    var y: f32 = v.y;
+    var z: f32 = v.z;
+    var w: f32 = v.w;
+    out.x = a.c0.x * x + a.c1.x * y + a.c2.x * z + a.c3.x * w;
+    out.y = a.c0.y * x + a.c1.y * y + a.c2.y * z + a.c3.y * w;
+    out.z = a.c0.z * x + a.c1.z * y + a.c2.z * z + a.c3.z * w;
+    out.w = a.c0.w * x + a.c1.w * y + a.c2.w * z + a.c3.w * w;
+    return 0;
+}
+
+# Mat4 * Mat4, column by column (out must not alias a; b may be read column by column before its column is written).
+fn _p9_mat4_mul(out: *P9Mat4, a: *P9Mat4, b: *P9Mat4) {
+    var k = 0;
+    while (k < 4) {
+        _p9_mat4_mul_vec4(_p9_col(out, k), a, _p9_col(b, k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Vec3 + Vec3 into out. (`#inline` on this three-parameter form is ignored, with a warning: "#inline ignored: fn takes
+# more than 2 parameters". Every out-pointer binary vector helper has three.)
+fn _p9_v3_add(out: *P9Vec3, a: *P9Vec3, b: *P9Vec3) {
+    var x: f32 = a.x + b.x;
+    var y: f32 = a.y + b.y;
+    var z: f32 = a.z + b.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# acc += a.
+fn _p9_v3_acc(acc: *P9Vec3, a: *P9Vec3) {
+    var x: f32 = acc.x + a.x;
+    var y: f32 = acc.y + a.y;
+    var z: f32 = acc.z + a.z;
+    acc.x = x;
+    acc.y = y;
+    acc.z = z;
+    return 0;
+}
+
+# x·x + y as bits, plain and #inline. `#inline` takes only a body that is one return statement: it also ignores a body
+# over 32 tokens, or with a var declaration or control flow, each with a warning.
+fn _p9_sqadd(x: f32, y: f32): i64 {
+    return x * x + y;
+}
+
+#inline
+fn _p9_sqadd_inl(x: f32, y: f32): i64 {
+    return x * x + y;
+}
+
+# The Vec3 adds (the three- and two-parameter forms), then a scalar helper plain and #inline, n calls each.
+fn p9_inline(n) {
+    var a: P9Vec3;
+    var c: P9Vec3;
+    a.x = f32_from(0.5);
+    a.y = f32_from(1.5);
+    a.z = f32_from(-2.0);
+    c.x = f32_from(0.0);
+    c.y = f32_from(0.0);
+    c.z = f32_from(0.0);
+    var b = bench_new("vec3 add (out, a, b), plain fn");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _p9_v3_add(&c, &c, &a);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var b2 = bench_new("vec3 add (acc, a), plain fn");
+    bench_batch_start(b2);
+    i = 0;
+    while (i < n) {
+        _p9_v3_acc(&c, &a);
+        i = i + 1;
+    }
+    bench_batch_stop(b2, n);
+    bench_report(b2);
+    var s: f32 = f32_from(0.5);
+    var e: f32 = f32_from(0.25);
+    var bs = bench_new("x*x + y, plain fn");
+    bench_batch_start(bs);
+    i = 0;
+    while (i < n) {
+        var r1: f32 = _p9_sqadd(s, e);
+        p9_sink = p9_sink ^ r1;
+        i = i + 1;
+    }
+    bench_batch_stop(bs, n);
+    bench_report(bs);
+    var bi = bench_new("x*x + y, #inline fn");
+    bench_batch_start(bi);
+    i = 0;
+    while (i < n) {
+        var r2: f32 = _p9_sqadd_inl(s, e);
+        p9_sink = p9_sink ^ r2;
+        i = i + 1;
+    }
+    bench_batch_stop(bi, n);
+    bench_report(bi);
+    p9_sink = p9_sink ^ load32(&c);
+    return 0;
+}
+
+# Mat4 * Mat4 with a's 16 entries read into locals once and one loop over b's columns: the same operations in glam's
+# scalar order, 32 loads instead of 80 and one call instead of five. Safe when out aliases a or b (a is read first,
+# and each column of b before that column of out).
+fn _p9_mat4_mul_flat(out: *P9Mat4, a: *P9Mat4, b: *P9Mat4) {
+    var a00: f32 = a.c0.x;
+    var a01: f32 = a.c0.y;
+    var a02: f32 = a.c0.z;
+    var a03: f32 = a.c0.w;
+    var a10: f32 = a.c1.x;
+    var a11: f32 = a.c1.y;
+    var a12: f32 = a.c1.z;
+    var a13: f32 = a.c1.w;
+    var a20: f32 = a.c2.x;
+    var a21: f32 = a.c2.y;
+    var a22: f32 = a.c2.z;
+    var a23: f32 = a.c2.w;
+    var a30: f32 = a.c3.x;
+    var a31: f32 = a.c3.y;
+    var a32: f32 = a.c3.z;
+    var a33: f32 = a.c3.w;
+    var k = 0;
+    while (k < 4) {
+        var v: *P9Vec4 = _p9_col(b, k);
+        var o: *P9Vec4 = _p9_col(out, k);
+        var x: f32 = v.x;
+        var y: f32 = v.y;
+        var z: f32 = v.z;
+        var w: f32 = v.w;
+        o.x = a00 * x + a10 * y + a20 * z + a30 * w;
+        o.y = a01 * x + a11 * y + a21 * z + a31 * w;
+        o.z = a02 * x + a12 * y + a22 * z + a32 * w;
+        o.w = a03 * x + a13 * y + a23 * z + a33 * w;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Mat4 * Vec4 and Mat4 * Mat4 at binary64 (the f64 tier's form), the same operations.
+fn _p9_dmat4_mul_vec4(out: *P9DVec4, a: *P9DMat4, v: *P9DVec4) {
+    var x: f64 = v.x;
+    var y: f64 = v.y;
+    var z: f64 = v.z;
+    var w: f64 = v.w;
+    out.x = a.c0.x * x + a.c1.x * y + a.c2.x * z + a.c3.x * w;
+    out.y = a.c0.y * x + a.c1.y * y + a.c2.y * z + a.c3.y * w;
+    out.z = a.c0.z * x + a.c1.z * y + a.c2.z * z + a.c3.z * w;
+    out.w = a.c0.w * x + a.c1.w * y + a.c2.w * z + a.c3.w * w;
+    return 0;
+}
+
+fn _p9_dmat4_mul(out: *P9DMat4, a: *P9DMat4, b: *P9DMat4) {
+    var k = 0;
+    while (k < 4) {
+        _p9_dmat4_mul_vec4(_p9_dcol(out, k), a, _p9_dcol(b, k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The FK step's three operations one at a time, and the matrix product at both precisions.
+fn p9_ops(n) {
+    var q: P9Vec4;
+    q.x = f32_from(0.1);
+    q.y = f32_from(0.2);
+    q.z = f32_from(0.3);
+    q.w = f32_from(0.9273618495495703);
+    var r: P9Vec4;
+    var t: P9Vec3;
+    t.x = f32_from(0.0);
+    t.y = f32_from(0.1);
+    t.z = f32_from(0.0);
+    var m: P9Mat4;
+    var m2: P9Mat4;
+    _p9_mat4_from_rt(&m, &q, &t);
+    var b = bench_new("quat * quat (f32)");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _p9_quat_mul(&r, &q, &q);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var b1 = bench_new("Mat4::from_rotation_translation (f32)");
+    bench_batch_start(b1);
+    i = 0;
+    while (i < n) {
+        _p9_mat4_from_rt(&m2, &q, &t);
+        i = i + 1;
+    }
+    bench_batch_stop(b1, n);
+    bench_report(b1);
+    var b2 = bench_new("Mat4 * Mat4 (f32)");
+    bench_batch_start(b2);
+    i = 0;
+    while (i < n) {
+        _p9_mat4_mul(&m2, &m, &m);
+        i = i + 1;
+    }
+    bench_batch_stop(b2, n);
+    bench_report(b2);
+    var dm = alloc(64 * 4);
+    var dm2 = alloc(64 * 4);
+    var k = 0;
+    while (k < 16) {
+        var dv: f64 = 0.25;
+        store64(dm + 8 * k, load64(&dv));
+        k = k + 1;
+    }
+    var bf = bench_new("Mat4 * Mat4 (f32, flat: a in locals)");
+    bench_batch_start(bf);
+    i = 0;
+    while (i < n) {
+        _p9_mat4_mul_flat(&m2, &m, &m);
+        i = i + 1;
+    }
+    bench_batch_stop(bf, n);
+    bench_report(bf);
+    var b3 = bench_new("Mat4 * Mat4 (f64)");
+    bench_batch_start(b3);
+    i = 0;
+    while (i < n) {
+        _p9_dmat4_mul(dm2, dm, dm);
+        i = i + 1;
+    }
+    bench_batch_stop(b3, n);
+    bench_report(b3);
+    p9_sink = p9_sink ^ load32(&r) ^ load32(&m2) ^ load64(dm2);
+    return 0;
+}
+
+# fk_chain_100's skeleton: 1.2.0's forward_kinematics over a 100-bone chain (kinematics.rs:94-133): per bone, the
+# local rotation times the pose rotation, Mat4::from_rotation_translation and parent × local, into a caller-owned
+# strided array of world matrices (no allocation per call).
+fn p9_fk100(n) {
+    var nb = 100;
+    var rots = alloc(16 * nb);
+    var pose = alloc(16 * nb);
+    var offs = alloc(12 * nb);
+    var mats = alloc(64 * (nb + 1));
+    var i = 0;
+    while (i < nb) {
+        var qr: *P9Vec4 = _p9_v4_at(rots, i);
+        var qp: *P9Vec4 = _p9_v4_at(pose, i);
+        var o: *P9Vec3 = _p9_v3_at(offs, i);
+        qr.x = f32_from(0.0);
+        qr.y = f32_from(0.0);
+        qr.z = f32_from(0.0);
+        qr.w = f32_from(1.0);
+        qp.x = f32_from(0.0);
+        qp.y = f32_from(0.0);
+        qp.z = f32_from(0.0);
+        qp.w = f32_from(1.0);
+        o.x = f32_from(0.0);
+        o.y = f32_from(0.1);
+        o.z = f32_from(0.0);
+        i = i + 1;
+    }
+    var root: P9Vec4;
+    root.x = f32_from(0.0);
+    root.y = f32_from(0.0);
+    root.z = f32_from(0.0);
+    root.w = f32_from(1.0);
+    var zero3: P9Vec3;
+    zero3.x = f32_from(0.0);
+    zero3.y = f32_from(0.0);
+    zero3.z = f32_from(0.0);
+    var comb: P9Vec4;
+    var local: P9Mat4;
+    var b = bench_new("fk_chain_100 skeleton (Rust 1,431 ns)");
+    bench_batch_start(b);
+    var k = 0;
+    while (k < n) {
+        _p9_mat4_from_rt(mats, &root, &zero3);
+        i = 0;
+        while (i < nb) {
+            _p9_quat_mul(&comb, _p9_v4_at(rots, i), _p9_v4_at(pose, i));
+            _p9_mat4_from_rt(&local, &comb, _p9_v3_at(offs, i));
+            _p9_mat4_mul(_p9_m4_at(mats, i + 1), _p9_m4_at(mats, i), &local);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var bf = bench_new("fk_chain_100 skeleton, flat Mat4 product");
+    bench_batch_start(bf);
+    k = 0;
+    while (k < n) {
+        _p9_mat4_from_rt(mats, &root, &zero3);
+        i = 0;
+        while (i < nb) {
+            _p9_quat_mul(&comb, _p9_v4_at(rots, i), _p9_v4_at(pose, i));
+            _p9_mat4_from_rt(&local, &comb, _p9_v3_at(offs, i));
+            _p9_mat4_mul_flat(_p9_m4_at(mats, i + 1), _p9_m4_at(mats, i), &local);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    bench_batch_stop(bf, n);
+    bench_report(bf);
+    p9_sink = p9_sink ^ load32(mats + 64 * nb + 52);
+    return 0;
+}
+
+# rotation_between (ik.rs:407-419) on the general path: dot, cross, normalize, one acos, one from_axis_angle.
+fn _p9_rotation_between(out: *P9Vec4, from: *P9Vec3, to: *P9Vec3) {
+    var d: f32 = _p9_v3_dot(from, to);
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var dc: f32 = _shar_clamp(d, lo, hi);
+    var axis: P9Vec3;
+    _p9_v3_cross(&axis, from, to);
+    _p9_v3_normalize(&axis, &axis);
+    var ang: f32 = _shar_cr_acosf(dc);
+    _p9_quat_from_axis_angle(out, &axis, ang);
+    return 0;
+}
+
+# ik_two_bone's skeleton: 1.2.0's solve_two_bone (ik.rs:255-309) with ChainGeometry::new and to_pose, for the bench's
+# chain (two 0.3 m bones hanging along −Y, target (0.2, −0.4, 0), pole +Z, free joints): the chain's FK (2 quaternion
+# products, 2 rotations), the solve (6 sqrt), and to_pose's two bones (2 quaternion products, 2 inverse rotations, 2
+# rotation_between: 2 acosf and 2 sin_cos). Joint clamping of free joints and the Pose's allocation are left out.
+fn p9_ik2(n) {
+    var ident: P9Vec4;
+    ident.x = f32_from(0.0);
+    ident.y = f32_from(0.0);
+    ident.z = f32_from(0.0);
+    ident.w = f32_from(1.0);
+    var down: P9Vec3;
+    down.x = f32_from(0.0);
+    down.y = f32_from(-0.3);
+    down.z = f32_from(0.0);
+    var target: P9Vec3;
+    target.x = f32_from(0.2);
+    target.y = f32_from(-0.4);
+    target.z = f32_from(0.0);
+    var pole: P9Vec3;
+    pole.x = f32_from(0.0);
+    pole.y = f32_from(0.0);
+    pole.z = f32_from(1.0);
+    var len: f32 = f32_from(0.3);
+    var frame: P9Vec4;
+    var inv: P9Vec4;
+    var q: P9Vec4;
+    var p1: P9Vec3;
+    var p2: P9Vec3;
+    var tt: P9Vec3;
+    var dir: P9Vec3;
+    var rest: P9Vec3;
+    var bend: P9Vec3;
+    var axis: P9Vec3;
+    var loc: P9Vec3;
+    var b = bench_new("ik_two_bone skeleton (Rust 444 ns)");
+    bench_batch_start(b);
+    var k = 0;
+    while (k < n) {
+        # ChainGeometry::new: world rotations and joint positions down the chain.
+        _p9_quat_mul(&frame, &ident, &ident);
+        _p9_quat_rotate(&p1, &frame, &down);
+        _p9_quat_mul(&frame, &frame, &ident);
+        _p9_quat_rotate(&p2, &frame, &down);
+        _p9_v3_add(&p2, &p2, &p1);
+        _p9_v3_normalize(&axis, &down);
+        # The solve: distance, target direction, bend direction, the law of cosines, the elbow.
+        var dist: f32 = _p9_v3_dot(&target, &target);
+        dist = _shar_sqrt(dist);
+        _p9_v3_normalize(&rest, &p1);
+        _p9_v3_normalize(&dir, &target);
+        var pd: f32 = _p9_v3_dot(&pole, &dir);
+        bend.x = pole.x - dir.x * pd;
+        bend.y = pole.y - dir.y * pd;
+        bend.z = pole.z - dir.z * pd;
+        _p9_v3_normalize(&bend, &bend);
+        var two: f32 = f32_from(2.0);
+        var ca: f32 = (len * len + dist * dist - len * len) / (two * len * dist);
+        var one: f32 = f32_from(1.0);
+        var sa: f32 = one - ca * ca;
+        sa = _shar_sqrt(sa);
+        p1.x = len * (ca * dir.x + sa * bend.x);
+        p1.y = len * (ca * dir.y + sa * bend.y);
+        p1.z = len * (ca * dir.z + sa * bend.z);
+        # to_pose: each bone's desired direction in its parent frame, then rotation_between.
+        _p9_quat_mul(&frame, &ident, &ident);
+        _p9_v3_normalize(&tt, &p1);
+        _p9_quat_conj(&inv, &frame);
+        _p9_quat_rotate(&loc, &inv, &tt);
+        _p9_rotation_between(&q, &axis, &loc);
+        _p9_quat_mul(&frame, &frame, &q);
+        tt.x = target.x - p1.x;
+        tt.y = target.y - p1.y;
+        tt.z = target.z - p1.z;
+        _p9_v3_normalize(&tt, &tt);
+        _p9_quat_conj(&inv, &frame);
+        _p9_quat_rotate(&loc, &inv, &tt);
+        _p9_rotation_between(&q, &axis, &loc);
+        p9_sink = p9_sink ^ load32(&q);
+        k = k + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs every bench.
+fn main(): i64 {
+    alloc_init();
+    p9_fill();
+    var n = 1000000;
+    p9_load_only(n);
+    p9_b32_0(n);
+    p9_b32_1(n);
+    p9_b32_2(n);
+    p9_b32_3(n);
+    p9_b32_4(n);
+    p9_b32_5(n);
+    p9_b32_6(n);
+    p9_b32_7(n);
+    p9_b32_8(n);
+    p9_b32_9(n);
+    p9_b32_10(n);
+    p9_b64_0(n);
+    p9_b64_1(n);
+    p9_b64_2(n);
+    p9_b64_3(n);
+    p9_b64_4(n);
+    p9_b64_5(n);
+    p9_b64_6(n);
+    p9_b64_7(n);
+    p9_b64_8(n);
+    p9_b64_9(n);
+    p9_b64_10(n);
+    p9_b64_11(n);
+    p9_copy_bone(n);
+    p9_copy_mat4(n);
+    p9_inline(n);
+    p9_ops(n);
+    p9_fk100(n / 100);
+    p9_ik2(n / 10);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

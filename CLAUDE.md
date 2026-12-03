@@ -265,6 +265,9 @@ time, with logs in `build/gates/`.
 - Bind a struct-returning call to a local before storing it into a field (`s.f = g(t.e)` miscompiles); the vector
   layer uses out pointers, which avoids it.
 - Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
+- `#inline` takes only a body that is one `return` expression of at most 32 tokens, with at most 2 parameters and no
+  `*T` parameter (probe P9); otherwise it is ignored with a warning, which fails the warning-free rule. No
+  out-pointer vector helper qualifies.
 - Never `alloc_reset`.
 - No struct of 8 bytes or less as a `Result` payload. No closures in `src/`, since a captured float is untyped.
 - Struct fields cannot be arrays. Use consecutive named fields (`SharMat4` as four `SharVec4` columns).

@@ -20,10 +20,32 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M0 part 2a: steps 4–7 on the shared math (math check, oracle core, vendored primitives, constants, harness) | done 2026-12-02 |
 | M0 part 2b: sharira's own generators (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) | done 2026-12-02 |
 | M0 part 3a: step 8 (`scripts/gates.sh`, the three-target baselines) and probes P0, P1, P2, P8 | done 2026-12-02 |
-| M0 part 3b: probes P3 (the 2³² midpoint scan), P6, P9, P10, P12 | next |
-| M0 part 3c: step 10, the upstream drafts | — |
+| M0 part 3b: probes P3 (the 2³² midpoint scan), P6, P9, P10, P12 | done 2026-12-02 |
+| M0 part 3c: step 10, the upstream drafts | next |
 | M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream drafts) | — |
 | M1a–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M0 part 3b, 2026-12-02** (`port-parity.md` §6, ADR 005):
+- **P3, the binary32 midpoints:** every finite binary32 argument of `expf`, `logf`, `sinf`, `cosf` and `acosf` was
+  scanned, all 2³² patterns per function (26 minutes for sin and cos). 22 arguments have a binary64 result that is
+  exactly a binary32 midpoint: exp 0, ln 8, sin 4, cos 8, acos 2. They are pinned in
+  `scripts/oracle/midpoints32.tsv`; `gen.py` checks each against MPFR and writes 34 class-C rows. All pass at 0 ulp on
+  every target, so `crf32`'s tie-break is gated wherever it can act.
+- **P6, binary32 against binary64** (Python and MPFR; the table is in ADR 005):
+  - fatigue at 60 Hz stalls on about half its steps, and MF settles 0.012 % low;
+  - the gait phase is off by 0.06 cycles at 10⁶ s of simulated time;
+  - FK, activation and slerp drift are negligible.
+  The f32 tier keeps all of it, as 1.2.0 does.
+- **P9, cost:**
+  - correctly rounded binary32 costs 72–162 ns a call, binary64 45–141, against 20–37 for the stdlib's builtins;
+  - an `fk_chain_100` skeleton takes 17.3 µs against Rust's 1,431 ns (12×), all of it scalar float arithmetic: a
+    `Mat4` product is 111 ns at either precision and in any source shape;
+  - `ik_two_bone` takes 1.10 µs against 444 ns;
+  - `#inline` refuses every out-pointer vector helper.
+- **P10:** `[lib]`'s modules build warning-free for AGNOS userspace and the bare-metal kernel target.
+- **P12:** rasayan 2.0.1 resolves and locks under `--features bioenergetics` (now a gate step). It builds alongside
+  sharira, prints the same 15 lines on three targets, and shares none of its 1,480 top-level names with sharira's 214.
+- **Corpus:** 18,145 rows, all ok on x86_64 ELF, `--bounds`, PE and aarch64.
 
 **M0 part 3a, 2026-12-02** (`port-parity.md` §6–§7):
 - **Step 8:** `scripts/gates.sh` runs every gate one step at a time. Its first clean run exits 0 on every step in
@@ -151,7 +173,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 ## Tests
 
-The smoke suite has 2 assertions, and the parity harness replays 18,111 golden rows. The Rust test ledger stands at
+The smoke suite has 2 assertions, and the parity harness replays 18,145 golden rows. The Rust test ledger stands at
 0 of 244 (236 unit, 6 integration, 2 doc).
 
 ## Dependencies
@@ -167,12 +189,11 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 
 ## Next
 
-M0 part 3b:
-- **P3:** every binary32 argument (all 2³²) of `expf`, `logf`, `sinf`, `cosf` and `acosf` whose binary64 result is a
-  binary32 midpoint, each checked against MPFR and added as a golden row.
-- **P6:** f32 drift and stalls (port plan §3.2), Python only.
-- **P9:** cost of the correctly rounded primitives and of struct copies.
-- **P10:** bare-metal ELF and AGNOS userspace builds.
-- **P12:** rasayan 2.0.1 resolved and locked under `--features bioenergetics`, with no symbol collision.
+M0 part 3c, step 10: the upstream drafts in `docs/development/issues/`, for the maintainer to file (port plan §10):
+- L7, the address of a field;
+- L8, hisab's f32 value-type tier;
+- addenda to L1, L2, L3, L5, L6, L9 and L10;
+- P9's numbers as addenda to the `#inline` and struct-value cost issues;
+- P0's evidence that the struct-call-into-field miscompile still hits f32 vectors.
 
-Then M0 part 3c: the upstream drafts.
+Then M1a.

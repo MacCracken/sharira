@@ -1,0 +1,37 @@
+# Probe 3's binary32 midpoints (port plan §5 step 9; port-parity.md §6). scripts/probes/p3_midpoints.cyr walked all
+# 2^32 binary32 bit patterns for exp, ln, sin, cos and acos on x86_64 ELF (Cyrius 6.7.18, 2026-12-02) and listed every
+# finite argument whose correctly rounded binary64 value (kimiya's, src/crmath.cyr) is exactly a binary32 midpoint: the
+# only arguments where src/crf32.cyr's narrowing takes its accurate tie-break (ADR 003). gen.py reads this file, checks
+# each binary64 against MPFR and that it is a midpoint, and makes each argument a class-C golden row (sin and cos
+# arguments a sin_cos row too). One `count` line per function gives the scan's total; gen.py checks it.
+# Scan times (five in parallel): exp 161 s, ln 274 s, sin 1563 s, cos 1563 s, acos 245 s.
+# Regenerate: cyrius build -D P3_SIN scripts/probes/p3_midpoints.cyr build/probes/p3-SIN && ./build/probes/p3-SIN
+#
+# function	argument (binary32 bits)	binary64 value (bits)
+count	exp	0
+count	ln	8
+ln	0x1f116ab8	0xc04676a7b0000000
+ln	0x3c413d3a	0xc011c2b1f0000000
+ln	0x41178feb	0x4001fcbcf0000000
+ln	0x4c5d65a5	0x4031e06950000000
+ln	0x4d604ebe	0x403346a570000000
+ln	0x65d890d3	0x404a9a3f10000000
+ln	0x66a8c860	0x404b2bc8b0000000
+ln	0x6f31a8ec	0x40508b5110000000
+count	sin	4
+sin	0x46199998	0xbfd63f4bb0000000
+sin	0x73243f06	0x3fd2875070000000
+sin	0xc6199998	0x3fd63f4bb0000000
+sin	0xf3243f06	0xbfd2875070000000
+count	cos	8
+cos	0x59443c0a	0x3fe84bec50000000
+cos	0x5f18b878	0x3fefe29770000000
+cos	0x6115cb11	0x3fef0285d0000000
+cos	0x7a4b1a27	0x3fef8a9b50000000
+cos	0xd9443c0a	0x3fe84bec50000000
+cos	0xdf18b878	0x3fefe29770000000
+cos	0xe115cb11	0x3fef0285d0000000
+cos	0xfa4b1a27	0x3fef8a9b50000000
+count	acos	2
+acos	0x328885a3	0x3ff921fb50000000
+acos	0x39826222	0x3ff920f690000000

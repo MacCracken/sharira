@@ -120,7 +120,8 @@ fi
 echo "=== fmt/lint/doc per file"
 s=$(now)
 fails=0
-for f in src/*.cyr tests/*.tcyr tests/*.bcyr tests/*.fcyr tests/*.cyr scripts/probes/*.cyr docs/examples/*.cyr; do
+for f in src/*.cyr tests/*.tcyr tests/*.bcyr tests/*.fcyr tests/*.cyr scripts/probes/*.cyr scripts/probes/*.bcyr \
+    docs/examples/*.cyr; do
     [ -f "$f" ] || continue
     cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f"; fails=$((fails + 1)); }
     cyrius lint "$f" 2>&1 | grep -E '^[1-9][0-9]* warnings?$|: warning' && { echo "  ^ lint $f"; fails=$((fails + 1)); }
@@ -135,7 +136,8 @@ TIMES+=("$(elapsed "$s" "$e") s  fmt/lint/doc per file")
 [ "$fails" -eq 0 ] || FAILED+=("fmt/lint/doc ($fails)")
 PAT='.' run cyrius vet src/main.cyr
 PAT='.' TAILN=2 run cyrius deps --locked
-skip "cyrius deps --locked --features bioenergetics (rasayan 2.0.1 is locked by probe P12, M0 part 3b)"
+# [lib.bio]'s optional rasayan 2.0.1 (D17): resolved at its locked commit; probe P12 builds against it.
+PAT='.' TAILN=2 run cyrius deps --locked --features bioenergetics
 # Read by its own exit status: never piped (a pipe would report the last command's status).
 PAT='ok:|FAIL|error|passed|failed' TAILN=8 run cyrius audit
 

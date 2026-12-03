@@ -1,0 +1,15 @@
+met_from_power = 0x4010fe1e82d23bc5
+phosphocreatine after tick = 0x3feccd1d8abd68bb
+glycogen after tick = 0x3fe9999876f592c8
+energy_available = 0x3fea8f73967e52f6
+fatigue_rate_from_energy(.., 3.0) = 0x3ff5708c6981ad0a
+recovery_rate_modifier(.., 0.3) = 0x3ff0000000000000
+atp_demand_from_power = 0x401064b8a7de6d1e
+met_from_power = 0x40453bc4a659067a
+phosphocreatine after tick = 0x3fe8dabc5f3ad007
+glycogen after tick = 0x3fe968ce8a9e8989
+energy_available = 0x3fe93e2f7d9a3848
+fatigue_rate_from_energy(.., 3.0) = 0x3ff6c1d08265c7b8
+recovery_rate_modifier(.., 0.3) = 0x3fd3333333333333
+atp_demand_from_power = 0x4052714fbcda3ac1
+sharira _shar_cr_expf(-0.5) = 0x3f1b4598

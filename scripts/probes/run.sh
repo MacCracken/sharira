@@ -15,6 +15,15 @@
 #   matches any NaN), so aarch64 has its own pin, scripts/probes/p1_math.expected-aarch64: those 9 lines only.
 # - p2 (rem_euclid) must print exactly what its Python reference prints (scripts/probes/p2_rem_euclid.py: Rust's
 #   rem_euclid on the exact math.fmod, nothing run in Rust) on all three targets.
+# - p10 (platforms) also builds warning-free for AGNOS userspace (--agnos) and for the bare-metal kernel target
+#   (--target=x86_64-bare-metal-elf, -D P10_BARE); neither runs here. Its hosted builds reproduce
+#   scripts/probes/p10_platform.expected on the three targets.
+# - p12 (rasayan 2.0.1) needs lib/rasayan.cyr (`cyrius deps --features bioenergetics`; gates.sh runs it first), must
+#   reproduce scripts/probes/p12_rasayan.expected on the three targets, and scripts/probes/p12_names.py must find no
+#   top-level name shared by rasayan's bundle and sharira's src/.
+# - p9 (cost) is a measurement, never a gate: it must build warning-free and report every bench (`cyrius bench`), and
+#   its numbers are recorded by hand (port-parity.md §6). p3 (midpoints) and p6 (drift) are not run here: p3 scans all
+#   2^32 arguments (its list is pinned in the golden corpus, scripts/oracle/midpoints32.tsv), and p6 is a Python report.
 # - Targets run one at a time, and each run's line count must match its reference: wine can truncate output under load
 #   and still exit 0.
 # The probes that need ported modules join at their milestones: P4 (glam against src/vecmath.cyr) at M1b, P5 (memory)
@@ -31,9 +40,15 @@ python3 -I -B scripts/probes/p2_rem_euclid.py > "$OUT/p2.ref" || FAILED+=("refer
 cp scripts/probes/p0_lang.expected "$OUT/p0.ref"
 cp scripts/probes/p1_math.expected "$OUT/p1.ref"
 cp scripts/probes/p8_hygiene.expected "$OUT/p8.ref"
+cp scripts/probes/p10_platform.expected "$OUT/p10.ref"
+cp scripts/probes/p12_rasayan.expected "$OUT/p12.ref"
+if [ ! -f lib/rasayan.cyr ]; then
+    echo "probe p12: no lib/rasayan.cyr (run: cyrius deps --features bioenergetics)"
+    FAILED+=("p12: lib/rasayan.cyr missing")
+fi
 
 # Every probe builds warning-free, for each target.
-PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p8:p8_hygiene"
+PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p8:p8_hygiene p10:p10_platform p12:p12_rasayan"
 for e in $PROBES; do
     id=${e%%:*}
     src=scripts/probes/${e##*:}.cyr
@@ -50,6 +65,39 @@ for e in $PROBES; do
     done
     echo "probe build $id: elf, aarch64, pe"
 done
+
+# P10's two unhosted targets: each must build, warning-free (nothing runs).
+p10_extra() { # <label> <flags...>
+    local label=$1
+    shift
+    if cyrius build "$@" scripts/probes/p10_platform.cyr "$OUT/$label" > "$OUT/$label.build" 2>&1; then
+        w=$(grep -c 'warning' "$OUT/$label.build")
+        echo "probe $label: builds ($(wc -c < "$OUT/$label") bytes, $w warning lines)"
+        [ "$w" -eq 0 ] || FAILED+=("build $label: $w warning lines")
+    else
+        FAILED+=("build $label")
+        grep -vE '^note' "$OUT/$label.build" | head -3
+    fi
+}
+p10_extra p10-agnos --agnos
+p10_extra p10-bare --target=x86_64-bare-metal-elf -D P10_BARE
+
+# P12's name check.
+if python3 -I -B scripts/probes/p12_names.py > "$OUT/p12-names.out" 2>&1; then
+    cat "$OUT/p12-names.out"
+else
+    cat "$OUT/p12-names.out"
+    FAILED+=("p12_names")
+fi
+
+# P9: builds warning-free and reports every bench (its numbers are not compared).
+cyrius bench scripts/probes/p9_cost.bcyr > "$OUT/p9.out" 2>&1
+rc=$?
+w=$(grep -c 'warning' "$OUT/p9.out")
+nb=$(grep -cE '[0-9.]+(ns|us|ms|s) avg' "$OUT/p9.out")
+want=$(grep -c 'bench_new(' scripts/probes/p9_cost.bcyr)
+echo "probe p9: exit $rc, $nb of $want benches reported, $w warning lines"
+[ "$rc" -eq 0 ] && [ "$w" -eq 0 ] && [ "$nb" -eq "$want" ] || FAILED+=("p9 (exit $rc, $nb of $want, $w warnings)")
 
 # compile_fails <label> <-D name> <src> <message>: the variant must not build, and must say <message>.
 compile_fails() {

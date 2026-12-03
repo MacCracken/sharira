@@ -15,6 +15,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **Build**: `cyrius.cyml` replaces `Cargo.toml` (`version = "${file:VERSION}"`, `dce = true`, rasayan 2.0.1 as the
   optional dependency behind `bioenergetics`); the scaffold's Cyrius CI and release workflows replace the Rust ones,
   which moved to `rust-old/.github/workflows/`.
+- **Dependencies**: `cyrius.lock` pins rasayan 2.0.1 by commit, and `lib/` vendors its bundle with the stdlib leaves it
+  needs (`cyrius deps --features bioenergetics`); `scripts/gates.sh` and CI now check that lock.
 - **Docs**: `CLAUDE.md` and `CONTRIBUTING.md` rewritten for the Cyrius process (the f32 conventions, the generated f64
   tier, the field-address rule, no Rust in the tooling); `docs/development/roadmap.md` maps the 1.2.0 backlog to the
   port's releases and renumbers the 1.x milestones as 2.3–2.7; `docs/development/state.md` added. The Rust-era
@@ -44,6 +46,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   against its Python model) and P8 (float hygiene) on all three.
 - **binary32 `powf`** (`_shar_cr_powf`): allometry's limb offset is a binary32 `powf` in 1.2.0, which the plan had
   listed as f64.
+- **Probes P3, P6, P9, P10, P12** (M0 part 3b; `docs/development/port-parity.md` §6):
+  - P3 scanned all 2³² binary32 inputs of `expf`, `logf`, `sinf`, `cosf` and `acosf` for the 22 arguments whose
+    binary64 value is a binary32 midpoint. `scripts/oracle/midpoints32.tsv` pins them, and `gen.py` checks each
+    against MPFR and adds 34 golden rows, so the corpus is 18,145 rows, all ok on three targets.
+  - P6 (`scripts/probes/p6_drift.py`) measured what binary32 costs 1.2.0; the table is appended to ADR 005.
+  - P9 (`scripts/probes/p9_cost.bcyr`) measured the per-call cost of the primitives, record copies, `#inline`, and
+    skeletons of `fk_chain_100` and `ik_two_bone`.
+  - P10 builds `[lib]`'s modules for AGNOS userspace and the bare-metal kernel target.
+  - P12 links rasayan 2.0.1 with sharira, pins its output on three targets, and checks that no name collides.
 
 ### Fixed
 - **crf32**: `atan2f`'s midpoint tie-break returned a tie for an exact tiny quotient at a binary32 subnormal midpoint,

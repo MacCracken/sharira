@@ -28,6 +28,7 @@ import pathlib
 import re
 import struct
 import sys
+from fractions import Fraction
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -415,6 +416,40 @@ def clamp_bounds():
     return out
 
 
+MIDPOINTS32 = HERE / "midpoints32.tsv"
+MID_FNS = ("exp", "ln", "sin", "cos", "acos")
+
+
+def midpoints32():
+    """Probe P3's list (scripts/oracle/midpoints32.tsv): [(fn, binary32 argument)] for exp, ln, sin, cos and acos, every
+    finite argument whose correctly rounded binary64 value is exactly a binary32 midpoint, the only arguments where
+    crf32's narrowing takes its accurate tie-break (ADR 003). Each listed binary64 is checked against MPFR and checked
+    to be a midpoint, and each function's row count against its `count` line, so a stale or mistyped list stops gen."""
+    ref = {"exp": mpfr_ref.exp, "ln": mpfr_ref.log, "sin": mpfr_ref.sin, "cos": mpfr_ref.cos, "acos": mpfr_ref.acos}
+    out, counts = [], {}
+    for line in MIDPOINTS32.read_text(encoding="utf-8").split("\n"):
+        if not line.strip() or line.startswith("#"):
+            continue
+        f = line.split("\t")
+        if f[0] == "count":
+            counts[f[1]] = int(f[2])
+            continue
+        name, xb, yb = f[0], int(f[1], 16), int(f[2], 16)
+        x, y = from_bits32(xb), from_bits(yb)
+        if name not in ref or ref[name](x) != y or bits(ref[name](x)) != yb:
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({f[1]}) is not {f[2]} at binary64")
+        near = f32(y)  # a midpoint rounds to one of its two binary32 neighbours; the other is one step toward y
+        other = T32.next_up(near) if near < y else T32.next_down(near)
+        if near == y or Fraction(near) + Fraction(other) != 2 * Fraction(y):
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({f[1]}) = {f[2]} is not a binary32 midpoint")
+        out.append((name, x))
+    for name in MID_FNS:
+        n = sum(1 for k, _ in out if k == name)
+        if counts.get(name) != n:
+            raise SystemExit(f"gen: midpoints32.tsv: {n} {name} rows, count line {counts.get(name)}")
+    return out
+
+
 def math_rows():
     """Each Rust float method sharira's library calls, directly or inside glam (port plan §8.1), in both tiers, over
     special values, sharira's ranges and seeded draws. Classes: A for the exact ones, B for one correctly rounded
@@ -585,6 +620,16 @@ def math_rows():
             if rng.unit() < 0.15:
                 a = R(a * 2.0 ** -rng.int(20, 70))
             m.row(fn("atan2"), "C", [T(a), T(b)], [T(t.atan2(a, b))])
+
+        # The binary32 midpoints (C; probe P3, ADR 003): every argument whose correctly rounded binary64 value is a
+        # binary32 midpoint, so each crf32 tie-break is a row on every target. sin and cos arguments also give a sin_cos
+        # row (sincosf narrows the same values).
+        if t.width == 32:
+            for name, x in midpoints32():
+                f = {"exp": t.exp, "ln": t.log, "sin": t.sin, "cos": t.cos, "acos": t.acos}[name]
+                m.row(fn(name), "C", [T(x)], [T(f(x))], "a binary32 midpoint at binary64 (P3)")
+                if name in ("sin", "cos"):
+                    m.row(fn("sin_cos"), "C", [T(x)], [T(t.sin(x)), T(t.cos(x))], "a binary32 midpoint (P3)")
 
     # The f64 islands' powf (C, binary64 in both tiers): allometry's coeff·mass^exp and the bridges' Kleiber,
     # surface-area and bone-strength laws; with C99's specials.

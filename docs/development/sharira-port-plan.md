@@ -367,6 +367,12 @@ consumers to the f64 tier.
 - **FK has no transcendental.** Its cost is scalar arithmetic against glam's SSE2 and struct copies (I/2026-11-02-
   memcpy-memset-byte-loops-dominate-frame-copies). soorat's straight-line `mul_mat4` runs 115 ns, against the loop
   form's 294.
+- **Measured at M0 part 3b (P9, port-parity.md §6):**
+  - the binary32 primitives cost 72–162 ns, the binary64 ones 45–141, and the stdlib's builtins 20–37;
+  - a `Mat4` product costs 111 ns in binary32 and binary64 alike, in any source shape;
+  - an `fk_chain_100` skeleton takes 17.3 µs against Rust's 1,431 ns (12×), and `ik_two_bone` 1.10 µs against 444 ns
+    (2.5×, most of it four transcendentals);
+  - `#inline` takes none of the out-pointer vector helpers (three parameters, two of them `*T`).
 - **The vendored math is about the size of sharira.** The closure for eight functions with their tables, plus `crf32`,
   is a few thousand lines, until ganita ships a correctly rounded tier (L1).
 - **One class of speedup is allowed: anything bit-identical.** For example, `sincos` for one angle instead of
@@ -878,7 +884,7 @@ the code disagree.
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: the math probe, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b done 2026-12-02 (`glam.py`, `layout.py` with its compiler self-test, `libm_model.py`, `cr_verify.py`: every primitive correctly rounded and identical on ELF, aarch64 and PE; it found and the part fixed an `atan2f` tie-break defect, and added the binary32 `powf` the plan had missed); part 3a done 2026-12-02 (step 8: `scripts/gates.sh`, every step clean on three targets in 138 s; probes P0, P1, P2, P8; P4, P5, P7, P11 moved to their milestones); part 3b (P3, P6, P9, P10, P12) and 3c (upstream drafts) next | constants 21, math 18,090 (A 6,077, B 2,080, C 9,933): **18,111 ok** on x86_64 ELF and `--bounds` | — | — | crates.io reverse dependencies: bhava, kiran. Probe P1: `>>` is logical and `>>>` arithmetic in Cyrius. glam's f64 `slerp` is the true `acos` (D15 amended) |
+| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: the math probe, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b done 2026-12-02 (`glam.py`, `layout.py` with its compiler self-test, `libm_model.py`, `cr_verify.py`: every primitive correctly rounded and identical on ELF, aarch64 and PE; it found and the part fixed an `atan2f` tie-break defect, and added the binary32 `powf` the plan had missed); part 3a done 2026-12-02 (step 8: `scripts/gates.sh`, every step clean on three targets in 138 s; probes P0, P1, P2, P8; P4, P5, P7, P11 moved to their milestones); part 3b done 2026-12-02 (P3: 22 binary32 midpoints over all 2³² inputs, 34 golden rows; P6: ADR 005's table; P9: FK skeleton 12× Rust, `#inline` refuses every vector helper; P10: AGNOS and bare-metal builds; P12: rasayan 2.0.1 locked, no name shared); part 3c (upstream drafts) next | constants 21, math 18,124 (A 6,077, B 2,080, C 9,967): **18,145 ok** on x86_64 ELF, `--bounds`, PE and aarch64 | — | — | crates.io reverse dependencies: bhava, kiran. Probe P1: `>>` is logical and `>>>` arithmetic in Cyrius. glam's f64 `slerp` is the true `acos` (D15 amended) |
 | M1a Foundation | — | — | 0 of 3 (2 unit, 1 doc) | — | |
 | M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |

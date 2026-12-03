@@ -1,0 +1,48 @@
+# Probe 10 (port plan §5 step 9, D10): does sharira's [lib] build for the targets beyond the three gated ones? This
+# program includes the bundle's modules and calls the math layer, and scripts/probes/run.sh builds it for AGNOS
+# userspace (`cyrius build --agnos`) and for the bare-metal kernel target (`--target=x86_64-bare-metal-elf`, with -D
+# P10_BARE: no host output), warning-free (port-parity.md §6). Neither of those binaries runs here; the hosted builds
+# run on x86_64 ELF, aarch64 and PE and print the same three values (pinned: scripts/probes/p10_platform.expected).
+#
+#   cyrius build --agnos scripts/probes/p10_platform.cyr build/probes/p10-agnos
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+var p10_sink = 0;
+
+# A few calls through every layer: a constant, a correctly rounded binary32 and binary64 function, a helper. With
+# -D P10_BARE the results go to a global instead of the host's output (a kernel image has no stdout).
+fn main() {
+    #ifndef P10_BARE
+    alloc_init();
+    #endif
+    var k: f32 = SHAR_FATIGUE_FATIGUE_STATE_DEFAULT_FATIGUE_RATE;
+    var e = _shar_cr_expf(k);
+    var a: f64 = 0.25;
+    var c: f64 = _shar64_cr_acos(a);
+    var m: f32 = f32_from(-2.25);
+    var one: f32 = f32_from(1.0);
+    var w = _shar_rem_euclid(m, one);
+    #ifdef P10_BARE
+    p10_sink = e ^ load64(&c) ^ w;
+    #else
+    fmt_hex0x(e);
+    println("");
+    fmt_hex0x(load64(&c));
+    println("");
+    fmt_hex0x(w);
+    println("");
+    #endif
+    return 0;
+}
+
+#ifdef P10_BARE
+main();
+#else
+var r = main();
+sys_exit_group(r);
+#endif
