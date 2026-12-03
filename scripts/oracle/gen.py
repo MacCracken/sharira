@@ -308,12 +308,43 @@ def scalar_items():
     return out
 
 
+# Rust core's float constants that glam's code (D15) and sharira's call, which differ by precision, so each tier reads
+# its own: `f32::EPSILON` in glam's `slerp` threshold and `to_euler` test, `consts::PI` in `acos_approx` and ik.rs's
+# half turn, `FRAC_PI_2` and `FRAC_PI_4` in the spec's tests. Each value is the nearest binary32 or binary64 of core's own
+# decimal text (Rust 1.100.0's library/core/src/num/f32.rs and f64.rs, read as text: port-parity.md §0), as rustc
+# rounds a literal (rustsrc.decimal_to). `SHAR_CORE_<NAME>` is the f32 tier's, `SHAR64_CORE_<NAME>` the f64 tier's,
+# so scripts/gen_f64.py's constant rule turns one into the other.
+CORE_CONSTS = [
+    ("EPSILON", "The difference between 1.0 and the next larger representable number (`f32::EPSILON`, `f64::EPSILON`).",
+     {32: "1.19209290e-07", 64: "2.2204460492503131e-16"}),
+    ("PI", "Archimedes' constant (π) (`consts::PI`).",
+     {32: "3.14159265358979323846264338327950288", 64: "3.14159265358979323846264338327950288"}),
+    ("FRAC_PI_2", "π/2 (`consts::FRAC_PI_2`).",
+     {32: "1.57079632679489661923132169163975144", 64: "1.57079632679489661923132169163975144"}),
+    ("FRAC_PI_4", "π/4 (`consts::FRAC_PI_4`).",
+     {32: "0.785398163397448309615660845819875721", 64: "0.785398163397448309615660845819875721"}),
+]
+
+
+def core_items():
+    """[(item, {32: value, 64: value}, doc lines)] of CORE_CONSTS, in scalar_items' shape (`core::<NAME>`, an f32 const
+    with a value per tier)."""
+    out = []
+    for name, doc, texts in CORE_CONSTS:
+        vals = {w: rs.decimal_to(texts[w], w) for w in (32, 64)}
+        out.append(({"path": f"core::{name}", "pub": True, "ty": "f32"}, vals, [doc]))
+    eps = dict((w, v) for w, v in out[0][1].items())
+    if eps[32] != 2.0 ** -23 or eps[64] != 2.0 ** -52:
+        raise SystemExit("gen: core EPSILON is not 2^-23 / 2^-52")
+    return out
+
+
 def constants():
     """Every scalar const and static of the spec's library code, class A: an f32 const once per tier (`const` with a
     binary32 output, `const64` with a binary64 one), an f64 const (an f64 island) once at binary64 (`const64`), an
     integer const once (`const`)."""
     m = g.Module("constants")
-    for it, vals, _ in scalar_items():
+    for it, vals, _ in scalar_items() + core_items():
         vis = f"{'pub' if it['pub'] else 'private'} {it['ty']}"
         if it["ty"] == "f32":
             for t in TIERS:
@@ -358,6 +389,16 @@ def constants_data():
         else:
             out.append(f"const SHAR_{base} = {vals[32]};")
         out.append("")
+    out += ["# Rust core's float constants that glam's code and the spec call, one per tier: the nearest binary32 and",
+            "# binary64 of core's own decimal text (gen.py's CORE_CONSTS).", ""]
+    for it, vals, doc in core_items():
+        name = it["path"].split("::")[1]
+        out += [f"# {d}" for d in doc]
+        out.append(f"# Rust: core::f32::{name} and core::f64::{name}" if name == "EPSILON"
+                   else f"# Rust: core::f32::consts::{name} and core::f64::consts::{name}")
+        out.append(f"var SHAR_{cyr_base(it)}: f32 = {f32_literal(vals[32])};")
+        out.append(f"var SHAR64_{cyr_base(it)}: f64 = {rs.positional_literal(vals[64])};")
+        out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -372,7 +413,7 @@ def parity_const():
            "    if (_par_in_n != 1 || load64(_par_in_k) != 115) { return 0 - 1; }",
            "    var np = load64(_par_in_v);",
            "    var nl = load64(_par_in_l);"]
-    for it, vals, _ in scalar_items():
+    for it, vals, _ in scalar_items() + core_items():
         p = it["path"]
         base = cyr_base(it)
         if it["ty"] == "f32":
@@ -1486,6 +1527,163 @@ def vecmath_rows():
         xs += [R((1.0 - rng.log_uniform(-7, -1)) * (-1.0 if rng.unit() < 0.5 else 1.0)) for _ in range(200)]
         for x in xs:
             m.row(f"glam::{t.ty}::acos_approx", "A", [T(x)], [T(P.acos_approx(x))])
+
+        # ── Quat, Mat3, Mat4 (M1b part 2) ──
+        pi = math.pi
+
+        def angle():
+            u = rng.unit()
+            if u < 0.06:
+                return sp[rng.int(0, len(sp) - 1)]
+            if u < 0.85:
+                return R(rng.uniform(-pi, pi))
+            return R(rng.uniform(-8.0 * pi, 8.0 * pi))
+
+        def unit3():
+            while True:
+                v = tuple(R(rng.uniform(-1.0, 1.0)) for _ in range(3))
+                if gl.vec3_dot(P, v, v) > 0.01:
+                    return gl.vec3_normalize(P, v)
+
+        def unit_quat():
+            if rng.unit() < 0.5:
+                return gl.quat_from_axis_angle(P, unit3(), R(rng.uniform(-pi, pi)))
+            while True:
+                q = tuple(R(rng.uniform(-1.0, 1.0)) for _ in range(4))
+                if gl.vec4_dot(P, q, q) > 0.01:
+                    return gl.quat_normalize(P, q)
+
+        def any_quat():
+            u = rng.unit()
+            return unit_quat() if u < 0.6 else vec(4)
+
+        def mat4_rt():
+            return gl.mat4_from_rotation_translation(P, unit_quat(), tuple(R(rng.uniform(-3.0, 3.0)) for _ in range(3)))
+
+        def mat4_any():
+            return tuple(vec(4) for _ in range(4))
+
+        def flat(mm):
+            return [c for col in mm for c in col]
+
+        ident = gl.IDENTITY
+        zq, nzq = (0.0, 0.0, 0.0, 0.0), (nz, nz, nz, nz)
+        nanq, infq = (NAN, 0.0, 0.0, 1.0), (0.0, INF, 0.0, 1.0)
+        fixedq = [ident, zq, nzq, nanq, infq, (0.0, 0.0, 0.0, -1.0), (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+                  (0.0, 0.0, 1.0, 0.0), (R(0.5), R(0.5), R(0.5), R(0.5)), (R(3.0), R(-4.0), R(12.0), R(0.5)),
+                  (big, 0.0, 0.0, 1.0), (tiny, tiny, tiny, tiny)]
+        half_pi, quarter = R(pi / 2), R(pi / 4)
+        special_angles = [0.0, nz, half_pi, -half_pi, R(pi), -R(pi), quarter, R(2 * pi), t.next_up(half_pi),
+                          t.next_down(half_pi), INF, NAN, R(1e-6), R(-1e-30)]
+
+        # Constructors from angles.
+        for ang in special_angles + [angle() for _ in range(300)]:
+            m.row(f"{d}Quat::from_rotation_x", "A", [T(ang)], toks(gl.quat_from_rotation_x(P, ang)))
+            m.row(f"{d}Quat::from_rotation_y", "A", [T(ang)], toks(gl.quat_from_rotation_y(P, ang)))
+            m.row(f"{d}Quat::from_rotation_z", "A", [T(ang)], toks(gl.quat_from_rotation_z(P, ang)))
+        axes = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0), (0.0, 0.0, 0.0), (NAN, 0.0, 0.0)]
+        for ax, ang in [(a, b) for a in axes for b in special_angles] + [(unit3(), angle()) for _ in range(500)] + \
+                [(vec(3), angle()) for _ in range(100)]:
+            m.row(f"{d}Quat::from_axis_angle", "A", toks(ax) + [T(ang)], toks(gl.quat_from_axis_angle(P, ax, ang)))
+        grid = [0.0, nz, half_pi, -half_pi, R(pi), R(0.3)]
+        for e in [(a, b, c) for a in grid for b in grid for c in grid] + \
+                [(angle(), angle(), angle()) for _ in range(500)]:
+            m.row(f"{d}Quat::from_euler", "A", toks(e), toks(gl.quat_from_euler_xyz(P, *e)))
+
+        # to_euler: unit quaternions, the gimbal lock (y within a few ulps of ±π/2, where cy <= 16·EPSILON picks the
+        # second branch), and non-unit or special ones.
+        tq = list(fixedq) + [unit_quat() for _ in range(500)] + [vec(4) for _ in range(100)]
+        for _ in range(150):
+            yy = half_pi if rng.unit() < 0.5 else -half_pi
+            for _ in range(rng.int(0, 3)):
+                yy = t.next_up(yy) if rng.unit() < 0.5 else t.next_down(yy)
+            tq.append(gl.quat_from_euler_xyz(P, R(rng.uniform(-pi, pi)), yy, R(rng.uniform(-pi, pi))))
+        tq += [(0.0, R(math.sqrt(0.5)), 0.0, R(math.sqrt(0.5))), (0.0, -R(math.sqrt(0.5)), 0.0, R(math.sqrt(0.5)))]
+        lock = 0
+        for q in tq:
+            mq = gl.mat3_from_quat(P, q)
+            cy = P.sqrt(P.r(P.r(mq[0][0] * mq[0][0]) + P.r(mq[1][0] * mq[1][0])))
+            lock += not (cy > 16.0 * P.eps)
+            m.row(f"{d}Quat::to_euler", "A", toks(q), toks(gl.quat_to_euler_xyz(P, q)))
+            m.row(f"{d}Mat3::from_quat", "A", toks(q), toks(flat(mq)))
+        if lock < 100:
+            raise SystemExit(f"gen: vecmath: only {lock} to_euler rows reach glam's gimbal-lock branch")
+
+        # from_mat3: rotation matrices (every branch), the branch edges, and arbitrary or special matrices.
+        branches = [0, 0, 0, 0]
+        mats = [gl.mat3_from_quat(P, q) for q in [unit_quat() for _ in range(600)] + list(fixedq)]
+        mats += [((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), ((-1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+                 ((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0)), ((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)),
+                 ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, nz)),
+                 ((NAN, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))]
+        mats += [tuple(vec(3) for _ in range(3)) for _ in range(100)]
+        for mm in mats:
+            m22, m00, m11 = mm[2][2], mm[0][0], mm[1][1]
+            if m22 <= 0.0:
+                branches[0 if P.r(m11 - m00) <= 0.0 else 1] += 1
+            elif m22 > 0.0:
+                branches[2 if P.r(m11 + m00) <= 0.0 else 3] += 1
+            m.row(f"{d}Quat::from_mat3", "A", toks(flat(mm)), toks(gl.quat_from_mat3(P, mm)))
+        if min(branches) < 40:
+            raise SystemExit(f"gen: vecmath: from_mat3's branches are thin: {branches}")
+        for _ in range(100):
+            c0, c1, c2 = vec(3), vec(3), vec(3)
+            m.row(f"{d}Mat3::from_cols", "A", toks(c0) + toks(c1) + toks(c2), toks(flat(gl.mat3_from_cols(c0, c1, c2))))
+
+        # The quaternion's own arithmetic.
+        for q in fixedq + [any_quat() for _ in range(400)]:
+            m.row(f"{d}Quat::inverse", "A", toks(q), toks(gl.quat_inverse(q)))
+            m.row(f"{d}Quat::normalize", "A", toks(q), toks(gl.quat_normalize(P, q)))
+            m.row(f"{d}Quat::is_finite", "A", toks(q), [g.b(gl.quat_is_finite(q))])
+        for a, b in [(a, b) for a in fixedq[:8] for b in fixedq[:8]] + [(any_quat(), any_quat()) for _ in range(700)]:
+            m.row(f"{d}Quat::mul", "A", toks(a) + toks(b), toks(gl.quat_mul_quat(P, a, b)))
+            m.row(f"{d}Quat::dot", "A", toks(a) + toks(b), [T(gl.quat_dot(P, a, b))])
+        for q, v in [(q, v) for q in fixedq for v in fixed3[:8]] + [(unit_quat(), vec(3)) for _ in range(600)] + \
+                [(any_quat(), vec(3)) for _ in range(150)]:
+            m.row(f"{d}Quat::rotate", "A", toks(q) + toks(v), toks(gl.quat_mul_vec3(P, q, v)))
+
+        # slerp: unit pairs, the same rotation (the lerp branch), the opposite sign (the shorter arc), pairs a tiny
+        # angle apart that straddle the 1 − EPSILON threshold in this tier, s outside [0, 1], and specials.
+        sl = [(unit_quat(), unit_quat(), R(rng.uniform(0.0, 1.0))) for _ in range(500)]
+        sl += [(unit_quat(), unit_quat(), R(rng.uniform(-0.5, 1.5))) for _ in range(100)]
+        for _ in range(60):
+            a = unit_quat()
+            s = R(rng.uniform(0.0, 1.0))
+            sl += [(a, a, s), (a, gl.quat_neg(P, a), s)]
+        lerp_hits = 0
+        for _ in range(300):
+            a = unit_quat()
+            k = rng.log_uniform(-9, -1) if t.width == 64 else rng.log_uniform(-5, -1)
+            b = gl.quat_mul_quat(P, gl.quat_from_axis_angle(P, unit3(), R(k)), a)
+            if rng.unit() < 0.3:
+                b = gl.quat_neg(P, b)
+            sl.append((a, b, R(rng.uniform(0.0, 1.0))))
+        for a, b in [(ident, ident), (ident, (1.0, 0.0, 0.0, 0.0)), (ident, zq), (nanq, ident), (ident, infq)]:
+            for s in (0.0, 1.0, R(0.5), nz, NAN):
+                sl.append((a, b, s))
+        for a, b, s in sl:
+            dt = gl.quat_dot(P, a, b)
+            lerp_hits += abs(dt) > P.r(1.0 - P.eps)
+            m.row(f"{d}Quat::slerp", "A", toks(a) + toks(b) + [T(s)], toks(gl.quat_slerp(P, a, b, s)))
+        if lerp_hits < 150:
+            raise SystemExit(f"gen: vecmath: only {lerp_hits} slerp rows take the lerp branch")
+
+        # Mat4: the FK transforms (rotation then translation), their products, arbitrary matrices.
+        for q, tv in [(q, v) for q in fixedq for v in fixed3[:6]] + [(unit_quat(), vec(3)) for _ in range(400)]:
+            m.row(f"{d}Mat4::from_rotation_translation", "A", toks(q) + toks(tv),
+                  toks(flat(gl.mat4_from_rotation_translation(P, q, tv))))
+        for _ in range(60):
+            mm = mat4_rt() if rng.unit() < 0.5 else mat4_any()
+            for ci in (0, 1, 2, 3, 4, -1):
+                out = toks(gl.mat4_col(mm, ci)) if 0 <= ci <= 3 else [g.NONE]
+                m.row(f"{d}Mat4::col", "A", toks(flat(mm)) + [i(ci)], out,
+                      None if 0 <= ci <= 3 else "glam panics; the port returns 0 (ADR 002 row 18)")
+        pairs4 = [(mat4_rt(), mat4_rt()) for _ in range(400)] + [(mat4_any(), mat4_any()) for _ in range(150)]
+        for a, b in pairs4:
+            m.row(f"{d}Mat4::mul", "A", toks(flat(a)) + toks(flat(b)), toks(flat(gl.mat4_mul_mat4(P, a, b))))
+        for mm, pt in [(mat4_rt(), vec(3)) for _ in range(450)] + [(mat4_any(), vec(3)) for _ in range(150)]:
+            m.row(f"{d}Mat4::transform_point3", "A", toks(flat(mm)) + toks(pt),
+                  toks(gl.mat4_transform_point3(P, mm, pt)))
     return m
 
 

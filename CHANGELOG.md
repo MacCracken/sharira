@@ -33,6 +33,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
 
 ### Added
+- **vecmath, quaternions and matrices** (M1b part 2): `Quat::from_axis_angle`, `from_rotation_x/y/z`,
+  `from_euler` / `to_euler` in `EulerRot::XYZ` (through `Mat3::from_quat`, glam's gimbal-lock branch included),
+  `from_mat3` (all four of DirectXMath's branches), `inverse`, `normalize`, `is_finite`, `Quat * Quat`, `Quat * Vec3`,
+  `slerp` (the shorter arc, the lerp branch above `1 − EPSILON`, `acos_approx`); `Mat3::from_cols`, `Mat3::from_quat`;
+  `Mat4::from_rotation_translation`, `col`, `Mat4 * Mat4` (every input read first, so out may be either operand),
+  `transform_point3`. 22,664 golden rows, both tiers, all ok against `glam.py`, aliasing checked; `Mat4::col` past 3
+  returns 0 where glam panics (ADR 002 row 18). `tests/vecmath.tcyr` reaches 92 assertions per tier.
+- **constants**: Rust core's `EPSILON`, `PI`, `FRAC_PI_2` and `FRAC_PI_4`, generated per tier (`SHAR_CORE_*` at
+  binary32, `SHAR64_CORE_*` at binary64, from core's own decimal text), so the f64 transform reads glam's `slerp` and
+  `to_euler` thresholds at f64; 8 golden rows.
 - **vecmath** (M1b part 1): `src/vecmath.cyr`, the vector layer's types (`SharVec2`, `SharVec3`, `SharVec4`,
   `SharQuat`, `SharMat3`, `SharMat4`) and glam 0.29.3's scalar Vec2, Vec3 and Vec4 operations 1.2.0 calls, by pointer
   with out pointers that may alias an input (D15, D16, ADR 006); glam's `acos_approx` as a helper pair in
@@ -109,8 +119,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 
 ### Performance
 - **vecmath**: `length`, `normalize`, `try_normalize` and `normalize_or_zero` write glam's `dot` and `length_recip`
-  out in one body instead of nesting calls, with the same bits (all 35,238 rows unchanged): `normalize` 79 → 53 ns,
-  `try_normalize` 88 → 62 ns, `length` 48 → 42 ns (f32; the f64 tier alike), against a 22 ns load-only floor.
+  out in one body instead of nesting calls, with the same bits (every `vecmath` row unchanged): `normalize` 38 → 23 ns
+  a call, measured as an A/B of both forms in one run (M1b part 2; part 1's 79 → 53 ns included the loop and was taken
+  at a lower core clock, docs/benchmarks-rust-v-cyrius.md).
 
 ### Fixed
 - **Reference tooling**: `rustsrc.decimal_to` rounded subnormal texts twice (`mpfr_set_str`'s success flag was

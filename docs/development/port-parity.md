@@ -791,7 +791,8 @@ rows.
 **Speed** (`tests/vecmath.bcyr`, transformed into `tests/f64/`; the record is `docs/benchmarks-rust-v-cyrius.md`).
 The normalizations wrote out the nested calls to `length_recip`, `length` and `dot`, with the same bits:
 `normalize` went from 79 to 53 ns, `try_normalize` from 88 to 62 ns and `length` from 48 to 42 ns (f32; the f64 tier
-alike). The loop with no call costs 22 ns.
+alike). The loop with no call costs 22 ns. *(Corrected at part 2: these figures include the loop and were taken at the
+lower of the core's two clock rates; an A/B in one run gives `normalize` 38 → 23 ns a call. §14.)*
 
 **Coverage** runs for the first time, now that `src/` has a public `shar_` function: 100% of functions executed.
 
@@ -802,3 +803,63 @@ aarch64 (122,628 rows), and 10 test files pass on each, among them the f64 tier'
 The run before it failed one step: under wine, `tests/debug.tcyr` exited 0 with its output cut short and no summary.
 That is the truncation under load the gates' rules describe, and they caught it. The suite is unchanged since part 4;
 run alone it passed three times out of three, and the full rerun was clean.
+
+## 14. M1b part 2: quaternions and matrices (2026-12-02)
+
+**`src/vecmath.cyr`** gains the rest of the operations 1.2.0 calls, each citing its glam file and line:
+- `Quat`: `new`, `IDENTITY`, `from_axis_angle`, `from_rotation_x/y/z`, `from_euler` and `to_euler` in
+  `EulerRot::XYZ` (glam's general Euler code at XYZ's parameters, transcribed, gimbal-lock branch included),
+  `from_mat3` (DirectXMath's four branches), `inverse`, `dot`, `normalize`, `is_finite`, `Quat * Quat`,
+  `Quat * Vec3` and `slerp`;
+- `Mat3`: `from_cols` and `from_quat`;
+- `Mat4`: `from_rotation_translation`, `col`, `Mat4 * Mat4` and `transform_point3`.
+
+`to_euler` writes its three angles into a `SharVec3` (the plan's §8.2 had three scalar out pointers). `Mat4 * Mat4`
+reads all 32 entries first, so out may be either operand. `Mat4::col` with an index outside 0–3 returns 0 and leaves
+out as it was, where glam panics (ADR 002 row 18); 1.2.0 passes 0–3 only.
+
+**Rust core's constants per tier.** glam's `slerp` compares with `1 − EPSILON`, and `to_euler` with `16 · EPSILON`.
+ik.rs takes `consts::PI`, and the spec's tests take `FRAC_PI_2` and `FRAC_PI_4`. Each has a different value in each
+tier, so `gen.py` generates them as `SHAR_CORE_*` (binary32) and `SHAR64_CORE_*` (binary64), the nearest value of
+core's own decimal text in each precision. The transform's constant rule then turns one into the other, and 8 golden
+rows pin them. EPSILON is 2⁻²³ and 2⁻⁵², checked when generated.
+
+**Rows:** 22,664 more `vecmath` rows, half per tier, class A against `glam.py`. All were ok on the first run, with the
+out pointer aliasing each input wherever the types allow. `gen.py` refuses to write the module unless:
+- at least 100 `to_euler` rows reach glam's gimbal-lock branch (`cy ≤ 16·EPSILON`; y within a few ulps of ±π/2);
+- each of `from_mat3`'s four branches has at least 40 rows, its edges included (identity, half turns, the zero matrix);
+- at least 150 `slerp` rows take the lerp branch. They come from pairs a tiny angle apart, 10⁻⁵ to 10⁻¹ rad at f32 and
+  10⁻⁹ to 10⁻¹ at f64, so each tier's threshold is straddled.
+
+The corpus is 145,300 rows.
+
+**The harness bites.** Reassociating one sum, an algebraically equal rewrite, fails 80 `Quat * Quat` rows when it is
+in `x`'s sum, and 133 `Mat4 * Mat4` rows (up to 128 ulp) when it is in the first entry's.
+
+**`tests/vecmath.tcyr`** reaches 92 assertions, the same text in both tiers:
+- exact identities: a zero angle is the identity; `from_axis_angle(X, a)` and `from_euler(a, 0, 0)` equal
+  `from_rotation_x(a)`; the identity's Euler angles are (−0, +0, −0);
+- round trips within 256 EPSILON: Euler angles inside (−π/2, π/2), and `from_mat3 ∘ Mat3::from_quat` up to sign;
+- composition: (a·b)v = a(bv), q·q⁻¹ = 1, a quarter turn about Z takes X to Y, a rotation keeps lengths;
+- `slerp`'s ends, a unit result, the lerp branch, and the shorter arc bit for bit (`slerp(a, −b, s)` is
+  `slerp(a, b, s)`);
+- `Mat4`: col(3) = (t, 1); `transform_point3` is rotate then translate; (m·m)p = m(mp); col(4) and col(−1) refused;
+- aliasing for every quaternion and matrix operation whose out has an input's type.
+
+**Speed, and a measurement lesson.** The first figures for this part varied by up to 2× between runs. On this machine
+the core's clock changes between bursts: the same `Mat4 * Mat4` loop read 118 ns and 250 ns minutes apart, at one
+core. That fooled one comparison. Reaching the product's columns through the layout helpers looked faster (301 →
+182 ns) but was slower in an A/B (167 against 118 ns), so it was not kept. Since then:
+- a speedup is an A/B of both forms in one run, alternating over eight passes;
+- a recorded figure is the minimum of three runs.
+
+The part 1 claim survives the A/B: a flattened `normalize` costs 23 ns a call against 38 for the nested calls.
+
+At full clock, with the loop included: `Quat * Quat` 57 ns, `Quat * Vec3` 66, `Mat4 * Mat4` 144 (113 above its floor,
+as P9 measured at M0), `transform_point3` 50, `from_euler` 643 (three `sin_cos`), `to_euler` 583 (three `atan2`),
+`slerp` 529. The f64 tier is within a few ns, except where its primitives are cheaper: `from_euler` 481,
+`from_axis_angle` 175.
+
+
+**The gates:** every step exits 0 in 289 s. The parity summary is the same line on ELF, ELF `--bounds`, PE and
+aarch64 (145,300 rows), with 10 test files on each and no warning line. Coverage is 101 of 101 functions executed.

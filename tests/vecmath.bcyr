@@ -19,6 +19,9 @@ include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
 var bench_v = 0;
+var bench_q = 0;
+var bench_m3 = 0;
+var bench_m = 0;
 var bench_acc: f32 = 0.0;
 var bench_n = 0;
 
@@ -36,6 +39,24 @@ fn bench_fill() {
         var z: f32 = z0 + f32_from(0.17);
         var p: *SharVec3 = _shar_vec3_at(bench_v, i);
         shar_vec3_new(p, x, y, z);
+        i = i + 1;
+    }
+    # 1,024 unit quaternions about those vectors' directions, their rotation matrices, and transforms translating by
+    # the next vector.
+    bench_q = alloc(1024 * sizeof(SharQuat));
+    bench_m3 = alloc(1024 * sizeof(SharMat3));
+    bench_m = alloc(1024 * sizeof(SharMat4));
+    var axis: SharVec3;
+    i = 0;
+    while (i < 1024) {
+        var v: *SharVec3 = _shar_vec3_at(bench_v, i);
+        var t: *SharVec3 = _shar_vec3_at(bench_v, (i + 1) & 1023);
+        var q: *SharQuat = _shar_quat_at(bench_q, i);
+        var vx: f32 = v.x;
+        shar_vec3_normalize(&axis, v);
+        shar_quat_from_axis_angle(q, &axis, vx);
+        shar_mat3_from_quat(_shar_mat3_at(bench_m3, i), q);
+        shar_mat4_from_rotation_translation(_shar_mat4_at(bench_m, i), q, t);
         i = i + 1;
     }
     return 0;
@@ -201,6 +222,397 @@ fn bench_vec3_normalize_or_zero(n) {
     bench_report(b);
     return 0;
 }
+# The floor for the Quat and Mat4 benches: the same loop's six record addresses and three loads, no call.
+fn bench_quat_floor(n) {
+    var b = bench_new("Quat and Mat4 loads only, the floor (f32)");
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var qx: f32 = qa.x;
+        var mx: f32 = mb.x_axis.x;
+        acc = acc + px;
+        acc = acc + qx;
+        acc = acc + mx;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::mul over 1,024 varied inputs.
+fn bench_quat_mul(n) {
+    var b = bench_new("Quat::mul (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_mul(&o, qa, qb);
+        var r: f32 = o.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::rotate over 1,024 varied inputs.
+fn bench_quat_rotate(n) {
+    var b = bench_new("Quat::rotate (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_rotate(&ov, qa, p);
+        var r: f32 = ov.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::from_axis_angle over 1,024 varied inputs.
+fn bench_quat_from_axis_angle(n) {
+    var b = bench_new("Quat::from_axis_angle (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_from_axis_angle(&o, p, px);
+        var r: f32 = o.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::from_euler over 1,024 varied inputs.
+fn bench_quat_from_euler(n) {
+    var b = bench_new("Quat::from_euler (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_from_euler_xyz(&o, px, py, pz);
+        var r: f32 = o.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::to_euler over 1,024 varied inputs.
+fn bench_quat_to_euler(n) {
+    var b = bench_new("Quat::to_euler (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_to_euler_xyz(&ov, qa);
+        var r: f32 = ov.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::slerp over 1,024 varied inputs.
+fn bench_quat_slerp(n) {
+    var b = bench_new("Quat::slerp (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_slerp(&o, qa, qb, s);
+        var r: f32 = o.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Quat::from_mat3 over 1,024 varied inputs.
+fn bench_quat_from_mat3(n) {
+    var b = bench_new("Quat::from_mat3 (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_quat_from_mat3(&o, m3);
+        var r: f32 = o.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Mat3::from_quat over 1,024 varied inputs.
+fn bench_mat3_from_quat(n) {
+    var b = bench_new("Mat3::from_quat (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_mat3_from_quat(&om3, qa);
+        var r: f32 = om3.x_axis.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Mat4::from_rotation_translation over 1,024 varied inputs.
+fn bench_mat4_from_rotation_translation(n) {
+    var b = bench_new("Mat4::from_rotation_translation (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_mat4_from_rotation_translation(&om, qa, p);
+        var r: f32 = om.x_axis.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Mat4::mul over 1,024 varied inputs.
+fn bench_mat4_mul(n) {
+    var b = bench_new("Mat4::mul (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_mat4_mul(&om, ma, mb);
+        var r: f32 = om.w_axis.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
+# Mat4::transform_point3 over 1,024 varied inputs.
+fn bench_mat4_transform_point3(n) {
+    var b = bench_new("Mat4::transform_point3 (f32)");
+    var o: SharQuat;
+    var ov: SharVec3;
+    var om3: SharMat3;
+    var om: SharMat4;
+    var s: f32 = f32_from(0.3);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = i & 1023;
+        var k = (i + 7) & 1023;
+        var p: *SharVec3 = _shar_vec3_at(bench_v, j);
+        var qa: *SharQuat = _shar_quat_at(bench_q, j);
+        var qb: *SharQuat = _shar_quat_at(bench_q, k);
+        var m3: *SharMat3 = _shar_mat3_at(bench_m3, j);
+        var ma: *SharMat4 = _shar_mat4_at(bench_m, j);
+        var mb: *SharMat4 = _shar_mat4_at(bench_m, k);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        shar_mat4_transform_point3(&ov, ma, p);
+        var r: f32 = ov.x;
+        acc = acc + r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_acc = bench_acc + acc;
+    bench_report(b);
+    return 0;
+}
 
 # Runs the benches.
 fn main(): i64 {
@@ -215,6 +627,18 @@ fn main(): i64 {
     bench_vec3_normalize(n);
     bench_vec3_try_normalize(n);
     bench_vec3_normalize_or_zero(n);
+    bench_quat_floor(n);
+    bench_quat_mul(n);
+    bench_quat_rotate(n);
+    bench_quat_from_axis_angle(n);
+    bench_quat_from_euler(n);
+    bench_quat_to_euler(n);
+    bench_quat_slerp(n);
+    bench_quat_from_mat3(n);
+    bench_mat3_from_quat(n);
+    bench_mat4_from_rotation_translation(n);
+    bench_mat4_mul(n);
+    bench_mat4_transform_point3(n);
     return 0;
 }
 

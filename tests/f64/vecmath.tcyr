@@ -385,6 +385,356 @@ fn acos_approx_cases() {
     return 0;
 }
 
+# 1 when the two quaternions hold the same values with the same signs of zero.
+fn same4(a: *Shar64Quat, b: *Shar64Quat): i64 {
+    var ax: f64 = a.x;
+    var ay: f64 = a.y;
+    var az: f64 = a.z;
+    var aw: f64 = a.w;
+    var bx: f64 = b.x;
+    var by: f64 = b.y;
+    var bz: f64 = b.z;
+    var bw: f64 = b.w;
+    if (same(ax, bx) == 1 && same(ay, by) == 1 && same(az, bz) == 1 && same(aw, bw) == 1) { return 1; }
+    return 0;
+}
+
+# out = -q, each sign bit flipped (exact).
+fn neg_quat(out: *Shar64Quat, q: *Shar64Quat) {
+    var x: f64 = -q.x;
+    var y: f64 = -q.y;
+    var z: f64 = -q.z;
+    var w: f64 = -q.w;
+    shar64_quat_new(out, x, y, z, w);
+    return 0;
+}
+
+# 1 when |a − b| <= tol.
+fn near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = _shar64_abs(d);
+    if (ad <= tol) { return 1; }
+    return 0;
+}
+
+# 1 when every component of the quaternions is within tol.
+fn near4(a: *Shar64Quat, b: *Shar64Quat, tol: f64): i64 {
+    var ax: f64 = a.x;
+    var ay: f64 = a.y;
+    var az: f64 = a.z;
+    var aw: f64 = a.w;
+    var bx: f64 = b.x;
+    var by: f64 = b.y;
+    var bz: f64 = b.z;
+    var bw: f64 = b.w;
+    if (near(ax, bx, tol) == 1 && near(ay, by, tol) == 1 && near(az, bz, tol) == 1 && near(aw, bw, tol) == 1) {
+        return 1;
+    }
+    return 0;
+}
+
+# 1 when every component of the vectors is within tol.
+fn near3(a: *Shar64Vec3, b: *Shar64Vec3, tol: f64): i64 {
+    var ax: f64 = a.x;
+    var ay: f64 = a.y;
+    var az: f64 = a.z;
+    var bx: f64 = b.x;
+    var by: f64 = b.y;
+    var bz: f64 = b.z;
+    if (near(ax, bx, tol) == 1 && near(ay, by, tol) == 1 && near(az, bz, tol) == 1) { return 1; }
+    return 0;
+}
+
+# 1 when the two matrices hold the same values with the same signs of zero.
+fn same_mat4(a: *Shar64Mat4, b: *Shar64Mat4): i64 {
+    var k = 0;
+    var ca: Shar64Vec4;
+    var cb: Shar64Vec4;
+    while (k < 4) {
+        var ra = shar64_mat4_col(&ca, a, k);
+        var rb = shar64_mat4_col(&cb, b, k);
+        var ax: f64 = ca.x;
+        var ay: f64 = ca.y;
+        var az: f64 = ca.z;
+        var aw: f64 = ca.w;
+        var bx: f64 = cb.x;
+        var by: f64 = cb.y;
+        var bz: f64 = cb.z;
+        var bw: f64 = cb.w;
+        if (ra != 1 || rb != 1) { return 0; }
+        if (same(ax, bx) == 0 || same(ay, by) == 0 || same(az, bz) == 0 || same(aw, bw) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The unit quaternion of angle t (radians) about the axis (x, y, z), normalized first.
+fn unit_quat(q: *Shar64Quat, x: f64, y: f64, z: f64, t: f64) {
+    var a: Shar64Vec3;
+    shar64_vec3_new(&a, x, y, z);
+    shar64_vec3_normalize(&a, &a);
+    shar64_quat_from_axis_angle(q, &a, t);
+    return 0;
+}
+
+# The constructors: a zero angle is the identity exactly; about an axis equals about that axis's rotation; from_euler
+# with only an x angle equals from_rotation_x (up to the sign of zero); the identity's Euler angles are (-0, +0, -0).
+fn quat_constructors() {
+    test_group("vecmath: Quat constructors");
+    var q: Shar64Quat;
+    var r: Shar64Quat;
+    var id: Shar64Quat;
+    var x: Shar64Vec3;
+    shar64_quat_identity(&id);
+    shar64_quat_from_rotation_x(&q, 0.0);
+    assert(same4(&q, &id), "from_rotation_x(0) is the identity");
+    shar64_vec3_new(&x, 1.0, 0.0, 0.0);
+    shar64_quat_from_axis_angle(&q, &x, 0.0);
+    assert(same4(&q, &id), "from_axis_angle(X, 0) is the identity");
+    var ang: f64 = 0.8;
+    shar64_quat_from_axis_angle(&q, &x, ang);
+    shar64_quat_from_rotation_x(&r, ang);
+    var qx: f64 = q.x;
+    var qy: f64 = q.y;
+    var qz: f64 = q.z;
+    var qw: f64 = q.w;
+    var rx: f64 = r.x;
+    var ry: f64 = r.y;
+    var rz: f64 = r.z;
+    var rw: f64 = r.w;
+    assert(qx == rx && qy == ry && qz == rz && qw == rw, "from_axis_angle(X, a) = from_rotation_x(a)");
+    shar64_quat_from_euler_xyz(&q, ang, 0.0, 0.0);
+    qx = q.x;
+    qy = q.y;
+    qz = q.z;
+    qw = q.w;
+    assert(qx == rx && qy == ry && qz == rz && qw == rw, "from_euler(a, 0, 0) = from_rotation_x(a)");
+    var e: Shar64Vec3;
+    shar64_quat_to_euler_xyz(&e, &id);
+    var ex: f64 = e.x;
+    var ey: f64 = e.y;
+    var ez: f64 = e.z;
+    assert(is_neg_zero(ex) == 1 && is_pos_zero(ey) == 1 && is_neg_zero(ez) == 1, "to_euler(identity) = (-0, +0, -0)");
+    return 0;
+}
+
+# Round trips: Euler angles inside (-pi/2, pi/2) come back; from_mat3 inverts Mat3::from_quat up to the sign.
+fn quat_round_trips() {
+    test_group("vecmath: Euler and matrix round trips");
+    var eps: f64 = tier_epsilon();
+    var tol: f64 = 256.0 * eps;
+    var q: Shar64Quat;
+    var back: Shar64Quat;
+    var neg: Shar64Quat;
+    var e: Shar64Vec3;
+    var want: Shar64Vec3;
+    var m: Shar64Mat3;
+    var i = 0;
+    var ok_e = 1;
+    var ok_m = 1;
+    while (i < 50) {
+        var fi: f64 = _shar64_of_int(i);
+        var a: f64 = fi * 0.061 - 1.5;
+        var b: f64 = 1.4 - fi * 0.057;
+        var c: f64 = fi * 0.113 - 2.9;
+        shar64_quat_from_euler_xyz(&q, a, b, c);
+        shar64_quat_to_euler_xyz(&e, &q);
+        shar64_vec3_new(&want, a, b, c);
+        if (near3(&e, &want, tol) == 0) { ok_e = 0; }
+        shar64_mat3_from_quat(&m, &q);
+        shar64_quat_from_mat3(&back, &m);
+        neg_quat(&neg, &q);
+        if (near4(&back, &q, tol) == 0 && near4(&back, &neg, tol) == 0) { ok_m = 0; }
+        i = i + 1;
+    }
+    assert(ok_e == 1, "to_euler(from_euler(a, b, c)) = (a, b, c) within 256 EPSILON");
+    assert(ok_m == 1, "from_mat3(Mat3::from_quat(q)) = ±q within 256 EPSILON");
+    return 0;
+}
+
+# The product composes rotations, q · q⁻¹ is the identity, a quarter turn about Z takes X to Y, and a rotation keeps
+# a vector's length.
+fn quat_products() {
+    test_group("vecmath: Quat products and rotation");
+    var eps: f64 = tier_epsilon();
+    var tol: f64 = 64.0 * eps;
+    var a: Shar64Quat;
+    var b: Shar64Quat;
+    var ab: Shar64Quat;
+    var inv: Shar64Quat;
+    var id: Shar64Quat;
+    var v: Shar64Vec3;
+    var r1: Shar64Vec3;
+    var r2: Shar64Vec3;
+    unit_quat(&a, 0.3, -0.4, 0.5, 1.2);
+    unit_quat(&b, -0.7, 0.1, 0.2, -2.1);
+    shar64_vec3_new(&v, 0.7, -1.1, 2.3);
+    shar64_quat_mul(&ab, &a, &b);
+    shar64_quat_rotate(&r1, &ab, &v);
+    shar64_quat_rotate(&r2, &b, &v);
+    shar64_quat_rotate(&r2, &a, &r2);
+    assert(near3(&r1, &r2, tol), "(a · b) v = a (b v)");
+    shar64_quat_inverse(&inv, &a);
+    shar64_quat_mul(&ab, &a, &inv);
+    shar64_quat_identity(&id);
+    assert(near4(&ab, &id, tol), "q · q⁻¹ = identity");
+    var z: Shar64Quat;
+    shar64_quat_from_rotation_z(&z, SHAR64_CORE_FRAC_PI_2);
+    var x: Shar64Vec3;
+    var y: Shar64Vec3;
+    shar64_vec3_new(&x, 1.0, 0.0, 0.0);
+    shar64_vec3_new(&y, 0.0, 1.0, 0.0);
+    shar64_quat_rotate(&r1, &z, &x);
+    assert(near3(&r1, &y, tol), "a quarter turn about Z takes X to Y");
+    shar64_quat_rotate(&r1, &a, &v);
+    var n0: f64 = shar64_vec3_length(&v);
+    var n1: f64 = shar64_vec3_length(&r1);
+    assert(near(n0, n1, tol), "a rotation keeps the length");
+    return 0;
+}
+
+# slerp: its ends, the shorter arc (slerp toward -b is slerp toward b, bit for bit), a unit result, and the lerp branch
+# for the same rotation.
+fn quat_slerp_cases() {
+    test_group("vecmath: slerp");
+    var eps: f64 = tier_epsilon();
+    var tol: f64 = 16.0 * eps;
+    var a: Shar64Quat;
+    var b: Shar64Quat;
+    var nb: Shar64Quat;
+    var o: Shar64Quat;
+    var o2: Shar64Quat;
+    unit_quat(&a, 0.3, -0.4, 0.5, 1.2);
+    unit_quat(&b, 0.3, -0.4, 0.5, 2.0);
+    shar64_quat_slerp(&o, &a, &b, 0.0);
+    assert(near4(&o, &a, tol), "slerp(a, b, 0) = a");
+    shar64_quat_slerp(&o, &a, &b, 1.0);
+    assert(near4(&o, &b, tol), "slerp(a, b, 1) = b");
+    neg_quat(&nb, &b);
+    var k = 0;
+    var shorter = 1;
+    var unit = 1;
+    while (k <= 10) {
+        var fk: f64 = _shar64_of_int(k);
+        var s: f64 = fk * 0.1;
+        shar64_quat_slerp(&o, &a, &b, s);
+        shar64_quat_slerp(&o2, &a, &nb, s);
+        if (same4(&o, &o2) == 0) { shorter = 0; }
+        var d: f64 = _shar64_quat_dot(&o, &o);
+        if (near(d, 1.0, tol) == 0) { unit = 0; }
+        k = k + 1;
+    }
+    assert(shorter == 1, "slerp toward -b = slerp toward b, bit for bit");
+    assert(unit == 1, "slerp stays unit");
+    shar64_quat_slerp(&o, &a, &a, 0.3);
+    assert(near4(&o, &a, tol), "slerp(a, a, s) = a (the lerp branch)");
+    return 0;
+}
+
+# Mat4: the translation column, transform_point3 as rotate then translate, the product as composition, col past 3.
+fn mat4_cases() {
+    test_group("vecmath: Mat4");
+    var eps: f64 = tier_epsilon();
+    var tol: f64 = 64.0 * eps;
+    var q: Shar64Quat;
+    var t: Shar64Vec3;
+    var p: Shar64Vec3;
+    var r1: Shar64Vec3;
+    var r2: Shar64Vec3;
+    var m: Shar64Mat4;
+    var mm: Shar64Mat4;
+    var c: Shar64Vec4;
+    unit_quat(&q, 0.3, -0.4, 0.5, 1.2);
+    shar64_vec3_new(&t, 1.5, -2.0, 0.25);
+    shar64_vec3_new(&p, 0.7, 0.1, -0.3);
+    shar64_mat4_from_rotation_translation(&m, &q, &t);
+    var got = shar64_mat4_col(&c, &m, 3);
+    var cx: f64 = c.x;
+    var cy: f64 = c.y;
+    var cz: f64 = c.z;
+    var cw: f64 = c.w;
+    assert(got == 1 && cx == 1.5 && cy == -2.0 && cz == 0.25 && cw == 1.0,
+      "col(3) = (t, 1)");
+    shar64_mat4_transform_point3(&r1, &m, &p);
+    shar64_quat_rotate(&r2, &q, &p);
+    shar64_vec3_add(&r2, &r2, &t);
+    assert(near3(&r1, &r2, tol), "transform_point3 = rotate, then translate");
+    shar64_mat4_mul(&mm, &m, &m);
+    shar64_mat4_transform_point3(&r1, &mm, &p);
+    shar64_mat4_transform_point3(&r2, &m, &p);
+    shar64_mat4_transform_point3(&r2, &m, &r2);
+    assert(near3(&r1, &r2, tol), "(m · m) p = m (m p)");
+    shar64_vec4_new(&c, 9.0, 8.0, 7.0, 6.0);
+    var none = shar64_mat4_col(&c, &m, 4);
+    var kx: f64 = c.x;
+    var kw: f64 = c.w;
+    assert(none == 0 && kx == 9.0 && kw == 6.0, "col(4) is refused and leaves out");
+    var none2 = shar64_mat4_col(&c, &m, 0 - 1);
+    assert(none2 == 0, "col(-1) is refused");
+    return 0;
+}
+
+# Aliasing for the quaternion and matrix operations whose out has an input's type.
+fn quat_mat4_aliasing() {
+    test_group("vecmath: Quat and Mat4 out pointers may alias an input");
+    var a: Shar64Quat;
+    var b: Shar64Quat;
+    var o: Shar64Quat;
+    var x: Shar64Quat;
+    var v: Shar64Vec3;
+    var w: Shar64Vec3;
+    var y: Shar64Vec3;
+    unit_quat(&a, 0.3, -0.4, 0.5, 1.2);
+    unit_quat(&b, -0.7, 0.1, 0.2, -2.1);
+    shar64_vec3_new(&v, 0.7, -1.1, 2.3);
+    shar64_quat_mul(&o, &a, &b);
+    x = a;
+    shar64_quat_mul(&x, &x, &b);
+    assert(same4(&x, &o), "mul, out = a");
+    x = b;
+    shar64_quat_mul(&x, &a, &x);
+    assert(same4(&x, &o), "mul, out = b");
+    shar64_quat_slerp(&o, &a, &b, 0.3);
+    x = a;
+    shar64_quat_slerp(&x, &x, &b, 0.3);
+    assert(same4(&x, &o), "slerp, out = a");
+    x = b;
+    shar64_quat_slerp(&x, &a, &x, 0.3);
+    assert(same4(&x, &o), "slerp, out = end");
+    shar64_quat_inverse(&o, &a);
+    x = a;
+    shar64_quat_inverse(&x, &x);
+    assert(same4(&x, &o), "inverse, out = q");
+    shar64_quat_normalize(&o, &b);
+    x = b;
+    shar64_quat_normalize(&x, &x);
+    assert(same4(&x, &o), "normalize, out = q");
+    shar64_quat_rotate(&w, &a, &v);
+    y = v;
+    shar64_quat_rotate(&y, &a, &y);
+    assert(same3(&y, &w), "rotate, out = v");
+    var t: Shar64Vec3;
+    var m1: Shar64Mat4;
+    var m2: Shar64Mat4;
+    var mo: Shar64Mat4;
+    var mx: Shar64Mat4;
+    shar64_vec3_new(&t, 1.5, -2.0, 0.25);
+    shar64_mat4_from_rotation_translation(&m1, &a, &t);
+    shar64_mat4_from_rotation_translation(&m2, &b, &v);
+    shar64_mat4_mul(&mo, &m1, &m2);
+    mx = m1;
+    shar64_mat4_mul(&mx, &mx, &m2);
+    assert(same_mat4(&mx, &mo), "Mat4 mul, out = a");
+    mx = m2;
+    shar64_mat4_mul(&mx, &m1, &mx);
+    assert(same_mat4(&mx, &mo), "Mat4 mul, out = b");
+    shar64_mat4_transform_point3(&w, &m1, &v);
+    y = v;
+    shar64_mat4_transform_point3(&y, &m1, &y);
+    assert(same3(&y, &w), "transform_point3, out = p");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -398,6 +748,12 @@ fn main() {
     vec2_cases();
     vec4_truncate();
     acos_approx_cases();
+    quat_constructors();
+    quat_round_trips();
+    quat_products();
+    quat_slerp_cases();
+    mat4_cases();
+    quat_mat4_aliasing();
     return assert_summary();
 }
 

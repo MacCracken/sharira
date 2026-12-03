@@ -38,6 +38,7 @@
 # - `vecmath` rows, both tiers: glam 0.29.3's scalar Vec2, Vec3 and Vec4 operations (D15) through src/vecmath.cyr and
 #   its generated twin src/f64/vecmath.cyr (`Vec3::dot` / `DVec3::dot`), class A against scripts/oracle/glam.py. Every
 #   operation that writes a vector also runs with its out pointer aliasing each input, and must give the same bytes.
+#   From part 2 the Quat, Mat3 and Mat4 operations too (`DQuat::slerp`, `DMat4::mul`).
 # Added at M1a part 2:
 # - `logging` rows: the level src/logging.cyr's shar_log_level_of gives sharira's events from SHARIRA_LOG (unset, or
 #   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
@@ -947,6 +948,378 @@ fn _par_vec4_64(fp, fl): i64 {
     return 0;
 }
 
+# One f32-tier Quat or Mat3 row (aliasing checked wherever out has an input's type, as for Vec3).
+fn _par_quat_32(fp, fl): i64 {
+    var a: SharQuat;
+    var b: SharQuat;
+    var o: SharQuat;
+    var x: SharQuat;
+    var v: SharVec3;
+    var w: SharVec3;
+    var y: SharVec3;
+    var m3: SharMat3;
+    if (_par_eq(fp, fl, "Quat::from_rotation_x") == 1) {
+        var ang1: f32 = _par_in(0);
+        shar_quat_from_rotation_x(&o, ang1);
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::from_rotation_y") == 1) {
+        var ang2: f32 = _par_in(0);
+        shar_quat_from_rotation_y(&o, ang2);
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::from_rotation_z") == 1) {
+        var ang3: f32 = _par_in(0);
+        shar_quat_from_rotation_z(&o, ang3);
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::from_axis_angle") == 1) {
+        _par_vin(&v, 0, 3);
+        var ang4: f32 = _par_in(3);
+        shar_quat_from_axis_angle(&o, &v, ang4);
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::from_euler") == 1) {
+        var e0: f32 = _par_in(0);
+        var e1: f32 = _par_in(1);
+        var e2: f32 = _par_in(2);
+        shar_quat_from_euler_xyz(&o, e0, e1, e2);
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::to_euler") == 1) {
+        _par_vin(&a, 0, 4);
+        shar_quat_to_euler_xyz(&v, &a);
+        _par_vout(&v, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Mat3::from_quat") == 1) {
+        _par_vin(&a, 0, 4);
+        shar_mat3_from_quat(&m3, &a);
+        _par_vout(&m3, 9);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::from_mat3") == 1) {
+        _par_vin(&m3, 0, 9);
+        shar_quat_from_mat3(&o, &m3);
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Mat3::from_cols") == 1) {
+        _par_vin(&v, 0, 3);
+        _par_vin(&w, 3, 3);
+        _par_vin(&y, 6, 3);
+        shar_mat3_from_cols(&m3, &v, &w, &y);
+        _par_vout(&m3, 9);
+        return 1;
+    }
+    _par_vin(&a, 0, 4);
+    if (_par_eq(fp, fl, "Quat::inverse") == 1) {
+        shar_quat_inverse(&o, &a);
+        x = a;
+        shar_quat_inverse(&x, &x);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::normalize") == 1) {
+        shar_quat_normalize(&o, &a);
+        x = a;
+        shar_quat_normalize(&x, &x);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::is_finite") == 1) { _par_got_i(shar_quat_is_finite(&a)); return 1; }
+    if (_par_eq(fp, fl, "Quat::rotate") == 1) {
+        _par_vin(&v, 4, 3);
+        shar_quat_rotate(&w, &a, &v);
+        y = v;
+        shar_quat_rotate(&y, &a, &y);
+        if (memeq(&y, &w, 12) == 0) { return 0 - 1; }
+        _par_vout(&w, 3);
+        return 1;
+    }
+    _par_vin(&b, 4, 4);
+    if (_par_eq(fp, fl, "Quat::dot") == 1) { _par_got_g(_shar_quat_dot(&a, &b)); return 1; }
+    if (_par_eq(fp, fl, "Quat::mul") == 1) {
+        shar_quat_mul(&o, &a, &b);
+        x = a;
+        shar_quat_mul(&x, &x, &b);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        x = b;
+        shar_quat_mul(&x, &a, &x);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Quat::slerp") == 1) {
+        var s: f32 = _par_in(8);
+        shar_quat_slerp(&o, &a, &b, s);
+        x = a;
+        shar_quat_slerp(&x, &x, &b, s);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        x = b;
+        shar_quat_slerp(&x, &a, &x, s);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout(&o, 4);
+        return 1;
+    }
+    return 0;
+}
+
+# One f32-tier Mat4 row (aliasing checked as for Vec3). `col` past 3 must return 0 and leave out as it was.
+fn _par_mat4_32(fp, fl): i64 {
+    var ma: SharMat4;
+    var mb: SharMat4;
+    var mo: SharMat4;
+    var mx: SharMat4;
+    var q: SharQuat;
+    var v: SharVec3;
+    var w: SharVec3;
+    var y: SharVec3;
+    var c: SharVec4;
+    var keep: SharVec4;
+    if (_par_eq(fp, fl, "Mat4::from_rotation_translation") == 1) {
+        _par_vin(&q, 0, 4);
+        _par_vin(&v, 4, 3);
+        shar_mat4_from_rotation_translation(&mo, &q, &v);
+        _par_vout(&mo, 16);
+        return 1;
+    }
+    _par_vin(&ma, 0, 16);
+    if (_par_eq(fp, fl, "Mat4::col") == 1) {
+        var k = 0;
+        while (k < 4) {
+            store32(&c + k * 4, 2143382341);
+            store32(&keep + k * 4, 2143382341);
+            k = k + 1;
+        }
+        var some = shar_mat4_col(&c, &ma, _par_in(16));
+        if (some == 0) {
+            if (memeq(&c, &keep, 16) == 0) { return 0 - 1; }
+            _par_got_none();
+        } else {
+            _par_vout(&c, 4);
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Mat4::transform_point3") == 1) {
+        _par_vin(&v, 16, 3);
+        shar_mat4_transform_point3(&w, &ma, &v);
+        y = v;
+        shar_mat4_transform_point3(&y, &ma, &y);
+        if (memeq(&y, &w, 12) == 0) { return 0 - 1; }
+        _par_vout(&w, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Mat4::mul") == 1) {
+        _par_vin(&mb, 16, 16);
+        shar_mat4_mul(&mo, &ma, &mb);
+        mx = ma;
+        shar_mat4_mul(&mx, &mx, &mb);
+        if (memeq(&mx, &mo, 64) == 0) { return 0 - 1; }
+        mx = mb;
+        shar_mat4_mul(&mx, &ma, &mx);
+        if (memeq(&mx, &mo, 64) == 0) { return 0 - 1; }
+        _par_vout(&mo, 16);
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier Quat or Mat3 row (aliasing checked wherever out has an input's type, as for Vec3).
+fn _par_quat_64(fp, fl): i64 {
+    var a: Shar64Quat;
+    var b: Shar64Quat;
+    var o: Shar64Quat;
+    var x: Shar64Quat;
+    var v: Shar64Vec3;
+    var w: Shar64Vec3;
+    var y: Shar64Vec3;
+    var m3: Shar64Mat3;
+    if (_par_eq(fp, fl, "DQuat::from_rotation_x") == 1) {
+        var ang1: f64 = _par_in(0);
+        shar64_quat_from_rotation_x(&o, ang1);
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::from_rotation_y") == 1) {
+        var ang2: f64 = _par_in(0);
+        shar64_quat_from_rotation_y(&o, ang2);
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::from_rotation_z") == 1) {
+        var ang3: f64 = _par_in(0);
+        shar64_quat_from_rotation_z(&o, ang3);
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::from_axis_angle") == 1) {
+        _par_vin64(&v, 0, 3);
+        var ang4: f64 = _par_in(3);
+        shar64_quat_from_axis_angle(&o, &v, ang4);
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::from_euler") == 1) {
+        var e0: f64 = _par_in(0);
+        var e1: f64 = _par_in(1);
+        var e2: f64 = _par_in(2);
+        shar64_quat_from_euler_xyz(&o, e0, e1, e2);
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::to_euler") == 1) {
+        _par_vin64(&a, 0, 4);
+        shar64_quat_to_euler_xyz(&v, &a);
+        _par_vout64(&v, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DMat3::from_quat") == 1) {
+        _par_vin64(&a, 0, 4);
+        shar64_mat3_from_quat(&m3, &a);
+        _par_vout64(&m3, 9);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::from_mat3") == 1) {
+        _par_vin64(&m3, 0, 9);
+        shar64_quat_from_mat3(&o, &m3);
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DMat3::from_cols") == 1) {
+        _par_vin64(&v, 0, 3);
+        _par_vin64(&w, 3, 3);
+        _par_vin64(&y, 6, 3);
+        shar64_mat3_from_cols(&m3, &v, &w, &y);
+        _par_vout64(&m3, 9);
+        return 1;
+    }
+    _par_vin64(&a, 0, 4);
+    if (_par_eq(fp, fl, "DQuat::inverse") == 1) {
+        shar64_quat_inverse(&o, &a);
+        x = a;
+        shar64_quat_inverse(&x, &x);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::normalize") == 1) {
+        shar64_quat_normalize(&o, &a);
+        x = a;
+        shar64_quat_normalize(&x, &x);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::is_finite") == 1) { _par_got_i(shar64_quat_is_finite(&a)); return 1; }
+    if (_par_eq(fp, fl, "DQuat::rotate") == 1) {
+        _par_vin64(&v, 4, 3);
+        shar64_quat_rotate(&w, &a, &v);
+        y = v;
+        shar64_quat_rotate(&y, &a, &y);
+        if (memeq(&y, &w, 24) == 0) { return 0 - 1; }
+        _par_vout64(&w, 3);
+        return 1;
+    }
+    _par_vin64(&b, 4, 4);
+    if (_par_eq(fp, fl, "DQuat::dot") == 1) {
+        var qd: f64 = _shar64_quat_dot(&a, &b);
+        _par_got_f(qd);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::mul") == 1) {
+        shar64_quat_mul(&o, &a, &b);
+        x = a;
+        shar64_quat_mul(&x, &x, &b);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        x = b;
+        shar64_quat_mul(&x, &a, &x);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DQuat::slerp") == 1) {
+        var s: f64 = _par_in(8);
+        shar64_quat_slerp(&o, &a, &b, s);
+        x = a;
+        shar64_quat_slerp(&x, &x, &b, s);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        x = b;
+        shar64_quat_slerp(&x, &a, &x, s);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier Mat4 row (aliasing checked as for Vec3). `col` past 3 must return 0 and leave out as it was.
+fn _par_mat4_64(fp, fl): i64 {
+    var ma: Shar64Mat4;
+    var mb: Shar64Mat4;
+    var mo: Shar64Mat4;
+    var mx: Shar64Mat4;
+    var q: Shar64Quat;
+    var v: Shar64Vec3;
+    var w: Shar64Vec3;
+    var y: Shar64Vec3;
+    var c: Shar64Vec4;
+    var keep: Shar64Vec4;
+    if (_par_eq(fp, fl, "DMat4::from_rotation_translation") == 1) {
+        _par_vin64(&q, 0, 4);
+        _par_vin64(&v, 4, 3);
+        shar64_mat4_from_rotation_translation(&mo, &q, &v);
+        _par_vout64(&mo, 16);
+        return 1;
+    }
+    _par_vin64(&ma, 0, 16);
+    if (_par_eq(fp, fl, "DMat4::col") == 1) {
+        var k = 0;
+        while (k < 4) {
+            store64(&c + k * 8, 9221120237041090561);
+            store64(&keep + k * 8, 9221120237041090561);
+            k = k + 1;
+        }
+        var some = shar64_mat4_col(&c, &ma, _par_in(16));
+        if (some == 0) {
+            if (memeq(&c, &keep, 32) == 0) { return 0 - 1; }
+            _par_got_none();
+        } else {
+            _par_vout64(&c, 4);
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DMat4::transform_point3") == 1) {
+        _par_vin64(&v, 16, 3);
+        shar64_mat4_transform_point3(&w, &ma, &v);
+        y = v;
+        shar64_mat4_transform_point3(&y, &ma, &y);
+        if (memeq(&y, &w, 24) == 0) { return 0 - 1; }
+        _par_vout64(&w, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DMat4::mul") == 1) {
+        _par_vin64(&mb, 16, 16);
+        shar64_mat4_mul(&mo, &ma, &mb);
+        mx = ma;
+        shar64_mat4_mul(&mx, &mx, &mb);
+        if (memeq(&mx, &mo, 128) == 0) { return 0 - 1; }
+        mx = mb;
+        shar64_mat4_mul(&mx, &ma, &mx);
+        if (memeq(&mx, &mo, 128) == 0) { return 0 - 1; }
+        _par_vout64(&mo, 16);
+        return 1;
+    }
+    return 0;
+}
+
 # One `vecmath` row: glam's operation it names, through src/vecmath.cyr (Vec2, Vec3, Vec4) or its generated f64 twin
 # src/f64/vecmath.cyr (DVec2, DVec3, DVec4), or glam's `math::acos_approx` through src/mathx.cyr's pair.
 fn _par_vecmath(fp, fl): i64 {
@@ -967,6 +1340,10 @@ fn _par_vecmath(fp, fl): i64 {
     if (r == 0) { r = _par_vec3_64(fp, fl); }
     if (r == 0) { r = _par_vec2_64(fp, fl); }
     if (r == 0) { r = _par_vec4_64(fp, fl); }
+    if (r == 0) { r = _par_quat_32(fp, fl); }
+    if (r == 0) { r = _par_mat4_32(fp, fl); }
+    if (r == 0) { r = _par_quat_64(fp, fl); }
+    if (r == 0) { r = _par_mat4_64(fp, fl); }
     return r;
 }
 

@@ -29,10 +29,27 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1a part 3b: the JSON readers, probe P7, the JSON fuzz | done 2026-12-02 |
 | M1a part 4: Debug's primitives | done 2026-12-02: **M1a complete** |
 | M1b part 1: the vector types, Vec2/Vec3/Vec4, `acos_approx`, the first generated module (P11's path) | done 2026-12-02 |
-| M1b part 2: Quat, Mat3, Mat4 (`from_euler` / `to_euler`, `from_mat3`, `slerp`, the products) | next |
-| M1b part 3: probe P4 (10⁶ inputs per operation on three targets, `acos_approx` over [−1, 1], SSE2's rate) | — |
+| M1b part 2: Quat, Mat3, Mat4 (`from_euler` / `to_euler`, `from_mat3`, `slerp`, the products); core constants | done 2026-12-02 |
+| M1b part 3: probe P4 (10⁶ inputs per operation on three targets, `acos_approx` over [−1, 1], SSE2's rate) | next |
 | M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | — |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1b part 2, 2026-12-02** (`port-parity.md` §14):
+- **`src/vecmath.cyr`:** the quaternion and matrix operations 1.2.0 calls: `from_axis_angle`, `from_rotation_x/y/z`,
+  `from_euler` / `to_euler` (XYZ, gimbal-lock branch included), `from_mat3`, `inverse`, `normalize`, `is_finite`,
+  `Quat * Quat`, `Quat * Vec3`, `slerp`; `Mat3::from_cols` / `from_quat`; `Mat4::from_rotation_translation`, `col`,
+  `Mat4 * Mat4`, `transform_point3`. `Mat4::col` past 3 returns 0 (ADR 002 row 18).
+- **Core constants per tier:** `SHAR_CORE_EPSILON`, `_PI`, `_FRAC_PI_2`, `_FRAC_PI_4` and their `SHAR64_` twins,
+  generated from core's text, so glam's thresholds and ik.rs's half turn read each tier's own value.
+- **Rows:** 22,664 more, both tiers, all ok on the first run; `gen.py` requires at least 100 gimbal-lock `to_euler`
+  rows, 40 per `from_mat3` branch and 150 `slerp` rows on the lerp branch. A reassociated sum fails 80 `Quat * Quat` or
+  133 `Mat4 * Mat4` rows. The corpus is 145,300 rows.
+- **Tests:** 92 assertions per tier (identities exact, round trips, composition, `slerp`'s shorter arc bit for bit,
+  aliasing).
+- **Measurement:** the core's clock changes by up to 2× between bursts, which misled one comparison (a column-pointer
+  `Mat4 * Mat4`, slower in an A/B and dropped). Speedups are now A/B in one run and figures the minimum of three:
+  `Quat * Quat` 57 ns, `Mat4 * Mat4` 144, `slerp` 529; part 1's `normalize` gain restated as 38 → 23 ns a call.
+- **Gates:** every step exits 0 in 289 s, one parity line (145,300 rows) on all four runs; coverage 101 of 101.
 
 **M1b part 1, 2026-12-02** (`port-parity.md` §13):
 - **`src/vecmath.cyr`:** the six types (`SharVec2`, `SharVec3`, `SharVec4`, `SharQuat`, `SharMat3`, `SharMat4`, packed
@@ -49,8 +66,9 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
   length) fails 326 rows. The corpus is 122,628 rows.
 - **Tests and benches:** `tests/vecmath.tcyr` (61 assertions, the same in both tiers: exact cases, normalize as
   `· (1 / length)`, what `try_normalize` refuses, signs of zero, the unit-norm invariant, aliasing, `acos_approx`);
-  `tests/vecmath.bcyr`. Writing `dot` and `length_recip` out in the normalizations: `normalize` 79 → 53 ns, the same
-  bits. Coverage runs for the first time: 100% of functions executed.
+  `tests/vecmath.bcyr`. Writing `dot` and `length_recip` out in the normalizations makes `normalize` faster with the
+  same bits (38 → 23 ns a call, as re-measured at part 2). Coverage runs for the first time: 100% of functions
+  executed.
 - **Gates:** every step exits 0 in 564 s, one parity summary line (122,628 rows) on ELF, `--bounds`, PE and aarch64,
   10 test files on each. `docs/benchmarks-rust-v-cyrius.md` is new: the 35 Rust benches awaiting their twins, and the
   vector layer's.
@@ -313,10 +331,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1b part 2: the quaternion and matrix operations in `src/vecmath.cyr` (`from_axis_angle`, `from_rotation_x/y/z`,
-`from_euler` / `to_euler` XYZ through `Mat3::from_quat`, `from_mat3`, `inverse`, `Quat * Quat`, `Quat * Vec3`,
-`normalize`, `is_finite`, `slerp` on `acos_approx`; `Mat4::from_rotation_translation`, `col`, `Mat4 * Vec4`,
-`Mat4 * Mat4`, `transform_point3`; `Mat3::from_cols`), their rows in both tiers against `glam.py`, and the unit-norm
-and round-trip invariants. Then part 3, probe P4: 10⁶ seeded inputs per operation on three targets, compared by
-digest with `glam.py` (the corpus keeps its smaller row set), `acos_approx` against `acosf` over every f32 in [−1, 1],
-and the SSE2 order's disagreement rate (class F); and part 4, the types' JSON and Debug and the `f32v4` column product.
+M1b part 3, probe P4: 10⁶ seeded inputs per operation, in both tiers, on three targets, compared by digest with
+`glam.py` (the corpus keeps its smaller row set); `acos_approx` against the correctly rounded `acosf` over every f32
+in [−1, 1] (D15's evidence for keeping the polynomial); and the SSE2 order's disagreement rate per operation (class
+F's x86_64 model). Then part 4: the vector types' JSON shapes (glam's arrays) and Debug, and the `f32v4` column
+product for `Mat4 * Mat4`, measured as an A/B.

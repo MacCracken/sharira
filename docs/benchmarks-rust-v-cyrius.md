@@ -5,10 +5,12 @@ copied as text: no Rust is built or run for this file (ADR 001). Each Cyrius twi
 in `tests/<module>.bcyr`, which `scripts/gen_f64.py` transforms into `tests/f64/` so the f64 tier is measured by the
 same code. Speed is measured, never gated; a claim of a speedup carries its numbers here and in the CHANGELOG.
 
-**Method.** `taskset -c 3 cyrius bench <file>` on one core, two runs agreeing within 2 ns, the later one recorded. A
-bench runs its operation 10⁶ times over 1,024 varied inputs, folds every result into a sum so nothing is dropped, and
-is read against a floor: the same loop with no call. Probe P9 (`port-parity.md` §6) measured the primitives and the
-FK and IK skeletons the same way before their modules existed.
+**Method.** `taskset -c 3 cyrius bench <file>` on one core. A bench runs its operation 10⁶ times over 1,024 varied
+inputs, folds every result into a sum so nothing is dropped, and is read against a floor: the same loop with no call.
+This machine's core clock changes between bursts by up to 2× (M1b part 2 found it: the same loop read 118 and 250 ns
+minutes apart), so a figure is the minimum of three runs, the full-clock one, and a speedup is measured as an A/B of
+both forms in one run, alternating, eight passes. Probe P9 (`port-parity.md` §6) measured the primitives and the FK
+and IK skeletons before their modules existed.
 
 ## The 35 Rust benches
 
@@ -53,22 +55,42 @@ FK and IK skeletons the same way before their modules existed.
 ## Cyrius only: the vector layer (M1b)
 
 glam's operations have no bench in sharira 1.2.0; in Rust they inline into their callers, so there is no Rust figure
-to set beside these. `tests/vecmath.bcyr`, 2026-12-02 (M1b part 1), in ns per call including the loop:
+to set beside these. `tests/vecmath.bcyr` and its transformed twin, 2026-12-02 (M1b part 2), in ns per call including
+the loop, each the minimum of three runs:
 
 | Operation | f32 tier | f64 tier | Above the floor (f32) |
 |---|---|---|---|
-| the floor: two records' addresses and x loads | 23 | 23 | — |
-| `Vec3::add` | 36 | 36 | 13 |
-| `Vec3::dot` | 35 | 35 | 12 |
-| `Vec3::cross` | 47 | 46 | 24 |
-| `Vec3::length` | 42 | 41 | 19 |
-| `Vec3::normalize` | 55 | 50 | 32 |
-| `Vec3::try_normalize` | 62 | 63 | 39 |
-| `Vec3::normalize_or_zero` | 61 | 59 | 38 |
+| the Vec3 loop's floor: two records' addresses and loads | 11 | 12 | — |
+| `Vec3::add` | 18 | 18 | 7 |
+| `Vec3::dot` | 18 | 17 | 7 |
+| `Vec3::cross` | 23 | 23 | 12 |
+| `Vec3::length` | 23 | 20 | 12 |
+| `Vec3::normalize` | 34 | 29 | 23 |
+| `Vec3::try_normalize` | 40 | 41 | 29 |
+| `Vec3::normalize_or_zero` | 41 | 42 | 30 |
+| the Quat and Mat4 loop's floor: six records' addresses and three loads | 31 | 31 | — |
+| `Quat * Quat` | 57 | 57 | 26 |
+| `Quat * Vec3` (`rotate`) | 66 | 68 | 35 |
+| `Quat::from_axis_angle` (one `sin_cos`) | 229 | 175 | 198 |
+| `Quat::from_euler` (three `sin_cos`) | 643 | 481 | 612 |
+| `Quat::to_euler` (three `atan2`) | 583 | 488 | 552 |
+| `Quat::slerp` (`acos_approx`, three `sin`) | 529 | 557 | 498 |
+| `Quat::from_mat3` | 62 | 57 | 31 |
+| `Mat3::from_quat` | 57 | 55 | 26 |
+| `Mat4::from_rotation_translation` | 63 | 61 | 32 |
+| `Mat4 * Mat4` | 144 | 141 | 113 |
+| `Mat4::transform_point3` | 50 | 50 | 19 |
+
+The transcendental operations cost what their correctly rounded primitives cost (P9: 72–162 ns each at binary32,
+45–141 at binary64); binary32 pays for the midpoint test on top of the binary64 value. The f64 tier's `slerp` takes
+the correctly rounded `acos` where the f32 tier evaluates glam's polynomial. `Mat4 * Mat4` costs what P9 measured at
+M0 (111 ns above the floor).
 
 **Bit-identical speedups.** The normalizations write glam's `dot` and `length_recip` out in one body instead of nesting
-four calls, with the same bits (all 35,238 `vecmath` rows unchanged): `normalize` 79 → 53 ns, `try_normalize`
-88 → 62 ns (95 → 62 ns at f64), `length` 48 → 42 ns.
+four calls, with the same bits (every `vecmath` row unchanged): `normalize` 38 → 23 ns a call (A/B, M1b part 2). Part
+1's first figures for it (79 → 53 ns, loop included) were taken at the lower clock. A second rewrite, reaching
+`Mat4 * Mat4`'s columns through the layout helpers instead of two-level field paths (`a.x_axis.x`), was slower (167
+against 118 ns in the A/B) and was not kept.
 
 **What the numbers are.** Each Cyrius float operation costs about 11 instructions, every operand moved between a
 general register and XMM (P9's disassembly, port plan §3.4), and every function call about 3 ns. glam's operations are
