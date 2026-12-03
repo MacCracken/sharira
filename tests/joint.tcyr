@@ -231,6 +231,175 @@ fn joints() {
     return 0;
 }
 
+# ── text (M2a part 2b) ──
+
+var _t_hdr[24];
+var _t_buf[4096];
+
+# A builder over the 4096-byte test buffer, filled with 0xAA first.
+fn sbuf() {
+    var k = 0;
+    while (k < 4096) {
+        store8(&_t_buf + k, 170);
+        k = k + 1;
+    }
+    return shar_sb_on(&_t_hdr, &_t_buf, 4096);
+}
+
+# 1 when builder sb holds exactly the C string want.
+fn holds(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# Limits with x from 0.5 to 2 and z from -1 to 1, y free: values every tier prints the same.
+fn sample_limits(l: *SharJointLimits) {
+    shar_joint_limits_free(l);
+    l.has_x = 1;
+    l.x.min_rad = f32_from(0.5);
+    l.x.max_rad = f32_from(2.0);
+    l.has_z = 1;
+    l.z.min_rad = f32_from(-1.0);
+    l.z.max_rad = f32_from(1.0);
+    return 0;
+}
+
+# A planar wrist between bones 3 and 4, with no limits.
+fn sample_joint(j: *SharJoint) {
+    j.name = "wrist";
+    j.name_len = 5;
+    j.joint_type = SHAR_JOINT_TYPE_PLANAR;
+    j.parent_bone = 3;
+    j.child_bone = 4;
+    shar_joint_limits_free(_shar_joint_limits_at(j));
+    j.stiffness = f32_from(0.5);
+    j.damping = f32_from(0.25);
+    return 0;
+}
+
+# serde's text of JointType, AxisLimit, JointLimits and Joint, both ways: the exact text, the round trip, an axis left
+# out, the name buffer, and a refused document leaving its target as it was.
+fn text_json() {
+    test_group("joint: JSON");
+    var sb = sbuf();
+    shar_joint_type_to_json(sb, SHAR_JOINT_TYPE_HINGE);
+    assert(holds(sb, "\"Hinge\"") == 1, "a unit variant is its name");
+    var t, v = shar_joint_type_from_json("{\"Fixed\":null}", 14);
+    assert(is_ok(t) == 1 && v == SHAR_JOINT_TYPE_FIXED, "or the one-member object");
+    var t1, v1 = shar_joint_type_from_json("\"hinge\"", 7);
+    assert(is_ok(t1) == 0 && v1 == SHAR_ERR_DESERIALIZE, "names are case-sensitive");
+    sb = sbuf();
+    assert_eq(shar_joint_type_to_json(sb, SHAR_JOINT_TYPE_COUNT), 0 - 1, "no member: -1");
+    assert_eq(load64(sb + 8), 0, "and nothing written");
+    var a: SharAxisLimit;
+    var b: SharAxisLimit;
+    a.min_rad = f32_from(0.5);
+    a.max_rad = f32_from(2.0);
+    sb = sbuf();
+    shar_axis_limit_to_json(sb, &a);
+    assert(holds(sb, "{\"min_rad\":0.5,\"max_rad\":2.0}") == 1, "an AxisLimit");
+    var t2, e2 = shar_axis_limit_from_json(load64(sb), load64(sb + 8), &b);
+    assert(is_ok(t2) == 1 && memeq(&a, &b, sizeof(SharAxisLimit)) == 1, "reads back");
+    var l: SharJointLimits;
+    var r: SharJointLimits;
+    sample_limits(&l);
+    sb = sbuf();
+    shar_joint_limits_to_json(sb, &l);
+    var want = "{\"x\":{\"min_rad\":0.5,\"max_rad\":2.0},\"y\":null,\"z\":{\"min_rad\":-1.0,\"max_rad\":1.0}}";
+    assert(holds(sb, want) == 1, "JointLimits: an absent axis is null");
+    var t3, e3 = shar_joint_limits_from_json(load64(sb), load64(sb + 8), &r);
+    assert(is_ok(t3) == 1 && r.has_x == 1 && r.has_y == 0 && r.has_z == 1, "reads back, y None");
+    var lz: f32 = r.z.min_rad;
+    assert(lz == f32_from(-1.0), "z's bounds");
+    var t4, e4 = shar_joint_limits_from_json("{}", 2, &r);
+    assert(is_ok(t4) == 1 && r.has_x == 0 && r.has_y == 0 && r.has_z == 0, "every axis left out: all None");
+    var keep: SharJointLimits;
+    memcpy(&keep, &r, sizeof(SharJointLimits));
+    var t5, e5 = shar_joint_limits_from_json("{\"x\":{\"min_rad\":1}}", 19, &r);
+    assert(is_ok(t5) == 0 && memeq(&keep, &r, sizeof(SharJointLimits)) == 1, "an axis missing a bound: untouched");
+    var j: SharJoint;
+    var k: SharJoint;
+    sample_joint(&j);
+    sb = sbuf();
+    shar_joint_to_json(sb, &j);
+    var jw = "{\"name\":\"wrist\",\"joint_type\":\"Planar\",\"parent_bone\":3,\"child_bone\":4,";
+    var jw2 = "\"limits\":{\"x\":null,\"y\":null,\"z\":null},\"stiffness\":0.5,\"damping\":0.25}";
+    var whole = alloc(strlen(jw) + strlen(jw2) + 1);
+    memcpy(whole, jw, strlen(jw));
+    memcpy(whole + strlen(jw), jw2, strlen(jw2) + 1);
+    assert(holds(sb, whole) == 1, "a Joint");
+    var nb[32];
+    var t6, e6 = shar_joint_from_json(load64(sb), load64(sb + 8), &k, &nb, 32);
+    assert(is_ok(t6) == 1 && k.joint_type == SHAR_JOINT_TYPE_PLANAR && k.child_bone == 4, "reads back");
+    assert(k.name == &nb && k.name_len == 5 && memeq(k.name, "wrist", 5) == 1, "the name in the caller's buffer");
+    memcpy(&j, &k, sizeof(SharJoint));
+    var t7, e7 = shar_joint_from_json(load64(sb), load64(sb + 8), &k, &nb, 4);
+    assert(is_ok(t7) == 0 && e7 == SHAR_ERR_BUFFER_TOO_SMALL, "a name buffer too small");
+    assert(memeq(&j, &k, sizeof(SharJoint)) == 1, "leaves the joint as it was");
+    var knee: SharJoint;
+    shar_joint_human_knee(&knee, 0, 1);
+    sb = sbuf();
+    shar_joint_to_json(sb, &knee);
+    var t8, e8 = shar_joint_from_json(load64(sb), load64(sb + 8), &k, &nb, 32);
+    var lx: f32 = k.limits.x.max_rad;
+    var kx: f32 = knee.limits.x.max_rad;
+    assert(is_ok(t8) == 1 && k.limits.has_x == 1 && k.limits.has_y == 0 && lx == kx, "the knee round-trips");
+    knee.joint_type = 0 - 1;
+    sb = sbuf();
+    assert_eq(shar_joint_to_json(sb, &knee), 0 - 1, "a joint type that is no member: -1");
+    assert_eq(load64(sb + 8), 0, "and nothing written");
+    return 0;
+}
+
+# The derived Debug of the four types, compact and alternate, Some(AxisLimit { … }) nested two levels in.
+fn text_debug() {
+    test_group("joint: Debug");
+    var sb = sbuf();
+    shar_joint_type_debug(sb, SHAR_JOINT_TYPE_SADDLE);
+    assert(holds(sb, "Saddle") == 1, "a unit variant's name");
+    var a: SharAxisLimit;
+    a.min_rad = f32_from(0.5);
+    a.max_rad = f32_from(2.0);
+    sb = sbuf();
+    shar_axis_limit_debug(sb, &a, 1, 0);
+    assert(holds(sb, "AxisLimit {\n    min_rad: 0.5,\n    max_rad: 2.0,\n}") == 1, "AxisLimit, alternate");
+    var l: SharJointLimits;
+    sample_limits(&l);
+    sb = sbuf();
+    shar_joint_limits_debug(sb, &l, 0, 0);
+    var c1 = "JointLimits { x: Some(AxisLimit { min_rad: 0.5, max_rad: 2.0 }), y: None, ";
+    var c2 = "z: Some(AxisLimit { min_rad: -1.0, max_rad: 1.0 }) }";
+    var c = alloc(strlen(c1) + strlen(c2) + 1);
+    memcpy(c, c1, strlen(c1));
+    memcpy(c + strlen(c1), c2, strlen(c2) + 1);
+    assert(holds(sb, c) == 1, "JointLimits, compact");
+    l.has_z = 0;
+    sb = sbuf();
+    shar_joint_limits_debug(sb, &l, 1, 0);
+    var a1 = "JointLimits {\n    x: Some(\n        AxisLimit {\n            min_rad: 0.5,\n";
+    var a2 = "            max_rad: 2.0,\n        },\n    ),\n    y: None,\n    z: None,\n}";
+    var al = alloc(strlen(a1) + strlen(a2) + 1);
+    memcpy(al, a1, strlen(a1));
+    memcpy(al + strlen(a1), a2, strlen(a2) + 1);
+    assert(holds(sb, al) == 1, "JointLimits, alternate: the limit inside Some, two levels in");
+    var j: SharJoint;
+    sample_joint(&j);
+    sb = sbuf();
+    shar_joint_debug(sb, &j, 0, 0);
+    var d1 = "Joint { name: \"wrist\", joint_type: Planar, parent_bone: BoneId(3), child_bone: BoneId(4), ";
+    var d2 = "limits: JointLimits { x: None, y: None, z: None }, stiffness: 0.5, damping: 0.25 }";
+    var dj = alloc(strlen(d1) + strlen(d2) + 1);
+    memcpy(dj, d1, strlen(d1));
+    memcpy(dj + strlen(d1), d2, strlen(d2) + 1);
+    assert(holds(sb, dj) == 1, "Joint, compact");
+    j.joint_type = SHAR_JOINT_TYPE_COUNT;
+    sb = sbuf();
+    assert_eq(shar_joint_debug(sb, &j, 0, 0), 0 - 1, "a joint type that is no member: -1");
+    assert_eq(load64(sb + 8), 0, "and nothing written");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -239,6 +408,8 @@ fn main() {
     clamping();
     violations();
     joints();
+    text_json();
+    text_debug();
     return assert_summary();
 }
 

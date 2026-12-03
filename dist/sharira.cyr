@@ -10889,6 +10889,33 @@ fn shar_joint_type_degrees_of_freedom(k): i64 {
     return 0 - 1;
 }
 
+# ── text (M2a part 2b): JointType, and the field names of the joint's structs ──
+
+# JointType's variant names in declaration order (serde's and Debug's), and the joint structs' field names.
+var _SHAR_JOINT_TYPE_NAMES = "Ball\0Hinge\0Pivot\0Saddle\0Fixed\0Planar\0";
+var _SHAR_AXIS_LIMIT_FIELDS = "min_rad\0max_rad\0";
+var _SHAR_JOINT_LIMITS_FIELDS = "x\0y\0z\0";
+var _SHAR_JOINT_FIELDS = "name\0joint_type\0parent_bone\0child_bone\0limits\0stiffness\0damping\0";
+
+# Appends joint type k as serde_json writes a unit variant: its name in quotes (`"Hinge"`). Returns its length; -1,
+# writing nothing, for a value that is no member. Rust: `serde_json::to_string(&JointType::Hinge)`.
+fn shar_joint_type_to_json(sb, k): i64 {
+    return _shar_jw_variant(sb, _SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, k);
+}
+
+# Reads a JointType document, the n bytes at text: `"Hinge"` or `{"Hinge":null}` (serde's external tagging), as
+# Ok(the member); Err(SHAR_ERR_DESERIALIZE) for anything else (an unknown name, a number, a wrong case),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had. Rust: `serde_json::from_slice::<JointType>(text)`.
+fn shar_joint_type_from_json(text, n): Result {
+    return _shar_variant_from_json(text, n, _SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT);
+}
+
+# Appends joint type k's derived Debug: its name (`Hinge`), in both forms. Returns its length; -1, writing nothing,
+# for a value that is no member. Rust: `format!("{:?}", JointType::Hinge)`.
+fn shar_joint_type_debug(sb, k): i64 {
+    return _shar_dbg_variant(sb, _SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, k);
+}
+
 # --- joint_data.cyr ---
 
 # sharira — joint.rs's preset literals
@@ -11179,6 +11206,237 @@ fn shar_joint_violation(j: *SharJoint, rotation: *SharQuat): i64 {  # f32
     }
     var v: f32 = shar_joint_limits_violation(_shar_joint_limits_at(j), rotation);
     return v;
+}
+
+# ── text (M2a part 2b): serde's derive and Rust's derived Debug ──
+# JSON as serde_json writes and reads 1.2.0's derives (D6, ADR 004): an AxisLimit is `{"min_rad":0.0,"max_rad":1.0}`,
+# JointLimits `{"x":{…},"y":null,"z":null}` (an absent axis `null`, and left out on reading, as serde reads a missing
+# Option), a Joint `{"name":"knee","joint_type":"Hinge","parent_bone":0,"child_bone":1,"limits":{…},"stiffness":0.1,
+# "damping":0.3}`. The readers take serde's map form (any order, unknown members skipped, a repeated or missing
+# required field refused) or its sequence form, and validate nothing past serde's types (ADR 004 point 4). Debug is
+# the derive's: `JointLimits { x: Some(AxisLimit { min_rad: 0.0, max_rad: 2.3561945 }), y: None, z: None }`.
+
+# Appends the limit as serde_json writes an AxisLimit. Returns its length. Rust: `serde_json::to_string(&limit)`.
+fn shar_axis_limit_to_json(sb, a: *SharAxisLimit): i64 {
+    return _shar_jw_fields(sb, a, 2, _SHAR_AXIS_LIMIT_FIELDS);
+}
+
+# Reads an AxisLimit document, the n bytes at text, into *out: Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had; *out is then untouched. The bounds are read as
+# written (inverted or NaN bounds included: clamp copes). Rust: `serde_json::from_slice::<AxisLimit>(text)`.
+fn shar_axis_limit_from_json(text, n, out: *SharAxisLimit): Result {
+    return _shar_fields_from_json(text, n, out, 2, _SHAR_AXIS_LIMIT_FIELDS);
+}
+
+# Appends the derived Debug of the limit at depth: `AxisLimit { min_rad: 0.0, max_rad: 1.5707964 }`; alternate, each
+# field on its own line. Returns its length. Rust: `format!("{:?}", limit)`.
+fn shar_axis_limit_debug(sb, a: *SharAxisLimit, alt, depth): i64 {
+    return _shar_dbg_fields(sb, alt, depth, "AxisLimit", a, 2, _SHAR_AXIS_LIMIT_FIELDS);
+}
+
+# Appends one `Option<AxisLimit>` as serde_json writes it: the limit, or `null` when has is 0. Returns its length.
+fn _shar_jw_axis_opt(sb, has, a: *SharAxisLimit): i64 {
+    if (has == 0) { return _shar_sb_fit(sb, "null", 4); }
+    return shar_axis_limit_to_json(sb, a);
+}
+
+# Appends the limits as serde_json writes JointLimits. Returns its length. Rust: `serde_json::to_string(&limits)`.
+fn shar_joint_limits_to_json(sb, l: *SharJointLimits): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "x", 1);
+    w = w + _shar_jw_axis_opt(sb, l.has_x, _shar_joint_limits_x_at(l));
+    w = w + _shar_jw_key(sb, "y", 0);
+    w = w + _shar_jw_axis_opt(sb, l.has_y, _shar_joint_limits_y_at(l));
+    w = w + _shar_jw_key(sb, "z", 0);
+    w = w + _shar_jw_axis_opt(sb, l.has_z, _shar_joint_limits_z_at(l));
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads one `Option<AxisLimit>` node (0 for a field left out): None (*has 0) for a missing field or `null`, else an
+# AxisLimit into *a (*has 1). 1, or 0.
+#must_use
+fn _shar_axis_opt_read(doc, v, has, a: *SharAxisLimit): i64 {
+    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) {
+        store64(has, 0);
+        return 1;
+    }
+    if (_shar_jr_fields(doc, v, a, 2, _SHAR_AXIS_LIMIT_FIELDS) == 0) { return 0; }
+    store64(has, 1);
+    return 1;
+}
+
+# Reads a JointLimits node of an open document into *out, every field before any is stored (each axis may be left
+# out: serde reads a missing Option as None). 1, or 0 with *out untouched.
+#must_use
+fn _shar_joint_limits_read(doc, v, out: *SharJointLimits): i64 {
+    var slots[24];
+    if (_shar_jr_struct_opt(v, _SHAR_JOINT_LIMITS_FIELDS, 3, &slots, 7) == 0) { return 0; }
+    var rec: SharJointLimits;
+    shar_joint_limits_free(&rec);
+    var hx[8];
+    var hy[8];
+    var hz[8];
+    if (_shar_axis_opt_read(doc, load64(&slots), &hx, _shar_joint_limits_x_at(&rec)) == 0) { return 0; }
+    if (_shar_axis_opt_read(doc, load64(&slots + 8), &hy, _shar_joint_limits_y_at(&rec)) == 0) { return 0; }
+    if (_shar_axis_opt_read(doc, load64(&slots + 16), &hz, _shar_joint_limits_z_at(&rec)) == 0) { return 0; }
+    rec.has_x = load64(&hx);
+    rec.has_y = load64(&hy);
+    rec.has_z = load64(&hz);
+    memcpy(out, &rec, sizeof(SharJointLimits));
+    return 1;
+}
+
+# Reads a JointLimits document, the n bytes at text, into *out: Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had; *out is then untouched. Rust:
+# `serde_json::from_slice::<JointLimits>(text)`.
+fn shar_joint_limits_from_json(text, n, out: *SharJointLimits): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharJointLimits;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_joint_limits_read(&doc, _shar_json_root(&doc), &rec) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharJointLimits));
+    return Ok(0);
+}
+
+# Appends one `Option<AxisLimit>`'s Debug at depth: `None`, or `Some(AxisLimit { … })`. Returns its length.
+fn _shar_dbg_axis_opt(sb, has, a: *SharAxisLimit, alt, depth): i64 {
+    if (has == 0) { return _shar_dbg_text(sb, "None"); }
+    var w = _shar_dbg_text(sb, "Some");
+    w = w + _shar_dbg_tfield(sb, alt, depth, 1);
+    w = w + shar_axis_limit_debug(sb, a, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
+}
+
+# Appends the derived Debug of the limits at depth: `JointLimits { x: Some(AxisLimit { … }), y: None, z: None }`;
+# alternate, each field on its own lines. Returns its length. Rust: `format!("{:?}", limits)`.
+fn shar_joint_limits_debug(sb, l: *SharJointLimits, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "JointLimits");
+    w = w + _shar_dbg_field(sb, alt, depth, "x", 1);
+    w = w + _shar_dbg_axis_opt(sb, l.has_x, _shar_joint_limits_x_at(l), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "y", 0);
+    w = w + _shar_dbg_axis_opt(sb, l.has_y, _shar_joint_limits_y_at(l), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "z", 0);
+    w = w + _shar_dbg_axis_opt(sb, l.has_z, _shar_joint_limits_z_at(l), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 3);
+}
+
+# Appends the joint as serde_json writes a Joint. Returns its length; -1, writing nothing, when its joint_type is no
+# JointType member (no Rust value has one). Rust: `serde_json::to_string(&joint)`.
+fn shar_joint_to_json(sb, j: *SharJoint): i64 {
+    if (_shar_name_at(_SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, j.joint_type) == 0) { return 0 - 1; }
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "name", 1);
+    w = w + _shar_jw_str(sb, j.name, j.name_len);
+    w = w + _shar_jw_key(sb, "joint_type", 0);
+    w = w + shar_joint_type_to_json(sb, j.joint_type);
+    w = w + _shar_jw_key(sb, "parent_bone", 0);
+    w = w + _shar_jw_u64(sb, j.parent_bone);
+    w = w + _shar_jw_key(sb, "child_bone", 0);
+    w = w + _shar_jw_u64(sb, j.child_bone);
+    w = w + _shar_jw_key(sb, "limits", 0);
+    w = w + shar_joint_limits_to_json(sb, _shar_joint_limits_at(j));
+    w = w + _shar_jw_key(sb, "stiffness", 0);
+    var k: f32 = j.stiffness;
+    w = w + _shar_jw_num(sb, k);
+    w = w + _shar_jw_key(sb, "damping", 0);
+    var c: f32 = j.damping;
+    w = w + _shar_jw_num(sb, c);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a Joint node of an open document into *out, every field before any is stored; its name's bytes (still in the
+# document's tree) go to *np and *nn, and out.name is left for the caller to set. 1, or 0 with *out untouched.
+#must_use
+fn _shar_joint_read(doc, v, out: *SharJoint, np, nn): i64 {
+    var slots[64];
+    if (_shar_jr_struct(v, _SHAR_JOINT_FIELDS, 7, &slots) == 0) { return 0; }
+    var rec: SharJoint;
+    var kind[8];
+    var parent[8];
+    var child[8];
+    var k: f32 = f32_from(0.0);
+    var c: f32 = f32_from(0.0);
+    if (_shar_jr_str(load64(&slots), np, nn) == 0) { return 0; }
+    if (_shar_jr_unit(load64(&slots + 8), _SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, &kind) == 0) { return 0; }
+    if (_shar_jr_uint(load64(&slots + 16), SHAR_BONE_ID_MAX, &parent) == 0) { return 0; }
+    if (_shar_jr_uint(load64(&slots + 24), SHAR_BONE_ID_MAX, &child) == 0) { return 0; }
+    if (_shar_joint_limits_read(doc, load64(&slots + 32), _shar_joint_limits_at(&rec)) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 40), &k) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 48), &c) == 0) { return 0; }
+    rec.name = 0;
+    rec.name_len = 0;
+    rec.joint_type = load64(&kind);
+    rec.parent_bone = load64(&parent);
+    rec.child_bone = load64(&child);
+    rec.stiffness = k;
+    rec.damping = c;
+    memcpy(out, &rec, sizeof(SharJoint));
+    return 1;
+}
+
+# Reads a Joint document, the n bytes at text, into *out, its name decoded into the caller's buffer (cap bytes at buf,
+# which out.name then points into: Rust's String, owned by the caller here): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a
+# document serde refuses, Err(SHAR_ERR_BUFFER_TOO_SMALL) for a name longer than cap, Err(SHAR_ERR_OUT_OF_MEMORY) when
+# the tree can't be had; *out and buf are then untouched. Rust: `serde_json::from_slice::<Joint>(text)`.
+fn shar_joint_from_json(text, n, out: *SharJoint, buf, cap): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharJoint;
+    var np[8];
+    var nn[8];
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_joint_read(&doc, _shar_json_root(&doc), &rec, &np, &nn) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    if (e == SHAR_ERR_NONE && load64(&nn) > cap) { e = SHAR_ERR_BUFFER_TOO_SMALL; }
+    if (e == SHAR_ERR_NONE) {
+        memcpy(buf, load64(&np), load64(&nn));
+        rec.name = buf;
+        rec.name_len = load64(&nn);
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharJoint));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the joint at depth: `Joint { name: "knee", joint_type: Hinge, parent_bone: BoneId(0),
+# child_bone: BoneId(1), limits: JointLimits { … }, stiffness: 0.1, damping: 0.3 }`; alternate, each field on its own
+# lines. Returns its length; -1, writing nothing, when its joint_type is no member. Rust: `format!("{:?}", joint)`.
+fn shar_joint_debug(sb, j: *SharJoint, alt, depth): i64 {
+    if (_shar_name_at(_SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, j.joint_type) == 0) { return 0 - 1; }
+    var w = _shar_dbg_text(sb, "Joint");
+    w = w + _shar_dbg_field(sb, alt, depth, "name", 1);
+    w = w + _shar_debug_str(sb, j.name, j.name_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "joint_type", 0);
+    w = w + shar_joint_type_debug(sb, j.joint_type);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "parent_bone", 0);
+    w = w + shar_bone_id_debug(sb, j.parent_bone, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "child_bone", 0);
+    w = w + shar_bone_id_debug(sb, j.child_bone, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "limits", 0);
+    w = w + shar_joint_limits_debug(sb, _shar_joint_limits_at(j), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "stiffness", 0);
+    var k: f32 = j.stiffness;
+    w = w + _shar_dbg_num(sb, k);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "damping", 0);
+    var c: f32 = j.damping;
+    w = w + _shar_dbg_num(sb, c);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 7);
 }
 
 # --- layout_shared_data.cyr ---

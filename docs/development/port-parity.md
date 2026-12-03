@@ -1256,3 +1256,67 @@ Surface parity: joint 22 of 34, the 12 text forms listed for part 2b. Rust tests
 **The gates:** every step exits 0 in 416 s, with the same parity line on all four runs (198,319 rows); the PE step
 needed no rerun. The first run failed lint on two generated layout-test lines that the new `_item_at` names pushed past
 120 characters, and the audit with it; layout.py now wraps a long generated line's message onto a continuation line.
+
+## 21. M2a part 2b: the joint's text (2026-12-03)
+
+**JSON**, as serde_json reads and writes 1.2.0's derives:
+
+| Type | Writer | Reader |
+|---|---|---|
+| `JointType` (shared) | `"Hinge"` | `"Hinge"` or `{"Hinge":null}`; names case-sensitive |
+| `AxisLimit` | `{"min_rad":…,"max_rad":…}` | map or sequence form; bounds read as written (`clamp` copes with any) |
+| `JointLimits` | each axis an `AxisLimit` or `null` | an axis may be `null` or left out (`None`): `{}` is all three `None` |
+| `Joint` | `{"name":…,"joint_type":"Hinge","parent_bone":0,"child_bone":1,"limits":{…},"stiffness":…,"damping":…}` | every field required; the name decoded into the caller's buffer, as a lone `Bone`'s |
+
+The writer and Debug of a `Joint` whose `joint_type` is no member return −1 and write nothing (no Rust value has
+one), as `JointType`'s own writers do.
+
+**Debug**: the derives' forms. `JointLimits { x: Some(AxisLimit { min_rad: 0.5, max_rad: 2.0 }), y: None, z: None }`,
+the limit nested two levels in the alternate form, and the `Joint` around it three.
+
+**Rows**, class A, all ok on the first run (the corpus is 201,303):
+
+| Rows | Count |
+|---|---|
+| `json::JointType::to_json` / `from_json` | 6 / 24 |
+| `json::AxisLimit::…` (f32; f64 `AxisLimit64`) | 60 / 420 (60 / 420) |
+| `json::JointLimits::…` (f32; f64) | 61 / 427 (61 / 427) |
+| `json::Joint::…` (f32; f64) | 42 / 420 (42 / 420) |
+| `Debug<JointType>`, `Debug<AxisLimit>`, `Debug<JointLimits>`, `Debug<Joint>` (and `…64`) | 6, 12, 16, 16 (12, 16, 16) |
+
+Readers take each written text, and the variants serde reads the same way:
+
+- an axis left out, and the sequence forms;
+- reordered and unknown members;
+- `{"Fixed":null}` for a joint type.
+
+And they refuse:
+
+- a wrong case and an unknown variant;
+- a missing field, including a missing `limits`;
+- a short sequence;
+- a parent past `u16`;
+- `null` where a float belongs.
+
+Every earlier json and debug row is byte-identical.
+
+**It bites.** Four mutations at once fail 490 rows:
+
+- the axes required: the limits and joint readers;
+- `{}` written for an absent axis: the writers;
+- the `Some(AxisLimit …)` nested one level too shallow: `Debug<JointLimits>` and `Debug<Joint>`;
+- stiffness and damping swapped: the joint writers.
+
+**Tests.** `tests/joint.tcyr` reaches 64 assertions per tier. The new ones cover:
+
+- the exact texts and round trips (the knee round-trips without a text check, since its 3π/4 bound prints
+  differently at each width);
+- `{}` read as all `None`;
+- an axis missing a bound leaving the target untouched;
+- the name buffer too small;
+- a joint type that is no member writing nothing;
+- the alternate nesting.
+
+Surface parity: joint 34 of 34.
+
+**The gates:** every step exits 0 in 420 s, with the same parity line on all four runs (201,303 rows).

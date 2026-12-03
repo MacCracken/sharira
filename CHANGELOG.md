@@ -45,6 +45,12 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **joint, text forms** (M2a part 2b): JSON both ways and Debug for `JointType` (shared: `"Hinge"` or
+  `{"Hinge":null}`), `AxisLimit`, `JointLimits` (an axis `null` or left out is `None`) and `Joint` (its name decoded
+  into the caller's buffer), as serde_json and the derives write them, both tiers. A joint whose type is no member
+  writes nothing (−1).
+  - 2,984 rows, all ok on the first run; four mutations fail 490. The suite has 64 assertions per tier.
+  - Surface parity: joint 34 of 34.
 - **joint** (M2a part 2a): `SharJointType` (shared, append-only) with `degrees_of_freedom` (−1 for a value that is
   no member); `SharAxisLimit` (`new`, `clamp` with 1.2.0's never-panicking rule, `range_degrees`); `SharJointLimits`
   (`free`, `hinge`, `clamp_rotation` and `violation` through glam's XYZ Euler path); `SharJoint` (`human_knee`,

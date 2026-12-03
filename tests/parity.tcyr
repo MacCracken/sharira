@@ -513,6 +513,24 @@ fn _par_json(fp, fl): i64 {
         if ((sk % 100) % 2 == 0) { return r; }
         return _par_text(sb, r);
     }
+    if (_par_eq(fp, fl, "json::JointType::to_json") == 1) {
+        return _par_text(sb, shar_joint_type_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "json::JointType::from_json") == 1) {
+        var lj[8];
+        var jp = _par_in_bytes(0, &lj);
+        if (jp == 0) { return 0 - 1; }
+        var tj, vj = shar_joint_type_from_json(jp, load64(&lj));
+        if (tj == Err) { _par_got_err(vj); } else { _par_got_i(vj); }
+        return 1;
+    }
+    var jk = _par_jtext_kind(fp, fl);
+    if (jk > 0) {
+        var rj = 0;
+        if (jk > 100) { rj = _par_jtext64(sb, jk - 100, 0); } else { rj = _par_jtext32(sb, jk, 0); }
+        if ((jk % 100) % 2 == 0) { return rj; }
+        return _par_text(sb, rj);
+    }
     return _par_json_read(fp, fl);
 }
 
@@ -564,6 +582,10 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var sk = _par_sktext_kind(fp, fl);
     if (sk > 100) { return _par_sktext64(sb, sk - 100, alt); }
     if (sk > 0) { return _par_sktext32(sb, sk, alt); }
+    if (_par_eq(fp, fl, "Debug<JointType>") == 1) { return shar_joint_type_debug(sb, _par_in(0)); }
+    var jk = _par_jtext_kind(fp, fl);
+    if (jk > 100) { return _par_jtext64(sb, jk - 100, alt); }
+    if (jk > 0) { return _par_jtext32(sb, jk, alt); }
     if (_par_eq(fp, fl, "Debug<[f32; 3]>") == 1 || _par_eq(fp, fl, "Debug<Vec<f32>>") == 1) {
         return _shar_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 0), _par_in_n);
     }
@@ -2069,6 +2091,178 @@ fn _par_joint64(fp, fl): i64 {
         _par_got_f(load64(&c));
         return 1;
     }
+    return 0;
+}
+
+# Builds the joint whose inputs start at 0 (name, joint type, parent, child, limits (9), stiffness, damping) into j;
+# its name is a fresh copy of the input. 1, or -1.
+fn _par_jbuild32(j: *SharJoint): i64 {
+    var lw[8];
+    var np = _par_in_bytes(0, &lw);
+    if (np == 0) { return 0 - 1; }
+    j.name = np;
+    j.name_len = load64(&lw);
+    j.joint_type = _par_in(1);
+    j.parent_bone = _par_in(2);
+    j.child_bone = _par_in(3);
+    _par_limits32(_shar_joint_limits_at(j), 4);
+    var k: f32 = _par_in(13);
+    var c: f32 = _par_in(14);
+    j.stiffness = k;
+    j.damping = c;
+    return 1;
+}
+
+# One f32-tier joint text row: which 1 / 2 an AxisLimit's writer / reader, 3 / 4 JointLimits', 5 / 6 a Joint's, and
+# 7, 8, 9 their Debug in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_jtext32(sb, which, alt): i64 {
+    if (which == 1 || which == 7) {
+        var a: SharAxisLimit;
+        _par_vin(&a, 0, 2);
+        if (which == 1) { return shar_axis_limit_to_json(sb, &a); }
+        return shar_axis_limit_debug(sb, &a, alt, 0);
+    }
+    if (which == 3 || which == 8) {
+        var l: SharJointLimits;
+        _par_limits32(&l, 0);
+        if (which == 3) { return shar_joint_limits_to_json(sb, &l); }
+        return shar_joint_limits_debug(sb, &l, alt, 0);
+    }
+    if (which == 5 || which == 9) {
+        var j: SharJoint;
+        if (_par_jbuild32(&j) < 0) { return 0 - 1; }
+        if (which == 5) { return shar_joint_to_json(sb, &j); }
+        return shar_joint_debug(sb, &j, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var ra: SharAxisLimit;
+        var t, e = shar_axis_limit_from_json(dp, load64(&lw), &ra);
+        if (t == Err) { _par_got_err(e); } else { _par_vout(&ra, 2); }
+        return 1;
+    }
+    if (which == 4) {
+        var rl: SharJointLimits;
+        var t2, e2 = shar_joint_limits_from_json(dp, load64(&lw), &rl);
+        if (t2 == Err) { _par_got_err(e2); } else { _par_limits32_out(&rl); }
+        return 1;
+    }
+    var rj: SharJoint;
+    var nb[256];
+    var t3, e3 = shar_joint_from_json(dp, load64(&lw), &rj, &nb, 256);
+    if (t3 == Err) {
+        _par_got_err(e3);
+        return 1;
+    }
+    _par_got_text(rj.name, rj.name_len);
+    _par_got_i(rj.joint_type);
+    _par_got_i(rj.parent_bone);
+    _par_got_i(rj.child_bone);
+    _par_limits32_out(_shar_joint_limits_at(&rj));
+    var k: f32 = rj.stiffness;
+    var c: f32 = rj.damping;
+    _par_got_g(load32(&k));
+    _par_got_g(load32(&c));
+    return 1;
+}
+
+# Builds the joint whose inputs start at 0 (name, joint type, parent, child, limits (9), stiffness, damping) into j;
+# its name is a fresh copy of the input. 1, or -1.
+fn _par_jbuild64(j: *Shar64Joint): i64 {
+    var lw[8];
+    var np = _par_in_bytes(0, &lw);
+    if (np == 0) { return 0 - 1; }
+    j.name = np;
+    j.name_len = load64(&lw);
+    j.joint_type = _par_in(1);
+    j.parent_bone = _par_in(2);
+    j.child_bone = _par_in(3);
+    _par_limits64(_shar64_joint_limits_at(j), 4);
+    var k: f64 = _par_in(13);
+    var c: f64 = _par_in(14);
+    j.stiffness = k;
+    j.damping = c;
+    return 1;
+}
+
+# One f64-tier joint text row: which 1 / 2 an AxisLimit's writer / reader, 3 / 4 JointLimits', 5 / 6 a Joint's, and
+# 7, 8, 9 their Debug in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_jtext64(sb, which, alt): i64 {
+    if (which == 1 || which == 7) {
+        var a: Shar64AxisLimit;
+        _par_vin64(&a, 0, 2);
+        if (which == 1) { return shar64_axis_limit_to_json(sb, &a); }
+        return shar64_axis_limit_debug(sb, &a, alt, 0);
+    }
+    if (which == 3 || which == 8) {
+        var l: Shar64JointLimits;
+        _par_limits64(&l, 0);
+        if (which == 3) { return shar64_joint_limits_to_json(sb, &l); }
+        return shar64_joint_limits_debug(sb, &l, alt, 0);
+    }
+    if (which == 5 || which == 9) {
+        var j: Shar64Joint;
+        if (_par_jbuild64(&j) < 0) { return 0 - 1; }
+        if (which == 5) { return shar64_joint_to_json(sb, &j); }
+        return shar64_joint_debug(sb, &j, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var ra: Shar64AxisLimit;
+        var t, e = shar64_axis_limit_from_json(dp, load64(&lw), &ra);
+        if (t == Err) { _par_got_err(e); } else { _par_vout64(&ra, 2); }
+        return 1;
+    }
+    if (which == 4) {
+        var rl: Shar64JointLimits;
+        var t2, e2 = shar64_joint_limits_from_json(dp, load64(&lw), &rl);
+        if (t2 == Err) { _par_got_err(e2); } else { _par_limits64_out(&rl); }
+        return 1;
+    }
+    var rj: Shar64Joint;
+    var nb[256];
+    var t3, e3 = shar64_joint_from_json(dp, load64(&lw), &rj, &nb, 256);
+    if (t3 == Err) {
+        _par_got_err(e3);
+        return 1;
+    }
+    _par_got_text(rj.name, rj.name_len);
+    _par_got_i(rj.joint_type);
+    _par_got_i(rj.parent_bone);
+    _par_got_i(rj.child_bone);
+    _par_limits64_out(_shar64_joint_limits_at(&rj));
+    var k: f64 = rj.stiffness;
+    var c: f64 = rj.damping;
+    _par_got_f(load64(&k));
+    _par_got_f(load64(&c));
+    return 1;
+}
+
+# The joint text row fp names: 1 / 2 an AxisLimit's writer / reader, 3 / 4 JointLimits', 5 / 6 a Joint's, 7, 8, 9
+# their Debug (`Debug<AxisLimit>`, `Debug<JointLimits>`, `Debug<Joint>`), plus 100 for the f64 tier's (`…64`); 0 else.
+fn _par_jtext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::AxisLimit::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::AxisLimit::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "json::JointLimits::to_json") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::JointLimits::from_json") == 1) { return 4; }
+    if (_par_eq(fp, fl, "json::Joint::to_json") == 1) { return 5; }
+    if (_par_eq(fp, fl, "json::Joint::from_json") == 1) { return 6; }
+    if (_par_eq(fp, fl, "Debug<AxisLimit>") == 1) { return 7; }
+    if (_par_eq(fp, fl, "Debug<JointLimits>") == 1) { return 8; }
+    if (_par_eq(fp, fl, "Debug<Joint>") == 1) { return 9; }
+    if (_par_eq(fp, fl, "json::AxisLimit64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::AxisLimit64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "json::JointLimits64::to_json") == 1) { return 103; }
+    if (_par_eq(fp, fl, "json::JointLimits64::from_json") == 1) { return 104; }
+    if (_par_eq(fp, fl, "json::Joint64::to_json") == 1) { return 105; }
+    if (_par_eq(fp, fl, "json::Joint64::from_json") == 1) { return 106; }
+    if (_par_eq(fp, fl, "Debug<AxisLimit64>") == 1) { return 107; }
+    if (_par_eq(fp, fl, "Debug<JointLimits64>") == 1) { return 108; }
+    if (_par_eq(fp, fl, "Debug<Joint64>") == 1) { return 109; }
     return 0;
 }
 

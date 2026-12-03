@@ -88,19 +88,6 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
-    # M2a part 2b: the joint's text forms.
-    "joint::JointType: Serialize": "M2a part 2b",
-    "joint::JointType: Deserialize": "M2a part 2b",
-    "joint::JointType: Debug": "M2a part 2b",
-    "joint::AxisLimit: Serialize": "M2a part 2b",
-    "joint::AxisLimit: Deserialize": "M2a part 2b",
-    "joint::AxisLimit: Debug": "M2a part 2b",
-    "joint::JointLimits: Serialize": "M2a part 2b",
-    "joint::JointLimits: Deserialize": "M2a part 2b",
-    "joint::JointLimits: Debug": "M2a part 2b",
-    "joint::Joint: Serialize": "M2a part 2b",
-    "joint::Joint: Deserialize": "M2a part 2b",
-    "joint::Joint: Debug": "M2a part 2b",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

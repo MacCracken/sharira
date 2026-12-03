@@ -36,9 +36,17 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2a part 1a: the skeleton's storage and queries (ADR 007's owned storage), its tests and benches | done 2026-12-03 |
 | M2a part 1b: the skeleton's JSON and Debug (`BoneId`, `Bone`, `Skeleton`) | done 2026-12-03 |
 | M2a part 2a: joints (`JointType`, `AxisLimit`, `JointLimits`, `Joint`, the generated presets) | done 2026-12-03 |
-| M2a part 2b: the joint's JSON and Debug | next |
-| M2a part 3: poses, `pose_blend_20` | — |
+| M2a part 2b: the joint's JSON and Debug | done 2026-12-03 |
+| M2a part 3: poses, `pose_blend_20` | next |
 | M2b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2a part 2b, 2026-12-03** (`port-parity.md` §21):
+- **JSON and Debug** for `JointType` (shared), `AxisLimit`, `JointLimits` and `Joint`, as serde_json and the
+  derives write them, in both tiers. A missing or `null` axis reads as `None`, and a lone `Joint`'s name goes into a
+  caller buffer.
+- **Rows:** 2,984 more (the corpus is 201,303), all ok on the first run; four mutations fail 490. Every earlier json
+  and debug row is unchanged. The suite has 64 assertions per tier. Surface parity: joint 34 of 34.
+- **Gates:** every step exits 0 in 420 s.
 
 **M2a part 2a, 2026-12-03** (`port-parity.md` §20):
 - **Joints:** `JointType` (shared) and its degrees of freedom; `AxisLimit` with 1.2.0's never-panicking clamp;
@@ -413,8 +421,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2a part 2b: the joint's text forms. `JointType` as its variant name, both ways; `AxisLimit` (`{"min_rad":…,
-"max_rad":…}`), `JointLimits` (each axis an object or `null`, a missing axis read as `None`) and `Joint` (its name, a
-borrowed String, decoded into a caller buffer as a lone `Bone`'s is) both ways; and Debug for all four. Each gets
-golden rows in both tiers and round-trip tests, covering the 12 items surface parity lists for part 2b. Then part 3
-(poses, `pose_blend_20`).
+M2a part 3, the last of M2a: poses (`pose.rs`). `Pose` owns a `Vec<Option<Quat>>` (an owned array per ADR 007,
+each entry a presence flag and a quaternion). Its functions are `rest`, `set_joint` / `get_joint` / `clear_joint`,
+`len` / `is_empty` and `blend` through `slerp`. Then its JSON (the array of `null` or `[x,y,z,w]`) and Debug, golden
+rows in both tiers (`blend` over `t` ∈ [0, 1] and antipodal quaternions), the 8 Rust tests, and the `pose_blend_20`
+bench twin. That completes M2a; M2b (presets, allometry, morphology) follows.

@@ -1496,6 +1496,7 @@ def json_rows():
         m.row("json::String::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.sb(v)])
     glam_json_rows(m, Rng(0x676C6A73), s32 + r32, s64 + r64)  # "gljs"
     skeleton_json_rows(m, Rng(0x736B6A73))  # "skjs"
+    joint_json_rows(m, Rng(0x6A746A73))  # "jtjs"
     return m
 
 
@@ -1681,6 +1682,7 @@ def debug_rows():
             for bs in sets:
                 both(f"Debug<{glam_name(name, width)}>", [enc(b) for b in bs], glam_value(name, width, bs))
     skeleton_debug_rows(both, Rng(0x736B6462))  # "skdb"
+    joint_debug_rows(both, Rng(0x6A746462))  # "jtdb"
     return m
 
 
@@ -2622,6 +2624,210 @@ def joint_rows():
         raise SystemExit(f"gen: joint rows: NaN bounds {nan_bounds}, inverted {inverted}, fixed {fixed}, "
                          f"gimbal {gimbal}, violations {viol}")
     return m
+
+
+
+# ── the joint's text (M2a part 2b): serde's derive and Rust's derived Debug on joint.rs's types ──
+
+AXIS_FIELDS = ["min_rad", "max_rad"]
+LIMITS_FIELDS = ["x", "y", "z"]
+JOINT_FIELDS = ["name", "joint_type", "parent_bone", "child_bone", "limits", "stiffness", "damping"]
+
+
+def jt_names():
+    """JointType's variant names in declaration order, read from joint.rs."""
+    body = rs.block(rs.module_src("joint"), r"pub enum JointType\b[^{]*\{")
+    return re.findall(r"^\s*(\w+)\s*,", body[1:-1], re.M)
+
+
+def json_axis_text(lim, width):
+    f = rs.json_float
+    return '{"min_rad":' + f(lim[0], width) + ',"max_rad":' + f(lim[1], width) + "}"
+
+
+def json_limits_text(lims, width):
+    return "{" + ",".join(f'"{k}":' + ("null" if lim is None else json_axis_text(lim, width))
+                          for k, lim in zip(LIMITS_FIELDS, lims)) + "}"
+
+
+def json_joint_text(j, width):
+    """serde_json's text of a Joint (name, type, parent, child, limits, stiffness, damping)."""
+    f = rs.json_float
+    return ('{"name":' + json_str(rs.from_utf8_lossy(j[0])) + f',"joint_type":"{jt_names()[j[1]]}"'
+            + f',"parent_bone":{j[2]},"child_bone":{j[3]},"limits":' + json_limits_text(j[4], width)
+            + f',"stiffness":{f(j[5], width)},"damping":{f(j[6], width)}' + "}")
+
+
+def json_node_axis(v, width):
+    """An AxisLimit from a node, or None."""
+    f = serde_struct(v, AXIS_FIELDS)
+    if f is None:
+        return None
+    lo, hi = json_node_float(f[0], width), json_node_float(f[1], width)
+    return None if lo is None or hi is None else (lo, hi)
+
+
+def json_node_limits(v, width):
+    """JointLimits from a node (each axis `null`, left out, or an AxisLimit), or None when serde refuses it."""
+    f = serde_struct_opt(v, LIMITS_FIELDS, set(LIMITS_FIELDS))
+    if f is None:
+        return None
+    out = []
+    for node in f:
+        if node is MISSING or node is None:
+            out.append(None)
+        else:
+            lim = json_node_axis(node, width)
+            if lim is None:
+                return None
+            out.append(lim)
+    return tuple(out)
+
+
+def json_node_joint(v, width):
+    """A Joint from a node, as serde's derive reads one, or None."""
+    f = serde_struct(v, JOINT_FIELDS)
+    if f is None:
+        return None
+    name = f[0].encode("utf-8") if isinstance(f[0], str) and is_utf8_text(f[0]) else None
+    kind = serde_unit(f[1], jt_names())
+    parent, child = json_node_uint(f[2], 65535), json_node_uint(f[3], 65535)
+    lims = json_node_limits(f[4], width)
+    k, c = json_node_float(f[5], width), json_node_float(f[6], width)
+    if None in (name, kind, parent, child, lims, k, c):
+        return None
+    return (name, kind, parent, child, lims, k, c)
+
+
+def json_read_node(doc, read, width):
+    """A document read by one of the node readers, or None."""
+    try:
+        v = json_value(doc)
+    except JsonRefused:
+        return None
+    return read(v, width)
+
+
+def jt_joint_tokens(T, j):
+    return [g.sb(j[0]), g.i(j[1]), g.i(j[2]), g.i(j[3])] + jt_limits_tokens(T, j[4]) + [T.tok(j[5]), T.tok(j[6])]
+
+
+def jt_joint_out(T, j):
+    return [g.sb(j[0]), g.i(j[1]), g.i(j[2]), g.i(j[3])] + jt_limits_out(T, j[4]) + [T.tok(j[5]), T.tok(j[6])]
+
+
+def jt_draws(T, rng):
+    """Axis limits, joint limits and joints to write and read: the presets, specials, and seeded ones."""
+    r = T.rnd
+    specials = [NAN, INF, -INF, 0.0, -0.0, r(1.5707964), r(-1.0471976), r(3.1415927), r(0.1), r(1e-40), r(3e38)]
+
+    def val():
+        return specials[rng.int(0, len(specials) - 1)] if rng.int(0, 3) == 0 else r(rng.uniform(-3.5, 3.5))
+    axes = [(val(), val()) for _ in range(60)]
+    limits = [(None, None, None)] + [tuple(None if rng.int(0, 2) == 0 else (val(), val()) for _ in range(3))
+                                     for _ in range(60)]
+    joints = [joint_preset(T, c, 0, 1) for c in ("human_knee", "human_shoulder")]
+    names = [b"knee", b"", b"wrist", "épaule".encode(), b'say "x"']
+    for _ in range(40):
+        joints.append((names[rng.int(0, len(names) - 1)], rng.int(0, 5), rng.int(0, 65535), rng.int(0, 20),
+                       limits[rng.int(0, len(limits) - 1)], val(), val()))
+    return axes, limits, joints
+
+
+def joint_json_rows(m, rng):
+    """The joint's JSON (M2a part 2b): `JointType` both ways (shared), and `AxisLimit`, `JointLimits` and `Joint` both
+    ways in each tier (`json::AxisLimit::…` / `json::AxisLimit64::…`). A reader's row gives the value it reads or
+    Err(Deserialize)."""
+    names = jt_names()
+    for k, nm in enumerate(names):
+        m.row("json::JointType::to_json", "A", [g.i(k)], [g.s(f'"{nm}"')])
+    docs = [f'"{nm}"'.encode() for nm in names] + [f'{{"{nm}":null}}'.encode() for nm in names]
+    docs += [b'"hinge"', b'"HINGE"', b'"Knee"', b"1", b"null", b'{"Hinge":1}', b'{"Hinge":null,"Ball":null}', b"[]",
+             b' "Hinge" ', b"{}", b'["Hinge"]', b'""']
+    for doc in docs:
+        v = json_read_node(doc, lambda node, w: serde_unit(node, names), 32)
+        m.row("json::JointType::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.i(v)])
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        axes, limits, joints = jt_draws(T, rng)
+        for lim in axes:
+            text = json_axis_text(lim, w)
+            m.row(f"json::AxisLimit{d}::to_json", "A", [T.tok(lim[0]), T.tok(lim[1])], [g.s(text)])
+            f = rs.json_float
+            for doc in [text, '{"max_rad":' + f(lim[1], w) + ',"min_rad":' + f(lim[0], w) + "}",
+                        "[" + f(lim[0], w) + "," + f(lim[1], w) + "]", '{"min_rad":1}', '{"min_rad":1,"max_rad":2,"x":3}',
+                        '{"min_rad":null,"max_rad":2}', "[1]"]:
+                r = json_read_node(doc.encode(), json_node_axis, w)
+                m.row(f"json::AxisLimit{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if r is None else [T.tok(r[0]), T.tok(r[1])])
+        for lims in limits:
+            text = json_limits_text(lims, w)
+            m.row(f"json::JointLimits{d}::to_json", "A", jt_limits_tokens(T, lims), [g.s(text)])
+            parts = [("null" if lim is None else json_axis_text(lim, w)) for lim in lims]
+            variants = [text, "{" + ",".join(f'"{k}":{p}' for k, p in zip(LIMITS_FIELDS, parts) if p != "null") + "}",
+                        "[" + ",".join(parts) + "]", "[" + ",".join(parts[:2]) + "]", '{"x":[1,2],"w":7}',
+                        '{"x":{"min_rad":1}}', '{"x":7}']
+            for doc in variants:
+                r = json_read_node(doc.encode(), json_node_limits, w)
+                m.row(f"json::JointLimits{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if r is None else jt_limits_out(T, r))
+        for j in joints:
+            text = json_joint_text(j, w)
+            m.row(f"json::Joint{d}::to_json", "A", jt_joint_tokens(T, j), [g.s(text)])
+            fields = [("name", json_str(rs.from_utf8_lossy(j[0]))), ("joint_type", f'"{names[j[1]]}"'),
+                      ("parent_bone", str(j[2])), ("child_bone", str(j[3])), ("limits", json_limits_text(j[4], w)),
+                      ("stiffness", rs.json_float(j[5], w)), ("damping", rs.json_float(j[6], w))]
+
+            def obj(fs):
+                return "{" + ",".join(f'"{k}":{v}' for k, v in fs) + "}"
+            variants = [text, obj(fields[::-1]), obj(fields[:4] + [("extra", "[1,{}]")] + fields[4:]),
+                        "[" + ",".join(v for _, v in fields) + "]", obj(fields[:4] + fields[5:]),
+                        obj(fields[:1] + [("joint_type", '"Elbow"')] + fields[2:]),
+                        obj(fields[:1] + [("joint_type", '{"Fixed":null}')] + fields[2:]),
+                        obj(fields[:2] + [("parent_bone", "65536")] + fields[3:]),
+                        obj(fields[:4] + [("limits", "{}")] + fields[5:]),
+                        obj(fields[:5] + [("stiffness", "null")] + fields[6:])]
+            for doc in variants:
+                r = json_read_node(doc.encode(), json_node_joint, w)
+                m.row(f"json::Joint{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if r is None else jt_joint_out(T, r))
+
+
+def jt_axis_value(lim, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "AxisLimit", [("min_rad", (kind, lim[0])), ("max_rad", (kind, lim[1]))])
+
+
+def jt_limits_value(lims, width):
+    return ("struct", "JointLimits",
+            [(k, ("unit", "None") if lim is None else ("tuple", "Some", [jt_axis_value(lim, width)]))
+             for k, lim in zip(LIMITS_FIELDS, lims)])
+
+
+def jt_joint_value(j, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "Joint", [("name", ("str", rs.from_utf8_lossy(j[0]))), ("joint_type", ("unit", jt_names()[j[1]])),
+                                ("parent_bone", ("tuple", "BoneId", [("int", j[2])])),
+                                ("child_bone", ("tuple", "BoneId", [("int", j[3])])),
+                                ("limits", jt_limits_value(j[4], width)),
+                                ("stiffness", (kind, j[5])), ("damping", (kind, j[6]))])
+
+
+def joint_debug_rows(both, rng):
+    """The joint's Debug (M2a part 2b): `JointType`'s names, and `AxisLimit`, `JointLimits` and `Joint` in each tier
+    (`Debug<Joint>` / `Debug<Joint64>`), nested to three levels."""
+    for k, nm in enumerate(jt_names()):
+        both("Debug<JointType>", [g.i(k)], ("unit", nm))
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        axes, limits, joints = jt_draws(T, rng)
+        for lim in axes[:12]:
+            both(f"Debug<AxisLimit{d}>", [T.tok(lim[0]), T.tok(lim[1])], jt_axis_value(lim, T.width))
+        for lims in limits[:16]:
+            both(f"Debug<JointLimits{d}>", jt_limits_tokens(T, lims), jt_limits_value(lims, T.width))
+        for j in joints[:16]:
+            both(f"Debug<Joint{d}>", jt_joint_tokens(T, j), jt_joint_value(j, T.width))
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
