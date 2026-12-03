@@ -402,6 +402,187 @@ fn saturation() {
     return 0;
 }
 
+# ── text (M2a part 1b) ──
+
+var _t_hdr[24];
+var _t_buf[4096];
+
+# A builder over the 4096-byte test buffer.
+fn sbuf() {
+    return shar_sb_on(&_t_hdr, &_t_buf, 4096);
+}
+
+# 1 when builder sb holds exactly the C string want.
+fn holds(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# The C string a followed by b, in fresh memory.
+fn joined(a, b) {
+    var na = strlen(a);
+    var nb = strlen(b);
+    var out = alloc(na + nb + 1);
+    memcpy(out, a, na);
+    memcpy(out + na, b, nb);
+    store8(out + na + nb, 0);
+    return out;
+}
+
+# 1 when two bones have the same fields, their names compared as bytes.
+fn same_bone(a: *SharBone, b: *SharBone) {
+    if (a.id != b.id || a.parent != b.parent || a.name_len != b.name_len) { return 0; }
+    if (memeq(a.name, b.name, a.name_len) == 0) { return 0; }
+    var al: f32 = a.length;
+    var bl: f32 = b.length;
+    var am: f32 = a.mass;
+    var bm: f32 = b.mass;
+    if (al != bl || am != bm) { return 0; }
+    var pa = _shar_bone_local_position_at(a);
+    var pb = _shar_bone_local_position_at(b);
+    if (memeq(pa, pb, sizeof(SharVec3)) == 0) { return 0; }
+    var ra = _shar_bone_local_rotation_at(a);
+    var rb = _shar_bone_local_rotation_at(b);
+    return memeq(ra, rb, sizeof(SharQuat));
+}
+
+# serde's text of BoneId, Bone and Skeleton, both ways: the exact text, the round trip, `parent` left out, the
+# sequence form, a name buffer too small, and a refused document leaving its target as it was.
+fn text_json() {
+    test_group("skeleton: JSON");
+    var sb = sbuf();
+    shar_bone_id_to_json(sb, 3);
+    assert(holds(sb, "3") == 1, "BoneId(3) is 3");
+    var t, v = shar_bone_id_from_json("65535", 5);
+    assert(is_ok(t) == 1 && v == 65535, "65535 reads");
+    var t2, v2 = shar_bone_id_from_json("65536", 5);
+    assert(is_ok(t2) == 0 && v2 == SHAR_ERR_DESERIALIZE, "65536 is past u16");
+    var t3, v3 = shar_bone_id_from_json("3.0", 3);
+    assert(is_ok(t3) == 0, "a float is no BoneId");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    var spine: *SharBone = shar_skeleton_bone_at(&s, 1);
+    var want = joined("{\"id\":1,\"name\":\"spine\",\"parent\":0,\"length\":0.4,\"mass\":8.0,",
+      "\"local_position\":[0.0,0.5,0.0],\"local_rotation\":[0.0,0.0,0.0,1.0]}");
+    sb = sbuf();
+    assert_eq(shar_bone_to_json(sb, spine), strlen(want), "the bone's text length");
+    assert(holds(sb, want) == 1, "the bone's text");
+    var b: SharBone;
+    var nb[64];
+    var t4, e4 = shar_bone_from_json(want, strlen(want), &b, &nb, 64);
+    assert(is_ok(t4) == 1 && same_bone(&b, spine) == 1, "the bone reads back");
+    assert(b.name == &nb, "its name in the caller's buffer");
+    var keep: SharBone;
+    memcpy(&keep, &b, sizeof(SharBone));
+    var t5, e5 = shar_bone_from_json(want, strlen(want), &b, &nb, 4);
+    assert(is_ok(t5) == 0 && e5 == SHAR_ERR_BUFFER_TOO_SMALL, "a name buffer too small");
+    assert(memeq(&b, &keep, sizeof(SharBone)) == 1, "leaves the bone as it was");
+    var noparent = joined("{\"local_rotation\":[0,0,0,1],\"name\":\"x\",\"mass\":1,\"length\":2,\"id\":9,",
+      "\"local_position\":[1,2,3]}");
+    var t6, e6 = shar_bone_from_json(noparent, strlen(noparent), &b, &nb, 64);
+    assert(is_ok(t6) == 1 && b.id == 9 && b.parent == SHAR_BONE_NONE, "parent left out is None");
+    var seq = "[2,\"head\",1,0.2,5.0,[0.0,0.4,0.0],[0.0,0.0,0.0,1.0]]";
+    var t7, e7 = shar_bone_from_json(seq, strlen(seq), &b, &nb, 64);
+    assert(is_ok(t7) == 1 && same_bone(&b, shar_skeleton_bone_at(&s, 2)) == 1, "the sequence form");
+    sb = sbuf();
+    shar_skeleton_to_json(sb, &s);
+    var text = alloc(load64(sb + 8) + 1);
+    memcpy(text, load64(sb), load64(sb + 8));
+    var tn = load64(sb + 8);
+    var c: SharSkeleton;
+    var t8, e8 = shar_skeleton_from_json(text, tn, &c);
+    assert(is_ok(t8) == 1, "the skeleton reads back");
+    assert_eq(shar_skeleton_bone_count(&c), 5, "five bones");
+    var k = 0;
+    var all = 1;
+    while (k < 5) {
+        all = all & same_bone(shar_skeleton_bone_at(&c, k), shar_skeleton_bone_at(&s, k));
+        k = k + 1;
+    }
+    assert_eq(all, 1, "every bone the same");
+    assert(c.name_len == 4 && memeq(c.name, "test", 4) == 1, "and the name");
+    sb = sbuf();
+    shar_skeleton_to_json(sb, &c);
+    assert(load64(sb + 8) == tn && memeq(load64(sb), text, tn) == 1, "written again, the same text");
+    shar_skeleton_drop(&c);
+    # The second bone is refused: nothing is kept, out is untouched, and reading never emits `adding bone`.
+    sakshi_set_emit_hook(&_ev_hook);
+    inst("trace");
+    var before = _ev_count;
+    var bad = "{\"name\":\"n\",\"bones\":[[0,\"a\",null,1,1,[0,0,0],[0,0,0,1]],{\"id\":1}]}";
+    memcpy(&c, &s, sizeof(SharSkeleton));
+    var t9, e9 = shar_skeleton_from_json(bad, strlen(bad), &c);
+    assert(is_ok(t9) == 0 && e9 == SHAR_ERR_DESERIALIZE, "a bone missing its fields");
+    assert(memeq(&c, &s, sizeof(SharSkeleton)) == 1, "out untouched");
+    var good = "{\"bones\":[],\"name\":\"empty\",\"extra\":[1,{}]}";
+    var t10, e10 = shar_skeleton_from_json(good, strlen(good), &c);
+    assert(is_ok(t10) == 1 && shar_skeleton_bone_count(&c) == 0, "an empty skeleton, an unknown member skipped");
+    shar_skeleton_drop(&c);
+    var t11, e11 = shar_skeleton_from_json(text, tn, &c);
+    assert(is_ok(t11) == 1, "read with TRACE on");
+    assert_eq(_ev_count, before, "no event: 1.2.0's deserializer never calls add_bone");
+    shar_skeleton_drop(&c);
+    inst("off");
+    sakshi_clear_emit_hook();
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# The derived Debug of BoneId, Bone and Skeleton, in both layouts, glam's types inside under the tier's names.
+fn text_debug() {
+    test_group("skeleton: Debug");
+    var sb = sbuf();
+    shar_bone_id_debug(sb, 3, 0, 0);
+    assert(holds(sb, "BoneId(3)") == 1, "BoneId(3)");
+    sb = sbuf();
+    shar_bone_id_debug(sb, 3, 1, 0);
+    assert(holds(sb, "BoneId(\n    3,\n)") == 1, "BoneId(3), alternate");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    var v3 = _shar_glam_name(_SHAR_GLAM_VEC3);
+    var q = _shar_glam_name(_SHAR_GLAM_QUAT);
+    var w = joined("Bone { id: BoneId(1), name: \"spine\", parent: Some(BoneId(0)), length: 0.4, mass: 8.0, ",
+      "local_position: ");
+    w = joined(w, v3);
+    w = joined(joined(joined(w, "(0.0, 0.5, 0.0), local_rotation: "), q), "(0.0, 0.0, 0.0, 1.0) }");
+    sb = sbuf();
+    assert_eq(shar_bone_debug(sb, shar_skeleton_bone_at(&s, 1), 0, 0), strlen(w), "the bone's Debug length");
+    assert(holds(sb, w) == 1, w);
+    shar_skeleton_drop(&s);
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    skel(&s, "lone");
+    add(&s, 0, "a", one, one, SHAR_BONE_NONE, z, z, z);
+    # The bone sits at depth 2 (the list's entry): its fields 12 spaces in, their values' lines 16.
+    var a = joined("Bone {\n            id: BoneId(\n                0,\n", "            ),\n");
+    a = joined(a, "            name: \"a\",\n");
+    a = joined(a, "            parent: None,\n            length: 1.0,\n            mass: 1.0,\n");
+    a = joined(joined(a, "            local_position: "), v3);
+    a = joined(a, "(\n                0.0,\n                0.0,\n                0.0,\n            ),\n");
+    a = joined(joined(a, "            local_rotation: "), q);
+    a = joined(a, "(\n                0.0,\n                0.0,\n                0.0,\n                1.0,\n");
+    a = joined(a, "            ),\n        },\n");
+    var want = joined(joined("Skeleton {\n    name: \"lone\",\n    bones: [\n        ", a), "    ],\n}");
+    sb = sbuf();
+    shar_skeleton_debug(sb, &s, 1, 0);
+    assert(holds(sb, want) == 1, "a skeleton, alternate: each bone indented under the list");
+    sb = sbuf();
+    shar_skeleton_debug(sb, &s, 0, 0);
+    var c = joined("Skeleton { name: \"lone\", bones: [Bone { id: BoneId(0), name: \"a\", parent: None, ",
+      "length: 1.0, mass: 1.0, local_position: ");
+    c = joined(joined(joined(c, v3), "(0.0, 0.0, 0.0), local_rotation: "), q);
+    c = joined(c, "(0.0, 0.0, 0.0, 1.0) }] }");
+    assert(holds(sb, c) == 1, "a skeleton, compact");
+    shar_skeleton_drop(&s);
+    skel(&s, "");
+    sb = sbuf();
+    shar_skeleton_debug(sb, &s, 1, 0);
+    assert(holds(sb, "Skeleton {\n    name: \"\",\n    bones: [],\n}") == 1, "an empty skeleton: an empty list");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
 # ── events ──
 
 var _ev_buf[512];
@@ -505,6 +686,8 @@ fn main() {
     storage();
     buffers();
     saturation();
+    text_json();
+    text_debug();
     events();
     return assert_summary();
 }

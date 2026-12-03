@@ -1185,6 +1185,39 @@ def serde_struct(v, names):
     return [got[n] for n in names]
 
 
+# A field a document leaves out (distinct from JSON null, which json_value gives as None).
+MISSING = object()
+
+
+def serde_struct_opt(v, names, optional):
+    """serde_struct, except that a field named in `optional` (an `Option<T>`) may be left out of the map form: serde's
+    derive reads a missing Option field as None. It is MISSING in the list. The sequence form still needs every field."""
+    if isinstance(v, list):
+        return v if len(v) == len(names) else None
+    if not isinstance(v, tuple) or not all(is_utf8_text(k) for k, _ in v[1]):
+        return None
+    got = dict(v[1])
+    if any(n not in got and n not in optional for n in names):
+        return None
+    return [got.get(n, MISSING) for n in names]
+
+
+def json_node_uint(node, maxv):
+    """An unsigned integer field (`u16`: maxv 65535) from a node, or None: a JSON integer token in range."""
+    if not isinstance(node, JNum):
+        return None
+    v = json_read_uint(node.text.encode(), 64)
+    return v if v is not None and v <= maxv else None
+
+
+def json_node_floats(node, n, width):
+    """A glam vector field from a node (glam's serde, json_read_floats), or None."""
+    if not isinstance(node, list) or len(node) != n:
+        return None
+    out = [json_node_float(e, width) for e in node]
+    return None if any(x is None for x in out) else tuple(out)
+
+
 def serde_unit(v, names):
     """A unit variant's index among names, externally tagged (`"Name"` or `{"Name":null}`), or None."""
     if isinstance(v, str):
@@ -1341,6 +1374,7 @@ def json_rows():
         v = json_read_string(doc)
         m.row("json::String::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.sb(v)])
     glam_json_rows(m, Rng(0x676C6A73), s32 + r32, s64 + r64)  # "gljs"
+    skeleton_json_rows(m, Rng(0x736B6A73))  # "skjs"
     return m
 
 
@@ -1525,6 +1559,7 @@ def debug_rows():
                                                                                for _ in range(4)]
             for bs in sets:
                 both(f"Debug<{glam_name(name, width)}>", [enc(b) for b in bs], glam_value(name, width, bs))
+    skeleton_debug_rows(both, Rng(0x736B6462))  # "skdb"
     return m
 
 
@@ -2089,6 +2124,193 @@ def skeleton_rows():
     if cycles < 20 or sparse_fallbacks < 100:
         raise SystemExit(f"gen: skeleton rows reach the cycle guard {cycles} times, get_bone's scan {sparse_fallbacks}")
     return m
+
+
+
+# ── the skeleton's text (M2a part 1b): serde's derive and Rust's derived Debug on skeleton.rs's types ──
+
+BONE_FIELDS = ["id", "name", "parent", "length", "mass", "local_position", "local_rotation"]
+
+
+def sk_bone_tokens(T, b):
+    """A bone as row tokens: id, name, parent (−1 for none), length, mass, position (3), rotation (4)."""
+    return ([g.i(b[0]), g.sb(b[1]), g.i(-1 if b[2] is None else b[2]), T.tok(b[3]), T.tok(b[4])]
+            + [T.tok(x) for x in b[5] + b[6]])
+
+
+def sk_skeleton_tokens(T, name, bones):
+    """A skeleton as row tokens: its name, its bone count, each bone's tokens."""
+    out = [g.sb(name), g.v(len(bones))]
+    for b in bones:
+        out += sk_bone_tokens(T, b)
+    return out
+
+
+def json_bone_text(b, width):
+    """serde_json's text of a Bone: its fields in declaration order, `BoneId` a bare number, `None` `null`, glam's
+    arrays."""
+    f = rs.json_float
+    return ("{" + f'"id":{b[0]},"name":' + json_str(rs.from_utf8_lossy(b[1])) + ',"parent":'
+            + ("null" if b[2] is None else str(b[2])) + f',"length":{f(b[3], width)},"mass":{f(b[4], width)}'
+            + ',"local_position":[' + ",".join(f(x, width) for x in b[5]) + "]"
+            + ',"local_rotation":[' + ",".join(f(x, width) for x in b[6]) + "]}")
+
+
+def json_skeleton_text(name, bones, width):
+    """serde_json's text of a Skeleton: `{"name":…,"bones":[…]}`."""
+    return ('{"name":' + json_str(rs.from_utf8_lossy(name)) + ',"bones":['
+            + ",".join(json_bone_text(b, width) for b in bones) + "]}")
+
+
+def json_node_bone(v, width):
+    """A Bone from a node, as serde's derive reads one, or None. `parent` (an Option) may be left out or `null`."""
+    f = serde_struct_opt(v, BONE_FIELDS, {"parent"})
+    if f is None:
+        return None
+    bid = json_node_uint(f[0], 65535)
+    name = f[1].encode("utf-8") if isinstance(f[1], str) and is_utf8_text(f[1]) else None
+    if f[2] is MISSING or f[2] is None:
+        parent, ok = None, True
+    else:
+        parent = json_node_uint(f[2], 65535)
+        ok = parent is not None
+    length, mass = json_node_float(f[3], width), json_node_float(f[4], width)
+    pos, rot = json_node_floats(f[5], 3, width), json_node_floats(f[6], 4, width)
+    if bid is None or name is None or not ok or None in (length, mass, pos, rot):
+        return None
+    return (bid, name, parent, length, mass, pos, rot)
+
+
+def json_read_bone(doc, width):
+    """A Bone document, or None."""
+    try:
+        v = json_value(doc)
+    except JsonRefused:
+        return None
+    return json_node_bone(v, width)
+
+
+def json_read_skeleton(doc, width):
+    """A Skeleton document, or None: `{"name":…,"bones":[…]}` (or the two-element array), every bone as
+    json_node_bone reads it. No validation: 1.2.0's derive reads any skeleton (ADR 004 point 4)."""
+    try:
+        v = json_value(doc)
+    except JsonRefused:
+        return None
+    f = serde_struct(v, ["name", "bones"])
+    if f is None or not isinstance(f[0], str) or not is_utf8_text(f[0]) or not isinstance(f[1], list):
+        return None
+    bones = [json_node_bone(b, width) for b in f[1]]
+    if any(b is None for b in bones):
+        return None
+    return (f[0].encode("utf-8"), bones)
+
+
+def json_bone_variants(b, width, rng):
+    """Other texts of one bone that serde reads the same, and edits it refuses: `parent` left out, the fields reordered,
+    an unknown member, the sequence form, extra whitespace; then a missing field, an id or parent past u16, a float
+    id, a name that is no string, a vector of the wrong length, a repeated key, a field twice through the sequence."""
+    f = rs.json_float
+    pos = "[" + ",".join(f(x, width) for x in b[5]) + "]"
+    rot = "[" + ",".join(f(x, width) for x in b[6]) + "]"
+    name = json_str(rs.from_utf8_lossy(b[1]))
+    par = "null" if b[2] is None else str(b[2])
+    fields = [("id", str(b[0])), ("name", name), ("parent", par), ("length", f(b[3], width)),
+              ("mass", f(b[4], width)), ("local_position", pos), ("local_rotation", rot)]
+
+    def obj(fs):
+        return "{" + ",".join(f'"{k}":{v}' for k, v in fs) + "}"
+    out = []
+    if b[2] is None:
+        out.append(obj([x for x in fields if x[0] != "parent"]))
+    order = fields[:]
+    order.reverse()
+    out.append(obj(order))
+    out.append(obj(fields[:3] + [("extra", '{"nested":[1,2,{"x":null}]}')] + fields[3:]))
+    out.append("[" + ",".join(v for _, v in fields) + "]")
+    out.append(" {\n  " + ",\n  ".join(f'"{k}" : {v}' for k, v in fields) + "\n} ")
+    k = rng.int(0, 6)
+    if fields[k][0] != "parent":
+        out.append(obj(fields[:k] + fields[k + 1:]))
+    out.append(obj([("id", "65536")] + fields[1:]))
+    out.append(obj(fields[:2] + [("parent", "65536")] + fields[3:]))
+    out.append(obj([("id", "1.0")] + fields[1:]))
+    out.append(obj(fields[:1] + [("name", "7")] + fields[2:]))
+    out.append(obj(fields[:5] + [("local_position", "[1.0,2.0]")] + fields[6:]))
+    out.append(obj(fields + [("id", "3")]))
+    out.append("[" + ",".join(v for _, v in fields[:6]) + "]")
+    out.append(obj(fields[:2] + [("parent", "-1")] + fields[3:]))
+    return out
+
+
+def skeleton_json_rows(m, rng):
+    """The skeleton's JSON (M2a part 1b): `BoneId` both ways (a bare u16), and `Bone` and `Skeleton` both ways in
+    each tier (`json::Bone::…` / `json::Bone64::…`), on the Rust tests' skeletons and seeded ones. A reader's row
+    gives the value it reads (a bone's tokens; a skeleton's name, count and bones) or Err(Deserialize)."""
+    for n in (0, 1, 7, 255, 4096, 65535):
+        m.row("json::BoneId::to_json", "A", [g.i(n)], [g.s(str(n))])
+    for doc in [b"0", b"3", b"65535", b"65536", b"-1", b"-0", b"1.0", b"1e2", b" 7 ", b"null", b"[3]", b'"3"', b"{}",
+                b"", b"18446744073709551616", b"00", b"3 4"]:
+        v = json_node_uint_doc(doc, 65535)
+        m.row("json::BoneId::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.i(v)])
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        skels = [sk_literal(T, s) for s in sk_fixed()] + [sk_random(T, rng, k % 5) for k in range(60)]
+        for name, bones in skels:
+            text = json_skeleton_text(name, bones, T.width)
+            m.row(f"json::Skeleton{d}::to_json", "A", sk_skeleton_tokens(T, name, bones), [g.s(text)])
+            docs = [text.encode()]
+            if bones:
+                docs.append(("[" + json_str(rs.from_utf8_lossy(name)) + ",["
+                             + ",".join(json_bone_text(b, T.width) for b in bones) + "]]").encode())
+                docs.append(text[:-2].encode() + b",{}]}")
+            docs += [('{"bones":[],"name":' + json_str(rs.from_utf8_lossy(name)) + ',"x":1}').encode(),
+                     b'{"name":"a"}', b'{"name":"a","bones":{}}', b'{"name":7,"bones":[]}', b'["a"]']
+            for doc in docs:
+                r = json_read_skeleton(doc, T.width)
+                m.row(f"json::Skeleton{d}::from_json", "A", [g.sb(doc)],
+                      [g.err("Deserialize")] if r is None else sk_skeleton_tokens(T, r[0], r[1]))
+            for b in bones:
+                text_b = json_bone_text(b, T.width)
+                m.row(f"json::Bone{d}::to_json", "A", sk_bone_tokens(T, b), [g.s(text_b)])
+                for doc in [text_b] + json_bone_variants(b, T.width, rng):
+                    r = json_read_bone(doc.encode(), T.width)
+                    m.row(f"json::Bone{d}::from_json", "A", [g.sb(doc.encode())],
+                          [g.err("Deserialize")] if r is None else sk_bone_tokens(T, r))
+
+
+def json_node_uint_doc(doc, maxv):
+    """A `u16` document (BoneId's newtype: serde_json reads the bare inner value), or None."""
+    v = json_read_uint(doc, 64)
+    return v if v is not None and v <= maxv else None
+
+
+def sk_bone_value(b, width):
+    """A Bone as rustsrc.debug_render's value: the derive's struct, glam's types under the tier's names."""
+    kind = "f32" if width == 32 else "f64"
+    parent = ("unit", "None") if b[2] is None else ("tuple", "Some", [("tuple", "BoneId", [("int", b[2])])])
+    return ("struct", "Bone", [("id", ("tuple", "BoneId", [("int", b[0])])),
+                               ("name", ("str", rs.from_utf8_lossy(b[1]))), ("parent", parent),
+                               ("length", (kind, b[3])), ("mass", (kind, b[4])),
+                               ("local_position", ("tuple", glam_name("Vec3", width), [(kind, x) for x in b[5]])),
+                               ("local_rotation", ("tuple", glam_name("Quat", width), [(kind, x) for x in b[6]]))])
+
+
+def skeleton_debug_rows(both, rng):
+    """The skeleton's Debug (M2a part 1b), through src/skeleton.cyr's writers: `Bone` in the f64 tier (`Debug<Bone64>`,
+    glam's `DVec3` / `DQuat` inside; the f32 tier's `Debug<Bone>` rows date from M1a) and `Skeleton` in both
+    (`Skeleton { name: …, bones: [Bone { … }, …] }`), on the Rust tests' skeletons and small seeded ones."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        skels = [sk_literal(T, s) for s in sk_fixed()[:7]] + [sk_random(T, rng, k % 5) for k in range(12)]
+        for name, bones in skels:
+            bones = bones[:4]
+            both(f"Debug<Skeleton{d}>", sk_skeleton_tokens(T, name, bones),
+                 ("struct", "Skeleton", [("name", ("str", rs.from_utf8_lossy(name))),
+                                         ("bones", ("list", [sk_bone_value(b, T.width) for b in bones]))]))
+            if T.width == 64:
+                for b in bones:
+                    both("Debug<Bone64>", sk_bone_tokens(T, b), sk_bone_value(b, T.width))
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),

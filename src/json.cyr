@@ -689,6 +689,14 @@ fn _shar_jr_name_index(key, names, nf): i64 {
 # to read.
 #must_use
 fn _shar_jr_struct(v, names, nf, slots): i64 {
+    return _shar_jr_struct_opt(v, names, nf, slots, 0);
+}
+
+# _shar_jr_struct, except that the fields whose bits are set in `optional` (bit i for field i: an `Option<T>`) may be
+# left out of the map form, as serde's derive reads a missing Option field as None: such a field's slot stays 0. The
+# sequence form still needs every field. 1, or 0.
+#must_use
+fn _shar_jr_struct_opt(v, names, nf, slots, optional): i64 {
     var i = 0;
     while (i < nf) {
         store64(slots + i * 8, 0);
@@ -720,7 +728,7 @@ fn _shar_jr_struct(v, names, nf, slots): i64 {
     }
     i = 0;
     while (i < nf) {
-        if (load64(slots + i * 8) == 0) { return 0; }
+        if (load64(slots + i * 8) == 0 && ((optional >> i) & 1) == 0) { return 0; }
         i = i + 1;
     }
     return 1;
@@ -781,6 +789,17 @@ fn _shar_jr_uint(v, max, out): i64 {
     if (max >= 0 && (n < 0 || n > max)) { return 0; }
     store64(out, n);
     return 1;
+}
+
+# An `Option<u…>` field: a field left out (v 0, _shar_jr_struct_opt's missing slot) or JSON null is None, stored as
+# `none`; anything else must read as _shar_jr_uint reads it. 1, or 0.
+#must_use
+fn _shar_jr_opt_uint(v, max, none, out): i64 {
+    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) {
+        store64(out, none);
+        return 1;
+    }
+    return _shar_jr_uint(v, max, out);
 }
 
 # A bool: `true` or `false`, as 1 or 0 into *out. 1, or 0 for anything else.

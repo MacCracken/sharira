@@ -1112,3 +1112,82 @@ alone), the truncation the gates' line counts exist to catch.
 
 **The gates:** every step exits 0 in 392 s, with the same parity line on all four runs (171,862 rows), P4's prefix
 identical on ELF, aarch64 and PE, and execution coverage at 173 of 173 functions.
+
+## 19. M2a part 1b: the skeleton's text (2026-12-03)
+
+**JSON**, as serde_json reads and writes 1.2.0's derives (ADR 004):
+
+| Type | Writer | Reader |
+|---|---|---|
+| `BoneId` (shared) | a bare `u16` | a JSON integer 0 … 65535 (`shar_bone_id_from_json` gives `Ok(id)`) |
+| `Bone` | `{"id":…,"name":…,"parent":…,"length":…,"mass":…,"local_position":[…],"local_rotation":[…]}` | the map form (`parent`, an `Option`, may be left out) or the sequence form; the name decoded into the caller's buffer |
+| `Skeleton` | `{"name":…,"bones":[…]}` | a new owned skeleton, nothing validated (ADR 004 point 4) |
+
+- json.cyr's `_shar_jr_struct_opt` takes a bit mask of `Option` fields, which serde's derive reads as `None` when the map
+  form leaves them out (`_shar_jr_struct` is it with no mask); `_shar_jr_opt_uint` reads an `Option<u…>`.
+- A standalone `Bone` read from a document has no owner for its name, so `shar_bone_from_json(text, n, out, buf, cap)`
+  decodes it into the caller's buffer (`Err(SHAR_ERR_BUFFER_TOO_SMALL)` past `cap`).
+- A `Skeleton` read fills its arena directly, with no `adding bone` event: 1.2.0's deserializer builds the `Vec`
+  without `add_bone`. A refused document leaves `out` untouched and keeps nothing.
+
+**Debug**: the derive's struct forms, `BoneId(3)`, `Some(BoneId(0))`, and glam's `Vec3(…)` / `Quat(…)` inside (`DVec3`
+/ `DQuat` in the f64 tier); a skeleton's bones are a list nested two levels in. M1a's harness-built `Debug<Bone>` and
+`Debug<BoneId>` rows now go through the module's writers.
+
+**Rows**, class A, all ok on the first run (the corpus is 183,678):
+
+| Rows | Count |
+|---|---|
+| `json::BoneId::to_json` / `from_json` | 6 / 17 |
+| `json::Bone::to_json` / `from_json` (f32; f64 `Bone64`) | 353 / 5,005 (333 / 4,716) |
+| `json::Skeleton::to_json` / `from_json` (f32; f64 `Skeleton64`) | 73 / 578 (73 / 570) |
+| `Debug<Skeleton>`, `Debug<Skeleton64>`, `Debug<Bone64>` | 19, 19, 54 |
+
+The readers' docs include each text written (the round trip), `parent` left out, the fields reversed, an unknown
+member, the sequence form, extra whitespace, and the refusals:
+
+- a missing field;
+- an id or parent past `u16`, a float id, a negative parent;
+- a name that is no string;
+- a vector of the wrong length;
+- a repeated key;
+- a short sequence;
+- a skeleton whose bones are no list, or hold an empty object.
+
+All 43,111 earlier json rows and 25,527 debug rows are byte-identical (HEAD's generator against this one).
+
+**It bites.** Four mutations at once fail 746 rows:
+
+- `parent` made required: the bone readers;
+- `parent`'s `null` written as `0`: the writers;
+- the bones nested one level too shallow: `Debug<Skeleton>`, 35 of 38;
+- a bad bone skipped instead of refused: the skeleton readers.
+
+**Tests.** `tests/skeleton.tcyr` reaches 115 assertions per tier. The new ones cover:
+
+- the exact texts;
+- the bone and skeleton round trips (written again, byte for byte);
+- `parent` left out, and the sequence form;
+- a name buffer too small, leaving the bone untouched;
+- a refused skeleton leaving `out` untouched;
+- no event while reading at TRACE;
+- both Debug layouts, nested, and an empty skeleton.
+
+Surface parity: skeleton 28 of 28.
+
+**The PE output loss, narrowed and filed.** The first gate run lost the tail of `tests/parity.tcyr`'s output under wine
+again: the test exited 0, and the runner counted it passed. Where the loss happens:
+
+| How it ran | Complete runs |
+|---|---|
+| the file alone through `cyrius test --win` | 3 of 3 |
+| the same harness built as a PE binary and run directly with `wine` | 8 of 8 |
+| the full `cyrius test --win` | 1 of 2 |
+
+So the loss is in the runner's handling of many PE tests in a row, not in wine running one program, and not in the
+program. It is filed in cyrius (`2026-12-03-test-win-drops-the-tail-of-a-test-output.md`).
+`scripts/gates.sh` now reruns the PE step once, and says so, when every test exited 0 but a log lacks its summary; a
+second loss fails the gate.
+
+**The gates:** every step exits 0 in 429 s, with the same parity line on all four runs (183,678 rows), P4's prefix
+identical on the three targets, and execution coverage at 188 of 188 functions; the PE step needed no rerun.

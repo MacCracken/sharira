@@ -53,6 +53,10 @@ bone in place as Rust's `s.bones[i].mass = …` does. A returned `Vec<&T>` or `V
 of `cap` entries: the function writes as many as fit and returns the whole count, as the text writers return the whole
 length.
 
+*(As built, M2a part 1b: a record read alone from a document has no owner for its name, so its reader decodes the
+name into the caller's buffer (`shar_bone_from_json(text, n, out, buf, cap)`, `SHAR_ERR_BUFFER_TOO_SMALL` past `cap`);
+an owner's reader copies names straight into its arena, and a refused document keeps nothing.)*
+
 **Queries allocate nothing.** `validate`'s set of seen IDs, a `Vec<bool>` in Rust, is a bit set on the stack over
 the 65,536 possible IDs, cleared only up to the largest ID present, as Rust sizes its vector.
 

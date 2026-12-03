@@ -57,6 +57,8 @@ PREFIX = {"logging": "shar_log_"}
 # Rust type -> (Cyrius type, the `shar_<t>_` prefix of its functions). Each module adds its types at its milestone.
 TYPES = {
     "ShariraError": ("SharError", "error"),
+    # BoneId is an integer (MAPPED below), so this entry only names its functions: shar_bone_id_to_json, …
+    "BoneId": ("SharBoneId", "bone_id"),
     "Bone": ("SharBone", "bone"),
     "Skeleton": ("SharSkeleton", "skeleton"),
 }
@@ -82,16 +84,6 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
-    # M2a part 1b: the skeleton's text forms, on M1b part 4's glam codecs.
-    "skeleton::BoneId: Serialize": "M2a part 1b (a bare number, ADR 004)",
-    "skeleton::BoneId: Deserialize": "M2a part 1b",
-    "skeleton::BoneId: Debug": "M2a part 1b (`BoneId(3)`)",
-    "skeleton::Bone: Serialize": "M2a part 1b",
-    "skeleton::Bone: Deserialize": "M2a part 1b",
-    "skeleton::Bone: Debug": "M2a part 1b",
-    "skeleton::Skeleton: Serialize": "M2a part 1b",
-    "skeleton::Skeleton: Deserialize": "M2a part 1b",
-    "skeleton::Skeleton: Debug": "M2a part 1b",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

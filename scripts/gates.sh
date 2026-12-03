@@ -92,6 +92,16 @@ for t in '' --bounds --win --aarch64; do
     s=$(now)
     cyrius test $t > "$log" 2>&1
     rc=$?
+    # The --win runner sometimes drops the tail of one test's output while the test exits 0 and is counted passed
+    # (cyrius:docs/development/issues/2026-12-03-test-win-drops-the-tail-of-a-test-output.md; port-parity.md §19):
+    # rerun the PE step once, and say so, when every test exited 0 but the log lacks its summary. A second loss
+    # fails below; a real failure fails both runs.
+    if [ "$t" = "--win" ] && [ "$rc" -eq 0 ] && ! grep -qE 'parity summary: .* 0 failing' "$log"; then
+        echo "--- the PE output was cut short (exit 0): rerunning the PE step once (cyrius issue 2026-12-03)"
+        mv "$log" "$OUT/test--win.cut.log"
+        cyrius test $t > "$log" 2>&1
+        rc=$?
+    fi
     e=$(now)
     echo "--- exit $rc ($(elapsed "$s" "$e") s)"
     TIMES+=("$(elapsed "$s" "$e") s  cyrius test $t")

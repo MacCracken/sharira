@@ -120,7 +120,7 @@ fn _par_got_cstr(p) {
 # ── error rows ──────────────────────────────────────────────────────────────────────
 
 # The bytes every error row's text is written into: the longest golden text is under 200 bytes.
-const _PAR_TEXT_CAP = 1024;
+const _PAR_TEXT_CAP = 16384;
 
 # Appends the text in builder sb as the row's result, after checking the writer's returned length `want` against what
 # it wrote (every golden text fits _PAR_TEXT_CAP, so a cut or a miscount is a failure: -1). Returns 1.
@@ -490,7 +490,41 @@ fn _par_json(fp, fl): i64 {
         return _par_text(sb, _par_glam_write(sb, k, _par_dbg_floats(0, _par_in_n, wide), 1, 0, 0));
     }
     if (which == 2) { return _par_glam_json_read(load64(&kw)); }
+    if (_par_eq(fp, fl, "json::BoneId::to_json") == 1) { return _par_text(sb, shar_bone_id_to_json(sb, _par_in(0))); }
+    if (_par_eq(fp, fl, "json::BoneId::from_json") == 1) {
+        var lb[8];
+        var bp = _par_in_bytes(0, &lb);
+        if (bp == 0) { return 0 - 1; }
+        var t, e = shar_bone_id_from_json(bp, load64(&lb));
+        if (t == Err) { _par_got_err(e); } else { _par_got_i(e); }
+        return 1;
+    }
+    var sk = _par_sktext_kind(fp, fl);
+    if (sk > 0) {
+        var r = 0;
+        if (sk > 100) { r = _par_sktext64(sb, sk - 100, 0); } else { r = _par_sktext32(sb, sk, 0); }
+        if ((sk % 100) % 2 == 0) { return r; }
+        return _par_text(sb, r);
+    }
     return _par_json_read(fp, fl);
+}
+
+# The skeleton text row fp names: 1 / 2 a Bone's writer / reader, 3 / 4 a Skeleton's, 5 / 6 their Debug (`Debug<Bone>`,
+# `Debug<Skeleton>`), plus 100 for the f64 tier's (`json::Bone64::…`, `Debug<Skeleton64>`); 0 for another row.
+fn _par_sktext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::Bone::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::Bone::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "json::Skeleton::to_json") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::Skeleton::from_json") == 1) { return 4; }
+    if (_par_eq(fp, fl, "Debug<Bone>") == 1) { return 5; }
+    if (_par_eq(fp, fl, "Debug<Skeleton>") == 1) { return 6; }
+    if (_par_eq(fp, fl, "json::Bone64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::Bone64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "json::Skeleton64::to_json") == 1) { return 103; }
+    if (_par_eq(fp, fl, "json::Skeleton64::from_json") == 1) { return 104; }
+    if (_par_eq(fp, fl, "Debug<Bone64>") == 1) { return 105; }
+    if (_par_eq(fp, fl, "Debug<Skeleton64>") == 1) { return 106; }
+    return 0;
 }
 
 # ── debug rows ──────────────────────────────────────────────────────────────────────
@@ -508,56 +542,6 @@ fn _par_dbg_floats(k, n, wide): i64 {
     return p;
 }
 
-# `BoneId(n)` at depth.
-fn _par_dbg_bone_id(sb, alt, depth, n): i64 {
-    var w = _shar_dbg_text(sb, "BoneId");
-    w = w + _shar_dbg_tfield(sb, alt, depth, 1);
-    w = w + _shar_dbg_u64(sb, n);
-    w = w + _shar_dbg_next(sb, alt);
-    return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
-}
-
-# A `Bone` at depth 0 from the inputs: its id, name (`s:`), parent (-1 for None), length, mass, local_position (3)
-# and local_rotation (4).
-fn _par_dbg_bone(sb, alt): i64 {
-    var lw[8];
-    var np = _par_in_bytes(1, &lw);
-    var p = _par_dbg_floats(3, 9, 0);
-    var w = _shar_dbg_text(sb, "Bone");
-    w = w + _shar_dbg_field(sb, alt, 0, "id", 1);
-    w = w + _par_dbg_bone_id(sb, alt, 1, _par_in(0));
-    w = w + _shar_dbg_next(sb, alt);
-    w = w + _shar_dbg_field(sb, alt, 0, "name", 0);
-    w = w + _shar_debug_str(sb, np, load64(&lw));
-    w = w + _shar_dbg_next(sb, alt);
-    w = w + _shar_dbg_field(sb, alt, 0, "parent", 0);
-    if (_par_in(2) < 0) {
-        w = w + _shar_dbg_text(sb, "None");
-    } else {
-        w = w + _shar_dbg_text(sb, "Some");
-        w = w + _shar_dbg_tfield(sb, alt, 1, 1);
-        w = w + _par_dbg_bone_id(sb, alt, 2, _par_in(2));
-        w = w + _shar_dbg_next(sb, alt);
-        w = w + _shar_dbg_tuple_end(sb, alt, 1, 1);
-    }
-    w = w + _shar_dbg_next(sb, alt);
-    w = w + _shar_dbg_field(sb, alt, 0, "length", 0);
-    var len: f32 = load32(p);
-    w = w + _shar_dbg_num(sb, len);
-    w = w + _shar_dbg_next(sb, alt);
-    w = w + _shar_dbg_field(sb, alt, 0, "mass", 0);
-    var mass: f32 = load32(p + 4);
-    w = w + _shar_dbg_num(sb, mass);
-    w = w + _shar_dbg_next(sb, alt);
-    w = w + _shar_dbg_field(sb, alt, 0, "local_position", 0);
-    w = w + shar_vec3_debug(sb, p + 8, alt, 1);
-    w = w + _shar_dbg_next(sb, alt);
-    w = w + _shar_dbg_field(sb, alt, 0, "local_rotation", 0);
-    w = w + shar_quat_debug(sb, p + 20, alt, 1);
-    w = w + _shar_dbg_next(sb, alt);
-    return w + _shar_dbg_struct_end(sb, alt, 0, 7);
-}
-
 # Writes the layout row `fp` names, in the form alt, at depth 0. Returns its length, or -1 for no such row.
 fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     if (fl > 7 && memeq(fp, "Debug<", 6) == 1 && load8(fp + fl - 1) == 62) {
@@ -569,8 +553,10 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
             return _par_glam_write(sb, k, _par_dbg_floats(0, _par_in_n, wide), 2, alt, 0);
         }
     }
-    if (_par_eq(fp, fl, "Debug<BoneId>") == 1) { return _par_dbg_bone_id(sb, alt, 0, _par_in(0)); }
-    if (_par_eq(fp, fl, "Debug<Bone>") == 1) { return _par_dbg_bone(sb, alt); }
+    if (_par_eq(fp, fl, "Debug<BoneId>") == 1) { return shar_bone_id_debug(sb, _par_in(0), alt, 0); }
+    var sk = _par_sktext_kind(fp, fl);
+    if (sk > 100) { return _par_sktext64(sb, sk - 100, alt); }
+    if (sk > 0) { return _par_sktext32(sb, sk, alt); }
     if (_par_eq(fp, fl, "Debug<[f32; 3]>") == 1 || _par_eq(fp, fl, "Debug<Vec<f32>>") == 1) {
         return _shar_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 0), _par_in_n);
     }
@@ -1464,9 +1450,27 @@ fn _par_vecmath(fp, fl): i64 {
 
 # ── skeleton rows (M2a part 1a: src/skeleton.cyr and its generated twin) ───────────────────────────
 
-# Builds the skeleton a row's inputs give into s: its name, its bone count, then for each bone its id, name, parent
-# (-1 for none), length, mass, local position (3) and local rotation (4), through shar_bone_new, the two `with_`
-# setters and shar_skeleton_add_bone. Returns the index of the first input after it, or -1.
+# Builds the bone whose inputs start at k (id, name, parent (-1 for none), length, mass, local position (3) and local
+# rotation (4)) into b through shar_bone_new and the two `with_` setters; its name is a fresh copy of the input.
+# Returns the index after it, or -1.
+fn _par_bone32(b: *SharBone, k): i64 {
+    var bl[8];
+    var bn = _par_in_bytes(k + 1, &bl);
+    if (bn == 0) { return 0 - 1; }
+    var len: f32 = _par_in(k + 3);
+    var mass: f32 = _par_in(k + 4);
+    shar_bone_new(b, _par_in(k), bn, load64(&bl), len, mass, _par_in(k + 2));
+    var pos: SharVec3;
+    var rot: SharQuat;
+    _par_vin(&pos, k + 5, 3);
+    _par_vin(&rot, k + 8, 4);
+    shar_bone_with_position(b, &pos);
+    shar_bone_with_rotation(b, &rot);
+    return k + 12;
+}
+
+# Builds the skeleton a row's inputs give into s: its name, its bone count, then each bone as _par_bone32 reads it,
+# added with shar_skeleton_add_bone. Returns the index of the first input after it, or -1.
 fn _par_skel32(s: *SharSkeleton): i64 {
     var lw[8];
     var np = _par_in_bytes(0, &lw);
@@ -1477,25 +1481,81 @@ fn _par_skel32(s: *SharSkeleton): i64 {
     var k = 2;
     var i = 0;
     while (i < n) {
-        var bl[8];
-        var bn = _par_in_bytes(k + 1, &bl);
-        if (bn == 0) { return 0 - 1; }
         var b: SharBone;
-        var len: f32 = _par_in(k + 3);
-        var mass: f32 = _par_in(k + 4);
-        shar_bone_new(&b, _par_in(k), bn, load64(&bl), len, mass, _par_in(k + 2));
-        var pos: SharVec3;
-        var rot: SharQuat;
-        _par_vin(&pos, k + 5, 3);
-        _par_vin(&rot, k + 8, 4);
-        shar_bone_with_position(&b, &pos);
-        shar_bone_with_rotation(&b, &rot);
+        k = _par_bone32(&b, k);
+        if (k < 0) { return 0 - 1; }
         var t2, e2 = shar_skeleton_add_bone(s, &b);
         if (t2 == Err) { return 0 - 1; }
-        k = k + 12;
         i = i + 1;
     }
     return k;
+}
+
+# Appends a bone's fields to the got list, as the golden rows give a bone: id, name, parent, length, mass, position,
+# rotation.
+fn _par_bone32_out(b: *SharBone) {
+    _par_got_i(b.id);
+    _par_got_text(b.name, b.name_len);
+    _par_got_i(b.parent);
+    var len: f32 = b.length;
+    var mass: f32 = b.mass;
+    _par_got_g(load32(&len));
+    _par_got_g(load32(&mass));
+    _par_vout(_shar_bone_local_position_at(b), 3);
+    _par_vout(_shar_bone_local_rotation_at(b), 4);
+    return 0;
+}
+
+# Appends a skeleton to the got list: its name, its bone count, each bone.
+fn _par_skel32_out(s: *SharSkeleton) {
+    _par_got_text(s.name, s.name_len);
+    var n = shar_skeleton_bone_count(s);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_bone32_out(shar_skeleton_bone_at(s, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One f32-tier skeleton text row (`json::Bone::…`, `json::Skeleton::…`, `Debug<Bone>`, `Debug<Skeleton>`): which 1 the
+# bone writer, 2 the bone reader, 3 the skeleton writer, 4 the skeleton reader, 5 the bone's Debug and 6 the
+# skeleton's, in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_sktext32(sb, which, alt): i64 {
+    if (which == 1 || which == 5) {
+        var b: SharBone;
+        if (_par_bone32(&b, 0) < 0) { return 0 - 1; }
+        if (which == 1) { return shar_bone_to_json(sb, &b); }
+        return shar_bone_debug(sb, &b, alt, 0);
+    }
+    if (which == 3 || which == 6) {
+        var s: SharSkeleton;
+        if (_par_skel32(&s) < 0) { return 0 - 1; }
+        var w = 0;
+        if (which == 3) { w = shar_skeleton_to_json(sb, &s); } else { w = shar_skeleton_debug(sb, &s, alt, 0); }
+        shar_skeleton_drop(&s);
+        return w;
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var rb: SharBone;
+        var nb[_PAR_TEXT_CAP];
+        var t, e = shar_bone_from_json(dp, load64(&lw), &rb, &nb, _PAR_TEXT_CAP);
+        if (t == Err) { _par_got_err(e); } else { _par_bone32_out(&rb); }
+        return 1;
+    }
+    var rs: SharSkeleton;
+    var t2, e2 = shar_skeleton_from_json(dp, load64(&lw), &rs);
+    if (t2 == Err) {
+        _par_got_err(e2);
+    } else {
+        _par_skel32_out(&rs);
+        shar_skeleton_drop(&rs);
+    }
+    return 1;
 }
 
 # Appends a bone pointer as its storage index in s, or None for 0; -1 for a pointer that is no record of s.
@@ -1583,9 +1643,27 @@ fn _par_skeleton32(fp, fl): i64 {
     return r;
 }
 
-# Builds the skeleton a row's inputs give into s: its name, its bone count, then for each bone its id, name, parent
-# (-1 for none), length, mass, local position (3) and local rotation (4), through shar64_bone_new, the two `with_`
-# setters and shar64_skeleton_add_bone. Returns the index of the first input after it, or -1.
+# Builds the bone whose inputs start at k (id, name, parent (-1 for none), length, mass, local position (3) and local
+# rotation (4)) into b through shar64_bone_new and the two `with_` setters; its name is a fresh copy of the input.
+# Returns the index after it, or -1.
+fn _par_bone64(b: *Shar64Bone, k): i64 {
+    var bl[8];
+    var bn = _par_in_bytes(k + 1, &bl);
+    if (bn == 0) { return 0 - 1; }
+    var len: f64 = _par_in(k + 3);
+    var mass: f64 = _par_in(k + 4);
+    shar64_bone_new(b, _par_in(k), bn, load64(&bl), len, mass, _par_in(k + 2));
+    var pos: Shar64Vec3;
+    var rot: Shar64Quat;
+    _par_vin64(&pos, k + 5, 3);
+    _par_vin64(&rot, k + 8, 4);
+    shar64_bone_with_position(b, &pos);
+    shar64_bone_with_rotation(b, &rot);
+    return k + 12;
+}
+
+# Builds the skeleton a row's inputs give into s: its name, its bone count, then each bone as _par_bone64 reads it,
+# added with shar64_skeleton_add_bone. Returns the index of the first input after it, or -1.
 fn _par_skel64(s: *Shar64Skeleton): i64 {
     var lw[8];
     var np = _par_in_bytes(0, &lw);
@@ -1596,25 +1674,81 @@ fn _par_skel64(s: *Shar64Skeleton): i64 {
     var k = 2;
     var i = 0;
     while (i < n) {
-        var bl[8];
-        var bn = _par_in_bytes(k + 1, &bl);
-        if (bn == 0) { return 0 - 1; }
         var b: Shar64Bone;
-        var len: f64 = _par_in(k + 3);
-        var mass: f64 = _par_in(k + 4);
-        shar64_bone_new(&b, _par_in(k), bn, load64(&bl), len, mass, _par_in(k + 2));
-        var pos: Shar64Vec3;
-        var rot: Shar64Quat;
-        _par_vin64(&pos, k + 5, 3);
-        _par_vin64(&rot, k + 8, 4);
-        shar64_bone_with_position(&b, &pos);
-        shar64_bone_with_rotation(&b, &rot);
+        k = _par_bone64(&b, k);
+        if (k < 0) { return 0 - 1; }
         var t2, e2 = shar64_skeleton_add_bone(s, &b);
         if (t2 == Err) { return 0 - 1; }
-        k = k + 12;
         i = i + 1;
     }
     return k;
+}
+
+# Appends a bone's fields to the got list, as the golden rows give a bone: id, name, parent, length, mass, position,
+# rotation.
+fn _par_bone64_out(b: *Shar64Bone) {
+    _par_got_i(b.id);
+    _par_got_text(b.name, b.name_len);
+    _par_got_i(b.parent);
+    var len: f64 = b.length;
+    var mass: f64 = b.mass;
+    _par_got_f(load64(&len));
+    _par_got_f(load64(&mass));
+    _par_vout64(_shar64_bone_local_position_at(b), 3);
+    _par_vout64(_shar64_bone_local_rotation_at(b), 4);
+    return 0;
+}
+
+# Appends a skeleton to the got list: its name, its bone count, each bone.
+fn _par_skel64_out(s: *Shar64Skeleton) {
+    _par_got_text(s.name, s.name_len);
+    var n = shar64_skeleton_bone_count(s);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_bone64_out(shar64_skeleton_bone_at(s, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One f64-tier skeleton text row (`json::Bone64::…`, `json::Skeleton64::…`, `Debug<Bone64>`, `Debug<Skeleton64>`):
+# which 1 the bone writer, 2 the bone reader, 3 the skeleton writer, 4 the skeleton reader, 5 the bone's Debug and 6 the
+# skeleton's, in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_sktext64(sb, which, alt): i64 {
+    if (which == 1 || which == 5) {
+        var b: Shar64Bone;
+        if (_par_bone64(&b, 0) < 0) { return 0 - 1; }
+        if (which == 1) { return shar64_bone_to_json(sb, &b); }
+        return shar64_bone_debug(sb, &b, alt, 0);
+    }
+    if (which == 3 || which == 6) {
+        var s: Shar64Skeleton;
+        if (_par_skel64(&s) < 0) { return 0 - 1; }
+        var w = 0;
+        if (which == 3) { w = shar64_skeleton_to_json(sb, &s); } else { w = shar64_skeleton_debug(sb, &s, alt, 0); }
+        shar64_skeleton_drop(&s);
+        return w;
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var rb: Shar64Bone;
+        var nb[_PAR_TEXT_CAP];
+        var t, e = shar64_bone_from_json(dp, load64(&lw), &rb, &nb, _PAR_TEXT_CAP);
+        if (t == Err) { _par_got_err(e); } else { _par_bone64_out(&rb); }
+        return 1;
+    }
+    var rs: Shar64Skeleton;
+    var t2, e2 = shar64_skeleton_from_json(dp, load64(&lw), &rs);
+    if (t2 == Err) {
+        _par_got_err(e2);
+    } else {
+        _par_skel64_out(&rs);
+        shar64_skeleton_drop(&rs);
+    }
+    return 1;
 }
 
 # Appends a bone pointer as its storage index in s, or None for 0; -1 for a pointer that is no record of s.

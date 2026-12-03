@@ -93,26 +93,34 @@ fn shar_skeleton_drop(s: *SharSkeleton) {
     return 0;
 }
 
+# Appends a copy of the bone, its name copied into the skeleton's arena, with no event: SHAR_ERR_NONE, or
+# SHAR_ERR_OUT_OF_MEMORY with the skeleton unchanged (its arena may keep an unused chunk, freed at the drop). The
+# storage step of add_bone, clone and the reader (1.2.0's deserializer builds the Vec directly, without add_bone).
+#must_use
+fn _shar_skeleton_push(s: *SharSkeleton, bone: *SharBone): i64 {
+    var rec: SharBone;
+    memcpy(&rec, bone, sizeof(SharBone));
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (_shar_arr_reserve(bones, bones.len + 1) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var p = _shar_arena_copy(_shar_skeleton_names_at(s), rec.name, rec.name_len);
+    if (p == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
+    rec.name = p;
+    return _shar_arr_push(bones, &rec);
+}
+
 # Appends a copy of the bone, its name copied into the skeleton's arena: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the
 # skeleton unchanged. Every bone pointer taken before is stale (the records may move). Emits `adding bone` at TRACE.
 # Mirrors `Skeleton::add_bone`.
 fn shar_skeleton_add_bone(s: *SharSkeleton, bone: *SharBone): Result {
-    var rec: SharBone;
-    memcpy(&rec, bone, sizeof(SharBone));
-    var bones: *SharArray = _shar_skeleton_bones_at(s);
-    if (_shar_arr_reserve(bones, bones.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
-    var p = _shar_arena_copy(_shar_skeleton_names_at(s), rec.name, rec.name_len);
-    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
-    rec.name = p;
     if (_shar_trace_on() == 1) {
         var h[24];
         var b[_SHAR_EV_CAP];
         var e = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "adding bone");
-        _shar_ev_i(e, "bone_id", rec.id);
-        _shar_ev_s(e, "name", rec.name, rec.name_len);
+        _shar_ev_i(e, "bone_id", bone.id);
+        _shar_ev_s(e, "name", bone.name, bone.name_len);
         _shar_trace(e);
     }
-    if (_shar_arr_push(bones, &rec) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    if (_shar_skeleton_push(s, bone) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
     return Ok(0);
 }
 
@@ -129,15 +137,7 @@ fn shar_skeleton_clone(out: *SharSkeleton, s: *SharSkeleton): Result {
     }
     var i = 0;
     while (i < bones.len) {
-        var rec: SharBone;
-        memcpy(&rec, _shar_bone_at(bones.data, i), sizeof(SharBone));
-        var p = _shar_arena_copy(_shar_skeleton_names_at(&c), rec.name, rec.name_len);
-        if (p == 0) {
-            shar_skeleton_drop(&c);
-            return Err(SHAR_ERR_OUT_OF_MEMORY);
-        }
-        rec.name = p;
-        if (_shar_arr_push(_shar_skeleton_bones_at(&c), &rec) != SHAR_ERR_NONE) {
+        if (_shar_skeleton_push(&c, _shar_bone_at(bones.data, i)) != SHAR_ERR_NONE) {
             shar_skeleton_drop(&c);
             return Err(SHAR_ERR_OUT_OF_MEMORY);
         }
@@ -441,4 +441,218 @@ fn shar_skeleton_validate(s: *SharSkeleton): Result {
         _shar_trace(e);
     }
     return Ok(0);
+}
+
+# ── text (M2a part 1b): serde's derive and Rust's derived Debug ──
+# JSON as serde_json writes and reads 1.2.0's derives (D6, ADR 004): a Bone is `{"id":0,"name":"root","parent":null,
+# "length":0.5,"mass":10.0,"local_position":[0.0,0.0,0.0],"local_rotation":[0.0,0.0,0.0,1.0]}` (its fields in
+# declaration order, BoneId a bare number, None `null`, glam's arrays), a Skeleton `{"name":"test","bones":[…]}`. The
+# readers take serde's map form (any field order, unknown members skipped, a repeated or missing field refused, except
+# `parent`, an Option, which may be left out) or its sequence form, and validate nothing past serde's types (ADR 004
+# point 4): `validate` is the caller's. Debug is the derive's: `Bone { id: BoneId(0), name: "root", parent: None, … }`,
+# glam's `Vec3(…)` and `Quat(…)` inside (`DVec3`, `DQuat` in the f64 tier).
+
+# Appends the bone as serde_json writes a Bone. Returns its length. Rust: `serde_json::to_string(&bone)`.
+fn shar_bone_to_json(sb, b: *SharBone): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "id", 1);
+    w = w + _shar_jw_u64(sb, b.id);
+    w = w + _shar_jw_key(sb, "name", 0);
+    w = w + _shar_jw_str(sb, b.name, b.name_len);
+    w = w + _shar_jw_key(sb, "parent", 0);
+    w = w + _shar_jw_bone_parent(sb, b.parent);
+    w = w + _shar_jw_key(sb, "length", 0);
+    var len: f32 = b.length;
+    w = w + _shar_jw_num(sb, len);
+    w = w + _shar_jw_key(sb, "mass", 0);
+    var mass: f32 = b.mass;
+    w = w + _shar_jw_num(sb, mass);
+    w = w + _shar_jw_key(sb, "local_position", 0);
+    w = w + shar_vec3_to_json(sb, _shar_bone_local_position_at(b));
+    w = w + _shar_jw_key(sb, "local_rotation", 0);
+    w = w + shar_quat_to_json(sb, _shar_bone_local_rotation_at(b));
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a Bone node of an open document into *out, every field before any is stored; its name's bytes (still in the
+# document's tree) go to *np and *nn, and out.name is left for the caller to set. 1, or 0 with *out untouched.
+#must_use
+fn _shar_bone_read(doc, v, out: *SharBone, np, nn): i64 {
+    var slots[64];
+    if (_shar_jr_struct_opt(v, _SHAR_BONE_FIELDS, 7, &slots, 4) == 0) { return 0; }
+    var rec: SharBone;
+    var id[8];
+    var parent[8];
+    var len: f32 = f32_from(0.0);
+    var mass: f32 = f32_from(0.0);
+    if (_shar_jr_uint(load64(&slots), SHAR_BONE_ID_MAX, &id) == 0) { return 0; }
+    if (_shar_jr_str(load64(&slots + 8), np, nn) == 0) { return 0; }
+    if (_shar_jr_opt_uint(load64(&slots + 16), SHAR_BONE_ID_MAX, SHAR_BONE_NONE, &parent) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 24), &len) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 32), &mass) == 0) { return 0; }
+    if (_shar_jr_nums(doc, load64(&slots + 40), _shar_bone_local_position_at(&rec), 3) == 0) { return 0; }
+    if (_shar_jr_nums(doc, load64(&slots + 48), _shar_bone_local_rotation_at(&rec), 4) == 0) { return 0; }
+    rec.id = load64(&id);
+    rec.name = 0;
+    rec.name_len = 0;
+    rec.parent = load64(&parent);
+    rec.length = len;
+    rec.mass = mass;
+    memcpy(out, &rec, sizeof(SharBone));
+    return 1;
+}
+
+# Reads a Bone document, the n bytes at text, into *out, its name's bytes decoded into the caller's buffer (cap bytes
+# at buf, which out.name then points into: Rust's String, owned by the caller here): Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_BUFFER_TOO_SMALL) for a name longer than cap,
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had; *out and buf are then untouched. Rust:
+# `serde_json::from_slice::<Bone>(text)`.
+fn shar_bone_from_json(text, n, out: *SharBone, buf, cap): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharBone;
+    var np[8];
+    var nn[8];
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_bone_read(&doc, _shar_json_root(&doc), &rec, &np, &nn) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    if (e == SHAR_ERR_NONE && load64(&nn) > cap) { e = SHAR_ERR_BUFFER_TOO_SMALL; }
+    if (e == SHAR_ERR_NONE) {
+        memcpy(buf, load64(&np), load64(&nn));
+        rec.name = buf;
+        rec.name_len = load64(&nn);
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharBone));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the bone at depth: `Bone { id: BoneId(0), name: "root", parent: None, length: 0.5,
+# mass: 10.0, local_position: Vec3(0.0, 0.0, 0.0), local_rotation: Quat(0.0, 0.0, 0.0, 1.0) }`; alternate, each field
+# on its own line. Returns its length. Rust: `format!("{:?}", bone)`.
+fn shar_bone_debug(sb, b: *SharBone, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "Bone");
+    w = w + _shar_dbg_field(sb, alt, depth, "id", 1);
+    w = w + shar_bone_id_debug(sb, b.id, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "name", 0);
+    w = w + _shar_debug_str(sb, b.name, b.name_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "parent", 0);
+    w = w + _shar_dbg_bone_parent(sb, b.parent, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "length", 0);
+    var len: f32 = b.length;
+    w = w + _shar_dbg_num(sb, len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "mass", 0);
+    var mass: f32 = b.mass;
+    w = w + _shar_dbg_num(sb, mass);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "local_position", 0);
+    w = w + shar_vec3_debug(sb, _shar_bone_local_position_at(b), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "local_rotation", 0);
+    w = w + shar_quat_debug(sb, _shar_bone_local_rotation_at(b), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 7);
+}
+
+# Appends the skeleton as serde_json writes a Skeleton: `{"name":…,"bones":[…]}`, each bone as shar_bone_to_json
+# writes it. Returns its length. Rust: `serde_json::to_string(&skeleton)`.
+fn shar_skeleton_to_json(sb, s: *SharSkeleton): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "name", 1);
+    w = w + _shar_jw_str(sb, s.name, s.name_len);
+    w = w + _shar_jw_key(sb, "bones", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < bones.len) {
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        w = w + shar_bone_to_json(sb, _shar_bone_at(bones.data, i));
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a Skeleton document, the n bytes at text, into out as a new skeleton that owns its name, bones and their
+# names (dropped with shar_skeleton_drop), its bones in document order and nothing validated (1.2.0's derive accepts
+# any skeleton; validate is the caller's): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses,
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had; out is then untouched and nothing is kept.
+# No `adding bone` event: 1.2.0's deserializer builds the Vec directly. Rust: `serde_json::from_slice::<Skeleton>`.
+fn shar_skeleton_from_json(text, n, out: *SharSkeleton): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharSkeleton;
+    var made = 0;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) {
+        var slots[16];
+        var np[8];
+        var nn[8];
+        var list = 0;
+        if (_shar_jr_struct(_shar_json_root(&doc), _SHAR_SKELETON_FIELDS, 2, &slots) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            list = load64(&slots + 8);
+            if (_shar_jr_str(load64(&slots), &np, &nn) == 0 || _shar_jr_len(list) < 0) { e = SHAR_ERR_DESERIALIZE; }
+        }
+        if (e == SHAR_ERR_NONE) {
+            var t, te = shar_skeleton_new(&c, load64(&np), load64(&nn));
+            if (t == Err) {
+                e = te;
+            } else {
+                made = 1;
+            }
+        }
+        var count = 0;
+        if (e == SHAR_ERR_NONE) { count = _shar_jr_len(list); }
+        var k = 0;
+        while (e == SHAR_ERR_NONE && k < count) {
+            var rec: SharBone;
+            var bp[8];
+            var bn[8];
+            if (_shar_bone_read(&doc, bayan_json_v_arr_get(list, k), &rec, &bp, &bn) == 0) {
+                e = SHAR_ERR_DESERIALIZE;
+            } else {
+                rec.name = load64(&bp);
+                rec.name_len = load64(&bn);
+                e = _shar_skeleton_push(&c, &rec);
+            }
+            k = k + 1;
+        }
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) {
+        if (made == 1) { shar_skeleton_drop(&c); }
+        return Err(e);
+    }
+    memcpy(out, &c, sizeof(SharSkeleton));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the skeleton at depth: `Skeleton { name: "test", bones: [Bone { … }, …] }`;
+# alternate, each field and each bone on its own lines. Returns its length. Rust: `format!("{:?}", skeleton)`.
+fn shar_skeleton_debug(sb, s: *SharSkeleton, alt, depth): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var w = _shar_dbg_text(sb, "Skeleton");
+    w = w + _shar_dbg_field(sb, alt, depth, "name", 1);
+    w = w + _shar_debug_str(sb, s.name, s.name_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "bones", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < bones.len) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + shar_bone_debug(sb, _shar_bone_at(bones.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, bones.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 2);
 }

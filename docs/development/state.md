@@ -34,10 +34,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1b part 3b: glam's SSE2 order and its disagreement rate (class F's model) | done 2026-12-03 |
 | M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | done 2026-12-03: **M1b complete** |
 | M2a part 1a: the skeleton's storage and queries (ADR 007's owned storage), its tests and benches | done 2026-12-03 |
-| M2a part 1b: the skeleton's JSON and Debug (`BoneId`, `Bone`, `Skeleton`) | next |
-| M2a part 2: joints | — |
+| M2a part 1b: the skeleton's JSON and Debug (`BoneId`, `Bone`, `Skeleton`) | done 2026-12-03 |
+| M2a part 2: joints | next |
 | M2a part 3: poses, `pose_blend_20` | — |
 | M2b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2a part 1b, 2026-12-03** (`port-parity.md` §19):
+- **JSON:** `BoneId` (a bare u16), `Bone` and `Skeleton` both ways, byte-identical to serde_json. `parent` may be left
+  out (serde's missing-`Option` rule), and the sequence form is read too. A lone `Bone`'s name goes into a caller
+  buffer; a `Skeleton` is read into new owned storage with no `adding bone` event, and a refusal keeps nothing.
+- **Debug:** the derives' forms, glam's types inside under each tier's names; M1a's harness-built Bone rows now go
+  through the writers.
+- **Rows:** 11,816 more (the corpus is 183,678), all ok on the first run; four mutations fail 746. Every earlier json
+  and debug row is unchanged. The suite has 115 assertions per tier. Surface parity: skeleton 28 of 28.
+- **Gates:** every step exits 0 in 429 s (coverage 188 of 188). The `cyrius test --win` runner's intermittent loss of
+  a test's output tail is narrowed (the binary under wine alone: 8 of 8 complete) and filed in cyrius; the gates
+  rerun the PE step once, visibly, when every test exited 0 but a summary is missing.
 
 **M2a part 1a, 2026-12-03** (`port-parity.md` §18, ADR 007):
 - **Owned storage:** `src/owned.cyr` (shared): `SharArray`, a growable freelist-owned record array that a refused
@@ -389,7 +401,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2a part 1b: the skeleton's text forms, on M1b part 4's glam codecs. `BoneId` is a bare number in JSON and
-`BoneId(3)` in Debug; `Bone` and `Skeleton` follow serde's derive. Their readers build owned storage and leave the
-target untouched on an error. Each type gets golden rows in both tiers and round-trip tests, and the 9 items surface
-parity lists for part 1b. Then part 2 (joints) and part 3 (poses, `pose_blend_20`).
+M2a part 2: joints (`joint.rs`): `JointType` (an append-only enum with `degrees_of_freedom`), `AxisLimit`,
+`JointLimits` (`free`, `hinge`, `clamp_rotation` through XYZ Euler angles, `violation`), and `Joint` with its presets
+`human_knee` and `human_shoulder`, built from data generated from the source literals. The NaN rules follow 1.2.0's
+clamps. Then their JSON and Debug, golden rows in both tiers (Euler round trips over the joint ranges), and the 14
+Rust tests. Then part 3 (poses, `pose_blend_20`).

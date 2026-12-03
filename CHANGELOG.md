@@ -31,6 +31,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **glam.py** adds `Vec3 * Vec3`, `Vec3 / f32`, `is_finite`, `Sum` (seeded with +0) and Vec2's `+` and `*`; an IEEE
   division helper replaces the zero-divisor special case.
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
+- **Parity harness** (M2a part 1b): `Debug<Bone>` and `Debug<BoneId>` go through `src/skeleton.cyr`'s writers instead
+  of the harness's model; the text buffer grows to 16 KiB for a skeleton's alternate Debug.
 - **layout.py** reads `src/` in `[lib]`'s order, so a struct follows the structs it embeds. Its f64 renaming keeps a
   shared struct's name (`SharArray` inside `Shar64Skeleton`), as gen_f64.py does. `src/logging.cyr` gains the
   `_shar_text_num` pair, Rust's `{}` of a float at each tier's width, for failure texts.
@@ -40,6 +42,14 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **skeleton, text forms** (M2a part 1b): JSON both ways and Debug for `BoneId` (`shar_bone_id_to_json` /
+  `_from_json` / `_debug`, shared), `Bone` and `Skeleton`, as serde_json and the derives write them.
+  - `parent` may be left out (serde reads a missing `Option` as `None`), and the sequence form is read too.
+  - A lone `Bone`'s name is decoded into the caller's buffer.
+  - A `Skeleton` is read into new owned storage, without `add_bone`'s event.
+  - `src/json.cyr` gains `_shar_jr_struct_opt` (`Option` fields) and `_shar_jr_opt_uint`.
+  - 11,724 json rows and 92 debug rows, all ok on the first run; four mutations fail 746. The suite has 115
+    assertions per tier. Surface parity: skeleton 28 of 28.
 - **skeleton** (M2a part 1a): `SharBone` and `SharSkeleton` in both tiers, ported from skeleton.rs. The functions are
   `shar_bone_new`, `_with_position` and `_with_rotation`; `shar_skeleton_new`, `_add_bone`, `_clone` and `_drop`; the
   record accessors `_bones`, `_bone_at` and `_bone_count`; and the queries `_find_bone`, `_get_bone` (its fast path
