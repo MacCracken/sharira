@@ -372,7 +372,10 @@ consumers to the f64 tier.
   - a `Mat4` product costs 111 ns in binary32 and binary64 alike, in any source shape;
   - an `fk_chain_100` skeleton takes 17.3 µs against Rust's 1,431 ns (12×), and `ik_two_bone` 1.10 µs against 444 ns
     (2.5×, most of it four transcendentals);
-  - `#inline` takes none of the out-pointer vector helpers (three parameters, two of them `*T`).
+  - `#inline` takes none of the out-pointer vector helpers (three parameters, two of them `*T`);
+  - the cause (part 3c, disassembly): about 11 instructions per float operation, each operand moved from a general
+    register into XMM and back. glam's column-major product sums each lane as the scalar path does, so `f32v4` lanes
+    give the same bits; M1b measures whether they are faster.
 - **The vendored math is about the size of sharira.** The closure for eight functions with their tables, plus `crf32`,
   is a few thousand lines, until ganita ships a correctly rounded tier (L1).
 - **One class of speedup is allowed: anything bit-identical.** For example, `sincos` for one angle instead of
@@ -728,8 +731,8 @@ Every milestone ends with the full gate run:
 | `floor`, `ceil` | gait | builtins through f64, exact | builtins | A |
 | Integer shifts and wrapping | morphology's u64 hash (`x >> 33`, `wrapping_add`, `as u32`) | **`>>` is the logical shift and `>>>` the arithmetic one** (probe P1, port-parity.md §0.2: `-9 >> 1` is 2⁶³ − 5, `-9 >>> 1` is −5); `+` / `*` wrap at 64 bits; `/` truncates toward zero | Rust's `u64 >>` is `>>`, `i64 >>` is `>>>` (`CLAUDE.md` rule) |
 | `rem_euclid` | gait's cycle position | `_shar_rem_euclid` (exact, `UPSTREAM(L2)`), then the f32 operations | the same in f64 | A for the remainder |
-| `min` / `max` / `clamp` | 7 / 12 / 19 | `_shar_min` / `_shar_max` / `_shar_clamp` with Rust's NaN semantics | `_shar64_*` | A |
-| `is_finite`, `is_nan`, `abs` | 15, 18, 15 | bit tests on the 32-bit pattern; `x & 0x7FFFFFFF` | on the 64-bit pattern; `f64_abs` | A |
+| `min` / `max` / `clamp` | 6 / 6 / 11 on f32 (library code; recounted at part 3c, without 5 integer `min` / `max` and `AxisLimit`'s own 6 `clamp`) | `_shar_min` / `_shar_max` / `_shar_clamp` with Rust's NaN semantics | `_shar64_*` | A |
+| `is_finite`, `is_nan`, `abs` | 11, 18, 14 | bit tests on the 32-bit pattern; `x & 0x7FFFFFFF` | on the 64-bit pattern; `f64_abs` | A |
 | `to_radians`, `to_degrees` | 2, 1 | core's f32 constants (D9) | core's f64 constants | B |
 | `as f32` / `as f64` | 11 / 26 | `f32_from` (round to nearest) / `f32_to` (exact) | identity in the f64 tier where both sides become f64 | A |
 | `as usize` / `as u32` / `as u16` | 5 / 2 / 1 | saturating like Rust's cast (NaN → 0) | the same | A |
@@ -805,34 +808,46 @@ first).
 
 ## 10. Upstream requests and the ledger
 
-Confirm each at 6.7.18 before drafting, and link the existing issue or proposal where one is open:
+Each gap has a local stand-in marked `UPSTREAM(Ln)`, a row here, and a draft in `docs/development/issues/` for the
+maintainer to file (M0 part 3c, 2026-12-02; the folder's README lists them). Each was confirmed on 6.7.18 before it was
+drafted, and each extends the open issue or proposal where one exists. A request names the upstream file, and, until
+the maintainer files it, sharira's draft as `sharira:docs/development/issues/<file>`. A stand-in that arrives with a
+later milestone is listed by the path it will have.
 
-- **L1: a shared correctly rounded math tier with binary32** (ganita's open issue). sharira would carry another
-  private copy after impetus, kimiya, ushma, rasayan, pramana, soorat, mastishk and jantu. It adds `acos`, `atan2` and
-  `sincos` at both precisions to the set the tier must cover.
-- **L2: an exact `f64_fmod` / `f64_rem_euclid`.** mastishk's proposal
-  ([Pr/2026-12-02-exact-f64-fmod-and-rem-euclid](../../../cyrius/docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md));
-  sharira joins as a user.
-- **L3: the Rust-shaped float surface** (rasayan's addendum to I/2026-11-11-f64-min-max-…): NaN-correct `min` / `max`,
-  `is_nan`, `is_finite`, saturating unsigned conversions, for f32 as well as f64.
-- **L5: `f32` as a generic type argument** (jantu's), which would retire `gen_f64.py`.
-- **L6: `: f32` returns and `f32` constants** (soorat's open issue I/2026-11-15-f32-returns-consts-and-f16); sharira
-  joins as a requester.
-- **L7 (new): the address of a field.** `&p.f` on a `*T`, or an `offsetof(T, f)`, so in-place updates of nested
-  struct fields need no generated offsets. Also a warning when a typed pointer is offset by a literal in a
-  declaration of another pointer type (P0 shows the silent scaling).
-- **L8 (new, hisab): an f32, value-type, glam-ordered tier,** with correctly rounded trigonometry. sharira then drops
-  `vecmath.cyr` and, per CLAUDE.md's "own the stack", depends on hisab.
-- **L9: inline fixed-array struct fields** ([Pr/2026-12-02](../../../cyrius/docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md)):
-  `SharMat4` as `f32[16]`, soorat's `[f32; 3]`. sharira joins as a user.
-- **L10: data-carrying enum variants** ([Pr/2026-12-02](../../../cyrius/docs/development/proposals/2026-12-02-data-carrying-enum-variants.md)):
-  `ShariraError`'s payloads. sharira joins as a user.
-- **Struct-copy and inlining costs** (I/2026-11-02-memcpy-memset-…, I/2026-11-11-inline-refuses-…): P9's numbers as
-  an addendum.
-- Anything P0–P12 find. (L4, a WASM target, is not requested: 1.2.0 never built for WASM.)
+**The ledger.**
 
-`scripts/upstream_ledger.py --check` (pramana's) lists every `UPSTREAM(Ln)` stand-in and fails when a ledger row and
-the code disagree.
+| Row | Status | Stand-in | The gap (measured) | Request | Replaced by | Parity on conversion |
+|---|---|---|---|---|---|---|
+| L1 | open | `src/crmath.cyr`, `src/crmath_data.cyr`: kimiya 2.0.1's exp, ln, pow, sin, cos, sincos, acos and atan2, vendored by `scripts/vendor_crmath.py`; `src/crf32.cyr`: binary32 by narrowing, with the accurate path deciding the 22 midpoints | ganita has no correctly rounded tier, and nothing at binary32. The stdlib's builtins misround up to 15 of 424 rows (`f64_cos`; port-parity §2); plain narrowing misrounds 13 of the 22 binary32 midpoints (P3). sharira's is the tenth private copy, after impetus, kimiya, pravash, ushma, soorat, pramana, rasayan, mastishk and jantu | `ganita:docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md`; addendum `sharira:docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.addendum.md` (binary32 at ln, acos, atan2, sincos and pow; P3's lists; P9's costs) | ganita's tier at both precisions | every class C row at 0 ulp, the 34 midpoint rows included |
+| L2 | open | `src/mathx.cyr`: `_shar_fmod_core` (hisab 3.5.0's exact remainder), `_shar_fmod` / `_shar_rem_euclid` and their `_shar64_` twins | the stdlib has no float remainder; `%` on floats takes the bit patterns' integer remainder, silently (port-parity §0) | `cyrius:docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md`; addendum `sharira:docs/development/issues/2026-12-02-exact-f64-fmod-and-rem-euclid.addendum.md` (gait's `rem_euclid(1.0)` and its strict-range compare; P2) | the stdlib's `f64_fmod` / `f64_rem_euclid`, and f32 forms | the rem_euclid rows and P2's digests |
+| L3 | open | `src/mathx.cyr`: `_shar_is_nan`, `_is_finite`, `_max`, `_min`, `_clamp`, `_to_u16` and their `_shar64_` twins; `total_cmp`'s key with the gait controller (M5) | `f64_max` / `f64_min` differ from Rust on 45 of 624 rows each (a NaN second operand); `f64_to` neither saturates nor sends NaN to 0 (`as u16`); no `is_nan`, `is_finite` or `total_cmp`; nothing at f32 | `cyrius:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md`; addendum `sharira:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.addendum.md` | the stdlib's Rust-shaped f32 and f64 surface | the class A min, max, clamp and `as u16` rows |
+| L5 | open | `scripts/gen_f64.py` and everything it writes (`src/f64/`, the transformed tests and benches) | generics refuse `f32` as a type argument ("unknown type 'f32' as a type argument", 6.7.18), so the f64 tier cannot be an instance | jantu's draft `jantu:docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md` (for cyrius, to be filed first); addendum `sharira:docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.addendum.md` (glam defines `slerp` differently at each precision) | generic f32/f64 functions | both tiers' rows |
+| L6 | open | the f32 conventions (CLAUDE.md; §0.3): every f32 result returned as its bits in an `i64`, every f32 constant a typed global | `fn f(): f32` and `const K: f32` are refused (P0) | `cyrius:docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md`; addendum `sharira:docs/development/issues/2026-11-15-f32-returns-consts-and-f16.addendum.md` | `: f32` returns and f32 constants (a 2.x API change, ADR 002) | every f32 row |
+| L7 | open | `scripts/oracle/layout.py`, which writes `src/layout_data.cyr`'s `_at` helpers (from M1a) | `&p.f` is refused by design (D3 (b), 6.7.13), and its message's advice, `&x + offset`, is wrong for a `*T`: `p + 40` lands 40 records on and `&p + 40` on the stack, both silently. The one warning-free typed form is a fn declared `: *T` around untyped arithmetic, which every port generates or restates (P0; the draft's repro) | `sharira:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md` (new, for cyrius) | `offsetof(T, f)`, or `&p.f` for nested struct fields | the layout test |
+| L8 | open | `src/vecmath.cyr` (M1b): the ~25 glam operations 1.2.0 calls, in glam's scalar order (D15, D16) | hisab 3.5.0 is f64-only, allocates every value, orders its operations its own way and uses the stdlib's sin / cos. soorat and impetus carry private value-type layers too | `sharira:docs/development/issues/2026-12-02-no-f32-value-type-vector-tier.md` (new, for hisab) | hisab's value-type tier, at both precisions | P4's rows and every class C row through the vector layer |
+| L9 | open | `src/vecmath.cyr` (M1b): `SharMat4` as four `SharVec4` columns; `src/soorat.cyr` (M6): each `[f32; 3]` as three fields | struct fields cannot be arrays | `cyrius:docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md`; addendum `sharira:docs/development/issues/2026-12-02-inline-fixed-array-struct-fields.addendum.md` | `f32[16]` and `f32[3]` fields | the layout test and the JSON rows |
+| L10 | open | `src/error.cyr` (M1a): `SHAR_ERR_*` codes, the message in a sakshi event | no inline data-carrying variants for `ShariraError`'s six `String` payloads | `cyrius:docs/development/proposals/2026-12-02-data-carrying-enum-variants.md`; addendum `sharira:docs/development/issues/2026-12-02-data-carrying-enum-variants.addendum.md` | `enum ShariraError: union` | the error and Debug rows |
+| L11 | open | `src/gait.cyr` (M5): a stable insertion sort for `GaitController::new` | no stable sort; `vec_sort_by` is introsort, and 1.2.0's `sort_by` keeps equal speeds in input order | `cyrius:docs/development/issues/2026-11-11-no-stable-sort.md`; addendum `sharira:docs/development/issues/2026-11-11-no-stable-sort.addendum.md` | the stdlib's stable sort | the gait controller's rows |
+
+L4, a WASM target, is not requested: 1.2.0 never built for WASM.
+
+**Also filed at step 10** (no stand-in; a `CLAUDE.md` rule covers each):
+- the struct-call-into-field miscompile, still on 6.7.18 with packed f32 fields (P0): addendum
+  `sharira:docs/development/issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.addendum.md` to
+  `cyrius:docs/development/issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md`;
+- `#inline`'s refusals, which keep every vector helper a call (P9): addendum
+  `sharira:docs/development/issues/2026-11-11-inline-refuses-small-numeric-helpers.addendum.md` to
+  `cyrius:docs/development/issues/2026-11-11-inline-refuses-small-numeric-helpers.md`;
+- the scalar float codegen, about 1 ns and 11 instructions per operation, which puts FK at 12× Rust (P9): addendum
+  `sharira:docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.addendum.md` to
+  `cyrius:docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md`.
+
+`python3 -I -B scripts/upstream_ledger.py --check` (pramana's, a gate step) checks the ledger against the code and the
+drafts:
+- every `UPSTREAM(Ln)` note in `src/` and `scripts/` names an open row;
+- every open row's stand-in that exists carries its note;
+- every request exists (upstream where a sibling checkout is present, unverified otherwise);
+- every draft in `docs/development/issues/` is named here.
 
 ---
 
@@ -884,7 +899,7 @@ the code disagree.
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: the math probe, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b done 2026-12-02 (`glam.py`, `layout.py` with its compiler self-test, `libm_model.py`, `cr_verify.py`: every primitive correctly rounded and identical on ELF, aarch64 and PE; it found and the part fixed an `atan2f` tie-break defect, and added the binary32 `powf` the plan had missed); part 3a done 2026-12-02 (step 8: `scripts/gates.sh`, every step clean on three targets in 138 s; probes P0, P1, P2, P8; P4, P5, P7, P11 moved to their milestones); part 3b done 2026-12-02 (P3: 22 binary32 midpoints over all 2³² inputs, 34 golden rows; P6: ADR 005's table; P9: FK skeleton 12× Rust, `#inline` refuses every vector helper; P10: AGNOS and bare-metal builds; P12: rasayan 2.0.1 locked, no name shared); part 3c (upstream drafts) next | constants 21, math 18,124 (A 6,077, B 2,080, C 9,967): **18,145 ok** on x86_64 ELF, `--bounds`, PE and aarch64 | — | — | crates.io reverse dependencies: bhava, kiran. Probe P1: `>>` is logical and `>>>` arithmetic in Cyrius. glam's f64 `slerp` is the true `acos` (D15 amended) |
+| M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: the math probe, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b done 2026-12-02 (`glam.py`, `layout.py` with its compiler self-test, `libm_model.py`, `cr_verify.py`: every primitive correctly rounded and identical on ELF, aarch64 and PE; it found and the part fixed an `atan2f` tie-break defect, and added the binary32 `powf` the plan had missed); part 3a done 2026-12-02 (step 8: `scripts/gates.sh`, every step clean on three targets in 138 s; probes P0, P1, P2, P8; P4, P5, P7, P11 moved to their milestones); part 3b done 2026-12-02 (P3: 22 binary32 midpoints over all 2³² inputs, 34 golden rows; P6: ADR 005's table; P9: FK skeleton 12× Rust, `#inline` refuses every vector helper; P10: AGNOS and bare-metal builds; P12: rasayan 2.0.1 locked, no name shared); part 3c done 2026-12-02 (step 10: §10 as the ledger table, L1–L3 and L5–L11, checked by `scripts/upstream_ledger.py`; 13 drafts in `docs/development/issues/`, two of them new issues, L7 for cyrius and L8 for hisab). **M0 done**; M1a next | constants 21, math 18,124 (A 6,077, B 2,080, C 9,967): **18,145 ok** on x86_64 ELF, `--bounds`, PE and aarch64 | — | — | crates.io reverse dependencies: bhava, kiran. Probe P1: `>>` is logical and `>>>` arithmetic in Cyrius. glam's f64 `slerp` is the true `acos` (D15 amended) |
 | M1a Foundation | — | — | 0 of 3 (2 unit, 1 doc) | — | |
 | M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |

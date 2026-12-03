@@ -30,6 +30,10 @@ with the line, so the transform never guesses; a function the rules cannot expre
 hand-written f64 twin. src/f64/ is never edited by hand.
 
 Hand-written for both tiers, never transformed: the shared and math files in SHARED. Stdlib only.
+
+UPSTREAM(L5): jantu:docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md (jantu's draft for cyrius;
+sharira's addendum is docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.addendum.md). Retire this
+script, src/f64/ and the transformed tests once generics take `f32`; parity: both tiers' rows unchanged.
 """
 import os
 import re

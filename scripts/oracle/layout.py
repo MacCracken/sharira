@@ -46,7 +46,10 @@ HEAD_DATA = ("# layout_data.cyr — the field-address and record-address helpers
              "# Regenerate: python3 -I -B scripts/oracle/layout.py --write .\n#\n"
              "# Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (CLAUDE.md, \"Field\n"
              "# addresses\"), so these are the only way to a nested field's or an array record's address. Each helper's\n"
-             "# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.\n")
+             "# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.\n"
+             "#   UPSTREAM(L7): sharira:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md\n"
+             "#     (a draft for cyrius) retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the\n"
+             "#     layout test unchanged\n")
 
 
 def strip_comments(text):

@@ -4520,6 +4520,9 @@ fn _shar_km_acos_acc_td(x: f64, out) {
 # (probe P3), and each becomes a golden row; atan2f gets a dense MPFR sweep. Rust 1.2.0's glibc `expf` etc. are not
 # correctly rounded everywhere (soorat measured `cosf` misrounding about 1 argument in 75): class F, measured, not
 # gated.
+#   UPSTREAM(L1): ganita:docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md
+#     replace with ganita's correctly rounded tier at binary32 and binary64 once it ships; parity: every class C row
+#     at 0 ulp, the 34 midpoint rows (scripts/oracle/midpoints32.tsv) included
 
 # ── binary32 ordering and midpoints ──
 
@@ -4938,6 +4941,9 @@ fn _shar64_cr_pow(x: f64, y: f64): f64 {
 # 3.5.0's `f64_fmod` (`hisab/src/f64_util.cyr:76`, fdlibm's e_fmod on integer bit operations).
 #   UPSTREAM(L2): cyrius:docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md
 #     replace with lib/math.cyr's f64_fmod / f64_rem_euclid once they ship; parity: the rem_euclid rows unchanged
+#   UPSTREAM(L3): cyrius:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md
+#     `is_nan`, `is_finite`, `max`, `min`, `clamp` and `to_u16` at both precisions: replace with the stdlib's
+#     Rust-shaped f32 and f64 surface once it ships; parity: the class A min, max, clamp and `as u16` rows unchanged
 # Never use `%` on float values: it takes the integer remainder of the bit patterns, silently (port-parity.md §0).
 # The correctly rounded transcendentals are src/crmath.cyr (binary64) and src/crf32.cyr (binary32), ADR 003.
 

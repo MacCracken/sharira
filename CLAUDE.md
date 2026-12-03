@@ -56,6 +56,7 @@ python3 -I -B scripts/gen_f64.py . --check        # src/f64/ is the transform of
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
 python3 -I -B scripts/oracle/layout.py --check .  # the field-address helpers and the layout test are current
 python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives against MPFR, ELF + aarch64
+python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree
 ```
 
 Generated files are never edited by hand: `src/constants.cyr`, `src/layout_data.cyr`, `src/<module>_data.cyr` and

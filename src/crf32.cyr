@@ -22,6 +22,9 @@
 # (probe P3), and each becomes a golden row; atan2f gets a dense MPFR sweep. Rust 1.2.0's glibc `expf` etc. are not
 # correctly rounded everywhere (soorat measured `cosf` misrounding about 1 argument in 75): class F, measured, not
 # gated.
+#   UPSTREAM(L1): ganita:docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md
+#     replace with ganita's correctly rounded tier at binary32 and binary64 once it ships; parity: every class C row
+#     at 0 ulp, the 34 midpoint rows (scripts/oracle/midpoints32.tsv) included
 
 # ── binary32 ordering and midpoints ──
 

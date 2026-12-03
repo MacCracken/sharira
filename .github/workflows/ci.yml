@@ -58,6 +58,7 @@ jobs:
           python3 -I -B scripts/oracle/layout.py --check .
           python3 -I -B scripts/oracle/layout.py --self-test .
           python3 -I -B scripts/oracle/libm_model.py --report .
+          python3 -I -B scripts/upstream_ledger.py --check
           cyrius distlib --check
 
       - name: Build

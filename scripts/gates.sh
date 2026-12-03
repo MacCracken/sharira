@@ -148,7 +148,9 @@ else
     skip "scripts/probes/run.sh"
 fi
 
-# ── 6. Parity bookkeeping (from M1: every Rust public item has its Cyrius name; M7: every Rust test is ported) ────
+# ── 6. Bookkeeping: the upstream ledger (port plan §10); from M1 every Rust public item has its Cyrius name, and by
+# M7 every Rust test is ported ──
+PAT='FAIL|ledger rows|note:' run python3 -I -B scripts/upstream_ledger.py --check
 if [ -f scripts/surface_parity.py ]; then
     PAT='MISSING|STALE|UNKNOWN|surface parity' run python3 -I -B scripts/surface_parity.py .
 else
