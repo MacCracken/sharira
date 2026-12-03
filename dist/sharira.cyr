@@ -7,9 +7,10 @@
 include "lib/log.cyr"
 include "lib/sakshi.cyr"
 include "lib/string.cyr"
+include "lib/str.cyr"
 include "lib/result.cyr"
 include "lib/io.cyr"
-include "lib/str.cyr"
+include "lib/fmt.cyr"
 
 # --- constants.cyr ---
 
@@ -5897,6 +5898,566 @@ fn shar_error_debug(sb, p: *SharError, alternate): i64 {
     return w + _shar_sb_byte(sb, 41);
 }
 
+# --- fmtf.cyr ---
+
+# fmtf.cyr — float text as Rust prints it: the shortest round-trip digits, in Rust's Display and Debug forms and
+# serde_json's, for binary32 and binary64 (D6, D13, ADR 004).
+#
+# VENDORED mechanically from selah 1.0.1's src/fmtf.cyr (tag 1.0.1, 7ed1908) by scripts/vendor_fmtf.py; regenerate it
+# there, never edit it here. The only changes from selah's: this header, and `_sl_` / `_SL_` read as `_shar_` /
+# `_SHAR_`.
+# selah's file is impetus's printer (its ADR 0010: Burger & Dybvig's free-format algorithm, "Printing Floating-Point
+# Numbers Quickly and Accurately", 1996, on a small exact bignum), generalised over the format as pravash's is.
+# UPSTREAM(L12): cyrius:docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md
+#   replace with the stdlib's printer once it ships; parity: every JSON and Debug row unchanged.
+#
+# Forms (each appends to a str_builder), as selah documents them:
+# - `_shar_fmt_f32_display`, `_shar_fmt_f64_display`: Rust's `{}` — always positional, no ".0", `NaN`, `inf`, `-inf`.
+# - `_shar_fmt_f32_json`, `_shar_fmt_f64_json`: serde_json — positional while the decimal exponent is in −5..=15
+#   (f64) or −6..=12 (f32), with ".0" on an integer; otherwise `d.ddde±x`; `null` for NaN and ±∞.
+# - `_shar_fmt_f32_debug`: Rust's `{:?}` for an f32.
+# tests/golden/json.tsv checks the serde_json forms on every target (M1a part 3a), and probe P7 checks every form and
+# its Python model against the Rust text selah recorded (M1a part 3b).
+
+# ── bits ──────────────────────────────────────────────────────────────────────────────
+
+# The 64 bits of an f64.
+#must_use
+fn _shar_f64_bits(x): i64 {
+    return x;
+}
+
+# The 32 bits of an f32.
+#must_use
+fn _shar_f32_bits(x: f32): i64 {
+    var c: f32 = x;
+    return load32(&c) & 0xFFFFFFFF;
+}
+
+# Appends n bytes at p in one copy, through a Str header on the stack (str_builder has no (ptr, len) form).
+fn _shar_sb_bytes(sb, p, n): i64 {
+    if (n <= 0) { return 0; }
+    var hdr: i64[2];
+    hdr[0] = p;
+    hdr[1] = n;
+    return str_builder_add(sb, &hdr);
+}
+
+# ── bignum ────────────────────────────────────────────────────────────────────────────
+# A non-negative integer in 32-bit limbs, little-endian: word 0 the limb count, words 1..40 the limbs. 40 limbs
+# hold 2^1280; the algorithm's values stay below 2^1140. No leading zero limbs.
+
+# a := v, for 0 <= v < 2^63.
+fn _shar_bn_set(a, v): i64 {
+    var n = 0;
+    var x = v;
+    while (x != 0) {
+        store64(a + 8 + n * 8, x & 0xFFFFFFFF);
+        x = x >> 32;
+        n = n + 1;
+    }
+    store64(a, n);
+    return 0;
+}
+
+# dst := src.
+fn _shar_bn_copy(dst, src): i64 {
+    var n = load64(src);
+    var i = 0;
+    while (i <= n) {
+        store64(dst + i * 8, load64(src + i * 8));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# a := a × m, for 0 < m < 2^31.
+fn _shar_bn_mul_small(a, m): i64 {
+    var n = load64(a);
+    var carry = 0;
+    var i = 0;
+    while (i < n) {
+        var t = load64(a + 8 + i * 8) * m + carry;
+        store64(a + 8 + i * 8, t & 0xFFFFFFFF);
+        carry = t >> 32;
+        i = i + 1;
+    }
+    while (carry != 0) {
+        store64(a + 8 + n * 8, carry & 0xFFFFFFFF);
+        carry = carry >> 32;
+        n = n + 1;
+    }
+    store64(a, n);
+    return 0;
+}
+
+# a := a × 10^k, for k >= 0 (in steps of 10^9).
+fn _shar_bn_mul_pow10(a, k): i64 {
+    var left = k;
+    while (left >= 9) {
+        _shar_bn_mul_small(a, 1000000000);
+        left = left - 9;
+    }
+    var m = 1;
+    while (left > 0) {
+        m = m * 10;
+        left = left - 1;
+    }
+    if (m > 1) { _shar_bn_mul_small(a, m); }
+    return 0;
+}
+
+# a := a × 2^k, for k >= 0.
+fn _shar_bn_shl(a, k): i64 {
+    var n = load64(a);
+    if (n == 0) { return 0; }
+    var q = k / 32;
+    var b = k % 32;
+    if (b != 0) {
+        var carry = 0;
+        var i = 0;
+        while (i < n) {
+            var t = (load64(a + 8 + i * 8) << b) | carry;
+            store64(a + 8 + i * 8, t & 0xFFFFFFFF);
+            carry = t >> 32;
+            i = i + 1;
+        }
+        if (carry != 0) {
+            store64(a + 8 + n * 8, carry);
+            n = n + 1;
+        }
+    }
+    if (q > 0) {
+        var j = n - 1;
+        while (j >= 0) {
+            store64(a + 8 + (j + q) * 8, load64(a + 8 + j * 8));
+            j = j - 1;
+        }
+        var z = 0;
+        while (z < q) {
+            store64(a + 8 + z * 8, 0);
+            z = z + 1;
+        }
+        n = n + q;
+    }
+    store64(a, n);
+    return 0;
+}
+
+# dst := a + b (dst distinct from both).
+fn _shar_bn_sum(dst, a, b): i64 {
+    var na = load64(a);
+    var nb = load64(b);
+    var n = na;
+    if (nb > n) { n = nb; }
+    var carry = 0;
+    var i = 0;
+    while (i < n) {
+        var x = 0;
+        var y = 0;
+        if (i < na) { x = load64(a + 8 + i * 8); }
+        if (i < nb) { y = load64(b + 8 + i * 8); }
+        var t = x + y + carry;
+        store64(dst + 8 + i * 8, t & 0xFFFFFFFF);
+        carry = t >> 32;
+        i = i + 1;
+    }
+    if (carry != 0) {
+        store64(dst + 8 + n * 8, carry);
+        n = n + 1;
+    }
+    store64(dst, n);
+    return 0;
+}
+
+# -1, 0 or 1 as a < b, a = b, a > b.
+#must_use
+fn _shar_bn_cmp(a, b): i64 {
+    var na = load64(a);
+    var nb = load64(b);
+    if (na != nb) {
+        if (na < nb) { return -1; }
+        return 1;
+    }
+    var i = na - 1;
+    while (i >= 0) {
+        var x = load64(a + 8 + i * 8);
+        var y = load64(b + 8 + i * 8);
+        if (x != y) {
+            if (x < y) { return -1; }
+            return 1;
+        }
+        i = i - 1;
+    }
+    return 0;
+}
+
+# a := a − b, for a >= b.
+fn _shar_bn_sub(a, b): i64 {
+    var na = load64(a);
+    var nb = load64(b);
+    var borrow = 0;
+    var i = 0;
+    while (i < na) {
+        var y = 0;
+        if (i < nb) { y = load64(b + 8 + i * 8); }
+        var t = load64(a + 8 + i * 8) - y - borrow;
+        borrow = 0;
+        if (t < 0) {
+            t = t + 0x100000000;
+            borrow = 1;
+        }
+        store64(a + 8 + i * 8, t);
+        i = i + 1;
+    }
+    while (na > 0 && load64(a + na * 8) == 0) { na = na - 1; }
+    store64(a, na);
+    return 0;
+}
+
+# The number of bits in x > 0.
+#must_use
+fn _shar_bitlen(x): i64 {
+    var n = 0;
+    var v = x;
+    while (v != 0) {
+        v = v >> 1;
+        n = n + 1;
+    }
+    return n;
+}
+
+# ── shortest digits (Burger & Dybvig, free format) ───────────────────────────────────
+
+# The shortest decimal digits of the positive finite value f × 2^e that read back to it in its format, the closest
+# to its exact value among them. `hidden` is the format's hidden bit (2^52, 2^23) and `emin` its least exponent
+# (-1074, -149): f = hidden with e > emin is a power of two, whose lower neighbour is half as far. When the exact
+# value lies exactly halfway between the two closest candidates, `tie_even` 0 takes the upper one (Rust's core
+# printer) and 1 the even one (serde_json's zmij). Writes the ASCII digits to `digits` (17 bytes is enough) and
+# returns (n, k), with value = 0.d1d2…dn × 10^k.
+fn _shar_shortest(f, e, hidden, emin, digits, tie_even): (i64, i64) {
+    # IEEE round-half-even on reading: the interval's ends belong to it when f is even.
+    var even = 1 - (f & 1);
+    var r[328];
+    var s[328];
+    var mp[328];
+    var mm[328];
+    var t[328];
+    if (e >= 0) {
+        if (f != hidden) {
+            _shar_bn_set(&r, f);
+            _shar_bn_shl(&r, e + 1);
+            _shar_bn_set(&s, 2);
+            _shar_bn_set(&mp, 1);
+            _shar_bn_shl(&mp, e);
+            _shar_bn_copy(&mm, &mp);
+        } else {
+            _shar_bn_set(&r, f);
+            _shar_bn_shl(&r, e + 2);
+            _shar_bn_set(&s, 4);
+            _shar_bn_set(&mp, 1);
+            _shar_bn_shl(&mp, e + 1);
+            _shar_bn_set(&mm, 1);
+            _shar_bn_shl(&mm, e);
+        }
+    } else {
+        if (e == emin || f != hidden) {
+            _shar_bn_set(&r, f);
+            _shar_bn_shl(&r, 1);
+            _shar_bn_set(&s, 1);
+            _shar_bn_shl(&s, 1 - e);
+            _shar_bn_set(&mp, 1);
+            _shar_bn_set(&mm, 1);
+        } else {
+            _shar_bn_set(&r, f);
+            _shar_bn_shl(&r, 2);
+            _shar_bn_set(&s, 1);
+            _shar_bn_shl(&s, 2 - e);
+            _shar_bn_set(&mp, 2);
+            _shar_bn_set(&mm, 1);
+        }
+    }
+    # k = ⌈log10(v) − 1e-10⌉ from the binary exponent: never too large, at most one too small (the fixup below adds
+    # the one).
+    var lg: f64 = f64_from(e + _shar_bitlen(f) - 1);
+    var est: f64 = lg * 0.30102999566398114 - 0.0000000001;
+    var k = f64_to(f64_ceil(est));
+    if (k >= 0) {
+        _shar_bn_mul_pow10(&s, k);
+    } else {
+        _shar_bn_mul_pow10(&r, -k);
+        _shar_bn_mul_pow10(&mp, -k);
+        _shar_bn_mul_pow10(&mm, -k);
+    }
+    _shar_bn_sum(&t, &r, &mp);
+    var c = _shar_bn_cmp(&t, &s);
+    if ((even == 1 && c >= 0) || (even == 0 && c > 0)) {
+        _shar_bn_mul_small(&s, 10);
+        k = k + 1;
+    }
+    var n = 0;
+    loop {
+        _shar_bn_mul_small(&r, 10);
+        _shar_bn_mul_small(&mp, 10);
+        _shar_bn_mul_small(&mm, 10);
+        var d = 0;
+        while (_shar_bn_cmp(&r, &s) >= 0) {
+            _shar_bn_sub(&r, &s);
+            d = d + 1;
+        }
+        var lo = _shar_bn_cmp(&r, &mm);
+        var tc1 = 0;
+        if (lo < 0 || (even == 1 && lo == 0)) { tc1 = 1; }
+        _shar_bn_sum(&t, &r, &mp);
+        var hi = _shar_bn_cmp(&t, &s);
+        var tc2 = 0;
+        if (hi > 0 || (even == 1 && hi == 0)) { tc2 = 1; }
+        if (tc1 == 0 && tc2 == 0) {
+            store8(digits + n, 48 + d);
+            n = n + 1;
+        } else {
+            if (tc1 == 1 && tc2 == 1) {
+                # Both neighbours read back: the closer one, 2r against s; a tie per `tie_even`.
+                _shar_bn_copy(&t, &r);
+                _shar_bn_shl(&t, 1);
+                var half = _shar_bn_cmp(&t, &s);
+                if (half > 0) { d = d + 1; }
+                if (half == 0 && (tie_even == 0 || (d & 1) == 1)) { d = d + 1; }
+            } elif (tc2 == 1) {
+                d = d + 1;
+            }
+            store8(digits + n, 48 + d);
+            n = n + 1;
+            return (n, k);
+        }
+    }
+    return (n, k);
+}
+
+# ── layout ────────────────────────────────────────────────────────────────────────────
+
+# Appends `count` copies of byte c.
+fn _shar_sb_repeat(sb, c, count): i64 {
+    var i = 0;
+    while (i < count) {
+        str_builder_putc(sb, c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends 0.d1…dn × 10^k positionally: "123.45", "0.00012", "12300". With `int_suffix` 1, an integer gets ".0"
+# (serde_json's form).
+fn _shar_sb_positional(sb, digits, n, k, int_suffix): i64 {
+    if (k <= 0) {
+        str_builder_putc(sb, 48);
+        str_builder_putc(sb, 46);
+        _shar_sb_repeat(sb, 48, -k);
+        _shar_sb_bytes(sb, digits, n);
+        return 0;
+    }
+    if (k >= n) {
+        _shar_sb_bytes(sb, digits, n);
+        _shar_sb_repeat(sb, 48, k - n);
+        if (int_suffix == 1) {
+            str_builder_putc(sb, 46);
+            str_builder_putc(sb, 48);
+        }
+        return 0;
+    }
+    _shar_sb_bytes(sb, digits, k);
+    str_builder_putc(sb, 46);
+    _shar_sb_bytes(sb, digits + k, n - k);
+    return 0;
+}
+
+# Appends 0.d1…dn × 10^k in serde_json's form: positional while the decimal exponent is in lo..=hi (zmij's ranges:
+# −5..=15 for f64, −6..=12 for f32, as tests/golden/fmtf.tsv measures), otherwise d.ddd e±x.
+fn _shar_sb_json_digits(sb, digits, n, k, lo, hi): i64 {
+    var ex = k - 1;
+    if (ex >= lo && ex <= hi) {
+        return _shar_sb_positional(sb, digits, n, k, 1);
+    }
+    str_builder_putc(sb, load8(digits));
+    if (n > 1) {
+        str_builder_putc(sb, 46);
+        _shar_sb_bytes(sb, digits + 1, n - 1);
+    }
+    str_builder_putc(sb, 101);
+    if (ex >= 0) {
+        str_builder_putc(sb, 43);
+        str_builder_add_int(sb, ex);
+    } else {
+        str_builder_putc(sb, 45);
+        str_builder_add_int(sb, -ex);
+    }
+    return 0;
+}
+
+# The shortest digits of an f64 magnitude (positive, finite, non-zero bits).
+fn _shar_f64_digits(mag, digits, tie_even): (i64, i64) {
+    var be = (mag >> 52) & 0x7FF;
+    var f = mag & 0xFFFFFFFFFFFFF;
+    var e = -1074;
+    if (be != 0) {
+        f = f | 0x10000000000000;
+        e = be - 1075;
+    }
+    return _shar_shortest(f, e, 0x10000000000000, -1074, digits, tie_even);
+}
+
+# The shortest digits of an f32 magnitude (positive, finite, non-zero bits).
+fn _shar_f32_digits(mag, digits, tie_even): (i64, i64) {
+    var be = (mag >> 23) & 0xFF;
+    var f = mag & 0x7FFFFF;
+    var e = -149;
+    if (be != 0) {
+        f = f | 0x800000;
+        e = be - 150;
+    }
+    return _shar_shortest(f, e, 0x800000, -149, digits, tie_even);
+}
+
+# ── the four forms ────────────────────────────────────────────────────────────────────
+
+# Appends x as Rust's `Display` (`{}`) writes an f64.
+fn _shar_fmt_f64_display(sb, x: f64): i64 {
+    if (x != x) {
+        str_builder_add_cstr(sb, "NaN");
+        return 0;
+    }
+    var bits = _shar_f64_bits(x);
+    if (bits < 0) { str_builder_putc(sb, 45); }
+    var mag = bits & 0x7FFFFFFFFFFFFFFF;
+    if (mag == 0x7FF0000000000000) {
+        str_builder_add_cstr(sb, "inf");
+        return 0;
+    }
+    if (mag == 0) {
+        str_builder_putc(sb, 48);
+        return 0;
+    }
+    var digits[24];
+    var n, k = _shar_f64_digits(mag, &digits, 0);
+    return _shar_sb_positional(sb, &digits, n, k, 0);
+}
+
+# Appends x as serde_json 1.0.154 writes an f64 (zmij); `null` for NaN and ±∞.
+fn _shar_fmt_f64_json(sb, x: f64): i64 {
+    var bits = _shar_f64_bits(x);
+    var mag = bits & 0x7FFFFFFFFFFFFFFF;
+    if (mag >= 0x7FF0000000000000) {
+        str_builder_add_cstr(sb, "null");
+        return 0;
+    }
+    if (bits < 0) { str_builder_putc(sb, 45); }
+    if (mag == 0) {
+        str_builder_add_cstr(sb, "0.0");
+        return 0;
+    }
+    var digits[24];
+    var n, k = _shar_f64_digits(mag, &digits, 1);
+    return _shar_sb_json_digits(sb, &digits, n, k, -5, 15);
+}
+
+# The value of a positive f32 magnitude (bits) when it is an integer below 2^24, else -1. Such a value's shortest
+# digits are its integer digits, so both writers below print it directly: the fast path for whole-number coordinates
+# (SVG, layer files), with output identical to the general path.
+#must_use
+#pure
+fn _shar_f32_small_int(mag): i64 {
+    var e = (mag >> 23) - 127;
+    if (e < 0 || e > 23) { return -1; }
+    var m = (mag & 8388607) | 8388608;
+    var sh = 23 - e;
+    if ((m & ((1 << sh) - 1)) != 0) { return -1; }
+    return m >> sh;
+}
+
+# Appends x as Rust's `Display` (`{}`) writes an f32: its own shortest digits.
+fn _shar_fmt_f32_display(sb, x: f32): i64 {
+    var w = _shar_f32_bits(x);
+    var mag = w & 0x7FFFFFFF;
+    if (mag > 0x7F800000) {
+        str_builder_add_cstr(sb, "NaN");
+        return 0;
+    }
+    if (((w >> 31) & 1) == 1) { str_builder_putc(sb, 45); }
+    if (mag == 0x7F800000) {
+        str_builder_add_cstr(sb, "inf");
+        return 0;
+    }
+    if (mag == 0) {
+        str_builder_putc(sb, 48);
+        return 0;
+    }
+    var iv = _shar_f32_small_int(mag);
+    if (iv > 0) {
+        str_builder_add_int(sb, iv);
+        return 0;
+    }
+    var digits[24];
+    var n, k = _shar_f32_digits(mag, &digits, 0);
+    return _shar_sb_positional(sb, &digits, n, k, 0);
+}
+
+# Appends x as serde_json 1.0.154 writes an f32 (zmij, its own shortest digits); `null` for NaN and ±∞.
+fn _shar_fmt_f32_json(sb, x: f32): i64 {
+    var w = _shar_f32_bits(x);
+    var mag = w & 0x7FFFFFFF;
+    if (mag >= 0x7F800000) {
+        str_builder_add_cstr(sb, "null");
+        return 0;
+    }
+    if (((w >> 31) & 1) == 1) { str_builder_putc(sb, 45); }
+    if (mag == 0) {
+        str_builder_add_cstr(sb, "0.0");
+        return 0;
+    }
+    var iv = _shar_f32_small_int(mag);
+    if (iv > 0) {
+        str_builder_add_int(sb, iv);
+        str_builder_add_cstr(sb, ".0");
+        return 0;
+    }
+    var digits[24];
+    var n, k = _shar_f32_digits(mag, &digits, 1);
+    return _shar_sb_json_digits(sb, &digits, n, k, -6, 12);
+}
+
+# Appends x as Rust's `Debug` (`{:?}`) writes an f32: positional with at least one fraction digit (`1.0`, `0.5`)
+# while 1e-4 <= |x| < 1e16 (and for 0, `0.0`), otherwise the shortest exponential form (`1e16`, `1.5e-5`); `NaN`,
+# `inf`, `-inf` (core's float_to_general_debug).
+fn _shar_fmt_f32_debug(sb, x: f32): i64 {
+    var w = _shar_f32_bits(x);
+    var mag = w & 0x7FFFFFFF;
+    if (mag > 0x7F800000) {
+        str_builder_add_cstr(sb, "NaN");
+        return 0;
+    }
+    if (((w >> 31) & 1) == 1) { str_builder_putc(sb, 45); }
+    if (mag == 0x7F800000) {
+        str_builder_add_cstr(sb, "inf");
+        return 0;
+    }
+    if (mag == 0) {
+        str_builder_add_cstr(sb, "0.0");
+        return 0;
+    }
+    var digits[24];
+    var n, k = _shar_f32_digits(mag, &digits, 0);
+    # 0x38D1B717 is the f32 nearest 1e-4 and 0x5A0E1BCA the one nearest 1e16: the bounds Rust compares against.
+    if (mag >= 953267991 && mag < 1510874058) { return _shar_sb_positional(sb, &digits, n, k, 1); }
+    str_builder_putc(sb, load8(&digits));
+    if (n > 1) {
+        str_builder_putc(sb, 46);
+        _shar_sb_bytes(sb, &digits + 1, n - 1);
+    }
+    str_builder_putc(sb, 101);
+    str_builder_add_int(sb, k - 1);
+    return 0;
+}
+
 # --- logging.cyr ---
 
 # logging.cyr — sharira's logging setup (Rust 1.2.0's `logging.rs`, the `logging` feature) and the helpers its 11
@@ -5946,8 +6507,9 @@ fn shar_error_debug(sb, p: *SharError, alternate): i64 {
 #
 # The text is what Rust's fmt layer prints after the level: `<target>: <message> <key>=<value> …`; a `%` text as
 # Display writes a String. The line format is sakshi's and is not compared; each event's text is pinned in its
-# module's tests. Float fields (`activation`, `dist_to_goal`) are Display text, `_shar_ev_f`, which joins with
-# src/fmtf.cyr at M1a part 3.
+# module's tests. A float field is in Display form (src/fmtf.cyr; Rust's fmt layer writes Debug, `1.0` for `1`).
+# tracing records an f32 field as its f64 widening (`record_f64(*self as f64)`), so `_shar_ev_f32` writes the
+# widened value: `activation=0.10000000149011612`, as 1.2.0's text has it.
 #
 # A fallible function's failure site emits the error's Display text as one DEBUG event (_shar_fail_text), so the
 # detail a Rust caller reads from the error's String costs nothing unless asked for (D7, ADR 002 row 3).
@@ -6160,6 +6722,26 @@ fn _shar_ev_i(sb, key, n) {
     return 0;
 }
 
+# Appends the field ` <key>=<x>`, x in Display form (Rust's `dt`, the f64 islands' fields), written first in a
+# 336-byte frame buffer (the longest Display form is 327 bytes).
+fn _shar_ev_f(sb, key, x: f64) {
+    var hd[24];
+    var v[336];
+    var t = shar_sb_on(&hd, &v, 336);
+    _shar_fmt_f64_display(t, x);
+    _shar_ev_key(sb, key);
+    _shar_sb_fit(sb, load64(t), load64(t + 8));
+    return 0;
+}
+
+# Appends the f32 field ` <key>=<x>` as tracing records it: the f64 widening of x, in Display form (Rust's
+# `activation = self.activation`, `dist_to_goal`, `err`).
+fn _shar_ev_f32(sb, key, x: f32) {
+    var w: f64 = _shar_widen(x);
+    _shar_ev_f(sb, key, w);
+    return 0;
+}
+
 # Appends the field ` <key>=true` or ` <key>=false`.
 fn _shar_ev_b(sb, key, b) {
     _shar_ev_key(sb, key);
@@ -6212,6 +6794,226 @@ fn _shar_fail_text(code, p, n): i64 {
         sakshi_debug(load64(sb), load64(sb + 8));
     }
     return code;
+}
+
+# --- json.cyr ---
+
+# json.cyr — JSON as serde_json 1.0.154 writes and reads sharira's types (D6, ADR 004): the helpers every type's codec
+# is built from, for both precision tiers. Shared by both tiers (scripts/gen_f64.py never transforms it). The float
+# helpers come in pairs named as src/mathx.cyr's are, `_shar_jw_num` for the f32 tier and `_shar64_jw_num` for the f64
+# tier, so the transform of an f32 codec is a rename; every other helper is precision-free and keeps its `_shar_` name
+# in both tiers. jantu's src/json.cyr (pramana 2.0.1's, mastishk's and rasayan 2.0.1's before it), with sharira's names.
+#
+# ── writing (M1a part 3a) ──
+# A writer appends serde_json's compact text to a builder on the caller's buffer (shar_sb_on, src/error.cyr) as far as
+# its capacity allows, never grows it, and returns the bytes the whole text takes, as the error writers do: a codec
+# sums its writers, and a sum above the room means the text was cut. Nothing allocates. The forms are serde_json's:
+# - a float by src/fmtf.cyr's serde_json form: the shortest digits that read back to the same value at the tier's
+#   precision (`0.1`, `1.0`, `1e-7`), so the f32 tier writes 1.x's text byte for byte; `null` for NaN and ±∞;
+# - a String in double quotes, `"` and `\` escaped, the C0 controls as `\b` `\t` `\n` `\f` `\r` or `\u00xx` (lowercase
+#   hex), everything else as it is (DEL, U+2028 and every other non-ASCII char raw). A text's bytes are read as
+#   `String::from_utf8_lossy` reads them, as every sharira text writer reads them (ADR 002 row 3);
+# - a u32, u64 or usize in decimal, unsigned; `true` / `false`;
+# - `[a,b]` for a fixed array, a Vec or one of glam's vectors (`Vec3` is `[x,y,z]`, `Quat` `[x,y,z,w]`),
+#   `{"name":value}` in declaration order for a struct, `"Name"` for a unit variant and `{"Name":value}` for a newtype
+#   variant (serde's external tagging), `null` for a `None`.
+#
+# ── reading (M1a part 3b) ──
+# The readers, on bayan's value tree with serde's derive semantics, join at part 3b.
+
+# ── 1. writers ──────────────────────────────────────────────────────────────────────────────────
+
+# The room a float's serde_json text needs: 24 bytes at most for an f64 (`-2.2250738585072014e-308`), 15 for an f32.
+const _SHAR_JW_NUM_MAX = 32;
+
+# Appends x as serde_json writes an f32: its shortest round-trip digits in serde_json's layout (`0.1`, `1.0`, `1e-7`),
+# `null` for NaN and ±∞. Returns its length. The f32 tier's float writer.
+fn _shar_jw_num(sb, x: f32): i64 {
+    var hdr[24];
+    var buf[_SHAR_JW_NUM_MAX];
+    var t = shar_sb_on(&hdr, &buf, _SHAR_JW_NUM_MAX);
+    _shar_fmt_f32_json(t, x);
+    return _shar_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends x as serde_json writes an f64. Returns its length. The f64 tier's float writer.
+fn _shar64_jw_num(sb, x: f64): i64 {
+    var hdr[24];
+    var buf[_SHAR_JW_NUM_MAX];
+    var t = shar_sb_on(&hdr, &buf, _SHAR_JW_NUM_MAX);
+    _shar_fmt_f64_json(t, x);
+    return _shar_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends the n f32 values at p (a `[f32; N]`, consecutive fields such as glam's `Vec3`, or a Vec<f32>'s elements) as a
+# JSON array. Returns its length.
+fn _shar_jw_nums(sb, p, n): i64 {
+    var w = _shar_sb_byte(sb, 91);
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { w = w + _shar_sb_byte(sb, 44); }
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_jw_num(sb, x);
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 93);
+}
+
+# Appends the n f64 values at p as a JSON array. Returns its length. The f64 twin of _shar_jw_nums.
+fn _shar64_jw_nums(sb, p, n): i64 {
+    var w = _shar_sb_byte(sb, 91);
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { w = w + _shar_sb_byte(sb, 44); }
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_jw_num(sb, x);
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 93);
+}
+
+# The lowercase hex digit of the nibble d.
+#must_use
+#pure
+fn _shar_hex_lower(d): i64 {
+    if (d < 10) { return 48 + d; }
+    return 87 + d;
+}
+
+# Appends serde_json's escape of the C0 control c (0–31): `\b` `\t` `\n` `\f` `\r`, else `\u00xx`. Returns its length.
+fn _shar_jw_ctl(sb, c): i64 {
+    var short = 0;
+    if (c == 8) { short = 98; }
+    if (c == 9) { short = 116; }
+    if (c == 10) { short = 110; }
+    if (c == 12) { short = 102; }
+    if (c == 13) { short = 114; }
+    var w = _shar_sb_byte(sb, 92);
+    if (short != 0) { return w + _shar_sb_byte(sb, short); }
+    w = w + _shar_sb_cstr(sb, "u00");
+    w = w + _shar_sb_byte(sb, _shar_hex_lower(c >> 4));
+    return w + _shar_sb_byte(sb, _shar_hex_lower(c & 15));
+}
+
+# Appends the n bytes at p as serde_json writes a Rust String (the header's form), read as `String::from_utf8_lossy`
+# reads them: U+FFFD for each ill-formed subpart. Returns its length.
+fn _shar_jw_str(sb, p, n): i64 {
+    var cpw[8];
+    var w = _shar_sb_byte(sb, 34);
+    var i = 0;
+    while (i < n) {
+        var k = _shar_utf8_next(p, n, i, &cpw);
+        var cp = load64(&cpw);
+        if (cp < 0) {
+            w = w + _shar_sb_fffd(sb);
+        } elif (cp == 34 || cp == 92) {
+            w = w + _shar_sb_byte(sb, 92);
+            w = w + _shar_sb_byte(sb, cp);
+        } elif (cp < 32) {
+            w = w + _shar_jw_ctl(sb, cp);
+        } else {
+            w = w + _shar_sb_fit(sb, p + i, k);
+        }
+        i = i + k;
+    }
+    return w + _shar_sb_byte(sb, 34);
+}
+
+# Appends the word n as an unsigned decimal (a u32, u64 or usize: a value at or past 2^63 is a negative word here).
+# Returns its length.
+fn _shar_jw_u64(sb, n): i64 {
+    var t[24];
+    if (n >= 0) {
+        var k = fmt_int_buf(n, &t);
+        return _shar_sb_fit(sb, &t, k);
+    }
+    # n read unsigned is v = 2^64 + n: v / 10 is (v >> 1) / 5 (`>>` is the zero-fill shift), and the last digit is
+    # what is left, the subtraction wrapping as v's does.
+    var q = (n >> 1) / 5;
+    var d = n - q * 10;
+    var kq = fmt_int_buf(q, &t);
+    store8(&t + kq, 48 + d);
+    return _shar_sb_fit(sb, &t, kq + 1);
+}
+
+# Appends `true` when b is nonzero, else `false`. Returns its length.
+fn _shar_jw_bool(sb, b): i64 {
+    if (b != 0) { return _shar_sb_cstr(sb, "true"); }
+    return _shar_sb_cstr(sb, "false");
+}
+
+# Appends the C string name (a Rust identifier: no escape needed) in double quotes: a unit variant, or a newtype
+# variant's tag. Returns its length.
+fn _shar_jw_unit(sb, name): i64 {
+    var w = _shar_sb_byte(sb, 34);
+    w = w + _shar_sb_cstr(sb, name);
+    return w + _shar_sb_byte(sb, 34);
+}
+
+# Appends a struct field's key, `"name":`, after a comma unless first is 1 (name: a Rust field name). Returns its
+# length.
+fn _shar_jw_key(sb, name, first): i64 {
+    var w = 0;
+    if (first != 1) { w = _shar_sb_byte(sb, 44); }
+    w = w + _shar_jw_unit(sb, name);
+    return w + _shar_sb_byte(sb, 58);
+}
+
+# The k-th of the n NUL-separated names at names (a unit enum's variants, a struct's fields), or 0 when k is no index
+# in 0 .. n - 1.
+#must_use
+fn _shar_name_at(names, n, k): i64 {
+    if (k < 0 || k >= n) { return 0; }
+    var name = names;
+    var j = 0;
+    while (j < k) {
+        name = name + strlen(name) + 1;
+        j = j + 1;
+    }
+    return name;
+}
+
+# Appends unit variant k of an enum whose n variants are the NUL-separated names, as serde_json writes it: its name in
+# quotes. Returns its length; -1, writing nothing, for a value that is no variant.
+fn _shar_jw_variant(sb, names, n, k): i64 {
+    var name = _shar_name_at(names, n, k);
+    if (name == 0) { return 0 - 1; }
+    return _shar_jw_unit(sb, name);
+}
+
+# Appends a struct of n f32 fields, consecutive at p (the struct itself, packed), named by the NUL-separated names in
+# declaration order, as serde_json writes it: `{"x":0.5,"y":0.0,"z":1.0}`. Returns its length.
+fn _shar_jw_fields(sb, p, n, names): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    var name = names;
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_jw_key(sb, name, first);
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_jw_num(sb, x);
+        name = name + strlen(name) + 1;
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# The f64 twin of _shar_jw_fields: n f64 fields at p. Returns its length.
+fn _shar64_jw_fields(sb, p, n, names): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    var name = names;
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_jw_key(sb, name, first);
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_jw_num(sb, x);
+        name = name + strlen(name) + 1;
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 125);
 }
 
 # --- layout_data.cyr ---

@@ -899,7 +899,119 @@ def logging_rows():
     return m
 
 
-MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows)]
+# ── json (M1a part 3): serde_json's text of every float the writers take ──
+#
+# jantu's rows (its gen.py, M1 part 3): the f32 tier writes serde_json 1.0.154's f32 text (the shortest digits that
+# read back to the binary32, positional for decimal exponents −6 … 12 with `.0` on an integer, else `d.ddde±x`), the f64
+# tier its f64 text (positional for −5 … 15), and both `null` for NaN and ±∞ (D6, ADR 004). The model is
+# rustsrc.json_float, on exact shortest digits; probe P7 checks it against the Rust text selah recorded (part 3b).
+# The readers' rows join at part 3b.
+
+def g_bits(b):
+    """A `g:` token from a binary32 bit pattern (NaN payloads kept)."""
+    return g.Tok(f"g:{b:08x}", g.rust_debug_f32(g.from_bits32(b)))
+
+
+def f_bits(b):
+    """An `f:` token from a binary64 bit pattern."""
+    return g.Tok(f"f:{b:016x}", g.rust_debug_f64(g.from_bits(b)))
+
+
+def json_floats32(rng):
+    """The binary32 patterns the f32 rows write: the spec's literals, specials and NaN payloads, the layout's edges
+    (serde_json's f32 text is positional for decimal exponents −6 … 12), every binade's first value with its
+    neighbours, the binary32 nearest every power of ten with its neighbours, integers about 2^24, uniform draws in
+    [0, 1) and random patterns; both signs. (structured, random) lists of patterns."""
+    vals = set()
+    for _, _, text in rs.float_literals():
+        vals.add(g.bits32(rs.decimal_to(text, 32)))
+    vals |= {0x00000000, 0x7F800000, 0x7FC00000, 0x7F800001, 0x7FFFFFFF, 0x00000001, 0x007FFFFF, 0x00800000,
+             0x7F7FFFFF, 0x7F7FFFFE}
+    for e in range(-149, 128):
+        b = g.bits32(math.ldexp(1.0, e))
+        vals |= {b, b + 1, b - 1}
+    for k in range(-45, 39):
+        b = g.bits32(rs.decimal_to(f"1e{k}", 32))
+        if b < 0x7F800000:
+            vals |= {b, b + 1, b - 1}
+    for n in [1, 2, 3, 7, 10, 100, 1000, 65535, 16777215, 16777216, 16777217, 16777218, 33554432, 33554436]:
+        vals.add(g.bits32(f32(float(n))))
+    vals = {b for b in vals if 0 <= b <= 0x7FFFFFFF}
+    structured = sorted(vals | {b | 0x80000000 for b in vals})
+    rand = []
+    for _ in range(3000):
+        rand.append(g.bits32(f32(rng.unit())))
+    for _ in range(5000):
+        rand.append(rng.int(0, 0x7F7FFFFF) | (rng.int(0, 1) << 31))
+    seen = set(structured)
+    rand = [b for b in rand if not (b in seen or seen.add(b))]
+    return structured, rand
+
+
+def json_floats64(rng):
+    """The binary64 patterns the f64 rows write, as json_floats32 chooses them, plus every binade's first value and
+    binary32 values widened (1.x documents read by the f64 tier)."""
+    vals = set()
+    for _, _, text in rs.float_literals():
+        vals.add(g.bits(rs.decimal_to(text, 64)))
+    vals |= {0, 0x7FF0000000000000, 0x7FF8000000000000, 0x7FF0000000000001, 1, 0x000FFFFFFFFFFFFF,
+             0x0010000000000000, 0x7FEFFFFFFFFFFFFF}
+    for e in range(-1074, 1024):
+        vals.add(g.bits(math.ldexp(1.0, e)))
+    for k in range(-323, 309):
+        b = g.bits(rs.decimal_to(f"1e{k}", 64))
+        if b < 0x7FF0000000000000:
+            vals |= {b, b + 1, b - 1}
+    for n in [9007199254740991, 9007199254740992, 9007199254740993, 2**63, 2**64 - 1, 2**64]:
+        vals.add(g.bits(float(n)))
+    vals = {b for b in vals if 0 <= b <= 0x7FFFFFFFFFFFFFFF}
+    structured = sorted(vals | {b | (1 << 63) for b in vals})
+    rand = []
+    for _ in range(2000):
+        rand.append(g.bits(rng.unit()))
+    for _ in range(1000):
+        rand.append(g.bits(float(g.from_bits32(rng.int(0, 0x7F7FFFFF)))))
+    for _ in range(4000):
+        rand.append(rng.int(0, 0x7FEFFFFFFFFFFFFF) | (rng.int(0, 1) << 63))
+    seen = set(structured)
+    rand = [b for b in rand if not (b in seen or seen.add(b))]
+    return structured, rand
+
+
+def json_rows():
+    """src/fmtf.cyr's serde_json forms (M1a part 3a): the text of every float the writers take, 9k+ at each precision.
+    Class A."""
+    m = g.Module("json")
+    rng = Rng(0x6A736F6E)  # "json"
+    s32, r32 = json_floats32(rng)
+    s64, r64 = json_floats64(rng)
+    for b in s32 + r32:
+        m.row("json::f32::to_json", "A", [g_bits(b)], [g.s(rs.json_float(g.from_bits32(b), 32))])
+    for b in s64 + r64:
+        m.row("json::f64::to_json", "A", [f_bits(b)], [g.s(rs.json_float(g.from_bits(b), 64))])
+    for n in [0, 1, 7, 4294967295, 4294967296, 2**53 + 1, 2**63 - 1, 2**63, 2**64 - 1]:
+        word = n - (1 << 64) if n >= 1 << 63 else n
+        m.row("json::u64::to_json", "A", [g.i(word)], [g.s(str(n))])
+    for v in (0, 1):
+        m.row("json::bool::to_json", "A", [g.i(v)], [g.s("true" if v else "false")])
+    raws = [b"", b"a", b"left_femur", b'say "hi"', b"back\\slash", b"/", b"\x7f", "caf\u00e9 \u00e9 \U0001f600".encode(),
+            "\u2028\u2029".encode(), b"tab\there\nnewline\r\x0c\x08"] + [bytes([c]) for c in range(0, 32)]
+    raws += [ch.encode() for ch in TEXT_CHARS] + LOSSY
+    for raw in raws:
+        m.row("json::String::to_json", "A", [g.sb(raw)], [g.s(json_str(rs.from_utf8_lossy(raw)))])
+    return m
+
+
+def json_str(text):
+    """serde_json's text of a String: quoted, `"` and `\\` escaped, `\\b \\t \\n \\f \\r`, the other C0 controls as
+    `\\u00xx`, everything else raw. Python's json.dumps(ensure_ascii=False) escapes exactly these (jantu's json_xcheck.py
+    checks it against serde_json's recorded text)."""
+    import json
+    return json.dumps(text, ensure_ascii=False)
+
+
+MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
+           ("json", json_rows)]
 
 
 def outputs():

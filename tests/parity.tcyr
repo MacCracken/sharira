@@ -26,6 +26,9 @@
 # - `error` rows: src/error.cyr's message of each code (by Rust variant name), ShariraError's Display and Debug
 #   (`{:?}` and `{:#?}`) over texts in every escaping branch, and Rust's `{:?}` of a str (rustc's own escape set,
 #   src/str_debug_data.cyr), class A.
+# Added at M1a part 3a:
+# - `json` rows: serde_json's text of 10,294 f32 and 15,130 f64 values (src/fmtf.cyr through src/json.cyr's number
+#   writers), and the u64, bool and String writers, class A.
 # Added at M1a part 2:
 # - `logging` rows: the level src/logging.cyr's shar_log_level_of gives sharira's events from SHARIRA_LOG (unset, or
 #   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
@@ -38,7 +41,9 @@ include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
+include "src/fmtf.cyr"
 include "src/logging.cyr"
+include "src/json.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -262,6 +267,32 @@ fn _par_logging(fp, fl): i64 {
     return 1;
 }
 
+# ── json rows ───────────────────────────────────────────────────────────────────────
+
+# One `json` row (src/json.cyr, src/fmtf.cyr): a writer's text, checked against the length it returns.
+fn _par_json(fp, fl): i64 {
+    var hdr[24];
+    var buf[_PAR_TEXT_CAP];
+    var sb = shar_sb_on(&hdr, &buf, _PAR_TEXT_CAP);
+    if (_par_eq(fp, fl, "json::f32::to_json") == 1) {
+        var x: f32 = _par_in(0);
+        return _par_text(sb, _shar_jw_num(sb, x));
+    }
+    if (_par_eq(fp, fl, "json::f64::to_json") == 1) {
+        var y: f64 = _par_in(0);
+        return _par_text(sb, _shar64_jw_num(sb, y));
+    }
+    if (_par_eq(fp, fl, "json::u64::to_json") == 1) { return _par_text(sb, _shar_jw_u64(sb, _par_in(0))); }
+    if (_par_eq(fp, fl, "json::bool::to_json") == 1) { return _par_text(sb, _shar_jw_bool(sb, _par_in(0))); }
+    if (_par_eq(fp, fl, "json::String::to_json") == 1) {
+        var lw[8];
+        var p = _par_in_bytes(0, &lw);
+        if (p == 0) { return 0 - 1; }
+        return _par_text(sb, _shar_jw_str(sb, p, load64(&lw)));
+    }
+    return 0;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -276,6 +307,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
+    if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     return 0;
 }
 

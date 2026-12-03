@@ -7,8 +7,14 @@
 # The JSON decoders (M1a part 3), skeleton building from arbitrary bone tables and the soorat builders join with their
 # modules.
 
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
+include "src/fmtf.cyr"
 include "src/logging.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;

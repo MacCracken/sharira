@@ -2,6 +2,7 @@
 # MPFR 4.2.2; regenerate after a reviewed change: python3 -I -B scripts/oracle/gen.py --digests .
 726657c6a743586fd31bf51eaf4c8ea5d5f3443fcbe1bb6fb70c6c5bd3e07658  tests/golden/constants.tsv
 8a87498fa71650de79d65bf4879abc75ff180ed536c65e0dc457c9f49a48d8f7  tests/golden/error.tsv
+ae23d2e8ce047bb7b9891f9cd1a315f045f4a284b8f1354029bc0cacbd8af365  tests/golden/json.tsv
 ea70adb47cb3235add4302164676ade3a554e3b1457607e11e96b7e23808b515  tests/golden/logging.tsv
 bc973d5dc7378a62c47987836bcadad6133ccfe5135f444cb97a5323976468e1  tests/golden/math.tsv
-c3aaa2a513e0c7df0f561f7ca59fa5bfd1c77401e723a70dc5a0599b6ba4a1a2  tests/golden/modules.txt
+e0f714bc5316e10b250702da5c0f08b53e60a8f0f2da6b888f8fdcecd382ad0c  tests/golden/modules.txt

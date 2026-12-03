@@ -557,3 +557,54 @@ The corpus is now 19,337 rows. The cyrius section that quoted 388 literals was c
 **The gates:** every step exits 0 on the first run, in 152 s: one parity summary line on ELF, ELF `--bounds`, PE and
 aarch64 (19,337 rows); coverage 11 of 11 public functions; surface parity complete for error and logging; the Rust-test
 ledger at M1a's 3 of 3.
+
+## 10. M1a part 3a: float text and the JSON writers (2026-12-02)
+
+**`src/fmtf.cyr`** (ledger L12): selah 1.0.1's shortest-digit printer (tag `1.0.1`, `7ed1908`). It is impetus's Burger
+& Dybvig printer, generalised over the format as pravash's is. `scripts/vendor_fmtf.py` copies it from the tag as
+jantu does, renaming `_sl_` to `_shar_` (`--check` in the gates and CI, "unverified" without `../selah`). It writes
+three forms at both precisions:
+- Rust's Display: always positional, no `.0`;
+- serde_json's form: positional for decimal exponents −5 … 15 at f64 and −6 … 12 at f32, with `.0` on an integer,
+  else `d.ddde±x`, and `null` for NaN and ±∞;
+- an f32's Debug.
+
+**`src/json.cyr`, the writing half:** jantu's writers with sharira's names. Each writes into a builder on the caller's
+buffer, never grows it, and returns the whole text's length:
+- the number pair `_shar_jw_num` (f32) / `_shar64_jw_num` (f64), so `gen_f64.py`'s rename carries a codec across;
+- Strings, every byte read as `from_utf8_lossy` reads it;
+- u64, bool, and the array, struct-field and unit-variant helpers.
+
+The readers join at part 3b.
+
+**Rows** (`tests/golden/json.tsv`, class A, 25,514, all ok):
+
+| Function | Rows | What |
+|---|---|---|
+| `json::f32::to_json` | 10,294 | the spec's 406 literals, specials and NaN payloads, every binade's first value and the binary32 nearest every power of ten with their neighbours, integers about 2²⁴, 3,000 draws in [0, 1) and 5,000 random patterns; both signs |
+| `json::f64::to_json` | 15,130 | the same at binary64, every binade's first value, binary32 values widened, integers about 2⁵³ |
+| `json::String::to_json` | 79 | every escape (`"`, `\`, the C0 controls), DEL and U+2028 raw, the text branches, ill-formed UTF-8 |
+| `json::u64::to_json` / `bool` | 9 / 2 | 0 … 2⁶⁴ − 1; `true` / `false` |
+
+The model is `rustsrc.json_float` (jantu's): exact shortest digits, zmij's ties to even, serde_json's layout. Each
+candidate's round trip is read back through `rustsrc.decimal_to`. Probe P7 (part 3b) checks the model against the
+Rust text selah recorded.
+
+**A reference bug, found by these rows.** Four rows failed on the first run, all subnormal powers of two (2⁻¹²⁹ at
+binary32, 2⁻¹⁰²³ at binary64). There `fmtf` wrote `1.1125369292536007e-308`, and the model wanted the shorter
+`1.112536929253601e-308`. That shorter text doesn't read back to 2⁻¹⁰²³, so `fmtf` was right. The cause was in
+`decimal_to`: it passed `mpfr_set_str`'s return value to `mpfr_subnormalize` as the ternary value, but
+`mpfr_set_str` returns only success or failure. So a subnormal text was rounded twice. It now calls `mpfr_strtofr`,
+which returns the ternary value, as jantu's does. 20,000 random small and subnormal texts then read exactly as Python's
+correctly rounded `float()` reads them. M0's literals and constants are all normal: every earlier digest is unchanged.
+
+**The float event fields** (`src/logging.cyr`):
+- `_shar_ev_f` writes an f64 field in Display form;
+- `_shar_ev_f32` writes an f32 field as tracing records it, its f64 widening (`activation=0.10000000149011612`).
+
+`tests/logging.tcyr` pins both.
+
+**The gates:** every step exits 0 in 185 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64 (44,851
+rows). The first run failed `cyrius fmt --check` on one continuation line of `tests/logging.tcyr`, which `cyrius fmt`
+rewrote. sharira's section in the cyrius printer issue (ledger L12) was filed after this run, with its three-target
+result.

@@ -57,6 +57,7 @@ PAT='wrote|Traceback' run python3 -I -B scripts/oracle/gen.py --write .
 PAT='FAILED|mpfr_ref --check|Traceback' run python3 -I -B scripts/oracle/mpfr_ref.py --check .
 PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_crmath.py . --check
 PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_str_debug.py . --check
+PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_fmtf.py . --check
 PAT='MISMATCH|DIFFER|cr_verify:|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets elf,aarch64,pe
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam.py

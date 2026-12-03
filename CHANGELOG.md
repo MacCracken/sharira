@@ -23,6 +23,10 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   architecture overview and testing guide moved to `rust-old/docs/`.
 
 ### Added
+- **json writers and fmtf** (M1a part 3a): `src/fmtf.cyr` (selah 1.0.1's shortest-digit printer, vendored by
+  `scripts/vendor_fmtf.py`) and `src/json.cyr`'s writers: serde_json's text of f32 and f64 values, Strings, u64 and bool,
+  and the array, struct and variant helpers, into caller buffers (D6, ADR 004). 25,514 golden rows (10,294 f32,
+  15,130 f64), byte for byte. The logging events gain their float fields.
 - **logging** (M1a part 2): `shar_log_init` / `shar_log_try_init` on sakshi and `lib/log.cyr`, reading `SHARIRA_LOG`
   (level words and `sharira=<level>`; other syntax refused with one warning, `warn` applied; ADR 002 row 14), the
   event helpers and the failure-site event. 140 golden rows, checked against Rust's filter by
@@ -79,6 +83,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   - P12 links rasayan 2.0.1 with sharira, pins its output on three targets, and checks that no name collides.
 
 ### Fixed
+- **Reference tooling**: `rustsrc.decimal_to` rounded subnormal texts twice (`mpfr_set_str`'s success flag was
+  passed to `mpfr_subnormalize` as the ternary value); it now uses `mpfr_strtofr`. No earlier row changed.
 - **Reference tooling**: `rustsrc.library_part` cut each Rust file at its first `#[cfg(test)]`, which drops ik.rs (a
   `#[cfg(test)] use` at line 11); the corpus gains ik.rs's `clamp(-1.0, 1.0)` rows (48) and D9 checks 406 literals.
 - **crf32**: `atan2f`'s midpoint tie-break returned a tie for an exact tiny quotient at a binary32 subnormal midpoint,

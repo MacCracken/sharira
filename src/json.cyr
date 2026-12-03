@@ -1,0 +1,217 @@
+# json.cyr — JSON as serde_json 1.0.154 writes and reads sharira's types (D6, ADR 004): the helpers every type's codec
+# is built from, for both precision tiers. Shared by both tiers (scripts/gen_f64.py never transforms it). The float
+# helpers come in pairs named as src/mathx.cyr's are, `_shar_jw_num` for the f32 tier and `_shar64_jw_num` for the f64
+# tier, so the transform of an f32 codec is a rename; every other helper is precision-free and keeps its `_shar_` name
+# in both tiers. jantu's src/json.cyr (pramana 2.0.1's, mastishk's and rasayan 2.0.1's before it), with sharira's names.
+#
+# ── writing (M1a part 3a) ──
+# A writer appends serde_json's compact text to a builder on the caller's buffer (shar_sb_on, src/error.cyr) as far as
+# its capacity allows, never grows it, and returns the bytes the whole text takes, as the error writers do: a codec
+# sums its writers, and a sum above the room means the text was cut. Nothing allocates. The forms are serde_json's:
+# - a float by src/fmtf.cyr's serde_json form: the shortest digits that read back to the same value at the tier's
+#   precision (`0.1`, `1.0`, `1e-7`), so the f32 tier writes 1.x's text byte for byte; `null` for NaN and ±∞;
+# - a String in double quotes, `"` and `\` escaped, the C0 controls as `\b` `\t` `\n` `\f` `\r` or `\u00xx` (lowercase
+#   hex), everything else as it is (DEL, U+2028 and every other non-ASCII char raw). A text's bytes are read as
+#   `String::from_utf8_lossy` reads them, as every sharira text writer reads them (ADR 002 row 3);
+# - a u32, u64 or usize in decimal, unsigned; `true` / `false`;
+# - `[a,b]` for a fixed array, a Vec or one of glam's vectors (`Vec3` is `[x,y,z]`, `Quat` `[x,y,z,w]`),
+#   `{"name":value}` in declaration order for a struct, `"Name"` for a unit variant and `{"Name":value}` for a newtype
+#   variant (serde's external tagging), `null` for a `None`.
+#
+# ── reading (M1a part 3b) ──
+# The readers, on bayan's value tree with serde's derive semantics, join at part 3b.
+
+# ── 1. writers ──────────────────────────────────────────────────────────────────────────────────
+
+# The room a float's serde_json text needs: 24 bytes at most for an f64 (`-2.2250738585072014e-308`), 15 for an f32.
+const _SHAR_JW_NUM_MAX = 32;
+
+# Appends x as serde_json writes an f32: its shortest round-trip digits in serde_json's layout (`0.1`, `1.0`, `1e-7`),
+# `null` for NaN and ±∞. Returns its length. The f32 tier's float writer.
+fn _shar_jw_num(sb, x: f32): i64 {
+    var hdr[24];
+    var buf[_SHAR_JW_NUM_MAX];
+    var t = shar_sb_on(&hdr, &buf, _SHAR_JW_NUM_MAX);
+    _shar_fmt_f32_json(t, x);
+    return _shar_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends x as serde_json writes an f64. Returns its length. The f64 tier's float writer.
+fn _shar64_jw_num(sb, x: f64): i64 {
+    var hdr[24];
+    var buf[_SHAR_JW_NUM_MAX];
+    var t = shar_sb_on(&hdr, &buf, _SHAR_JW_NUM_MAX);
+    _shar_fmt_f64_json(t, x);
+    return _shar_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends the n f32 values at p (a `[f32; N]`, consecutive fields such as glam's `Vec3`, or a Vec<f32>'s elements) as a
+# JSON array. Returns its length.
+fn _shar_jw_nums(sb, p, n): i64 {
+    var w = _shar_sb_byte(sb, 91);
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { w = w + _shar_sb_byte(sb, 44); }
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_jw_num(sb, x);
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 93);
+}
+
+# Appends the n f64 values at p as a JSON array. Returns its length. The f64 twin of _shar_jw_nums.
+fn _shar64_jw_nums(sb, p, n): i64 {
+    var w = _shar_sb_byte(sb, 91);
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { w = w + _shar_sb_byte(sb, 44); }
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_jw_num(sb, x);
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 93);
+}
+
+# The lowercase hex digit of the nibble d.
+#must_use
+#pure
+fn _shar_hex_lower(d): i64 {
+    if (d < 10) { return 48 + d; }
+    return 87 + d;
+}
+
+# Appends serde_json's escape of the C0 control c (0–31): `\b` `\t` `\n` `\f` `\r`, else `\u00xx`. Returns its length.
+fn _shar_jw_ctl(sb, c): i64 {
+    var short = 0;
+    if (c == 8) { short = 98; }
+    if (c == 9) { short = 116; }
+    if (c == 10) { short = 110; }
+    if (c == 12) { short = 102; }
+    if (c == 13) { short = 114; }
+    var w = _shar_sb_byte(sb, 92);
+    if (short != 0) { return w + _shar_sb_byte(sb, short); }
+    w = w + _shar_sb_cstr(sb, "u00");
+    w = w + _shar_sb_byte(sb, _shar_hex_lower(c >> 4));
+    return w + _shar_sb_byte(sb, _shar_hex_lower(c & 15));
+}
+
+# Appends the n bytes at p as serde_json writes a Rust String (the header's form), read as `String::from_utf8_lossy`
+# reads them: U+FFFD for each ill-formed subpart. Returns its length.
+fn _shar_jw_str(sb, p, n): i64 {
+    var cpw[8];
+    var w = _shar_sb_byte(sb, 34);
+    var i = 0;
+    while (i < n) {
+        var k = _shar_utf8_next(p, n, i, &cpw);
+        var cp = load64(&cpw);
+        if (cp < 0) {
+            w = w + _shar_sb_fffd(sb);
+        } elif (cp == 34 || cp == 92) {
+            w = w + _shar_sb_byte(sb, 92);
+            w = w + _shar_sb_byte(sb, cp);
+        } elif (cp < 32) {
+            w = w + _shar_jw_ctl(sb, cp);
+        } else {
+            w = w + _shar_sb_fit(sb, p + i, k);
+        }
+        i = i + k;
+    }
+    return w + _shar_sb_byte(sb, 34);
+}
+
+# Appends the word n as an unsigned decimal (a u32, u64 or usize: a value at or past 2^63 is a negative word here).
+# Returns its length.
+fn _shar_jw_u64(sb, n): i64 {
+    var t[24];
+    if (n >= 0) {
+        var k = fmt_int_buf(n, &t);
+        return _shar_sb_fit(sb, &t, k);
+    }
+    # n read unsigned is v = 2^64 + n: v / 10 is (v >> 1) / 5 (`>>` is the zero-fill shift), and the last digit is
+    # what is left, the subtraction wrapping as v's does.
+    var q = (n >> 1) / 5;
+    var d = n - q * 10;
+    var kq = fmt_int_buf(q, &t);
+    store8(&t + kq, 48 + d);
+    return _shar_sb_fit(sb, &t, kq + 1);
+}
+
+# Appends `true` when b is nonzero, else `false`. Returns its length.
+fn _shar_jw_bool(sb, b): i64 {
+    if (b != 0) { return _shar_sb_cstr(sb, "true"); }
+    return _shar_sb_cstr(sb, "false");
+}
+
+# Appends the C string name (a Rust identifier: no escape needed) in double quotes: a unit variant, or a newtype
+# variant's tag. Returns its length.
+fn _shar_jw_unit(sb, name): i64 {
+    var w = _shar_sb_byte(sb, 34);
+    w = w + _shar_sb_cstr(sb, name);
+    return w + _shar_sb_byte(sb, 34);
+}
+
+# Appends a struct field's key, `"name":`, after a comma unless first is 1 (name: a Rust field name). Returns its
+# length.
+fn _shar_jw_key(sb, name, first): i64 {
+    var w = 0;
+    if (first != 1) { w = _shar_sb_byte(sb, 44); }
+    w = w + _shar_jw_unit(sb, name);
+    return w + _shar_sb_byte(sb, 58);
+}
+
+# The k-th of the n NUL-separated names at names (a unit enum's variants, a struct's fields), or 0 when k is no index
+# in 0 .. n - 1.
+#must_use
+fn _shar_name_at(names, n, k): i64 {
+    if (k < 0 || k >= n) { return 0; }
+    var name = names;
+    var j = 0;
+    while (j < k) {
+        name = name + strlen(name) + 1;
+        j = j + 1;
+    }
+    return name;
+}
+
+# Appends unit variant k of an enum whose n variants are the NUL-separated names, as serde_json writes it: its name in
+# quotes. Returns its length; -1, writing nothing, for a value that is no variant.
+fn _shar_jw_variant(sb, names, n, k): i64 {
+    var name = _shar_name_at(names, n, k);
+    if (name == 0) { return 0 - 1; }
+    return _shar_jw_unit(sb, name);
+}
+
+# Appends a struct of n f32 fields, consecutive at p (the struct itself, packed), named by the NUL-separated names in
+# declaration order, as serde_json writes it: `{"x":0.5,"y":0.0,"z":1.0}`. Returns its length.
+fn _shar_jw_fields(sb, p, n, names): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    var name = names;
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_jw_key(sb, name, first);
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_jw_num(sb, x);
+        name = name + strlen(name) + 1;
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# The f64 twin of _shar_jw_fields: n f64 fields at p. Returns its length.
+fn _shar64_jw_fields(sb, p, n, names): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    var name = names;
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_jw_key(sb, name, first);
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_jw_num(sb, x);
+        name = name + strlen(name) + 1;
+        k = k + 1;
+    }
+    return w + _shar_sb_byte(sb, 125);
+}

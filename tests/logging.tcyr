@@ -9,8 +9,14 @@
 # sakshi, the one warning a refused value emits, the event helpers' text and gates, and the failure-site event are
 # checked through _shar_log_install and sakshi's emit hook.
 
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
+include "src/fmtf.cyr"
 include "src/logging.cyr"
 
 # The level sharira's events get from a SHARIRA_LOG value given as a C string.
@@ -216,6 +222,14 @@ fn events() {
     _shar_warn(e2);
     assert_eq(_ev_is("sharira::skeleton: parent cycle bone_id=-7"), 1, "a warn event's text, a negative integer");
     assert_eq(_ev_level, SK_WARN, "at WARN");
+    var e3 = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::muscle", "activation set");
+    var act: f32 = f32_from(0.1);
+    _shar_ev_f32(e3, "activation", act);
+    var dt: f64 = 0.016666666666666666;
+    _shar_ev_f(e3, "dt", dt);
+    _shar_trace(e3);
+    assert_eq(_ev_is("sharira::muscle: activation set activation=0.10000000149011612 dt=0.016666666666666666"), 1,
+      "float fields: an f32 as tracing records it, its f64 widening, in Display form");
     sakshi_clear_emit_hook();
     return 0;
 }

@@ -52,6 +52,8 @@ modules = [
     "src/mathx.cyr",
     "src/str_debug_data.cyr",
     "src/error.cyr",
+    "src/fmtf.cyr",
     "src/logging.cyr",
+    "src/json.cyr",
     "src/layout_data.cyr",
 ]

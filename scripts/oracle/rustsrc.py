@@ -48,12 +48,15 @@ _m.mpfr_init2(ctypes.byref(_DEC), 53)
 
 
 def decimal_to(text, tier):
-    """The nearest binary32 (tier 32) or binary64 (tier 64) of a decimal text, ties to even, as rustc's literals."""
+    """The nearest binary32 (tier 32) or binary64 (tier 64) of a decimal text, ties to even, as rustc's literals.
+    `mpfr_strtofr` returns the ternary value `mpfr_subnormalize` needs to round a subnormal once; `mpfr_set_str`
+    returns only success or failure, which rounded subnormal texts twice (fixed at M1a part 3a: M0's literals and
+    constants are all normal, so no earlier row changed)."""
     prec, emin, emax = mpfr_ref._F32 if tier == 32 else mpfr_ref._F64
     _m.mpfr_set_emin(emin)
     _m.mpfr_set_emax(emax)
     _m.mpfr_set_prec(ctypes.byref(_DEC), prec)
-    t = _m.mpfr_set_str(ctypes.byref(_DEC), text.encode(), 10, 0)
+    t = _m.mpfr_strtofr(ctypes.byref(_DEC), text.encode(), None, 10, 0)
     _m.mpfr_subnormalize(ctypes.byref(_DEC), t, 0)
     v = _m.mpfr_get_d(ctypes.byref(_DEC), 0)
     _m.mpfr_set_emin(mpfr_ref._F64[1])
@@ -495,3 +498,99 @@ def debug_str(text):
             out.append(ch)
     out.append('"')
     return "".join(out)
+
+
+# ── Rust's float text: serde_json 1.0.154's (zmij) and core's Display and Debug, at both precisions (D6, D13) ──
+
+def shortest_digits(x, width, tie_even):
+    """(digits, k) of |x| > 0 in binary32 (width 32) or binary64 (64): the fewest decimal digits that read back to x
+    (each candidate read with rustc's correctly rounded decimal → binary, decimal_to), the closest such to x; an exact
+    tie between the two closest goes to the even last digit (tie_even: zmij, serde_json) or to the larger magnitude
+    (core's Display and Debug). k is the decimal exponent of the first digit. Exact: fractions, no float formatting."""
+    from fractions import Fraction
+    v = Fraction(abs(x))
+    target = abs(x)
+    e10 = len(str(v.numerator // v.denominator)) - 1 if v >= 1 else -len(str(v.denominator // v.numerator))
+    while Fraction(10) ** e10 > v:
+        e10 -= 1
+    while Fraction(10) ** (e10 + 1) <= v:
+        e10 += 1
+    for p in range(1, 18):
+        q = e10 - p + 1                      # the unit of the last digit is 10^q
+        unit = Fraction(10) ** q
+        lo = v // unit
+        found = []
+        for d in (lo, lo + 1):
+            if d <= 0:
+                continue
+            text = f"{d}e{q}"
+            if decimal_to(text, width) == target:
+                found.append(d)
+        if found:
+            if len(found) == 1:
+                d = found[0]
+            else:
+                a, b = found
+                da, db = abs(a * unit - v), abs(b * unit - v)
+                if da != db:
+                    d = a if da < db else b
+                elif tie_even:
+                    d = a if a % 2 == 0 else b
+                else:
+                    d = b
+            s = str(d)
+            k = q + len(s) - 1
+            return s.rstrip("0") or "0", k
+    raise ValueError(f"no shortest digits for {x!r}")
+
+
+def _exp_form(sign, d, k, plus):
+    mant = d[0] + ("." + d[1:] if len(d) > 1 else "")
+    es = ("+" if plus else "") if k > 0 else ("-" if k < 0 else ("+" if plus else ""))
+    return f"{sign}{mant}e{es}{abs(k)}"
+
+
+def json_float(x, width):
+    """serde_json 1.0.154's text of a float: the shortest digits (ties to even), positional while the decimal exponent is
+    in −5..=15 (f64) or −6..=12 (f32, selah's recorded rule) with `.0` on an integer, else `d.ddde±x`; `null` for NaN
+    and ±∞."""
+    if math.isnan(x) or math.isinf(x):
+        return "null"
+    sign = "-" if math.copysign(1.0, x) < 0 else ""
+    if x == 0:
+        return sign + "0.0"
+    d, k = shortest_digits(x, width, True)
+    lo, hi = (-5, 15) if width == 64 else (-6, 12)
+    if lo <= k <= hi:
+        return sign + positional(d, k, True)
+    return _exp_form(sign, d, k, True)
+
+
+def display_float(x, width):
+    """Rust's `{}` of a float: always positional, no `.0`; NaN, inf, -inf; an exact tie rounds up."""
+    if math.isnan(x):
+        return "NaN"
+    if math.isinf(x):
+        return "inf" if x > 0 else "-inf"
+    sign = "-" if math.copysign(1.0, x) < 0 else ""
+    if x == 0:
+        return sign + "0"
+    d, k = shortest_digits(x, width, False)
+    return sign + positional(d, k, False)
+
+
+def debug_float(x, width):
+    """Rust's `{:?}` of a float: positional with `.0` on an integer while 1e-4 <= |x| < 1e16 (the bounds as values of the
+    float's own type), else `d[.ddd]e<k>` (no `+`); NaN, inf, -inf, `0.0` / `-0.0`; an exact tie rounds up."""
+    if math.isnan(x):
+        return "NaN"
+    sign = "-" if math.copysign(1.0, x) < 0 else ""
+    if math.isinf(x):
+        return sign + "inf"
+    if x == 0:
+        return sign + "0.0"
+    d, k = shortest_digits(x, width, False)
+    lo, hi = (decimal_to("1e-4", width), decimal_to("1e16", width))
+    if lo <= abs(x) < hi:
+        return sign + positional(d, k, True)
+    return _exp_form(sign, d, k, False)

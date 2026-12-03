@@ -53,6 +53,7 @@ jobs:
           python3 -I -B scripts/oracle/mpfr_ref.py --check .
           python3 -I -B scripts/vendor_crmath.py . --check
           python3 -I -B scripts/vendor_str_debug.py . --check
+          python3 -I -B scripts/vendor_fmtf.py . --check
           python3 -I -B scripts/gen_f64.py . --self-test
           python3 -I -B scripts/gen_f64.py . --check
           python3 -I -B scripts/oracle/glam.py

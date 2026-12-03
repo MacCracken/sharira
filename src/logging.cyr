@@ -45,8 +45,9 @@
 #
 # The text is what Rust's fmt layer prints after the level: `<target>: <message> <key>=<value> …`; a `%` text as
 # Display writes a String. The line format is sakshi's and is not compared; each event's text is pinned in its
-# module's tests. Float fields (`activation`, `dist_to_goal`) are Display text, `_shar_ev_f`, which joins with
-# src/fmtf.cyr at M1a part 3.
+# module's tests. A float field is in Display form (src/fmtf.cyr; Rust's fmt layer writes Debug, `1.0` for `1`).
+# tracing records an f32 field as its f64 widening (`record_f64(*self as f64)`), so `_shar_ev_f32` writes the
+# widened value: `activation=0.10000000149011612`, as 1.2.0's text has it.
 #
 # A fallible function's failure site emits the error's Display text as one DEBUG event (_shar_fail_text), so the
 # detail a Rust caller reads from the error's String costs nothing unless asked for (D7, ADR 002 row 3).
@@ -256,6 +257,26 @@ fn _shar_ev_i(sb, key, n) {
     str_builder_add_int(t, n);
     _shar_ev_key(sb, key);
     _shar_sb_fit(sb, load64(t), load64(t + 8));
+    return 0;
+}
+
+# Appends the field ` <key>=<x>`, x in Display form (Rust's `dt`, the f64 islands' fields), written first in a
+# 336-byte frame buffer (the longest Display form is 327 bytes).
+fn _shar_ev_f(sb, key, x: f64) {
+    var hd[24];
+    var v[336];
+    var t = shar_sb_on(&hd, &v, 336);
+    _shar_fmt_f64_display(t, x);
+    _shar_ev_key(sb, key);
+    _shar_sb_fit(sb, load64(t), load64(t + 8));
+    return 0;
+}
+
+# Appends the f32 field ` <key>=<x>` as tracing records it: the f64 widening of x, in Display form (Rust's
+# `activation = self.activation`, `dist_to_goal`, `err`).
+fn _shar_ev_f32(sb, key, x: f32) {
+    var w: f64 = _shar_widen(x);
+    _shar_ev_f(sb, key, w);
     return 0;
 }
 

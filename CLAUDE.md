@@ -53,6 +53,7 @@ python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory: digest
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C and -T row against MPFR
 python3 -I -B scripts/vendor_crmath.py . --check  # src/crmath*.cyr against kimiya's tag
 python3 -I -B scripts/vendor_str_debug.py . --check # src/str_debug_data.cyr against pravash's tag
+python3 -I -B scripts/vendor_fmtf.py . --check     # src/fmtf.cyr against selah's tag
 python3 -I -B scripts/gen_f64.py . --check        # src/f64/ is the transform of the f32 tier
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
 python3 -I -B scripts/oracle/logging_xcheck.py .  # SHARIRA_LOG's forms against Rust's filter (rasayan's record)
@@ -62,7 +63,7 @@ python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10
 ```
 
 Generated files are never edited by hand: `src/constants.cyr`, `src/layout_data.cyr`, `src/<module>_data.cyr` and
-the golden corpus (`gen.py`, `layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`); `src/str_debug_data.cyr` (`vendor_str_debug.py`); everything
+the golden corpus (`gen.py`, `layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`); `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); everything
 under `src/f64/` and the transformed tests and benches (`gen_f64.py`).
 
 ## Development Process

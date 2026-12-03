@@ -29,6 +29,12 @@ upstream or a file in a repository.
 | section | cyrius `docs/development/issues/2026-11-11-inline-refuses-small-numeric-helpers.md` | `#inline`'s exact limits; a call costs about 3 ns; no new ask | — |
 | section | cyrius `docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md` | the disassembly: about 11 instructions per float operation; `Mat4 * Mat4` 111 ns at either precision; FK 12× Rust | — |
 
+## Filed at M1a part 3a (2026-12-02)
+
+| Request | Filed in | What sharira added | Ledger |
+|---|---|---|---|
+| section | cyrius `docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md` | serde_json's f32 and f64 text, 25,424 values byte for byte on three targets with `src/fmtf.cyr` (selah's, vendored); the `mpfr_set_str` / `mpfr_subnormalize` pitfall in a reference model; no new ask | L12 |
+
 ## Still pending elsewhere, on the same files (not sharira's to file)
 
 Other ports drafted sections for these files on 2026-12-02 and have not filed them. sharira's sections went in without
