@@ -994,3 +994,58 @@ lines change (`normalize` then differs by its division alone, at most 1 ulp), an
 
 **The gates:** every step exits 0 in 368 s, with the same parity line on all four runs (145,300 rows); the SSE2
 self-checks take 1.8 s and the prefix 6.8 s.
+
+## 17. M1b part 4: the vector types' text, and the `f32v4` product (2026-12-03)
+
+**JSON** (`shar_<type>_to_json(sb, p)` / `shar_<type>_from_json(text, n, out)` for `Vec2`, `Vec3`, `Vec4`, `Quat`,
+`Mat3`, `Mat4`, in both tiers). glam's serde (`features/impl_serde.rs`) writes each type with `serialize_tuple_struct`
+of its floats in field order, which serde_json writes as a JSON array, matrices column by column. It reads one with
+`deserialize_tuple_struct`, whose visitor takes a sequence only: exactly that many numbers. The packed fields are those
+floats in that order, so a codec is `_shar_jw_nums` over the struct's memory. The reader is json.cyr's new
+`_shar_nums_from_json` pair: it reads every element before it stores any, so a refused document leaves `*out` as it
+was.
+
+**Debug** (`shar_<type>_debug(sb, p, alt, depth)`): a `debug_tuple` for the vectors and the quaternion (`Vec3(1.0, 2.0,
+3.0)`), and a `debug_struct` of the columns for the matrices (`Mat3 { x_axis: Vec3(…), … }`). glam names its f64 types
+apart (`DVec3`, `DQuat`, `DMat4`), and gen_f64.py renames identifiers, not string contents. So the name is a
+`src/debug.cyr` helper pair, `_shar_glam_name` / `_shar64_glam_name`, the same mechanism as `acos_approx`'s pair.
+
+**Rows**, class A, both tiers, all ok on the first run:
+
+| Rows | Count | Inputs |
+|---|---|---|
+| `json::<T>::to_json` | 132 | 11 per type and tier: 1, 2, …; two mixes of specials (NaN and ±∞ write `null`, −0, the smallest subnormal, the largest finite); 8 drawn from the json pools |
+| `json::<T>::from_json` | 408 | each finite text written (the round trip), other layouts of the same numbers, integers and exponents, range edges as elements (`1e39` is ∞ in the f32 tier, `1e400` refuses), every length glam's own serde tests refuse (`[]` up to n − 1, n + 1), `{}`, an object of named fields, `null`, a string, a nested array, a trailing comma, trailing text, `NaN` |
+| `Debug<T>` | 45 new | the nine glam types M1a had no rows for, 5 each; `Debug<Vec3>`, `Debug<Quat>`, `Debug<DVec3>`, `Debug<Bone>` and `Debug<Vec<Vec3>>` now go through the module's writers instead of the harness's model |
+
+The harness also checks that a refused document leaves `*out` byte for byte as it was. **It bites:** a reader that
+copies before it judges fails every f32 refusal row (128), and Mat3's Debug with its y and z columns swapped fails all
+five `Debug<Mat3>` rows. The corpus is 145,885 rows. `tests/vecmath.tcyr` gains 57 assertions per tier (149): the
+texts, the round trips, glam's own `test_vec3_serde` / `test_quat_serde` refusals with `*out` untouched, `null` for
+NaN and ∞ refused on the way back, both Debug layouts, the nested matrix forms, and writers cut by a small buffer.
+
+**The `f32v4` product** (`scripts/probes/p9_f32v4.bcyr`). glam's column-major product sums each lane as the scalar path
+does, so packed lanes give the same bits. Four forms over the bench's 1,024 transforms, eight alternating windows of
+10⁶ products each, one pinned core:
+
+| Form | Per product |
+|---|---|
+| A: the scalar transcription (`shar_mat4_mul`) | **105–108 ns** |
+| B: per column, four splats, four `f32v_mul` and three `f32v_add` of 4 lanes | 302–306 ns |
+| C: B with the adds as `f32v_fmadd` (mulps then addps, two roundings) | 273–276 ns |
+| D: all four columns at once, 16-lane `f32v_mul` / `f32v_add` | 714 ns |
+
+- All four agree bit for bit on 1,052,672 products: every pair of the 1,024 transforms, plus 4,096 pairs of raw-bit
+  matrices with NaN, infinities and subnormals.
+- The packed arithmetic is not the cost; building the operands is. Each splat is four stores, and each builtin reads
+  its operands from memory and writes its result back. D, with a quarter of the calls, is slowest of all.
+- So the scalar form stays, as pravash's pair-loop finding predicted. The numbers went to the open cyrius issue
+  (`2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md`, sharira's section), with the ask: a broadcast that
+  stays in a register, and `f32v4` locals that stay in XMM between builtins.
+- In every gate, `run.sh` requires the probe to build warning-free, report all four rows and find the forms identical.
+  The timings are recorded here, not compared.
+
+**The gates:** every step exits 0 in 373 s, with the same parity line on all four runs (145,885 rows), P4's prefix
+identical on ELF, aarch64 and PE, and execution coverage at 137 of 137 functions. The golden digests were rewritten
+after a check that every earlier json and debug row is unchanged: HEAD's generator and this one agree on all 42,571
+and 25,482 of them, and the new rows only append.

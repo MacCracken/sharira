@@ -31,8 +31,24 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **glam.py** adds `Vec3 * Vec3`, `Vec3 / f32`, `is_finite`, `Sum` (seeded with +0) and Vec2's `+` and `*`; an IEEE
   division helper replaces the zero-divisor special case.
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
+- **Parity harness** (M1b part 4): the glam Debug rows M1a modelled in the harness (`Debug<Vec3>`, `Debug<Quat>`,
+  `Debug<DVec3>`, and the Vec3 and Quat inside `Debug<Bone>` and `Debug<Vec<Vec3>>`) now go through
+  `src/vecmath.cyr`'s writers. A glam reader row also checks that a refused document leaves `*out` byte for byte as it
+  was.
 
 ### Added
+- **vecmath, text forms** (M1b part 4): `shar_<type>_to_json(sb, p)`, `shar_<type>_from_json(text, n, out)` and
+  `shar_<type>_debug(sb, p, alt, depth)` for `Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat3` and `Mat4` in both tiers. They use
+  glam's serde shape (an array of the floats, matrices column by column; read only from an array of exactly that
+  many, so `[]`, `{}` and every other length are refused) and its Debug forms (`Vec3(1.0, 2.0, 3.0)`,
+  `Mat3 { x_axis: Vec3(…), … }`), with glam's f64 names (`DVec3`) through a `_shar_glam_name` pair in
+  `src/debug.cyr`. `src/json.cyr` gains `_shar_nums_from_json` (and its f64 twin), which leaves `*out` untouched on a
+  refusal; `src/debug.cyr` gains `_shar_dbg_tnums`. 540 json and 45 debug rows, all ok on the first run, and 57 more
+  assertions per tier in `tests/vecmath.tcyr`.
+- **Probe P9, part two** (M1b part 4): `scripts/probes/p9_f32v4.bcyr` times glam's `Mat4 * Mat4` on `f32v4` lanes in
+  three packed shapes against the scalar form. All four forms are bit-identical on 1,052,672 products, but the packed
+  ones take 273–714 ns against 105–108 ns, so the scalar form stays. The numbers went to cyrius's open issue on lane
+  costs; `run.sh` requires the forms to stay identical.
 - **glam's SSE2 path, class F's model** (M1b part 3b): `scripts/oracle/glam_sse2.py` transcribes, lane by lane, the
   SSE2 functions sharira 1.2.0 runs on x86_64 (`dot4`, Vec4 `normalize`, rtm's `mul_quat`, `mul_vec3a`, `slerp` with
   glam's `m128_sin` polynomial, the Mat4 products), with glam's own `m128_sin` test among its self-checks.

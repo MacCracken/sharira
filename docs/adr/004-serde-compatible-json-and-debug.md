@@ -41,7 +41,11 @@ shortest printer.
    stays where 1.2.0 puts it: `Skeleton::validate`, the clamping setters and the guards.
 5. **`Debug`** is carried: `shar_<type>_debug(sb, alternate)` writes Rust's derived Debug text, `{:?}` and `{:#?}`,
    including glam's Debug forms (`Vec3(1.0, 2.0, 3.0)`, `Quat(…)`) and Rust's float Debug form (shortest digits,
-   `1.0` keeps its `.0`). The writers sit beside each module's JSON codecs.
+   `1.0` keeps its `.0`). The writers sit beside each module's JSON codecs. *(As built, M1b part 4: glam's six types
+   in `src/vecmath.cyr`. Each one's JSON is the struct's packed floats, matrices column by column, read back only from
+   an array of exactly that many; its Debug is a `debug_tuple` or, for the matrices, a `debug_struct` of the columns.
+   A nested value takes `shar_<type>_debug(sb, p, alt, depth)`. glam's f64 type names (`DVec3`) come from
+   `src/debug.cyr`'s `_shar_glam_name` pair; port-parity.md §17.)*
    A String field's Debug text is Rust's `{:?}` of a str, which escapes the code points rustc's own Unicode tables
    mark. A rule rebuilt from the general category and Grapheme_Extend differs from rustc on six code points (the
    four Hangul fillers, which rustc escapes, and U+FF9E / U+FF9F, which it writes as they are; mastishk's

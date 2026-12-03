@@ -1340,7 +1340,82 @@ def json_rows():
     for doc in docs:
         v = json_read_string(doc)
         m.row("json::String::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.sb(v)])
+    glam_json_rows(m, Rng(0x676C6A73), s32 + r32, s64 + r64)  # "gljs"
     return m
+
+
+# glam 0.29.3's types sharira's own types hold, with their float count: features/impl_serde.rs writes each as
+# `serialize_tuple_struct` of its floats in field order (Mat3 and Mat4 column by column), and reads each with
+# `deserialize_tuple_struct`, a sequence of exactly that many. glam names the f64 ones `DVec3`, `DQuat`, ….
+GLAM_TYPES = [("Vec2", 2), ("Vec3", 3), ("Vec4", 4), ("Quat", 4), ("Mat3", 9), ("Mat4", 16)]
+
+
+def glam_name(name, width):
+    return name if width == 32 else "D" + name
+
+
+def json_read_floats(doc, n, width):
+    """One of glam's types from a document, as its serde reads it, or None: a JSON array (glam's visitor has no map
+    form, so `{"x":1,…}` is refused) of exactly n elements (serde_json refuses the rest of a longer one), each a float
+    as json_node_float reads it."""
+    try:
+        v = json_value(doc)
+    except JsonRefused:
+        return None
+    if not isinstance(v, list) or len(v) != n:
+        return None
+    out = [json_node_float(e, width) for e in v]
+    return None if any(x is None for x in out) else out
+
+
+def glam_json_rows(m, rng, pool32, pool64):
+    """The glam types' codecs (M1b part 4, src/vecmath.cyr), both tiers: the writer's text for fixed and drawn values
+    (specials write `null`, as serde_json writes a non-finite float); the reader on each finite text written (the round
+    trip), on other layouts of the same numbers, on integers and range edges as elements, and on everything glam's own
+    serde tests refuse (`[]` and every short or long length, `{}`), plus objects, nulls, strings and nesting."""
+    def fmt(x, width):
+        return rs.json_float(x, width)
+
+    def tok(x, width):
+        return g.g(x) if width == 32 else g.f(x)
+
+    def bits(x, width):
+        return g_bits(g.bits32(x)) if width == 32 else f_bits(g.bits(x))
+
+    for name, n in GLAM_TYPES:
+        for width, pool in ((32, pool32), (64, pool64)):
+            tn = glam_name(name, width)
+            frm = g.from_bits32 if width == 32 else g.from_bits
+            top = frm(0x7F7FFFFF) if width == 32 else frm(0x7FEFFFFFFFFFFFFF)
+            specials = [math.nan, math.inf, -math.inf, -0.0, 0.0, 1.0, -1.0, 0.5, frm(1), top]
+            values = [[float(k + 1) for k in range(n)], [specials[k % len(specials)] for k in range(n)],
+                      [specials[(k + 3) % len(specials)] for k in range(n)]]
+            values += [[frm(pool[rng.int(0, len(pool) - 1)]) for _ in range(n)] for _ in range(8)]
+            texts = []
+            for vs in values:
+                text = "[" + ",".join(fmt(x, width) for x in vs) + "]"
+                m.row(f"json::{tn}::to_json", "A", [bits(x, width) for x in vs], [g.s(text)])
+                if all(x == x and not math.isinf(x) for x in vs):
+                    texts.append(text)
+            docs = [t.encode() for t in texts]
+            docs.append(("[ " + " , ".join(str(k) for k in range(n)) + " ]\n").encode())
+            docs.append(("[" + ",".join(f"{k}e0" for k in range(n)) + "]").encode())
+            edges = ["-0", "1e39", "-1e39", "1e-46", "0.1"]
+            docs.append(("[" + ",".join(edges[k % 5] for k in range(n)) + "]").encode())
+            docs.append(("[1e400" + ",1" * (n - 1) + "]").encode())
+            docs += [("[" + ",".join(f"{k}.0" for k in range(j)) + "]").encode() for j in range(n)]
+            docs.append(("[" + ",".join(f"{k}.0" for k in range(n + 1)) + "]").encode())
+            fields = ["x", "y", "z", "w"] if n <= 4 else [f"m{k}" for k in range(n)]
+            docs.append(b"{}")
+            docs.append(("{" + ",".join(f'"{fields[k]}":{k}' for k in range(n)) + "}").encode())
+            docs += [b"null", b"1", b'"[1]"', ("[null" + ",1" * (n - 1) + "]").encode(),
+                     ('["1"' + ",1" * (n - 1) + "]").encode(), ("[true" + ",1" * (n - 1) + "]").encode(),
+                     ("[[1]" + ",1" * (n - 1) + "]").encode(), ("[1" + ",1" * (n - 1) + ",]").encode(),
+                     ("[1" + ",1" * (n - 1) + "] x").encode(), ("[NaN" + ",1" * (n - 1) + "]").encode(), b""]
+            for doc in docs:
+                v = json_read_floats(doc, n, width)
+                outs = [g.err("Deserialize")] if v is None else [tok(x, width) for x in v]
+                m.row(f"json::{tn}::from_json", "A", [g.sb(doc)], outs)
 
 
 def json_str(text):
@@ -1425,6 +1500,31 @@ def debug_rows():
     for n in (0, 1, 3, 7):
         bs = [pick64() for _ in range(n)]
         both("Debug<Vec<f64>>", [f_bits(b) for b in bs], ("list", [("f64", g.from_bits(b)) for b in bs]))
+    # The rest of glam's types, through src/vecmath.cyr's writers (M1b part 4): `Vec2`, `Vec4` and `Quat` are
+    # `debug_tuple`s, `Mat3` and `Mat4` `debug_struct`s of their columns (`x_axis: Vec3(…)`), with each tier's names.
+    def glam_value(name, width, bs):
+        kind = "f32" if width == 32 else "f64"
+        frm = g.from_bits32 if width == 32 else g.from_bits
+        tn = glam_name(name, width)
+        if name in ("Mat3", "Mat4"):
+            k = 3 if name == "Mat3" else 4
+            col = glam_name("Vec3" if k == 3 else "Vec4", width)
+            axes = ["x_axis", "y_axis", "z_axis", "w_axis"][:k]
+            return ("struct", tn, [(axes[c], ("tuple", col, [(kind, frm(b)) for b in bs[k * c:k * (c + 1)]]))
+                                   for c in range(k)])
+        return ("tuple", tn, [(kind, frm(b)) for b in bs])
+
+    for name, n in GLAM_TYPES:
+        for width in (32, 64):
+            if (name, width) in (("Vec3", 32), ("Quat", 32), ("Vec3", 64)):
+                continue
+            pick = pick32 if width == 32 else pick64
+            enc = g_bits if width == 32 else f_bits
+            one = 0x3F800000 if width == 32 else 0x3FF0000000000000
+            sets = [[one if k % (n // 2 + 1) == 0 else 0 for k in range(n)]] + [[pick() for _ in range(n)]
+                                                                               for _ in range(4)]
+            for bs in sets:
+                both(f"Debug<{glam_name(name, width)}>", [enc(b) for b in bs], glam_value(name, width, bs))
     return m
 
 

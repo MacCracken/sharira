@@ -32,8 +32,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1b part 2: Quat, Mat3, Mat4 (`from_euler` / `to_euler`, `from_mat3`, `slerp`, the products); core constants | done 2026-12-02 |
 | M1b part 3a: probe P4 (10⁶ inputs per operation on three targets; `acos_approx` over every f32 in [−1, 1]) | done 2026-12-02 |
 | M1b part 3b: glam's SSE2 order and its disagreement rate (class F's model) | done 2026-12-03 |
-| M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | next |
-| M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | done 2026-12-03: **M1b complete** |
+| M2a: skeleton, joints, poses | next |
+| M2b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1b part 4, 2026-12-03** (`port-parity.md` §17), **M1b complete**:
+- **Text forms:** each glam type's JSON both ways (an array of its floats, matrices column by column, read only from
+  an array of exactly that many) and its Debug (`Vec3(1.0, 2.0, 3.0)`, `Mat3 { x_axis: Vec3(…), … }`), in both
+  tiers. glam's f64 names (`DVec3`) come through a helper pair in `src/debug.cyr`, since the transform renames
+  identifiers, not strings. A refused document leaves `*out` untouched.
+- **Rows:** 540 json and 45 debug, all ok on the first run. The M1a glam Debug rows now go through the module's
+  writers. Two mutations (a reader that copies before judging, Mat3's columns swapped) fail 133 rows. The corpus is
+  145,885 rows; `tests/vecmath.tcyr` has 149 assertions per tier.
+- **`f32v4`:** glam's `Mat4 * Mat4` in three packed shapes (`scripts/probes/p9_f32v4.bcyr`) is bit-identical on
+  1,052,672 products but takes 273–714 ns against the scalar 105–108 ns. The scalar form stays, and the numbers went to
+  cyrius's open issue on lane costs (uncommitted in the cyrius tree, beside the earlier requests).
+- **Gates:** every step exits 0 in 373 s; the probe step now also requires the `f32v4` forms to stay identical.
 
 **M1b part 3b, 2026-12-03** (`port-parity.md` §16):
 - **The SSE2 model:** `scripts/oracle/glam_sse2.py` transcribes, lane by lane, every function of glam 0.29.3's SSE2
@@ -355,7 +369,9 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1b part 4: the vector types' JSON shapes (glam's arrays: `Vec3` as `[x, y, z]`, `Quat` as `[x, y, z, w]`, `Mat4` as
-16 column-major floats) and Debug (glam's `Vec3(x, y, z)` / `Quat(x, y, z, w)` forms), each with golden rows in both
-tiers and round-trip tests; and the `f32v4` column product for `Mat4 * Mat4`, measured as an A/B against the scalar
-form and kept only if it is bit-identical (it is the scalar path's order lane by lane, as part 3b found for SSE2).
+M2a: skeleton, joints and poses (the plan's M2a row), the first modules on the vector layer. Owned bone arrays and
+names (D8); `get_bone`'s fast path, `find_bone`, `children`, the cycle-guarded `chain_to_root`, `bone_direction`,
+`validate`; joint limits with 1.2.0's NaN rules, `clamp_rotation` through Euler angles, violations; pose storage and
+`blend` (`slerp`). Their JSON and Debug build on part 4's glam codecs, and the Rust tests port. Rows cover lookups over
+sparse and duplicate IDs, every validation failure, Euler round trips over the joint ranges, and `blend` over
+`t` ∈ [0, 1] and antipodal quaternions.

@@ -4,8 +4,10 @@
 # glam has no sharira tests to port (port plan §13); tests/golden/vecmath.tsv pins every operation's bits against
 # scripts/oracle/glam.py, with each out pointer also aliasing each input. This suite states what glam does in words a
 # caller relies on: the exact small cases, normalize multiplying by 1 / length, what try_normalize refuses and how it
-# leaves out, the signs of zero, the unit-norm invariant, and aliasing. Comments here name no precision: the f64
-# transform rewrites the word in comments too, and every test holds in both tiers.
+# leaves out, the signs of zero, the unit-norm invariant, and aliasing; and the text forms (M1b part 4): glam's serde
+# shape both ways, with the refusals glam's own serde tests list, and its Debug forms. Comments here name no precision:
+# the f64 transform rewrites the word in comments too, and every test holds in both tiers (a Debug text is built from
+# the tier's glam name, and every value written prints the same at either precision).
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -14,6 +16,9 @@ include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
 include "src/vecmath.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
@@ -733,6 +738,259 @@ fn quat_mat4_aliasing() {
     return 0;
 }
 
+# ── text: JSON and Debug (M1b part 4) ──
+
+var _t_hdr[24];
+var _t_buf[1024];
+
+# A builder over the 1024-byte test buffer with room for cap bytes, the rest filled with 0xAA.
+fn sbuf(cap) {
+    var k = 0;
+    while (k < 1024) {
+        store8(&_t_buf + k, 170);
+        k = k + 1;
+    }
+    return shar_sb_on(&_t_hdr, &_t_buf, cap);
+}
+
+# 1 when builder sb holds exactly the C string want.
+fn holds(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# 1 when nothing past byte cap of the test buffer was written.
+fn untouched_past(cap) {
+    var k = cap;
+    while (k < 1024) {
+        if (load8(&_t_buf + k) != 170) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The C string a followed by b, in fresh memory.
+fn joined(a, b) {
+    var na = strlen(a);
+    var nb = strlen(b);
+    var out = alloc(na + nb + 1);
+    memcpy(out, a, na);
+    memcpy(out + na, b, nb);
+    store8(out + na + nb, 0);
+    return out;
+}
+
+# serde_json's text of each type, and the reader taking it back bit for bit (−0 included).
+fn json_text_and_round_trips() {
+    test_group("vecmath: glam's serde shape, both ways");
+    var v: SharVec3;
+    var r: SharVec3;
+    shar_vec3_new(&v, f32_from(1.0), f32_from(-0.0), f32_from(0.5));
+    var sb = sbuf(1024);
+    assert_eq(shar_vec3_to_json(sb, &v), 14, "Vec3's text length");
+    assert(holds(sb, "[1.0,-0.0,0.5]"), "Vec3 as [x,y,z]");
+    var t, e = shar_vec3_from_json(load64(sb), load64(sb + 8), &r);
+    assert(is_ok(t) == 1, "Vec3 reads back");
+    assert(same3(&r, &v) == 1 && is_neg_zero(r.y) == 1, "Vec3 bit for bit, -0 kept");
+    var q: SharQuat;
+    var q2: SharQuat;
+    shar_quat_new(&q, f32_from(1.0), f32_from(2.0), f32_from(3.0), f32_from(4.0));
+    sb = sbuf(1024);
+    shar_quat_to_json(sb, &q);
+    assert(holds(sb, "[1.0,2.0,3.0,4.0]"), "Quat as [x,y,z,w] (glam's test_quat_serde)");
+    var t2, e2 = shar_quat_from_json(load64(sb), load64(sb + 8), &q2);
+    assert(is_ok(t2) == 1 && same4(&q2, &q) == 1, "Quat reads back");
+    var a: SharVec2;
+    var a2: SharVec2;
+    shar_vec2_new(&a, f32_from(0.25), f32_from(-3.0));
+    sb = sbuf(1024);
+    shar_vec2_to_json(sb, &a);
+    assert(holds(sb, "[0.25,-3.0]"), "Vec2 as [x,y]");
+    var t3, e3 = shar_vec2_from_json(load64(sb), load64(sb + 8), &a2);
+    assert(is_ok(t3) == 1 && same(a2.x, a.x) == 1 && same(a2.y, a.y) == 1, "Vec2 reads back");
+    var c: SharVec4;
+    shar_vec4_new(&c, f32_from(0.0), f32_from(1.0), f32_from(2.0), f32_from(1024.0));
+    sb = sbuf(1024);
+    shar_vec4_to_json(sb, &c);
+    assert(holds(sb, "[0.0,1.0,2.0,1024.0]"), "Vec4 as [x,y,z,w]");
+    # A matrix is its columns' floats in order: Mat3 from its columns, Mat4 from a rotation and a translation.
+    var x: SharVec3;
+    var y: SharVec3;
+    var z: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(2.0), f32_from(3.0));
+    shar_vec3_new(&y, f32_from(4.0), f32_from(5.0), f32_from(6.0));
+    shar_vec3_new(&z, f32_from(7.0), f32_from(8.0), f32_from(9.0));
+    var m3: SharMat3;
+    var m3b: SharMat3;
+    shar_mat3_from_cols(&m3, &x, &y, &z);
+    sb = sbuf(1024);
+    assert_eq(shar_mat3_to_json(sb, &m3), 37, "Mat3's text length");
+    assert(holds(sb, "[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0]"), "Mat3 column by column");
+    var t4, e4 = shar_mat3_from_json(load64(sb), load64(sb + 8), &m3b);
+    assert(is_ok(t4) == 1 && memeq(&m3b, &m3, sizeof(SharMat3)) == 1, "Mat3 reads back");
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var m4: SharMat4;
+    var m4b: SharMat4;
+    shar_mat4_from_rotation_translation(&m4, &id, &x);
+    sb = sbuf(1024);
+    shar_mat4_to_json(sb, &m4);
+    assert(holds(sb, "[1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0,1.0,2.0,3.0,1.0]"),
+      "Mat4 column by column, translation last");
+    var t5, e5 = shar_mat4_from_json(load64(sb), load64(sb + 8), &m4b);
+    assert(is_ok(t5) == 1 && same_mat4(&m4b, &m4) == 1, "Mat4 reads back");
+    # Any finite value round-trips: the shortest text reads back to the same bits.
+    var u: SharVec3;
+    var u2: SharVec3;
+    shar_vec3_new(&u, f32_from(1.0), f32_from(2.0), f32_from(3.0));
+    shar_vec3_normalize(&u, &u);
+    sb = sbuf(1024);
+    shar_vec3_to_json(sb, &u);
+    var t6, e6 = shar_vec3_from_json(load64(sb), load64(sb + 8), &u2);
+    assert(is_ok(t6) == 1 && same3(&u2, &u) == 1, "a normalized Vec3 round-trips");
+    # A reader takes any number text: integers, exponents, whitespace.
+    var w: SharVec3;
+    var want: SharVec3;
+    shar_vec3_new(&want, f32_from(1.0), f32_from(2.0), f32_from(50.0));
+    var doc = " [ 1 , 2e0 ,\n0.5e2 ] ";
+    var t7, e7 = shar_vec3_from_json(doc, strlen(doc), &w);
+    assert(is_ok(t7) == 1 && same3(&w, &want) == 1, "integers, exponents and whitespace");
+    return 0;
+}
+
+# Each of the n NUL-separated documents at docs is refused as a Vec3, and leaves *v equal to *keep.
+fn vec3_refuses(docs, n, v: *SharVec3, keep: *SharVec3) {
+    var d = docs;
+    var k = 0;
+    while (k < n) {
+        var t, e = shar_vec3_from_json(d, strlen(d), v);
+        assert(is_ok(t) == 0 && e == SHAR_ERR_DESERIALIZE, d);
+        assert(same3(v, keep) == 1, "a refused document leaves the Vec3 as it was");
+        d = d + strlen(d) + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# What glam's serde refuses (its test_vec3_serde and test_quat_serde): every other length, an object; and a NaN, which
+# serde_json writes as null and cannot read back. A refused document leaves the value as it was.
+fn json_refusals() {
+    test_group("vecmath: glam's serde refusals");
+    var v: SharVec3;
+    var keep: SharVec3;
+    shar_vec3_new(&v, f32_from(7.0), f32_from(8.0), f32_from(9.0));
+    shar_vec3_new(&keep, f32_from(7.0), f32_from(8.0), f32_from(9.0));
+    vec3_refuses("[]\0[1.0]\0[1.0,2.0]\0[1.0,2.0,3.0,4.0]\0{}\0", 5, &v, &keep);
+    vec3_refuses("{\"x\":1,\"y\":2,\"z\":3}\0null\0[1.0,2.0,\"3\"]\0[1.0,2.0,3.0,]\0", 4, &v, &keep);
+    var d = 0;
+    var k = 0;
+    var q: SharQuat;
+    var qk: SharQuat;
+    shar_quat_new(&q, f32_from(0.0), f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    shar_quat_new(&qk, f32_from(0.0), f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    var qdocs = "[]\0[1.0]\0[1.0,2.0]\0[1.0,2.0,3.0]\0[1.0,2.0,3.0,4.0,5.0]\0{}\0";
+    d = qdocs;
+    k = 0;
+    while (k < 6) {
+        var t2, e2 = shar_quat_from_json(d, strlen(d), &q);
+        assert(is_ok(t2) == 0 && e2 == SHAR_ERR_DESERIALIZE && same4(&q, &qk) == 1, d);
+        d = d + strlen(d) + 1;
+        k = k + 1;
+    }
+    var nan: f32 = f32_from(0.0) / f32_from(0.0);
+    var inf: f32 = f32_from(1.0) / f32_from(0.0);
+    var bad: SharVec3;
+    shar_vec3_new(&bad, nan, inf, f32_from(1.0));
+    var sb = sbuf(1024);
+    shar_vec3_to_json(sb, &bad);
+    assert(holds(sb, "[null,null,1.0]"), "NaN and infinity write null");
+    var t3, e3 = shar_vec3_from_json(load64(sb), load64(sb + 8), &v);
+    assert(is_ok(t3) == 0 && same3(&v, &keep) == 1, "and null reads back as an error");
+    # Writers on a buffer too small return the whole length and write nothing past the room.
+    sb = sbuf(5);
+    assert_eq(shar_quat_to_json(sb, &qk), 17, "the whole length of [0.0,0.0,0.0,1.0]");
+    assert_eq(load64(sb + 8), 5, "cut at the room");
+    assert_eq(untouched_past(5), 1, "nothing past it");
+    return 0;
+}
+
+# glam's Debug forms in both layouts, under the tier's names, and nested in a matrix.
+fn debug_forms() {
+    test_group("vecmath: glam's Debug forms");
+    var v: SharVec3;
+    shar_vec3_new(&v, f32_from(1.0), f32_from(2.0), f32_from(3.0));
+    var sb = sbuf(1024);
+    var want = joined(_shar_glam_name(_SHAR_GLAM_VEC3), "(1.0, 2.0, 3.0)");
+    assert_eq(shar_vec3_debug(sb, &v, 0, 0), strlen(want), "Vec3's length");
+    assert(holds(sb, want), want);
+    sb = sbuf(1024);
+    shar_vec3_debug(sb, &v, 1, 0);
+    assert(holds(sb, joined(_shar_glam_name(_SHAR_GLAM_VEC3), "(\n    1.0,\n    2.0,\n    3.0,\n)")),
+      "Vec3, alternate");
+    var q: SharQuat;
+    shar_quat_identity(&q);
+    sb = sbuf(1024);
+    shar_quat_debug(sb, &q, 0, 0);
+    assert(holds(sb, joined(_shar_glam_name(_SHAR_GLAM_QUAT), "(0.0, 0.0, 0.0, 1.0)")), "Quat::IDENTITY");
+    var a: SharVec2;
+    shar_vec2_new(&a, f32_from(-0.0), f32_from(0.5));
+    sb = sbuf(1024);
+    shar_vec2_debug(sb, &a, 0, 0);
+    assert(holds(sb, joined(_shar_glam_name(_SHAR_GLAM_VEC2), "(-0.0, 0.5)")), "Vec2, -0 kept");
+    var c: SharVec4;
+    var nan: f32 = f32_from(0.0) / f32_from(0.0);
+    var inf: f32 = f32_from(-1.0) / f32_from(0.0);
+    shar_vec4_new(&c, nan, inf, f32_from(0.0001), f32_from(10000000000000000.0));
+    sb = sbuf(1024);
+    shar_vec4_debug(sb, &c, 0, 0);
+    assert(holds(sb, joined(_shar_glam_name(_SHAR_GLAM_VEC4), "(NaN, -inf, 0.0001, 1e16)")),
+      "Vec4: NaN, -inf, and both sides of the positional range");
+    # Matrices: `debug_struct` of the columns.
+    var x: SharVec3;
+    var y: SharVec3;
+    var z: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    shar_vec3_new(&y, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    shar_vec3_new(&z, f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    var m3: SharMat3;
+    shar_mat3_from_cols(&m3, &x, &y, &z);
+    var v3 = _shar_glam_name(_SHAR_GLAM_VEC3);
+    var s = joined(_shar_glam_name(_SHAR_GLAM_MAT3), " { x_axis: ");
+    s = joined(joined(joined(s, v3), "(1.0, 0.0, 0.0), y_axis: "), v3);
+    s = joined(joined(joined(s, "(0.0, 1.0, 0.0), z_axis: "), v3), "(0.0, 0.0, 1.0) }");
+    sb = sbuf(1024);
+    assert_eq(shar_mat3_debug(sb, &m3, 0, 0), strlen(s), "Mat3's length");
+    assert(holds(sb, s), s);
+    var col = "(\n        1.0,\n        0.0,\n        0.0,\n    ),\n";
+    s = joined(joined(joined(_shar_glam_name(_SHAR_GLAM_MAT3), " {\n    x_axis: "), v3), col);
+    col = "(\n        0.0,\n        1.0,\n        0.0,\n    ),\n";
+    s = joined(joined(joined(s, "    y_axis: "), v3), col);
+    col = "(\n        0.0,\n        0.0,\n        1.0,\n    ),\n}";
+    s = joined(joined(joined(s, "    z_axis: "), v3), col);
+    sb = sbuf(1024);
+    shar_mat3_debug(sb, &m3, 1, 0);
+    assert(holds(sb, s), "Mat3, alternate: each column indented under its field");
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var m4: SharMat4;
+    shar_mat4_from_rotation_translation(&m4, &id, &z);
+    var v4 = _shar_glam_name(_SHAR_GLAM_VEC4);
+    s = joined(joined(joined(_shar_glam_name(_SHAR_GLAM_MAT4), " { x_axis: "), v4), "(1.0, 0.0, 0.0, 0.0), y_axis: ");
+    s = joined(joined(joined(s, v4), "(0.0, 1.0, 0.0, 0.0), z_axis: "), v4);
+    s = joined(joined(joined(s, "(0.0, 0.0, 1.0, 0.0), w_axis: "), v4), "(0.0, 0.0, 1.0, 1.0) }");
+    sb = sbuf(1024);
+    shar_mat4_debug(sb, &m4, 0, 0);
+    assert(holds(sb, s), s);
+    # On a buffer too small, the whole length and nothing past the room.
+    sb = sbuf(9);
+    assert_eq(shar_mat4_debug(sb, &m4, 1, 2), shar_mat4_debug(sbuf(1024), &m4, 1, 2), "the whole length when cut");
+    sb = sbuf(9);
+    shar_mat4_debug(sb, &m4, 1, 2);
+    assert_eq(untouched_past(9), 1, "nothing past the room");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -752,6 +1010,9 @@ fn main() {
     quat_slerp_cases();
     mat4_cases();
     quat_mat4_aliasing();
+    json_text_and_round_trips();
+    json_refusals();
+    debug_forms();
     return assert_summary();
 }
 

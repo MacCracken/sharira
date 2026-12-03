@@ -1227,6 +1227,42 @@ fn _shar64_fields_from_json(text, len, p, n, names): Result {
     return Ok(0);
 }
 
+# The most floats one of glam's types holds (Mat4's 16): _shar_nums_from_json's bound.
+const _SHAR_JR_NUMS_MAX = 16;
+
+# Reads a document holding one of glam's types (M1b part 4) into the n consecutive binary32 slots at p, as glam's serde
+# reads it (features/impl_serde.rs: `deserialize_tuple_struct`, whose visitor takes a sequence only): a JSON array of
+# exactly n numbers, each as _shar_jr_num reads an f32. Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses
+# (an object, `null`, a shorter or longer array, an element that is no number or past binary64's range),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had; p is then untouched. The body of a glam type's
+# `shar_<type>_from_json`.
+fn _shar_nums_from_json(text, len, p, n): Result {
+    if (n < 0 || n > _SHAR_JR_NUMS_MAX) { return Err(SHAR_ERR_DESERIALIZE); }
+    var vals[64];
+    var doc[_SHAR_JSON_DOC];
+    var e = _shar_json_open(&doc, text, len);
+    if (e == SHAR_ERR_NONE && _shar_jr_nums(&doc, _shar_json_root(&doc), &vals, n) == 0) { e = SHAR_ERR_DESERIALIZE; }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(p, &vals, 4 * n);
+    return Ok(0);
+}
+
+# The f64 twin of _shar_nums_from_json: n numbers into the n binary64 slots at p, p untouched on an error.
+fn _shar64_nums_from_json(text, len, p, n): Result {
+    if (n < 0 || n > _SHAR_JR_NUMS_MAX) { return Err(SHAR_ERR_DESERIALIZE); }
+    var vals[128];
+    var doc[_SHAR_JSON_DOC];
+    var e = _shar_json_open(&doc, text, len);
+    if (e == SHAR_ERR_NONE && _shar64_jr_nums(&doc, _shar_json_root(&doc), &vals, n) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(p, &vals, 8 * n);
+    return Ok(0);
+}
+
 # Reads a document holding a unit variant of an enum whose n variants are the NUL-separated names (`"Name"` or
 # `{"Name":null}`): Ok(its index); Err(SHAR_ERR_DESERIALIZE) for anything else, Err(SHAR_ERR_OUT_OF_MEMORY) when the
 # tree can't be had. The body of a unit enum's `shar_<enum>_from_json`.

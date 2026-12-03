@@ -243,6 +243,64 @@ fn _shar64_dbg_newtype(sb, alt, depth, name, x: f64): i64 {
     return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
 }
 
+# Appends a tuple struct named `name` of the n f32 values at p at depth, as `debug_tuple` writes it: glam's
+# `Vec3(1.0, 2.0, 3.0)`; alternate, each value on its own line followed by `,`. Returns its length.
+fn _shar_dbg_tnums(sb, alt, depth, name, p, n): i64 {
+    var w = _shar_sb_cstr(sb, name);
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_dbg_tfield(sb, alt, depth, first);
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_dbg_num(sb, x);
+        w = w + _shar_dbg_next(sb, alt);
+        k = k + 1;
+    }
+    return w + _shar_dbg_tuple_end(sb, alt, depth, n);
+}
+
+# The f64 twin of _shar_dbg_tnums: the n f64 values at p (`DVec3(1.0, 2.0, 3.0)`). Returns its length.
+fn _shar64_dbg_tnums(sb, alt, depth, name, p, n): i64 {
+    var w = _shar_sb_cstr(sb, name);
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_dbg_tfield(sb, alt, depth, first);
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_dbg_num(sb, x);
+        w = w + _shar_dbg_next(sb, alt);
+        k = k + 1;
+    }
+    return w + _shar_dbg_tuple_end(sb, alt, depth, n);
+}
+
+# ── glam's type names ──
+# glam's Debug writes its type's own name (`stringify!(Vec3)`), and glam names its f64 types apart: `DVec3`, `DQuat`,
+# `DMat4`. That is a difference of definition between the tiers, so it is a helper pair (`_shar_glam_name` /
+# `_shar64_glam_name`), which scripts/gen_f64.py reaches by its renaming; the indices are shared.
+const _SHAR_GLAM_VEC2 = 0;
+const _SHAR_GLAM_VEC3 = 1;
+const _SHAR_GLAM_VEC4 = 2;
+const _SHAR_GLAM_QUAT = 3;
+const _SHAR_GLAM_MAT3 = 4;
+const _SHAR_GLAM_MAT4 = 5;
+var _SHAR_GLAM_NAMES = "Vec2\0Vec3\0Vec4\0Quat\0Mat3\0Mat4\0";
+var _SHAR64_GLAM_NAMES = "DVec2\0DVec3\0DVec4\0DQuat\0DMat3\0DMat4\0";
+
+# The name glam's f32 Debug gives type k (`_SHAR_GLAM_VEC3`: `Vec3`), or 0 for no such type.
+#must_use
+fn _shar_glam_name(k): i64 {
+    return _shar_name_at(_SHAR_GLAM_NAMES, 6, k);
+}
+
+# The name glam's f64 Debug gives type k (`_SHAR_GLAM_VEC3`: `DVec3`), or 0 for no such type.
+#must_use
+fn _shar64_glam_name(k): i64 {
+    return _shar_name_at(_SHAR64_GLAM_NAMES, 6, k);
+}
+
 # Appends unit variant k of an enum whose n variants are the NUL-separated names, as Debug writes it: its name, in
 # both forms. Returns its length; -1, writing nothing, for a value that is no variant.
 fn _shar_dbg_variant(sb, names, n, k): i64 {

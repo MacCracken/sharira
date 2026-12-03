@@ -26,7 +26,8 @@
 #   -D P4_FULL variant (10⁶ inputs each) and the acos_approx sweep (p4_acos.cyr, every f32 in [−1, 1]) must build
 #   warning-free; they are milestone runs (port-parity.md §15), not run here.
 # - p9 (cost) is a measurement, never a gate: it must build warning-free and report every bench (`cyrius bench`), and
-#   its numbers are recorded by hand (port-parity.md §6). p3 (midpoints) and p6 (drift) are not run here: p3 scans all
+#   its numbers are recorded by hand (port-parity.md §6). Its part two, p9_f32v4.bcyr (M1b part 4), must also find
+#   glam's Mat4 product identical in its four forms (port-parity.md §17). p3 (midpoints) and p6 (drift) are not run here: p3 scans all
 #   2^32 arguments (its list is pinned in the golden corpus, scripts/oracle/midpoints32.tsv), and p6 is a Python report.
 # - Targets run one at a time, and each run's line count must match its reference: wine can truncate output under load
 #   and still exit 0.
@@ -116,6 +117,18 @@ nb=$(grep -cE '[0-9.]+(ns|us|ms|s) avg' "$OUT/p9.out")
 want=$(grep -c 'bench_new(' scripts/probes/p9_cost.bcyr)
 echo "probe p9: exit $rc, $nb of $want benches reported, $w warning lines"
 [ "$rc" -eq 0 ] && [ "$w" -eq 0 ] && [ "$nb" -eq "$want" ] || FAILED+=("p9 (exit $rc, $nb of $want, $w warnings)")
+
+# P9, part two (M1b part 4): glam's Mat4 product on f32v4 lanes against the scalar form. All four forms must give the
+# same bits on every product, and every bench must report (the timings are recorded by hand, port-parity.md §17).
+cyrius bench scripts/probes/p9_f32v4.bcyr > "$OUT/p9-f32v4.out" 2>&1
+rc=$?
+w=$(grep -c 'warning' "$OUT/p9-f32v4.out")
+nb=$(grep -cE '[0-9.]+(ns|us|ms|s) avg' "$OUT/p9-f32v4.out")
+want=$(grep -c 'bench_new(' scripts/probes/p9_f32v4.bcyr)
+same=$(grep -c ' 0 differ between the four forms' "$OUT/p9-f32v4.out")
+echo "probe p9-f32v4: exit $rc, $nb of $want benches reported, identical $same, $w warning lines"
+[ "$rc" -eq 0 ] && [ "$w" -eq 0 ] && [ "$nb" -eq "$want" ] && [ "$same" -eq 1 ] ||
+    FAILED+=("p9-f32v4 (exit $rc, $nb of $want, identical $same, $w warnings)")
 
 # compile_fails <label> <-D name> <src> <message>: the variant must not build, and must say <message>.
 compile_fails() {

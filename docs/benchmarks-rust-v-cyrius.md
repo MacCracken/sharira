@@ -94,5 +94,19 @@ against 118 ns in the A/B) and was not kept.
 
 **What the numbers are.** Each Cyrius float operation costs about 11 instructions, every operand moved between a
 general register and XMM (P9's disassembly, port plan §3.4), and every function call about 3 ns. glam's operations are
-a handful of instructions each once inlined. Part 4 measures the `f32v4` column product for `Mat4 * Mat4`, the cost
-that dominates FK.
+a handful of instructions each once inlined.
+
+**`Mat4 * Mat4` on `f32v4` lanes (M1b part 4, not kept).** glam's column-major product sums each lane as the scalar
+path does, so packed lanes give the same bits. `scripts/probes/p9_f32v4.bcyr` times four forms over 1,024 transforms
+in eight alternating windows of 10⁶ products each (`taskset -c 3`, 2026-12-03). All four agree bit for bit on
+1,052,672 products:
+
+| Form | ns per product |
+|---|---|
+| scalar (`shar_mat4_mul`, kept) | 105–108 |
+| `f32v_mul` + `f32v_add`, 4 lanes per column | 302–306 |
+| `f32v_mul` + `f32v_fmadd` (mulps then addps) | 273–276 |
+| 16-lane `f32v_mul` + `f32v_add`, all columns at once | 714 |
+
+Building the packed operands (four stores per splat, every builtin through memory) costs more than the packed
+arithmetic saves. The numbers are in the open cyrius issue on lane costs (port-parity.md §17).

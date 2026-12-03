@@ -25,6 +25,9 @@
 # sign bit (`-x`, never `0 − x`). glam's `Sum` for Vec3 folds from `ZERO` (+0), where `f64`'s own `Sum` starts from
 # −0.0; a caller that sums vectors seeds with `shar64_vec3_zero`.
 #
+# **Text** (M1b part 4). Each type has glam's serde shape, a JSON array of its floats (`shar64_vec3_to_json` /
+# `_from_json`), and glam's Debug (`shar64_vec3_debug`): see the last section.
+#
 # The f64 tier (`shar64_*`, `Shar64*`) is generated from this file by scripts/gen_f64.py: glam's DVec types come from
 # the same templates in the same order.
 #   UPSTREAM(L8): hisab:docs/development/issues/2026-12-02-no-f32-value-type-vector-tier.md
@@ -1275,4 +1278,153 @@ fn shar64_mat4_transform_point3(out: *Shar64Vec3, m: *Shar64Mat4, p: *Shar64Vec3
     out.y = o1;
     out.z = o2;
     return 0;
+}
+
+# ── JSON and Debug (glam features/impl_serde.rs and its `fmt::Debug` impls; M1b part 4) ──
+# serde writes each of glam's types with `serialize_tuple_struct`, its floats in field order, which serde_json writes
+# as a JSON array: each float in serde_json's shortest text (src/json.cyr's _shar_jw_num), `null` for a NaN or an
+# infinity. It reads one with `deserialize_tuple_struct`, whose visitor takes a sequence only: an array of exactly that
+# many numbers (_shar_nums_from_json; `{}`, `null` and every other length are refused, as glam's own serde tests
+# check). The packed fields are those floats in that order, matrices column by column, so each codec reads or writes
+# the struct's memory. glam's Debug is a `debug_tuple` of the components for the vectors and the quaternion
+# (`Vec3(1.0, 2.0, 3.0)`) and a `debug_struct` of the columns for the matrices (`Mat3 { x_axis: Vec3(…), … }`),
+# under each tier's names (`DVec3`, `DQuat`, `DMat4` at f64: src/debug.cyr's _shar_glam_name pair).
+# A writer appends to a builder on the caller's buffer (shar_sb_on) and returns the bytes the whole text takes; `alt`
+# is 1 for `{:#?}`, and `depth` the nesting level (0 at the top), as src/debug.cyr's helpers take them.
+
+# Appends the vector as serde_json writes a glam `Vec2`: `[x,y]`. Returns its length. Rust:
+# `serde_json::to_string(&v)`.
+fn shar64_vec2_to_json(sb, p: *Shar64Vec2): i64 {
+    return _shar64_jw_nums(sb, p, 2);
+}
+
+# Reads a glam `Vec2` document, the n bytes at text (an array of exactly two numbers), into *out: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had;
+# *out is then untouched. Rust: `serde_json::from_slice::<Vec2>(text)`.
+fn shar64_vec2_from_json(text, n, out: *Shar64Vec2): Result {
+    return _shar64_nums_from_json(text, n, out, 2);
+}
+
+# Appends glam's Debug of the vector at depth: `Vec2(1.0, 2.0)`; alternate, each component on its own line.
+# Returns its length. Rust: `format!("{:?}", v)`.
+fn shar64_vec2_debug(sb, p: *Shar64Vec2, alt, depth): i64 {
+    return _shar64_dbg_tnums(sb, alt, depth, _shar64_glam_name(_SHAR_GLAM_VEC2), p, 2);
+}
+
+# Appends the vector as serde_json writes a glam `Vec3`: `[x,y,z]`. Returns its length. Rust:
+# `serde_json::to_string(&v)`.
+fn shar64_vec3_to_json(sb, p: *Shar64Vec3): i64 {
+    return _shar64_jw_nums(sb, p, 3);
+}
+
+# Reads a glam `Vec3` document, the n bytes at text (an array of exactly three numbers), into *out: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had;
+# *out is then untouched. Rust: `serde_json::from_slice::<Vec3>(text)`.
+fn shar64_vec3_from_json(text, n, out: *Shar64Vec3): Result {
+    return _shar64_nums_from_json(text, n, out, 3);
+}
+
+# Appends glam's Debug of the vector at depth: `Vec3(1.0, 2.0, 3.0)`; alternate, each component on its own line.
+# Returns its length. Rust: `format!("{:?}", v)`.
+fn shar64_vec3_debug(sb, p: *Shar64Vec3, alt, depth): i64 {
+    return _shar64_dbg_tnums(sb, alt, depth, _shar64_glam_name(_SHAR_GLAM_VEC3), p, 3);
+}
+
+# Appends the vector as serde_json writes a glam `Vec4`: `[x,y,z,w]`. Returns its length. Rust:
+# `serde_json::to_string(&v)`.
+fn shar64_vec4_to_json(sb, p: *Shar64Vec4): i64 {
+    return _shar64_jw_nums(sb, p, 4);
+}
+
+# Reads a glam `Vec4` document, the n bytes at text (an array of exactly four numbers), into *out: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had;
+# *out is then untouched. Rust: `serde_json::from_slice::<Vec4>(text)`.
+fn shar64_vec4_from_json(text, n, out: *Shar64Vec4): Result {
+    return _shar64_nums_from_json(text, n, out, 4);
+}
+
+# Appends glam's Debug of the vector at depth: `Vec4(1.0, 2.0, 3.0, 4.0)`; alternate, each component on its own line.
+# Returns its length. Rust: `format!("{:?}", v)`.
+fn shar64_vec4_debug(sb, p: *Shar64Vec4, alt, depth): i64 {
+    return _shar64_dbg_tnums(sb, alt, depth, _shar64_glam_name(_SHAR_GLAM_VEC4), p, 4);
+}
+
+# Appends the quaternion as serde_json writes a glam `Quat`: `[x,y,z,w]`. Returns its length. Rust:
+# `serde_json::to_string(&v)`.
+fn shar64_quat_to_json(sb, p: *Shar64Quat): i64 {
+    return _shar64_jw_nums(sb, p, 4);
+}
+
+# Reads a glam `Quat` document, the n bytes at text (an array of exactly four numbers), into *out: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had;
+# *out is then untouched. Rust: `serde_json::from_slice::<Quat>(text)`.
+fn shar64_quat_from_json(text, n, out: *Shar64Quat): Result {
+    return _shar64_nums_from_json(text, n, out, 4);
+}
+
+# Appends glam's Debug of the quaternion at depth: `Quat(0.0, 0.0, 0.0, 1.0)`; alternate, each component on its own
+# line. Returns its length. Rust: `format!("{:?}", v)`.
+fn shar64_quat_debug(sb, p: *Shar64Quat, alt, depth): i64 {
+    return _shar64_dbg_tnums(sb, alt, depth, _shar64_glam_name(_SHAR_GLAM_QUAT), p, 4);
+}
+
+# Appends the matrix as serde_json writes a glam `Mat3`: its nine floats column by column,
+# `[x_axis.x,x_axis.y,…,z_axis.z]`. Returns its length. Rust: `serde_json::to_string(&m)`.
+fn shar64_mat3_to_json(sb, p: *Shar64Mat3): i64 {
+    return _shar64_jw_nums(sb, p, 9);
+}
+
+# Reads a glam `Mat3` document, the n bytes at text (an array of exactly nine numbers), into *out: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had;
+# *out is then untouched. Rust: `serde_json::from_slice::<Mat3>(text)`.
+fn shar64_mat3_from_json(text, n, out: *Shar64Mat3): Result {
+    return _shar64_nums_from_json(text, n, out, 9);
+}
+
+# Appends glam's Debug of the matrix at depth: `Mat3 { x_axis: Vec3(…), y_axis: Vec3(…), z_axis: Vec3(…) }`;
+# alternate, each column on its own lines. Returns its length. Rust: `format!("{:?}", m)`.
+fn shar64_mat3_debug(sb, p: *Shar64Mat3, alt, depth): i64 {
+    var w = _shar_sb_cstr(sb, _shar64_glam_name(_SHAR_GLAM_MAT3));
+    w = w + _shar_dbg_field(sb, alt, depth, "x_axis", 1);
+    w = w + shar64_vec3_debug(sb, _shar64_mat3_x_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "y_axis", 0);
+    w = w + shar64_vec3_debug(sb, _shar64_mat3_y_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "z_axis", 0);
+    w = w + shar64_vec3_debug(sb, _shar64_mat3_z_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 3);
+}
+
+# Appends the matrix as serde_json writes a glam `Mat4`: its sixteen floats column by column,
+# `[x_axis.x,…,w_axis.w]`. Returns its length. Rust: `serde_json::to_string(&m)`.
+fn shar64_mat4_to_json(sb, p: *Shar64Mat4): i64 {
+    return _shar64_jw_nums(sb, p, 16);
+}
+
+# Reads a glam `Mat4` document, the n bytes at text (an array of exactly sixteen numbers), into *out: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had;
+# *out is then untouched. Rust: `serde_json::from_slice::<Mat4>(text)`.
+fn shar64_mat4_from_json(text, n, out: *Shar64Mat4): Result {
+    return _shar64_nums_from_json(text, n, out, 16);
+}
+
+# Appends glam's Debug of the matrix at depth: `Mat4 { x_axis: Vec4(…), …, w_axis: Vec4(…) }`; alternate, each
+# column on its own lines. Returns its length. Rust: `format!("{:?}", m)`.
+fn shar64_mat4_debug(sb, p: *Shar64Mat4, alt, depth): i64 {
+    var w = _shar_sb_cstr(sb, _shar64_glam_name(_SHAR_GLAM_MAT4));
+    w = w + _shar_dbg_field(sb, alt, depth, "x_axis", 1);
+    w = w + shar64_vec4_debug(sb, _shar64_mat4_x_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "y_axis", 0);
+    w = w + shar64_vec4_debug(sb, _shar64_mat4_y_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "z_axis", 0);
+    w = w + shar64_vec4_debug(sb, _shar64_mat4_z_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "w_axis", 0);
+    w = w + shar64_vec4_debug(sb, _shar64_mat4_w_axis_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 4);
 }
