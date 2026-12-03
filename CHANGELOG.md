@@ -31,6 +31,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **glam.py** adds `Vec3 * Vec3`, `Vec3 / f32`, `is_finite`, `Sum` (seeded with +0) and Vec2's `+` and `*`; an IEEE
   division helper replaces the zero-divisor special case.
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
+- **layout.py** (M2a part 2a): an array helper whose name is already a field helper's takes `_item_at`
+  (`_shar_joint_limits_item_at`); no earlier name changes. `scripts/surface_parity.py` drops ported modules from its
+  schedule.
 - **Parity harness** (M2a part 1b): `Debug<Bone>` and `Debug<BoneId>` go through `src/skeleton.cyr`'s writers instead
   of the harness's model; the text buffer grows to 16 KiB for a skeleton's alternate Debug.
 - **layout.py** reads `src/` in `[lib]`'s order, so a struct follows the structs it embeds. Its f64 renaming keeps a
@@ -42,6 +45,14 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **joint** (M2a part 2a): `SharJointType` (shared, append-only) with `degrees_of_freedom` (−1 for a value that is
+  no member); `SharAxisLimit` (`new`, `clamp` with 1.2.0's never-panicking rule, `range_degrees`); `SharJointLimits`
+  (`free`, `hinge`, `clamp_rotation` and `violation` through glam's XYZ Euler path); `SharJoint` (`human_knee`,
+  `human_shoulder`, `clamp_rotation`, `violation`, a fixed joint's angle on the correctly rounded `acos`), both tiers.
+  - The presets' literals are generated into `src/joint_data.cyr` from joint.rs's text (gen.py's `module_data`, which
+    flattens nested constructor calls by their parameter names).
+  - 14,641 rows, all ok on the first run; four mutations fail 4,856 of them.
+  - The 14 Rust tests ported, 37 assertions per tier.
 - **skeleton, text forms** (M2a part 1b): JSON both ways and Debug for `BoneId` (`shar_bone_id_to_json` /
   `_from_json` / `_debug`, shared), `Bone` and `Skeleton`, as serde_json and the derives write them.
   - `parent` may be left out (serde reads a missing `Option` as `None`), and the sequence form is read too.

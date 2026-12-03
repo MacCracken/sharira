@@ -17,6 +17,9 @@ include "src/owned.cyr"
 include "src/vecmath.cyr"
 include "src/skeleton_shared.cyr"
 include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -266,6 +269,93 @@ fn main() {
     assert_eq(_shar_skeleton_bones_at(m_SharSkeleton), m_SharSkeleton + 16, "_shar_skeleton_bones_at");
     assert_eq(_shar_skeleton_names_at(m_SharSkeleton), m_SharSkeleton + 48, "_shar_skeleton_names_at");
     assert_eq(_shar_skeleton_at(m_SharSkeleton, 3), m_SharSkeleton + 216, "_shar_skeleton_at(base, 3)");
+    assert_eq(sizeof(SharAxisLimit), 8, "sizeof(SharAxisLimit)");
+    var m_SharAxisLimit = alloc(16);
+    var p_SharAxisLimit: *SharAxisLimit = _shar_axis_limit_at(m_SharAxisLimit, 0);
+    var vSharAxisLimit1: f32 = f32_from(1.5);
+    p_SharAxisLimit.min_rad = vSharAxisLimit1;
+    assert_eq(load32(m_SharAxisLimit + 0), f32_from(1.5), "SharAxisLimit.min_rad at 0");
+    var vSharAxisLimit2: f32 = f32_from(2.5);
+    p_SharAxisLimit.max_rad = vSharAxisLimit2;
+    assert_eq(load32(m_SharAxisLimit + 4), f32_from(2.5), "SharAxisLimit.max_rad at 4");
+    assert_eq(_shar_axis_limit_at(m_SharAxisLimit, 3), m_SharAxisLimit + 24, "_shar_axis_limit_at(base, 3)");
+    assert_eq(sizeof(SharJointLimits), 48, "sizeof(SharJointLimits)");
+    var m_SharJointLimits = alloc(56);
+    var p_SharJointLimits: *SharJointLimits = _shar_joint_limits_item_at(m_SharJointLimits, 0);
+    p_SharJointLimits.has_x = 91;
+    assert_eq(load64(m_SharJointLimits + 0), 91, "SharJointLimits.has_x at 0");
+    var vSharJointLimits2: f32 = f32_from(2.5);
+    p_SharJointLimits.x.min_rad = vSharJointLimits2;
+    assert_eq(load32(m_SharJointLimits + 8), f32_from(2.5), "SharJointLimits.x.min_rad at 8");
+    var vSharJointLimits3: f32 = f32_from(3.5);
+    p_SharJointLimits.x.max_rad = vSharJointLimits3;
+    assert_eq(load32(m_SharJointLimits + 12), f32_from(3.5), "SharJointLimits.x.max_rad at 12");
+    p_SharJointLimits.has_y = 94;
+    assert_eq(load64(m_SharJointLimits + 16), 94, "SharJointLimits.has_y at 16");
+    var vSharJointLimits5: f32 = f32_from(5.5);
+    p_SharJointLimits.y.min_rad = vSharJointLimits5;
+    assert_eq(load32(m_SharJointLimits + 24), f32_from(5.5), "SharJointLimits.y.min_rad at 24");
+    var vSharJointLimits6: f32 = f32_from(6.5);
+    p_SharJointLimits.y.max_rad = vSharJointLimits6;
+    assert_eq(load32(m_SharJointLimits + 28), f32_from(6.5), "SharJointLimits.y.max_rad at 28");
+    p_SharJointLimits.has_z = 97;
+    assert_eq(load64(m_SharJointLimits + 32), 97, "SharJointLimits.has_z at 32");
+    var vSharJointLimits8: f32 = f32_from(8.5);
+    p_SharJointLimits.z.min_rad = vSharJointLimits8;
+    assert_eq(load32(m_SharJointLimits + 40), f32_from(8.5), "SharJointLimits.z.min_rad at 40");
+    var vSharJointLimits9: f32 = f32_from(9.5);
+    p_SharJointLimits.z.max_rad = vSharJointLimits9;
+    assert_eq(load32(m_SharJointLimits + 44), f32_from(9.5), "SharJointLimits.z.max_rad at 44");
+    assert_eq(_shar_joint_limits_x_at(m_SharJointLimits), m_SharJointLimits + 8, "_shar_joint_limits_x_at");
+    assert_eq(_shar_joint_limits_y_at(m_SharJointLimits), m_SharJointLimits + 24, "_shar_joint_limits_y_at");
+    assert_eq(_shar_joint_limits_z_at(m_SharJointLimits), m_SharJointLimits + 40, "_shar_joint_limits_z_at");
+    assert_eq(_shar_joint_limits_item_at(m_SharJointLimits, 3), m_SharJointLimits + 144,
+      "_shar_joint_limits_item_at(base, 3)");
+    assert_eq(sizeof(SharJoint), 96, "sizeof(SharJoint)");
+    var m_SharJoint = alloc(104);
+    var p_SharJoint: *SharJoint = _shar_joint_at(m_SharJoint, 0);
+    p_SharJoint.name = 91;
+    assert_eq(load64(m_SharJoint + 0), 91, "SharJoint.name at 0");
+    p_SharJoint.name_len = 92;
+    assert_eq(load64(m_SharJoint + 8), 92, "SharJoint.name_len at 8");
+    p_SharJoint.joint_type = 93;
+    assert_eq(load64(m_SharJoint + 16), 93, "SharJoint.joint_type at 16");
+    p_SharJoint.parent_bone = 94;
+    assert_eq(load64(m_SharJoint + 24), 94, "SharJoint.parent_bone at 24");
+    p_SharJoint.child_bone = 95;
+    assert_eq(load64(m_SharJoint + 32), 95, "SharJoint.child_bone at 32");
+    p_SharJoint.limits.has_x = 96;
+    assert_eq(load64(m_SharJoint + 40), 96, "SharJoint.limits.has_x at 40");
+    var vSharJoint7: f32 = f32_from(7.5);
+    p_SharJoint.limits.x.min_rad = vSharJoint7;
+    assert_eq(load32(m_SharJoint + 48), f32_from(7.5), "SharJoint.limits.x.min_rad at 48");
+    var vSharJoint8: f32 = f32_from(8.5);
+    p_SharJoint.limits.x.max_rad = vSharJoint8;
+    assert_eq(load32(m_SharJoint + 52), f32_from(8.5), "SharJoint.limits.x.max_rad at 52");
+    p_SharJoint.limits.has_y = 99;
+    assert_eq(load64(m_SharJoint + 56), 99, "SharJoint.limits.has_y at 56");
+    var vSharJoint10: f32 = f32_from(10.5);
+    p_SharJoint.limits.y.min_rad = vSharJoint10;
+    assert_eq(load32(m_SharJoint + 64), f32_from(10.5), "SharJoint.limits.y.min_rad at 64");
+    var vSharJoint11: f32 = f32_from(11.5);
+    p_SharJoint.limits.y.max_rad = vSharJoint11;
+    assert_eq(load32(m_SharJoint + 68), f32_from(11.5), "SharJoint.limits.y.max_rad at 68");
+    p_SharJoint.limits.has_z = 102;
+    assert_eq(load64(m_SharJoint + 72), 102, "SharJoint.limits.has_z at 72");
+    var vSharJoint13: f32 = f32_from(13.5);
+    p_SharJoint.limits.z.min_rad = vSharJoint13;
+    assert_eq(load32(m_SharJoint + 80), f32_from(13.5), "SharJoint.limits.z.min_rad at 80");
+    var vSharJoint14: f32 = f32_from(14.5);
+    p_SharJoint.limits.z.max_rad = vSharJoint14;
+    assert_eq(load32(m_SharJoint + 84), f32_from(14.5), "SharJoint.limits.z.max_rad at 84");
+    var vSharJoint15: f32 = f32_from(15.5);
+    p_SharJoint.stiffness = vSharJoint15;
+    assert_eq(load32(m_SharJoint + 88), f32_from(15.5), "SharJoint.stiffness at 88");
+    var vSharJoint16: f32 = f32_from(16.5);
+    p_SharJoint.damping = vSharJoint16;
+    assert_eq(load32(m_SharJoint + 92), f32_from(16.5), "SharJoint.damping at 92");
+    assert_eq(_shar_joint_limits_at(m_SharJoint), m_SharJoint + 40, "_shar_joint_limits_at");
+    assert_eq(_shar_joint_at(m_SharJoint, 3), m_SharJoint + 288, "_shar_joint_at(base, 3)");
     return assert_summary();
 }
 

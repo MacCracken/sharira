@@ -62,6 +62,9 @@ modules = [
     "src/vecmath.cyr",
     "src/skeleton_shared.cyr",
     "src/skeleton.cyr",
+    "src/joint_shared.cyr",
+    "src/joint_data.cyr",
+    "src/joint.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

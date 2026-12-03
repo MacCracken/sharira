@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 16 ported; 22 at M2a, 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 30 ported; 8 at M2a, 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -21,7 +21,7 @@
 | `src/gait.rs` | 33 | 0 | 0 | 0 | 0 | 33 (M5) |
 | `src/ik.rs` | 21 | 0 | 0 | 0 | 0 | 21 (M3) |
 | `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
-| `src/joint.rs` | 14 | 0 | 0 | 0 | 0 | 14 (M2a) |
+| `src/joint.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/kinematics.rs` | 9 | 0 | 0 | 0 | 0 | 9 (M2c) |
 | `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
 | `src/morphology.rs` | 11 | 0 | 0 | 0 | 0 | 11 (M2b) |
@@ -30,13 +30,27 @@
 | `src/preset.rs` | 6 | 0 | 0 | 0 | 0 | 6 (M2b) |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **16** | **0** | **0** | |
+| **Total** | **242** | **2** | **30** | **0** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
 | `src/error.rs` `error_display` | `tests/error.tcyr` `error_display` |
+| `src/joint.rs` `axis_clamp_never_panics` | `tests/joint.tcyr` `axis_limits` |
+| `src/joint.rs` `axis_limit_clamp` | `tests/joint.tcyr` `axis_limits` |
+| `src/joint.rs` `axis_range` | `tests/joint.tcyr` `axis_limits` |
+| `src/joint.rs` `clamp_rotation_exceeds_limits` | `tests/joint.tcyr` `clamping` |
+| `src/joint.rs` `clamp_rotation_within_limits` | `tests/joint.tcyr` `clamping` |
+| `src/joint.rs` `fixed_joint_allows_no_rotation` | `tests/joint.tcyr` `joints` |
+| `src/joint.rs` `free_limits_no_clamping` | `tests/joint.tcyr` `clamping` |
+| `src/joint.rs` `hinge_limits` | `tests/joint.tcyr` `types_and_presets` |
+| `src/joint.rs` `joint_clamp_delegates_to_limits` | `tests/joint.tcyr` `joints` |
+| `src/joint.rs` `joint_dof` | `tests/joint.tcyr` `types_and_presets` |
+| `src/joint.rs` `knee_is_hinge` | `tests/joint.tcyr` `types_and_presets` |
+| `src/joint.rs` `shoulder_is_ball` | `tests/joint.tcyr` `types_and_presets` |
+| `src/joint.rs` `violation_positive_outside_limits` | `tests/joint.tcyr` `violations` |
+| `src/joint.rs` `violation_zero_within_limits` | `tests/joint.tcyr` `violations` |
 | `src/logging.rs` `doc try_init` | `tests/logging.tcyr` `doc_try_init` |
 | `src/logging.rs` `repeated_init_does_not_panic` | `tests/logging.tcyr` `repeated_init_does_not_panic` |
 | `src/skeleton.rs` `bone_count` | `tests/skeleton.tcyr` `lookups` |

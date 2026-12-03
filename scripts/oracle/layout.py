@@ -135,6 +135,14 @@ def scalars(lay, name, path="", base=0):
     return out
 
 
+def array_helper(lay, n):
+    """The name of n's record-address helper: `_shar_<type>_at`, or `_shar_<type>_item_at` when that is already a field
+    helper's name (`SharJoint.limits` gives `_shar_joint_limits_at`, so `SharJointLimits` arrays take `_item_at`)."""
+    fields = {f"{prefix(m)}{snake(m)}_{f}_at" for m, (_, rows) in lay.items() for f, _, _, _, nested in rows if nested}
+    name = f"{prefix(n)}{snake(n)}_at"
+    return f"{prefix(n)}{snake(n)}_item_at" if name in fields else name
+
+
 def helpers(lay, names):
     lines = []
     for n in names:
@@ -143,7 +151,7 @@ def helpers(lay, names):
         lines.append(f"\n# {n}: {size} bytes.")
         lines.append(f"\n# The address of record i of a strided {n} array at base (D8).")
         lines.append("#must_use\n#pure")
-        lines.append(f"fn {pre}{snake(n)}_at(base, i): *{n} {{\n    return base + i * {size};\n}}")
+        lines.append(f"fn {array_helper(lay, n)}(base, i): *{n} {{\n    return base + i * {size};\n}}")
         for f, t, off, sz, nested in rows:
             if nested:
                 lines.append(f"\n# The address of `{f}` ({t}) in the {n} at p: p + {off}.")
@@ -163,7 +171,7 @@ def layout_test(lay, names, title):
         pre = prefix(n)
         out.append(f'    assert_eq(sizeof({n}), {size}, "sizeof({n})");')
         out.append(f"    var m_{n} = alloc({size + 8});")
-        out.append(f"    var p_{n}: *{n} = {pre}{snake(n)}_at(m_{n}, 0);")
+        out.append(f"    var p_{n}: *{n} = {array_helper(lay, n)}(m_{n}, 0);")
         k = 0
         for path, off, sz, t in scalars(lay, n):
             k += 1
@@ -183,10 +191,21 @@ def layout_test(lay, names, title):
         for f, t, off, sz, nested in rows:
             if nested:
                 out.append(f'    assert_eq({pre}{snake(n)}_{f}_at(m_{n}), m_{n} + {off}, "{pre}{snake(n)}_{f}_at");')
-        out.append(f'    assert_eq({pre}{snake(n)}_at(m_{n}, 3), m_{n} + {3 * size}, "{pre}{snake(n)}_at(base, 3)");')
+        ah = array_helper(lay, n)
+        out.append(f'    assert_eq({ah}(m_{n}, 3), m_{n} + {3 * size}, "{ah}(base, 3)");')
     out += ["    return assert_summary();", "}", "", "var exit_code = main();",
             "if (exit_code > 0) { exit_code = 1; }", "sys_exit_group(exit_code);", ""]
-    return "\n".join(out)
+    return "\n".join(wrap(line) for line in out)
+
+
+def wrap(line):
+    """A generated line past 120 characters, its last argument (the message) moved to a continuation line indented
+    as `cyrius fmt` wants (2 spaces past the statement's)."""
+    if len(line) <= 120 or ', "' not in line:
+        return line
+    at = line.rindex(', "')
+    indent = len(line) - len(line.lstrip())
+    return line[:at + 1] + "\n" + " " * (indent + 2) + line[at + 2:]
 
 
 def decl(name, fields):

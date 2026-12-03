@@ -17,6 +17,9 @@ include "src/owned.cyr"
 include "src/f64/vecmath.cyr"
 include "src/skeleton_shared.cyr"
 include "src/f64/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/f64/joint.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -281,6 +284,109 @@ fn main() {
     assert_eq(_shar64_skeleton_bones_at(m_Shar64Skeleton), m_Shar64Skeleton + 16, "_shar64_skeleton_bones_at");
     assert_eq(_shar64_skeleton_names_at(m_Shar64Skeleton), m_Shar64Skeleton + 48, "_shar64_skeleton_names_at");
     assert_eq(_shar64_skeleton_at(m_Shar64Skeleton, 3), m_Shar64Skeleton + 216, "_shar64_skeleton_at(base, 3)");
+    assert_eq(sizeof(Shar64AxisLimit), 16, "sizeof(Shar64AxisLimit)");
+    var m_Shar64AxisLimit = alloc(24);
+    var p_Shar64AxisLimit: *Shar64AxisLimit = _shar64_axis_limit_at(m_Shar64AxisLimit, 0);
+    var vShar64AxisLimit1: f64 = 1.5;
+    p_Shar64AxisLimit.min_rad = vShar64AxisLimit1;
+    var wShar64AxisLimit1: f64 = 1.5;
+    assert_eq(load64(m_Shar64AxisLimit + 0), load64(&wShar64AxisLimit1), "Shar64AxisLimit.min_rad at 0");
+    var vShar64AxisLimit2: f64 = 2.5;
+    p_Shar64AxisLimit.max_rad = vShar64AxisLimit2;
+    var wShar64AxisLimit2: f64 = 2.5;
+    assert_eq(load64(m_Shar64AxisLimit + 8), load64(&wShar64AxisLimit2), "Shar64AxisLimit.max_rad at 8");
+    assert_eq(_shar64_axis_limit_at(m_Shar64AxisLimit, 3), m_Shar64AxisLimit + 48, "_shar64_axis_limit_at(base, 3)");
+    assert_eq(sizeof(Shar64JointLimits), 72, "sizeof(Shar64JointLimits)");
+    var m_Shar64JointLimits = alloc(80);
+    var p_Shar64JointLimits: *Shar64JointLimits = _shar64_joint_limits_item_at(m_Shar64JointLimits, 0);
+    p_Shar64JointLimits.has_x = 91;
+    assert_eq(load64(m_Shar64JointLimits + 0), 91, "Shar64JointLimits.has_x at 0");
+    var vShar64JointLimits2: f64 = 2.5;
+    p_Shar64JointLimits.x.min_rad = vShar64JointLimits2;
+    var wShar64JointLimits2: f64 = 2.5;
+    assert_eq(load64(m_Shar64JointLimits + 8), load64(&wShar64JointLimits2), "Shar64JointLimits.x.min_rad at 8");
+    var vShar64JointLimits3: f64 = 3.5;
+    p_Shar64JointLimits.x.max_rad = vShar64JointLimits3;
+    var wShar64JointLimits3: f64 = 3.5;
+    assert_eq(load64(m_Shar64JointLimits + 16), load64(&wShar64JointLimits3), "Shar64JointLimits.x.max_rad at 16");
+    p_Shar64JointLimits.has_y = 94;
+    assert_eq(load64(m_Shar64JointLimits + 24), 94, "Shar64JointLimits.has_y at 24");
+    var vShar64JointLimits5: f64 = 5.5;
+    p_Shar64JointLimits.y.min_rad = vShar64JointLimits5;
+    var wShar64JointLimits5: f64 = 5.5;
+    assert_eq(load64(m_Shar64JointLimits + 32), load64(&wShar64JointLimits5), "Shar64JointLimits.y.min_rad at 32");
+    var vShar64JointLimits6: f64 = 6.5;
+    p_Shar64JointLimits.y.max_rad = vShar64JointLimits6;
+    var wShar64JointLimits6: f64 = 6.5;
+    assert_eq(load64(m_Shar64JointLimits + 40), load64(&wShar64JointLimits6), "Shar64JointLimits.y.max_rad at 40");
+    p_Shar64JointLimits.has_z = 97;
+    assert_eq(load64(m_Shar64JointLimits + 48), 97, "Shar64JointLimits.has_z at 48");
+    var vShar64JointLimits8: f64 = 8.5;
+    p_Shar64JointLimits.z.min_rad = vShar64JointLimits8;
+    var wShar64JointLimits8: f64 = 8.5;
+    assert_eq(load64(m_Shar64JointLimits + 56), load64(&wShar64JointLimits8), "Shar64JointLimits.z.min_rad at 56");
+    var vShar64JointLimits9: f64 = 9.5;
+    p_Shar64JointLimits.z.max_rad = vShar64JointLimits9;
+    var wShar64JointLimits9: f64 = 9.5;
+    assert_eq(load64(m_Shar64JointLimits + 64), load64(&wShar64JointLimits9), "Shar64JointLimits.z.max_rad at 64");
+    assert_eq(_shar64_joint_limits_x_at(m_Shar64JointLimits), m_Shar64JointLimits + 8, "_shar64_joint_limits_x_at");
+    assert_eq(_shar64_joint_limits_y_at(m_Shar64JointLimits), m_Shar64JointLimits + 32, "_shar64_joint_limits_y_at");
+    assert_eq(_shar64_joint_limits_z_at(m_Shar64JointLimits), m_Shar64JointLimits + 56, "_shar64_joint_limits_z_at");
+    assert_eq(_shar64_joint_limits_item_at(m_Shar64JointLimits, 3), m_Shar64JointLimits + 216,
+      "_shar64_joint_limits_item_at(base, 3)");
+    assert_eq(sizeof(Shar64Joint), 128, "sizeof(Shar64Joint)");
+    var m_Shar64Joint = alloc(136);
+    var p_Shar64Joint: *Shar64Joint = _shar64_joint_at(m_Shar64Joint, 0);
+    p_Shar64Joint.name = 91;
+    assert_eq(load64(m_Shar64Joint + 0), 91, "Shar64Joint.name at 0");
+    p_Shar64Joint.name_len = 92;
+    assert_eq(load64(m_Shar64Joint + 8), 92, "Shar64Joint.name_len at 8");
+    p_Shar64Joint.joint_type = 93;
+    assert_eq(load64(m_Shar64Joint + 16), 93, "Shar64Joint.joint_type at 16");
+    p_Shar64Joint.parent_bone = 94;
+    assert_eq(load64(m_Shar64Joint + 24), 94, "Shar64Joint.parent_bone at 24");
+    p_Shar64Joint.child_bone = 95;
+    assert_eq(load64(m_Shar64Joint + 32), 95, "Shar64Joint.child_bone at 32");
+    p_Shar64Joint.limits.has_x = 96;
+    assert_eq(load64(m_Shar64Joint + 40), 96, "Shar64Joint.limits.has_x at 40");
+    var vShar64Joint7: f64 = 7.5;
+    p_Shar64Joint.limits.x.min_rad = vShar64Joint7;
+    var wShar64Joint7: f64 = 7.5;
+    assert_eq(load64(m_Shar64Joint + 48), load64(&wShar64Joint7), "Shar64Joint.limits.x.min_rad at 48");
+    var vShar64Joint8: f64 = 8.5;
+    p_Shar64Joint.limits.x.max_rad = vShar64Joint8;
+    var wShar64Joint8: f64 = 8.5;
+    assert_eq(load64(m_Shar64Joint + 56), load64(&wShar64Joint8), "Shar64Joint.limits.x.max_rad at 56");
+    p_Shar64Joint.limits.has_y = 99;
+    assert_eq(load64(m_Shar64Joint + 64), 99, "Shar64Joint.limits.has_y at 64");
+    var vShar64Joint10: f64 = 10.5;
+    p_Shar64Joint.limits.y.min_rad = vShar64Joint10;
+    var wShar64Joint10: f64 = 10.5;
+    assert_eq(load64(m_Shar64Joint + 72), load64(&wShar64Joint10), "Shar64Joint.limits.y.min_rad at 72");
+    var vShar64Joint11: f64 = 11.5;
+    p_Shar64Joint.limits.y.max_rad = vShar64Joint11;
+    var wShar64Joint11: f64 = 11.5;
+    assert_eq(load64(m_Shar64Joint + 80), load64(&wShar64Joint11), "Shar64Joint.limits.y.max_rad at 80");
+    p_Shar64Joint.limits.has_z = 102;
+    assert_eq(load64(m_Shar64Joint + 88), 102, "Shar64Joint.limits.has_z at 88");
+    var vShar64Joint13: f64 = 13.5;
+    p_Shar64Joint.limits.z.min_rad = vShar64Joint13;
+    var wShar64Joint13: f64 = 13.5;
+    assert_eq(load64(m_Shar64Joint + 96), load64(&wShar64Joint13), "Shar64Joint.limits.z.min_rad at 96");
+    var vShar64Joint14: f64 = 14.5;
+    p_Shar64Joint.limits.z.max_rad = vShar64Joint14;
+    var wShar64Joint14: f64 = 14.5;
+    assert_eq(load64(m_Shar64Joint + 104), load64(&wShar64Joint14), "Shar64Joint.limits.z.max_rad at 104");
+    var vShar64Joint15: f64 = 15.5;
+    p_Shar64Joint.stiffness = vShar64Joint15;
+    var wShar64Joint15: f64 = 15.5;
+    assert_eq(load64(m_Shar64Joint + 112), load64(&wShar64Joint15), "Shar64Joint.stiffness at 112");
+    var vShar64Joint16: f64 = 16.5;
+    p_Shar64Joint.damping = vShar64Joint16;
+    var wShar64Joint16: f64 = 16.5;
+    assert_eq(load64(m_Shar64Joint + 120), load64(&wShar64Joint16), "Shar64Joint.damping at 120");
+    assert_eq(_shar64_joint_limits_at(m_Shar64Joint), m_Shar64Joint + 40, "_shar64_joint_limits_at");
+    assert_eq(_shar64_joint_at(m_Shar64Joint, 3), m_Shar64Joint + 384, "_shar64_joint_at(base, 3)");
     return assert_summary();
 }
 

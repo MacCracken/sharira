@@ -1191,3 +1191,68 @@ second loss fails the gate.
 
 **The gates:** every step exits 0 in 429 s, with the same parity line on all four runs (183,678 rows), P4's prefix
 identical on the three targets, and execution coverage at 188 of 188 functions; the PE step needed no rerun.
+
+## 20. M2a part 2a: joints (2026-12-03)
+
+**The port.** `src/joint_shared.cyr` (shared) holds `SharJointType`, Rust's append-only enum, and
+`shar_joint_type_degrees_of_freedom`, which returns −1 for a value that is no member. `src/joint.cyr` holds the rest:
+
+- `SharAxisLimit`, `SharJointLimits` (a presence flag beside each `Option<AxisLimit>`, ADR 002 row 6) and `SharJoint`;
+- `AxisLimit`'s `new` (`to_radians`), `clamp` and `range_degrees`;
+- `JointLimits`' `free`, `hinge`, `clamp_rotation` and `violation`, through glam's XYZ Euler path (D15);
+- `Joint`'s presets, `clamp_rotation` and `violation`. A fixed joint gives the identity, and 2·acos(min(|w|, 1)) on
+  the correctly rounded `acos`.
+
+`clamp` keeps 1.2.0's never-panicking rule exactly: a NaN bound is open on its side, inverted bounds are swapped, a
+NaN angle reads as 0, then Rust's `max` and `min`.
+
+**The presets' data is generated.** gen.py's `module_data` reads joint.rs's text. For each preset constructor it
+flattens the `Self { … }` literal, following a nested call by its own parameter names:
+`JointLimits::hinge(0.0, 135.0)` gives `LIMITS_MIN_DEG` and `LIMITS_MAX_DEG`, and the shoulder's
+`Some(AxisLimit::new(-60.0, 180.0))` gives `LIMITS_X_MIN_DEG` and its pair.
+
+It writes `src/joint_data.cyr`:
+- each float as an f32 / f64 pair, which gen_f64.py renames per tier;
+- each enum variant as its member's value;
+- each name as text and length.
+
+The presets replay the same calls on that data. The rows' preset model reads the same flattening, so a literal changed
+in joint.rs changes both sides.
+
+**layout.py** names an array helper `_shar_<type>_item_at` when `_shar_<type>_at` is already a field helper's name:
+`SharJoint.limits` takes `_shar_joint_limits_at`, so `SharJointLimits` arrays take `_shar_joint_limits_item_at`. Every
+earlier name is unchanged.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 198,319):
+
+| Rows | Per tier | Inputs |
+|---|---|---|
+| `JointType::degrees_of_freedom` | 9 (shared) | every member, and −1, 6 and 7 |
+| `AxisLimit::new`, `JointLimits::hinge` | 104 each | degrees 0, −0, ±45, ±90, 135, ±180, 360, 720, 1e−30, 1e30 |
+| `AxisLimit::clamp` / `range_degrees` | 3,000 / 500 | bounds NaN, ±∞, ±0, inverted, equal; angles NaN, at a bound, past one |
+| `JointLimits::clamp_rotation` / `violation` | 900 each | rotations from Euler angles inside and past the ranges, near gimbal lock, ±identity, unnormalized, with NaN or ∞ |
+| `Joint::clamp_rotation` / `violation` | 900 each | the same, every joint type and a value that is none |
+| `Joint::human_knee` / `human_shoulder` | 4 each | ids in range and saturated |
+
+Coverage floors keep NaN bounds, inverted bounds, fixed joints, gimbal lock and positive violations in the draw. Every
+`clamp_rotation` row also runs with its out pointer aliasing the rotation.
+
+**It bites.** Four mutations at once fail 4,856 rows in every family they touch:
+
+- inverted bounds not swapped;
+- a NaN angle passed through;
+- the fixed joint's `abs` dropped;
+- z left out of the violation.
+
+**Tests.** `tests/joint.tcyr` (37 assertions per tier) ports joint.rs's 14 tests. It adds:
+- a value that is no member;
+- the presets' names and saturated ids;
+- an absent axis's bounds never read;
+- `free` writing zeros;
+- out aliasing the rotation.
+
+Surface parity: joint 22 of 34, the 12 text forms listed for part 2b. Rust tests: 30 of 244 ported.
+
+**The gates:** every step exits 0 in 416 s, with the same parity line on all four runs (198,319 rows); the PE step
+needed no rerun. The first run failed lint on two generated layout-test lines that the new `_item_at` names pushed past
+120 characters, and the audit with it; layout.py now wraps a long generated line's message onto a continuation line.

@@ -1,0 +1,242 @@
+# joint.cyr — joints and their limits: sharira 1.2.0's `joint.rs` (M2a part 2a).
+#
+# **Records.** `SharAxisLimit` is one axis's range in radians (`min_rad`, `max_rad`). `SharJointLimits` holds Rust's
+# three `Option<AxisLimit>` fields as a presence flag beside each limit (`has_x` and `x`, …; ADR 002 row 6): an absent
+# axis's limit is never read. `SharJoint` holds Rust's fields in Rust's order: the name (`name`, `name_len`, borrowed:
+# a preset points at its generated text, and an owner copies a name it keeps), `joint_type` (a SHAR_JOINT_TYPE_*
+# member, src/joint_shared.cyr), `parent_bone`, `child_bone`, `limits`, `stiffness` and `damping`. Joints are plain
+# values; nothing here allocates.
+#
+# **Clamping** goes through glam's XYZ Euler angles (src/vecmath.cyr's to_euler and from_euler, D15), as 1.2.0 does:
+# each limited axis is clamped by AxisLimit's rule, which never panics (1.2.0 replaced `f32::clamp`): a NaN bound
+# leaves its side open, inverted bounds are read in order, and a NaN angle is read as 0. The presets' literals come
+# from src/joint_data.cyr, generated from joint.rs's text; the presets replay the same calls (`hinge`, `AxisLimit::new`)
+# on them.
+#
+# The f64 tier (`shar64_joint_*`, `Shar64Joint`) is generated from this file by scripts/gen_f64.py.
+
+struct SharAxisLimit { min_rad: f32; max_rad: f32; }
+
+struct SharJointLimits { has_x; x: SharAxisLimit; has_y; y: SharAxisLimit; has_z; z: SharAxisLimit; }
+
+struct SharJoint {
+    name;
+    name_len;
+    joint_type;
+    parent_bone;
+    child_bone;
+    limits: SharJointLimits;
+    stiffness: f32;
+    damping: f32;
+}
+
+# ── AxisLimit ──
+
+# Writes the limit from degrees, each bound converted by Rust's `to_radians` (one product by core's folded constant).
+# Mirrors `AxisLimit::new`.
+fn shar_axis_limit_new(out: *SharAxisLimit, min_deg: f32, max_deg: f32) {
+    var lo: f32 = _shar_to_radians(min_deg);
+    var hi: f32 = _shar_to_radians(max_deg);
+    out.min_rad = lo;
+    out.max_rad = hi;
+    return 0;
+}
+
+# The angle clamped to the limit, never failing: a NaN bound leaves that side unbounded (−∞ or +∞), bounds out of
+# order are used in order, and a NaN angle is read as 0; then Rust's `angle.max(lo).min(hi)`. Returns the bits.
+# Mirrors `AxisLimit::clamp`.
+#must_use
+fn shar_axis_limit_clamp(a: *SharAxisLimit, angle_rad: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var inf: f32 = one / zero;
+    var lo: f32 = a.min_rad;
+    var hi: f32 = a.max_rad;
+    if (lo != lo) { lo = -inf; }
+    if (hi != hi) { hi = inf; }
+    var l: f32 = lo;
+    var h: f32 = hi;
+    if (lo <= hi) {
+        l = lo;
+        h = hi;
+    } else {
+        l = hi;
+        h = lo;
+    }
+    var angle: f32 = angle_rad;
+    if (angle != angle) { angle = zero; }
+    var m: f32 = _shar_max(angle, l);
+    var r: f32 = _shar_min(m, h);
+    return r;
+}
+
+# The range of motion in degrees, Rust's `(max_rad − min_rad).to_degrees()`. Returns the bits. Mirrors
+# `AxisLimit::range_degrees`.
+#must_use
+fn shar_axis_limit_range_degrees(a: *SharAxisLimit): i64 {  # f32
+    var hi: f32 = a.max_rad;
+    var lo: f32 = a.min_rad;
+    var d: f32 = hi - lo;
+    var r: f32 = _shar_to_degrees(d);
+    return r;
+}
+
+# ── JointLimits ──
+
+# Writes limits with no axis limited. Mirrors `JointLimits::free`.
+fn shar_joint_limits_free(out: *SharJointLimits) {
+    var zero: f32 = f32_from(0.0);
+    out.has_x = 0;
+    out.has_y = 0;
+    out.has_z = 0;
+    out.x.min_rad = zero;
+    out.x.max_rad = zero;
+    out.y.min_rad = zero;
+    out.y.max_rad = zero;
+    out.z.min_rad = zero;
+    out.z.max_rad = zero;
+    return 0;
+}
+
+# Writes a hinge's limits: x from min_deg to max_deg (AxisLimit::new), y and z free. Mirrors `JointLimits::hinge`.
+fn shar_joint_limits_hinge(out: *SharJointLimits, min_deg: f32, max_deg: f32) {
+    shar_joint_limits_free(out);
+    out.has_x = 1;
+    shar_axis_limit_new(_shar_joint_limits_x_at(out), min_deg, max_deg);
+    return 0;
+}
+
+# out = the rotation with each limited axis of its XYZ Euler angles clamped (an unlimited axis passes through) and the
+# angles recomposed: glam's `to_euler` then `from_euler`, XYZ. out may be the rotation itself. Mirrors
+# `JointLimits::clamp_rotation`.
+fn shar_joint_limits_clamp_rotation(out: *SharQuat, l: *SharJointLimits, rotation: *SharQuat) {
+    var e: SharVec3;
+    shar_quat_to_euler_xyz(&e, rotation);
+    var cx: f32 = e.x;
+    var cy: f32 = e.y;
+    var cz: f32 = e.z;
+    if (l.has_x != 0) {
+        var x: f32 = shar_axis_limit_clamp(_shar_joint_limits_x_at(l), cx);
+        cx = x;
+    }
+    if (l.has_y != 0) {
+        var y: f32 = shar_axis_limit_clamp(_shar_joint_limits_y_at(l), cy);
+        cy = y;
+    }
+    if (l.has_z != 0) {
+        var z: f32 = shar_axis_limit_clamp(_shar_joint_limits_z_at(l), cz);
+        cz = z;
+    }
+    shar_quat_from_euler_xyz(out, cx, cy, cz);
+    return 0;
+}
+
+# The sum, from +0 and in the order x, y, z, of |angle − its clamp| over the limited axes of the rotation's XYZ Euler
+# angles: 0 within the limits. Returns the bits. Mirrors `JointLimits::violation`.
+#must_use
+fn shar_joint_limits_violation(l: *SharJointLimits, rotation: *SharQuat): i64 {  # f32
+    var e: SharVec3;
+    shar_quat_to_euler_xyz(&e, rotation);
+    var total: f32 = f32_from(0.0);
+    if (l.has_x != 0) {
+        var x: f32 = e.x;
+        var cx: f32 = shar_axis_limit_clamp(_shar_joint_limits_x_at(l), x);
+        var dx: f32 = x - cx;
+        var ax: f32 = _shar_abs(dx);
+        total = total + ax;
+    }
+    if (l.has_y != 0) {
+        var y: f32 = e.y;
+        var cy: f32 = shar_axis_limit_clamp(_shar_joint_limits_y_at(l), y);
+        var dy: f32 = y - cy;
+        var ay: f32 = _shar_abs(dy);
+        total = total + ay;
+    }
+    if (l.has_z != 0) {
+        var z: f32 = e.z;
+        var cz: f32 = shar_axis_limit_clamp(_shar_joint_limits_z_at(l), z);
+        var dz: f32 = z - cz;
+        var az: f32 = _shar_abs(dz);
+        total = total + az;
+    }
+    return total;
+}
+
+# ── Joint ──
+
+# Writes the human knee between parent and child (ids saturated into the BoneId range): a hinge from 0° to 135°,
+# stiffness 0.1, damping 0.3, named "knee" (src/joint_data.cyr, from joint.rs's literal). Mirrors `Joint::human_knee`.
+fn shar_joint_human_knee(out: *SharJoint, parent, child) {
+    out.name = _SHAR_JOINT_HUMAN_KNEE_NAME;
+    out.name_len = _SHAR_JOINT_HUMAN_KNEE_NAME_LEN;
+    out.joint_type = SHAR_JOINT_HUMAN_KNEE_JOINT_TYPE;
+    out.parent_bone = _shar_bone_id_sat(parent);
+    out.child_bone = _shar_bone_id_sat(child);
+    var lo: f32 = SHAR_JOINT_HUMAN_KNEE_LIMITS_MIN_DEG;
+    var hi: f32 = SHAR_JOINT_HUMAN_KNEE_LIMITS_MAX_DEG;
+    shar_joint_limits_hinge(_shar_joint_limits_at(out), lo, hi);
+    var k: f32 = SHAR_JOINT_HUMAN_KNEE_STIFFNESS;
+    var c: f32 = SHAR_JOINT_HUMAN_KNEE_DAMPING;
+    out.stiffness = k;
+    out.damping = c;
+    return 0;
+}
+
+# Writes the human shoulder between parent and child: a ball joint limited on all three axes (x −60° to 180°, y −45°
+# to 180°, z −90° to 90°), stiffness 0.05, damping 0.2, named "shoulder" (src/joint_data.cyr). Mirrors
+# `Joint::human_shoulder`.
+fn shar_joint_human_shoulder(out: *SharJoint, parent, child) {
+    out.name = _SHAR_JOINT_HUMAN_SHOULDER_NAME;
+    out.name_len = _SHAR_JOINT_HUMAN_SHOULDER_NAME_LEN;
+    out.joint_type = SHAR_JOINT_HUMAN_SHOULDER_JOINT_TYPE;
+    out.parent_bone = _shar_bone_id_sat(parent);
+    out.child_bone = _shar_bone_id_sat(child);
+    var l: *SharJointLimits = _shar_joint_limits_at(out);
+    l.has_x = 1;
+    l.has_y = 1;
+    l.has_z = 1;
+    var xl: f32 = SHAR_JOINT_HUMAN_SHOULDER_LIMITS_X_MIN_DEG;
+    var xh: f32 = SHAR_JOINT_HUMAN_SHOULDER_LIMITS_X_MAX_DEG;
+    shar_axis_limit_new(_shar_joint_limits_x_at(l), xl, xh);
+    var yl: f32 = SHAR_JOINT_HUMAN_SHOULDER_LIMITS_Y_MIN_DEG;
+    var yh: f32 = SHAR_JOINT_HUMAN_SHOULDER_LIMITS_Y_MAX_DEG;
+    shar_axis_limit_new(_shar_joint_limits_y_at(l), yl, yh);
+    var zl: f32 = SHAR_JOINT_HUMAN_SHOULDER_LIMITS_Z_MIN_DEG;
+    var zh: f32 = SHAR_JOINT_HUMAN_SHOULDER_LIMITS_Z_MAX_DEG;
+    shar_axis_limit_new(_shar_joint_limits_z_at(l), zl, zh);
+    var k: f32 = SHAR_JOINT_HUMAN_SHOULDER_STIFFNESS;
+    var c: f32 = SHAR_JOINT_HUMAN_SHOULDER_DAMPING;
+    out.stiffness = k;
+    out.damping = c;
+    return 0;
+}
+
+# out = the rotation clamped to the joint's limits; a fixed joint has no degrees of freedom and gives the identity,
+# whatever its limits say. out may be the rotation itself. Mirrors `Joint::clamp_rotation`.
+fn shar_joint_clamp_rotation(out: *SharQuat, j: *SharJoint, rotation: *SharQuat) {
+    if (j.joint_type == SHAR_JOINT_TYPE_FIXED) {
+        shar_quat_identity(out);
+        return 0;
+    }
+    shar_joint_limits_clamp_rotation(out, _shar_joint_limits_at(j), rotation);
+    return 0;
+}
+
+# The rotation's angular violation of the joint's limits (radians; 0 within them). For a fixed joint, the angle of
+# the shortest-arc rotation: 2·acos(min(|w|, 1)), the `abs` folding q and −q together. Returns the bits. Mirrors
+# `Joint::violation`.
+#must_use
+fn shar_joint_violation(j: *SharJoint, rotation: *SharQuat): i64 {  # f32
+    if (j.joint_type == SHAR_JOINT_TYPE_FIXED) {
+        var w: f32 = rotation.w;
+        var aw: f32 = _shar_abs(w);
+        var one: f32 = f32_from(1.0);
+        var m: f32 = _shar_min(aw, one);
+        var a: f32 = _shar_cr_acosf(m);
+        var two: f32 = f32_from(2.0);
+        var r: f32 = two * a;
+        return r;
+    }
+    var v: f32 = shar_joint_limits_violation(_shar_joint_limits_at(j), rotation);
+    return v;
+}

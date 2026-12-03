@@ -39,6 +39,9 @@
 #   its generated twin src/f64/vecmath.cyr (`Vec3::dot` / `DVec3::dot`), class A against scripts/oracle/glam.py. Every
 #   operation that writes a vector also runs with its out pointer aliasing each input, and must give the same bytes.
 #   From part 2 the Quat, Mat3 and Mat4 operations too (`DQuat::slerp`, `DMat4::mul`).
+# Added at M2a part 2a:
+# - `joint` rows, both tiers: joint.rs through src/joint.cyr and its twin (`AxisLimit::…` / `AxisLimit64::…`,
+#   `JointLimits…`, `Joint…`), class A; every clamp_rotation also runs with its out pointer aliasing the rotation.
 # Added at M2a part 1a:
 # - `skeleton` rows, both tiers: skeleton.rs's queries (`total_mass`, `get_bone`, `find_bone`, `roots`, `children`,
 #   `chain_to_root`, `bone_direction`, `validate`) through src/skeleton.cyr and its twin (`Skeleton::…` /
@@ -63,10 +66,14 @@ include "src/owned.cyr"
 include "src/vecmath.cyr"
 include "src/skeleton_shared.cyr"
 include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
 include "src/f64/skeleton.cyr"
+include "src/f64/joint.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -1851,6 +1858,232 @@ fn _par_skeleton(fp, fl): i64 {
     return r;
 }
 
+# ── joint rows (M2a part 2a: src/joint.cyr and its generated twin) ─────────────────────────────────
+
+# Reads joint limits from inputs k … k + 8 (per axis its presence and two bounds) into l.
+fn _par_limits32(l: *SharJointLimits, k) {
+    l.has_x = _par_in(k);
+    _par_vin(_shar_joint_limits_x_at(l), k + 1, 2);
+    l.has_y = _par_in(k + 3);
+    _par_vin(_shar_joint_limits_y_at(l), k + 4, 2);
+    l.has_z = _par_in(k + 6);
+    _par_vin(_shar_joint_limits_z_at(l), k + 7, 2);
+    return 0;
+}
+
+# Appends joint limits: per axis None, or its two bounds.
+fn _par_limits32_out(l: *SharJointLimits) {
+    if (l.has_x != 0) { _par_vout(_shar_joint_limits_x_at(l), 2); } else { _par_got_none(); }
+    if (l.has_y != 0) { _par_vout(_shar_joint_limits_y_at(l), 2); } else { _par_got_none(); }
+    if (l.has_z != 0) { _par_vout(_shar_joint_limits_z_at(l), 2); } else { _par_got_none(); }
+    return 0;
+}
+
+# A clamp_rotation run twice: into a separate out, and with the out pointer aliasing a copy of the rotation; the two
+# must agree byte for byte (-1 otherwise). j is a joint (which 1) or limits (which 0).
+fn _par_jclamp32(j, which, q: *SharQuat): i64 {
+    var o: SharQuat;
+    var a: SharQuat;
+    memcpy(&a, q, sizeof(SharQuat));
+    if (which == 1) {
+        shar_joint_clamp_rotation(&o, j, q);
+        shar_joint_clamp_rotation(&a, j, &a);
+    } else {
+        shar_joint_limits_clamp_rotation(&o, j, q);
+        shar_joint_limits_clamp_rotation(&a, j, &a);
+    }
+    if (memeq(&o, &a, sizeof(SharQuat)) == 0) { return 0 - 1; }
+    _par_vout(&o, 4);
+    return 1;
+}
+
+# One f32-tier `joint` row.
+fn _par_joint32(fp, fl): i64 {
+    if (_par_eq(fp, fl, "AxisLimit::new") == 1 || _par_eq(fp, fl, "JointLimits::hinge") == 1) {
+        var lo: f32 = _par_in(0);
+        var hi: f32 = _par_in(1);
+        if (_par_eq(fp, fl, "AxisLimit::new") == 1) {
+            var a: SharAxisLimit;
+            shar_axis_limit_new(&a, lo, hi);
+            _par_vout(&a, 2);
+            return 1;
+        }
+        var h: SharJointLimits;
+        shar_joint_limits_hinge(&h, lo, hi);
+        _par_limits32_out(&h);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AxisLimit::clamp") == 1 || _par_eq(fp, fl, "AxisLimit::range_degrees") == 1) {
+        var b: SharAxisLimit;
+        _par_vin(&b, 0, 2);
+        if (_par_eq(fp, fl, "AxisLimit::clamp") == 1) {
+            var x: f32 = _par_in(2);
+            _par_got_g(shar_axis_limit_clamp(&b, x));
+        } else {
+            _par_got_g(shar_axis_limit_range_degrees(&b));
+        }
+        return 1;
+    }
+    var q: SharQuat;
+    if (_par_eq(fp, fl, "JointLimits::clamp_rotation") == 1 || _par_eq(fp, fl, "JointLimits::violation") == 1) {
+        var l: SharJointLimits;
+        _par_limits32(&l, 0);
+        _par_vin(&q, 9, 4);
+        if (_par_eq(fp, fl, "JointLimits::violation") == 1) {
+            _par_got_g(shar_joint_limits_violation(&l, &q));
+            return 1;
+        }
+        return _par_jclamp32(&l, 0, &q);
+    }
+    var j: SharJoint;
+    if (_par_eq(fp, fl, "Joint::clamp_rotation") == 1 || _par_eq(fp, fl, "Joint::violation") == 1) {
+        j.joint_type = _par_in(0);
+        _par_limits32(_shar_joint_limits_at(&j), 1);
+        _par_vin(&q, 10, 4);
+        if (_par_eq(fp, fl, "Joint::violation") == 1) {
+            _par_got_g(shar_joint_violation(&j, &q));
+            return 1;
+        }
+        return _par_jclamp32(&j, 1, &q);
+    }
+    if (_par_eq(fp, fl, "Joint::human_knee") == 1 || _par_eq(fp, fl, "Joint::human_shoulder") == 1) {
+        if (_par_eq(fp, fl, "Joint::human_knee") == 1) {
+            shar_joint_human_knee(&j, _par_in(0), _par_in(1));
+        } else {
+            shar_joint_human_shoulder(&j, _par_in(0), _par_in(1));
+        }
+        _par_got_text(j.name, j.name_len);
+        _par_got_i(j.joint_type);
+        _par_got_i(j.parent_bone);
+        _par_got_i(j.child_bone);
+        _par_limits32_out(_shar_joint_limits_at(&j));
+        var k: f32 = j.stiffness;
+        var c: f32 = j.damping;
+        _par_got_g(load32(&k));
+        _par_got_g(load32(&c));
+        return 1;
+    }
+    return 0;
+}
+
+# Reads joint limits from inputs k … k + 8 (per axis its presence and two bounds) into l.
+fn _par_limits64(l: *Shar64JointLimits, k) {
+    l.has_x = _par_in(k);
+    _par_vin64(_shar64_joint_limits_x_at(l), k + 1, 2);
+    l.has_y = _par_in(k + 3);
+    _par_vin64(_shar64_joint_limits_y_at(l), k + 4, 2);
+    l.has_z = _par_in(k + 6);
+    _par_vin64(_shar64_joint_limits_z_at(l), k + 7, 2);
+    return 0;
+}
+
+# Appends joint limits: per axis None, or its two bounds.
+fn _par_limits64_out(l: *Shar64JointLimits) {
+    if (l.has_x != 0) { _par_vout64(_shar64_joint_limits_x_at(l), 2); } else { _par_got_none(); }
+    if (l.has_y != 0) { _par_vout64(_shar64_joint_limits_y_at(l), 2); } else { _par_got_none(); }
+    if (l.has_z != 0) { _par_vout64(_shar64_joint_limits_z_at(l), 2); } else { _par_got_none(); }
+    return 0;
+}
+
+# A clamp_rotation run twice: into a separate out, and with the out pointer aliasing a copy of the rotation; the two
+# must agree byte for byte (-1 otherwise). j is a joint (which 1) or limits (which 0).
+fn _par_jclamp64(j, which, q: *Shar64Quat): i64 {
+    var o: Shar64Quat;
+    var a: Shar64Quat;
+    memcpy(&a, q, sizeof(Shar64Quat));
+    if (which == 1) {
+        shar64_joint_clamp_rotation(&o, j, q);
+        shar64_joint_clamp_rotation(&a, j, &a);
+    } else {
+        shar64_joint_limits_clamp_rotation(&o, j, q);
+        shar64_joint_limits_clamp_rotation(&a, j, &a);
+    }
+    if (memeq(&o, &a, sizeof(Shar64Quat)) == 0) { return 0 - 1; }
+    _par_vout64(&o, 4);
+    return 1;
+}
+
+# One f64-tier `joint` row.
+fn _par_joint64(fp, fl): i64 {
+    if (_par_eq(fp, fl, "AxisLimit64::new") == 1 || _par_eq(fp, fl, "JointLimits64::hinge") == 1) {
+        var lo: f64 = _par_in(0);
+        var hi: f64 = _par_in(1);
+        if (_par_eq(fp, fl, "AxisLimit64::new") == 1) {
+            var a: Shar64AxisLimit;
+            shar64_axis_limit_new(&a, lo, hi);
+            _par_vout64(&a, 2);
+            return 1;
+        }
+        var h: Shar64JointLimits;
+        shar64_joint_limits_hinge(&h, lo, hi);
+        _par_limits64_out(&h);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AxisLimit64::clamp") == 1 || _par_eq(fp, fl, "AxisLimit64::range_degrees") == 1) {
+        var b: Shar64AxisLimit;
+        _par_vin64(&b, 0, 2);
+        if (_par_eq(fp, fl, "AxisLimit64::clamp") == 1) {
+            var x: f64 = _par_in(2);
+            _par_got_f(shar64_axis_limit_clamp(&b, x));
+        } else {
+            _par_got_f(shar64_axis_limit_range_degrees(&b));
+        }
+        return 1;
+    }
+    var q: Shar64Quat;
+    if (_par_eq(fp, fl, "JointLimits64::clamp_rotation") == 1 || _par_eq(fp, fl, "JointLimits64::violation") == 1) {
+        var l: Shar64JointLimits;
+        _par_limits64(&l, 0);
+        _par_vin64(&q, 9, 4);
+        if (_par_eq(fp, fl, "JointLimits64::violation") == 1) {
+            _par_got_f(shar64_joint_limits_violation(&l, &q));
+            return 1;
+        }
+        return _par_jclamp64(&l, 0, &q);
+    }
+    var j: Shar64Joint;
+    if (_par_eq(fp, fl, "Joint64::clamp_rotation") == 1 || _par_eq(fp, fl, "Joint64::violation") == 1) {
+        j.joint_type = _par_in(0);
+        _par_limits64(_shar64_joint_limits_at(&j), 1);
+        _par_vin64(&q, 10, 4);
+        if (_par_eq(fp, fl, "Joint64::violation") == 1) {
+            _par_got_f(shar64_joint_violation(&j, &q));
+            return 1;
+        }
+        return _par_jclamp64(&j, 1, &q);
+    }
+    if (_par_eq(fp, fl, "Joint64::human_knee") == 1 || _par_eq(fp, fl, "Joint64::human_shoulder") == 1) {
+        if (_par_eq(fp, fl, "Joint64::human_knee") == 1) {
+            shar64_joint_human_knee(&j, _par_in(0), _par_in(1));
+        } else {
+            shar64_joint_human_shoulder(&j, _par_in(0), _par_in(1));
+        }
+        _par_got_text(j.name, j.name_len);
+        _par_got_i(j.joint_type);
+        _par_got_i(j.parent_bone);
+        _par_got_i(j.child_bone);
+        _par_limits64_out(_shar64_joint_limits_at(&j));
+        var k: f64 = j.stiffness;
+        var c: f64 = j.damping;
+        _par_got_f(load64(&k));
+        _par_got_f(load64(&c));
+        return 1;
+    }
+    return 0;
+}
+
+# One `joint` row: JointType's degrees of freedom (shared), or a row of either tier, by its name (`AxisLimit64::…`,
+# `JointLimits64::…`, `Joint64::…` for the f64 tier).
+fn _par_joint(fp, fl): i64 {
+    if (_par_eq(fp, fl, "JointType::degrees_of_freedom") == 1) {
+        _par_got_i(shar_joint_type_degrees_of_freedom(_par_in(0)));
+        return 1;
+    }
+    var r = _par_joint32(fp, fl);
+    if (r == 0) { r = _par_joint64(fp, fl); }
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -1869,6 +2102,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "debug") == 1) { return _par_debug(fp, fl); }
     if (_par_eq(mp, ml, "vecmath") == 1) { return _par_vecmath(fp, fl); }
     if (_par_eq(mp, ml, "skeleton") == 1) { return _par_skeleton(fp, fl); }
+    if (_par_eq(mp, ml, "joint") == 1) { return _par_joint(fp, fl); }
     return 0;
 }
 

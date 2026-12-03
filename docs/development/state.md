@@ -35,9 +35,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | done 2026-12-03: **M1b complete** |
 | M2a part 1a: the skeleton's storage and queries (ADR 007's owned storage), its tests and benches | done 2026-12-03 |
 | M2a part 1b: the skeleton's JSON and Debug (`BoneId`, `Bone`, `Skeleton`) | done 2026-12-03 |
-| M2a part 2: joints | next |
+| M2a part 2a: joints (`JointType`, `AxisLimit`, `JointLimits`, `Joint`, the generated presets) | done 2026-12-03 |
+| M2a part 2b: the joint's JSON and Debug | next |
 | M2a part 3: poses, `pose_blend_20` | — |
 | M2b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2a part 2a, 2026-12-03** (`port-parity.md` §20):
+- **Joints:** `JointType` (shared) and its degrees of freedom; `AxisLimit` with 1.2.0's never-panicking clamp;
+  `JointLimits`' hinge, clamp and violation through glam's XYZ Euler path; `Joint`'s presets, clamp and violation,
+  a fixed joint included. Both tiers.
+- **Generated presets:** `src/joint_data.cyr` comes from joint.rs's text. gen.py's `module_data` flattens each
+  preset's literal through its nested constructor calls; the presets replay those calls, and the rows' model reads the
+  same data.
+- **Rows:** 14,641, all ok on the first run (the corpus is 198,319); four mutations fail 4,856. The 14 Rust tests are
+  ported (37 assertions per tier). layout.py resolves its first helper-name collision with `_item_at`.
+- **Gates:** every step exits 0 in 416 s.
 
 **M2a part 1b, 2026-12-03** (`port-parity.md` §19):
 - **JSON:** `BoneId` (a bare u16), `Bone` and `Skeleton` both ways, byte-identical to serde_json. `parent` may be left
@@ -401,8 +413,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2a part 2: joints (`joint.rs`): `JointType` (an append-only enum with `degrees_of_freedom`), `AxisLimit`,
-`JointLimits` (`free`, `hinge`, `clamp_rotation` through XYZ Euler angles, `violation`), and `Joint` with its presets
-`human_knee` and `human_shoulder`, built from data generated from the source literals. The NaN rules follow 1.2.0's
-clamps. Then their JSON and Debug, golden rows in both tiers (Euler round trips over the joint ranges), and the 14
-Rust tests. Then part 3 (poses, `pose_blend_20`).
+M2a part 2b: the joint's text forms. `JointType` as its variant name, both ways; `AxisLimit` (`{"min_rad":…,
+"max_rad":…}`), `JointLimits` (each axis an object or `null`, a missing axis read as `None`) and `Joint` (its name, a
+borrowed String, decoded into a caller buffer as a lone `Bone`'s is) both ways; and Debug for all four. Each gets
+golden rows in both tiers and round-trip tests, covering the 12 items surface parity lists for part 2b. Then part 3
+(poses, `pose_blend_20`).

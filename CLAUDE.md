@@ -269,7 +269,8 @@ time, with logs in `build/gates/`.
 
 - **`&p.f` is refused** for a field, so a pointer to a nested struct field (a bone's `rot`, a muscle's
   `origin_offset`) comes **only from the generated `_shar_<type>_<field>_at(p)` helpers** (`src/layout_data.cyr`,
-  written by `scripts/oracle/layout.py`).
+  written by `scripts/oracle/layout.py`). A record in an array comes from `_shar_<type>_at(base, i)`, or
+  `_shar_<type>_item_at` where that name is already a field helper's (`_shar_joint_limits_item_at`).
 - **`p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes.** A typed `*SharBone` plus a byte offset lands in
   another bone, silently, and `--bounds` does not catch a write that stays inside the heap. Never add a byte offset to
   a typed pointer by hand.

@@ -157,3 +157,58 @@ fn _shar64_skeleton_bones_at(p): *SharArray {
 fn _shar64_skeleton_names_at(p): *SharArena {
     return p + 48;
 }
+
+# Shar64AxisLimit: 16 bytes.
+
+# The address of record i of a strided Shar64AxisLimit array at base (D8).
+#must_use
+#pure
+fn _shar64_axis_limit_at(base, i): *Shar64AxisLimit {
+    return base + i * 16;
+}
+
+# Shar64JointLimits: 72 bytes.
+
+# The address of record i of a strided Shar64JointLimits array at base (D8).
+#must_use
+#pure
+fn _shar64_joint_limits_item_at(base, i): *Shar64JointLimits {
+    return base + i * 72;
+}
+
+# The address of `x` (Shar64AxisLimit) in the Shar64JointLimits at p: p + 8.
+#must_use
+#pure
+fn _shar64_joint_limits_x_at(p): *Shar64AxisLimit {
+    return p + 8;
+}
+
+# The address of `y` (Shar64AxisLimit) in the Shar64JointLimits at p: p + 32.
+#must_use
+#pure
+fn _shar64_joint_limits_y_at(p): *Shar64AxisLimit {
+    return p + 32;
+}
+
+# The address of `z` (Shar64AxisLimit) in the Shar64JointLimits at p: p + 56.
+#must_use
+#pure
+fn _shar64_joint_limits_z_at(p): *Shar64AxisLimit {
+    return p + 56;
+}
+
+# Shar64Joint: 128 bytes.
+
+# The address of record i of a strided Shar64Joint array at base (D8).
+#must_use
+#pure
+fn _shar64_joint_at(base, i): *Shar64Joint {
+    return base + i * 128;
+}
+
+# The address of `limits` (Shar64JointLimits) in the Shar64Joint at p: p + 40.
+#must_use
+#pure
+fn _shar64_joint_limits_at(p): *Shar64JointLimits {
+    return p + 40;
+}

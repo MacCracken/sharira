@@ -157,3 +157,58 @@ fn _shar_skeleton_bones_at(p): *SharArray {
 fn _shar_skeleton_names_at(p): *SharArena {
     return p + 48;
 }
+
+# SharAxisLimit: 8 bytes.
+
+# The address of record i of a strided SharAxisLimit array at base (D8).
+#must_use
+#pure
+fn _shar_axis_limit_at(base, i): *SharAxisLimit {
+    return base + i * 8;
+}
+
+# SharJointLimits: 48 bytes.
+
+# The address of record i of a strided SharJointLimits array at base (D8).
+#must_use
+#pure
+fn _shar_joint_limits_item_at(base, i): *SharJointLimits {
+    return base + i * 48;
+}
+
+# The address of `x` (SharAxisLimit) in the SharJointLimits at p: p + 8.
+#must_use
+#pure
+fn _shar_joint_limits_x_at(p): *SharAxisLimit {
+    return p + 8;
+}
+
+# The address of `y` (SharAxisLimit) in the SharJointLimits at p: p + 24.
+#must_use
+#pure
+fn _shar_joint_limits_y_at(p): *SharAxisLimit {
+    return p + 24;
+}
+
+# The address of `z` (SharAxisLimit) in the SharJointLimits at p: p + 40.
+#must_use
+#pure
+fn _shar_joint_limits_z_at(p): *SharAxisLimit {
+    return p + 40;
+}
+
+# SharJoint: 96 bytes.
+
+# The address of record i of a strided SharJoint array at base (D8).
+#must_use
+#pure
+fn _shar_joint_at(base, i): *SharJoint {
+    return base + i * 96;
+}
+
+# The address of `limits` (SharJointLimits) in the SharJoint at p: p + 40.
+#must_use
+#pure
+fn _shar_joint_limits_at(p): *SharJointLimits {
+    return p + 40;
+}
