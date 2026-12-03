@@ -280,6 +280,12 @@ fn _shar_ev_f32(sb, key, x: f32) {
     return 0;
 }
 
+# The f64 twin of _shar_ev_f32, so an f32-tier module's float field reads the same in the f64 tier: x in Display form.
+fn _shar64_ev_f32(sb, key, x: f64) {
+    _shar_ev_f(sb, key, x);
+    return 0;
+}
+
 # Appends the field ` <key>=true` or ` <key>=false`.
 fn _shar_ev_b(sb, key, b) {
     _shar_ev_key(sb, key);

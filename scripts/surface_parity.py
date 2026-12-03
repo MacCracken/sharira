@@ -96,7 +96,6 @@ MAPPED = {
 LATER = {
     # Body.muscles holds M4's Muscle: add_muscle ports with muscles (port-parity.md §27).
     "body::Body::add_muscle": "M4 (muscle)",
-    "ik::solve_two_bone": "M3 part 2",
     "ik::solve_fabrik": "M3 part 3",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).

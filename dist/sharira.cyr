@@ -6835,6 +6835,12 @@ fn _shar_ev_f32(sb, key, x: f32) {
     return 0;
 }
 
+# The f64 twin of _shar_ev_f32, so an f32-tier module's float field reads the same in the f64 tier: x in Display form.
+fn _shar64_ev_f32(sb, key, x: f64) {
+    _shar_ev_f(sb, key, x);
+    return 0;
+}
+
 # Appends the field ` <key>=true` or ` <key>=false`.
 fn _shar_ev_b(sb, key, b) {
     _shar_ev_key(sb, key);
@@ -13853,8 +13859,8 @@ fn shar_body_debug(sb, b: *SharBody, alt, depth): i64 {
 
 # --- ik.cyr ---
 
-# ik.cyr — inverse kinematics: sharira 1.2.0's `ik.rs` (M3 part 1: the chain, the target, the chain geometry), on the
-# owned storage of src/owned.cyr (D8, ADR 007).
+# ik.cyr — inverse kinematics: sharira 1.2.0's `ik.rs` (M3 part 1: the chain, the target, the chain geometry; part 2:
+# the two-bone solver), on the owned storage of src/owned.cyr (D8, ADR 007).
 #
 # **Records.** A `SharIKChain` holds Rust's two fields: `bone_ids` (an owned array of BoneIds, root first) and
 # `joints` (an owned array of joints, their names in the chain's arena); built into the caller's storage and
@@ -14342,6 +14348,128 @@ fn _shar_ik_to_pose(out: *SharPose, g: *SharIKGeometry, c: *SharIKChain, s: *Sha
         i = i + 1;
     }
     return 1;
+}
+
+# ── the two-bone solver (M3 part 2) ──
+
+# out = v's part perpendicular to the unit vector d (v − d · (v · d)), normalized: 1; 0, out untouched, when it has no
+# direction (try_normalize's None). The closure `perpendicular` in 1.2.0's solve_two_bone.
+fn _shar_ik_perpendicular(out: *SharVec3, v: *SharVec3, d: *SharVec3): i64 {
+    var dt: f32 = shar_vec3_dot(v, d);
+    var along: SharVec3;
+    shar_vec3_scale(&along, d, dt);
+    var w: SharVec3;
+    shar_vec3_sub(&w, v, &along);
+    return shar_vec3_try_normalize(out, &w);
+}
+
+# Solves a two-bone chain (parent → child: an upper arm and forearm, a thigh and shin) for the target's position
+# in closed form, into out (a pose set up by shar_pose_rest, reused: it becomes the rest pose of the skeleton's bone
+# count with the two bones' rotations set). The middle joint goes by the law of cosines in the bend plane: toward the
+# target's pole when it has a finite one off the line from the root to the target, else away from the first bone's
+# rest direction, else any perpendicular; both bones are then aimed, so the second's tip lands on the target, each
+# rotation clamped by its joint. The target's orientation is not used. A target nearer the root than the segments can
+# fold gets a best-effort fold toward it. Ok(1); Ok(0), out untouched, when the chain is not two bones forming a parent
+# and child pair, a bone is missing, the target is not finite, or it lies beyond the sum of the segments less 1e-6 (a
+# TRACE event, as 1.2.0's); Err(SHAR_ERR_OUT_OF_MEMORY) when scratch or out's growth can't be had (out then a valid
+# pose, its contents unspecified). Allocates nothing once the pool and out have grown to the chain and skeleton.
+# Mirrors `solve_two_bone` (which returns an Option).
+fn shar_solve_two_bone(out: *SharPose, c: *SharIKChain, target: *SharIKTarget, s: *SharSkeleton,
+  root_position: *SharVec3, root_rotation: *SharQuat): Result {
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    var tp: SharVec3;
+    memcpy(&tp, _shar_ik_target_position_at(target), sizeof(SharVec3));
+    if (ids.len != 2 || shar_vec3_is_finite(&tp) == 0) { return Ok(0); }
+    var g: SharIKGeometry;
+    var ok = _shar_ik_geometry_new(&g, c, s, root_position, root_rotation);
+    if (ok < 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    if (ok == 0) { return Ok(0); }
+    var s0: *SharIKSegment = _shar_ik_segment_at(g.seg, 0);
+    var s1: *SharIKSegment = _shar_ik_segment_at(g.seg, 1);
+    var la: f32 = s0.length;
+    var lb: f32 = s1.length;
+    var root: SharVec3;
+    memcpy(&root, _shar_ik_segment_position_at(s0), sizeof(SharVec3));
+    var to_target: SharVec3;
+    shar_vec3_sub(&to_target, &tp, &root);
+    var dist: f32 = shar_vec3_length(&to_target);
+    var eps: f32 = f32_from(0.000001);
+    var total: f32 = la + lb;
+    var reach: f32 = total - eps;
+    if (dist > reach) {
+        if (_shar_trace_on() == 1) {
+            var h[24];
+            var buf[_SHAR_EV_CAP];
+            var ev = _shar_ev(&h, &buf, _SHAR_EV_CAP, "sharira::ik", "target unreachable for two-bone solver");
+            _shar_ev_f32(ev, "dist", dist);
+            _shar_ev_f32(ev, "total_len", total);
+            _shar_trace(ev);
+        }
+        _shar_ik_geometry_free(&g);
+        return Ok(0);
+    }
+    # The target's direction; a target at the root folds along the rest direction.
+    var rest_dir: SharVec3;
+    _shar_ik_rest_direction(&rest_dir, &g, 0);
+    var td: SharVec3;
+    if (shar_vec3_try_normalize(&td, &to_target) == 0) { memcpy(&td, &rest_dir, sizeof(SharVec3)); }
+    # The bend direction: a unit vector perpendicular to td, on the side the middle joint goes.
+    var bend: SharVec3;
+    var have = 0;
+    if (target.has_pole_vector != 0 && shar_vec3_is_finite(_shar_ik_target_pole_vector_at(target)) == 1) {
+        var pv: SharVec3;
+        shar_vec3_sub(&pv, _shar_ik_target_pole_vector_at(target), &root);
+        have = _shar_ik_perpendicular(&bend, &pv, &td);
+    }
+    if (have == 0) {
+        var pr: SharVec3;
+        if (_shar_ik_perpendicular(&pr, &rest_dir, &td) == 1) {
+            shar_vec3_neg(&bend, &pr);
+            have = 1;
+        }
+    }
+    if (have == 0) { _shar_ik_any_perpendicular(&bend, &td); }
+    # The law of cosines: cos of the angle at the root between td and the first bone.
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var cos_a: f32 = zero;
+    if (dist > eps && la > eps) {
+        var aa: f32 = la * la;
+        var dd: f32 = dist * dist;
+        var bb: f32 = lb * lb;
+        var num: f32 = aa + dd;
+        num = num - bb;
+        var den: f32 = f32_from(2.0) * la;
+        den = den * dist;
+        var q: f32 = num / den;
+        var lo: f32 = -one;
+        cos_a = _shar_clamp(q, lo, one);
+    }
+    var cc: f32 = cos_a * cos_a;
+    var om: f32 = one - cc;
+    var mx: f32 = _shar_max(om, zero);
+    var sin_a: f32 = _shar_sqrt(mx);
+    var u: SharVec3;
+    var v: SharVec3;
+    shar_vec3_scale(&u, &td, cos_a);
+    shar_vec3_scale(&v, &bend, sin_a);
+    shar_vec3_add(&u, &u, &v);
+    shar_vec3_scale(&u, &u, la);
+    var pts[96];
+    memcpy(_shar_vec3_at(&pts, 0), &root, sizeof(SharVec3));
+    shar_vec3_add(_shar_vec3_at(&pts, 1), &root, &u);
+    memcpy(_shar_vec3_at(&pts, 2), &tp, sizeof(SharVec3));
+    var r = _shar_ik_to_pose(out, &g, c, s, &pts, 0);
+    _shar_ik_geometry_free(&g);
+    if (r < 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    if (r == 0) { return Ok(0); }
+    if (_shar_trace_on() == 1) {
+        var h2[24];
+        var buf2[_SHAR_EV_CAP];
+        var ev2 = _shar_ev(&h2, &buf2, _SHAR_EV_CAP, "sharira::ik", "two-bone IK solved");
+        _shar_trace(ev2);
+    }
+    return Ok(1);
 }
 
 # ── text: Rust's derived Debug (IKChain and IKTarget derive no serde) ──

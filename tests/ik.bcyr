@@ -1,0 +1,111 @@
+# sharira — src/ik.cyr's benches. `ik_two_bone` (M3 part 2) is the twin of sharira 1.2.0's
+# (rust-old/benches/benchmarks.rs): the bench's arm (shoulder, upper_arm, forearm hanging along −Y), the chain upper_arm
+# → forearm with a human shoulder and knee, the target (0.2, −0.4, 0) with the pole +Z, the root at the origin. Rust's
+# solver returns a new Pose each call; the twin solves into one reused pose, and the geometry's scratch comes from the
+# work-table pool, so after the first call nothing allocates (D8). Each result is folded into a sum so nothing is
+# dropped unread. scripts/gen_f64.py transforms this file into tests/f64/; comments here name no precision. Results go
+# to docs/benchmarks-rust-v-cyrius.md.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+var bench_sink = 0;
+
+# benchmarks.rs's build_two_bone_chain: the arm into s, its chain into c.
+fn bench_arm(s: *SharSkeleton, c: *SharIKChain) {
+    var t, e = shar_skeleton_new(s, "arm", 3);
+    var b: SharBone;
+    var p: SharVec3;
+    shar_bone_new(&b, 0, "shoulder", 8, f32_from(0.0), f32_from(1.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 1, "upper_arm", 9, f32_from(0.3), f32_from(1.0), 0);
+    shar_vec3_new(&p, f32_from(0.0), f32_from(-0.3), f32_from(0.0));
+    shar_bone_with_position(&b, &p);
+    var t1, e1 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 2, "forearm", 7, f32_from(0.25), f32_from(0.8), 1);
+    shar_vec3_new(&p, f32_from(0.0), f32_from(-0.25), f32_from(0.0));
+    shar_bone_with_position(&b, &p);
+    var t2, e2 = shar_skeleton_add_bone(s, &b);
+    var ids[16];
+    store64(&ids, 1);
+    store64(&ids + 8, 2);
+    var js[512];
+    shar_joint_human_shoulder(_shar_joint_at(&js, 0), 0, 1);
+    shar_joint_human_knee(_shar_joint_at(&js, 1), 1, 2);
+    var tc, ec = shar_ik_chain_new(c, &ids, 2, &js, 2);
+    return 0;
+}
+
+# ik_two_bone.
+fn bench_two_bone(iters) {
+    var s: SharSkeleton;
+    var c: SharIKChain;
+    bench_arm(&s, &c);
+    var tp: SharVec3;
+    shar_vec3_new(&tp, f32_from(0.2), f32_from(-0.4), f32_from(0.0));
+    var pole: SharVec3;
+    shar_vec3_new(&pole, f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    var tg: SharIKTarget;
+    shar_ik_target_new(&tg, &tp, 0, &pole);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var pose: SharPose;
+    var tr, er = shar_pose_rest(&pose, 0);
+    var bn = bench_new("ik_two_bone (f32)");
+    var acc = 0;
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < iters) {
+        var t, got = shar_solve_two_bone(&pose, &c, &tg, &s, &zero, &id);
+        acc = acc + got;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, iters);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# Runs the benches.
+fn main() {
+    alloc_init();
+    bench_two_bone(20000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1790,3 +1790,59 @@ and `solve_two_bone` and `solve_fabrik` in the surface ledger.
 **The gates:** every step exits 0 in 507 s, with the same parity line on all four runs (229,605 rows); coverage 425
 of 425.
 
+## 29. M3 part 2: the two-bone solver (2026-12-03)
+
+**The port.** `shar_solve_two_bone(out, chain, target, skeleton, root_position, root_rotation)`, both tiers, 1.2.0's
+`solve_two_bone` line by line: the two-bone and finite-target checks, the geometry (part 1), the unreachable test
+`dist > (a + b) − 1e-6` with its TRACE event, the target direction (the rest direction for a target at the root), the
+bend direction (toward a finite pole off the target line, else away from the first bone's rest direction, else any
+perpendicular), the law of cosines in Rust's operation order, and `to_pose` through root, elbow and target. Rust's
+`Option` is Ok(1) or Ok(0); a refused solve leaves `out` untouched. `out` is a pose the caller set up and reuses, and
+the geometry's scratch comes from the pool, so a solve allocates nothing once both have grown. `src/logging.cyr`
+gains `_shar64_ev_f32`, the twin through which an f32 event field (`dist`, `total_len`) reads as the f64 tier's own
+value.
+
+**The FK round trip on every row.** Each solved row also gives the effector's tip after FK of the solved pose
+(ik.rs's `tip_after`: the bone's world matrix applied to its direction times its length), which the Cyrius side
+computes through `shar_forward_kinematics` too. The model asserts that the tip lands within 10⁻³ of the target on
+the fixtures' rows with free joints, a unit root rotation, no pole, a target in the reachable shell and a bend plane
+that exists. Three kinds of row fall outside that, and in each 1.2.0 does what the port does; the rows pin it:
+
+- an unnormalized root rotation: glam's `inverse` is the conjugate, so the frames scale;
+- a target nearer the root than |a − b|: ik.rs documents the best-effort fold toward it;
+- a degenerate bend plane: a pole on the root → target line, or a target nearly (not exactly) along the first bone's rest
+  direction. The perpendicular `v − d · (v · d)` is then a rounding residual of about 10⁻⁸, which glam's
+  `try_normalize` accepts (its reciprocal length is finite), so 1.2.0 bends toward noise and the elbow leaves the
+  circle: a miss of 0.13 m on body.rs's leg at 45°, of 1.1 m on ik.rs's three-bone skeleton with a collinear pole.
+  ik.rs's own test aims exactly along the axis, where the residual is exactly zero and the fallback runs.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 233,070):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `ik::solve_two_bone`: parent → child chains on ik.rs's fixtures, the bench's arm, the Rust tests' skeletons, allometric and drawn ones (free joints, a human shoulder and knee, one joint short), under drawn roots; at drawn reachable targets, the reach's edge (its threshold's neighbours in ulps), past it, the root itself, along the rest axis, NaN and ∞; with poles absent, drawn, collinear, opposite, at the root and non-finite; and refused chains (one bone, three, not parent → child) | 1,609 (902 solved) | 1,856 (1,059 solved) |
+
+**It bites.** Seven mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| the reach test without its 1e-6 | 383 |
+| the pole ignored | 256 |
+| bending toward the rest direction, not away | 1,093 |
+| the law of cosines without its 2 | 1,310 |
+| no guard for a target at the root | 107 |
+| a target at the root not folding along the rest direction | 107 |
+| no fallback perpendicular | 89 |
+
+**Tests.** `tests/ik.tcyr` (34 assertions per tier) ports ik.rs's eight two-bone tests (the round trip at four goals,
+the pole's bend side, the rotated leg, reaching, unreachable, the pole turning the root, the elbow within its hinge, a
+three-bone chain refused). It also covers a refusal leaving the pose untouched, a NaN target, and the pool clean after
+every solve.
+
+**Bench.** `ik_two_bone` takes 4.9 µs in the f32 tier and 4.8 µs in the f64 tier, against Rust's 444 ns: the geometry,
+two shortest arcs (`acos` and a `sin_cos` each) and two Euler clamps (two `atan2`, an `asin` and three `sin_cos`
+each), every transcendental correctly rounded. `fk_biped_20` ran beside it as a control, 3% above its quiet figure.
+
+**The gates:** every step exits 0 in 892 s (other builds held the load average near 15; 507 s at part 1), with the same
+parity line on all four runs (233,070 rows); coverage 427 of 427.
+

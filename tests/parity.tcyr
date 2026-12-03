@@ -3851,6 +3851,7 @@ fn _par_ik32(fp, fl): i64 {
     if (fl > 4 && memeq(fp, "ik::", 4) == 1) { mine = 1; }
     if (fl > 9 && memeq(fp, "IKChain::", 9) == 1) { mine = 1; }
     if (mine == 0) { return 0; }
+    if (_par_eq(fp, fl, "ik::solve_two_bone") == 1) { return _par_ik32_two_bone(); }
     if (_par_eq(fp, fl, "ik::rotation_between") == 1) {
         var a: SharVec3;
         var b: SharVec3;
@@ -4014,6 +4015,7 @@ fn _par_ik64(fp, fl): i64 {
     if (fl > 6 && memeq(fp, "ik64::", 6) == 1) { mine = 1; }
     if (fl > 11 && memeq(fp, "IKChain64::", 11) == 1) { mine = 1; }
     if (mine == 0) { return 0; }
+    if (_par_eq(fp, fl, "ik64::solve_two_bone") == 1) { return _par_ik64_two_bone(); }
     if (_par_eq(fp, fl, "ik64::rotation_between") == 1) {
         var a: Shar64Vec3;
         var b: Shar64Vec3;
@@ -4229,6 +4231,196 @@ fn _par_ikdbg64(sb, which, alt): i64 {
     }
     var r = shar64_ik_chain_debug(sb, &c, alt, 0);
     shar64_ik_chain_drop(&c);
+    return r;
+}
+
+# Reads a chain's joints from input k (their count, then 15 inputs each) into c. Returns the index after them, or -1.
+fn _par_ik32_joints(c: *SharIKChain, k): i64 {
+    var n = _par_in(k);
+    var at = k + 1;
+    var i = 0;
+    while (i < n) {
+        var j: SharJoint;
+        if (_par_jbuild32_at(&j, at) < 0) { return 0 - 1; }
+        if (_shar_ik_chain_push_joint(c, &j) != SHAR_ERR_NONE) { return 0 - 1; }
+        at = at + 15;
+        i = i + 1;
+    }
+    return at;
+}
+
+# Reads a target from input k (its position, then its orientation and pole, each None or its floats) into t. Returns
+# the index after it.
+fn _par_ik32_target(t: *SharIKTarget, k): i64 {
+    var pos: SharVec3;
+    var ori: SharQuat;
+    var pole: SharVec3;
+    _par_vin(&pos, k, 3);
+    var at = k + 3;
+    var op = 0;
+    if (load64(_par_in_k + 8 * at) == 110) {
+        at = at + 1;
+    } else {
+        _par_vin(&ori, at, 4);
+        op = &ori;
+        at = at + 4;
+    }
+    var pp = 0;
+    if (load64(_par_in_k + 8 * at) == 110) {
+        at = at + 1;
+    } else {
+        _par_vin(&pole, at, 3);
+        pp = &pole;
+        at = at + 3;
+    }
+    shar_ik_target_new(t, &pos, op, pp);
+    return at;
+}
+
+# Appends bone id's tip after FK of the pose (ik.rs's test helper `tip_after`): its world matrix applied to its
+# direction times its length.
+fn _par_ik32_tip(s: *SharSkeleton, p: *SharPose, id, pos: *SharVec3, rot: *SharQuat): i64 {
+    var t, e = shar_forward_kinematics(_par_wt32(), s, p, pos, rot);
+    if (t == Err) { return 0 - 1; }
+    var m: SharMat4;
+    if (shar_world_transforms_matrix(&m, _par_wt32(), id) == 0) { return 0 - 1; }
+    var d: SharVec3;
+    if (shar_skeleton_bone_direction(s, id, &d) == 0) { return 0 - 1; }
+    var b: *SharBone = shar_skeleton_get_bone(s, id);
+    var len: f32 = b.length;
+    shar_vec3_scale(&d, &d, len);
+    var tip: SharVec3;
+    shar_mat4_transform_point3(&tip, &m, &d);
+    _par_vout(&tip, 3);
+    return 1;
+}
+
+# One f32-tier `ik::solve_two_bone` row: a skeleton, a chain, a target and a root; the pose and its tip, or None.
+fn _par_ik32_two_bone(): i64 {
+    var s: SharSkeleton;
+    var k = _par_skel32(&s);
+    if (k < 0) { return 0 - 1; }
+    var c: SharIKChain;
+    k = _par_ik32_ids(&c, k);
+    if (k < 0) { return 0 - 1; }
+    k = _par_ik32_joints(&c, k);
+    if (k < 0) { return 0 - 1; }
+    var tg: SharIKTarget;
+    k = _par_ik32_target(&tg, k);
+    var pos: SharVec3;
+    var rot: SharQuat;
+    _par_vin(&pos, k, 3);
+    _par_vin(&rot, k + 3, 4);
+    if (k + 7 != _par_in_n) { return 0 - 1; }
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var t, got = shar_solve_two_bone(&pose, &c, &tg, &s, &pos, &rot);
+    if (t == Err) { return 0 - 1; }
+    var r = 1;
+    if (got == 0) {
+        _par_got_none();
+    } else {
+        _par_pose32_out(&pose);
+        r = _par_ik32_tip(&s, &pose, shar_ik_chain_bone_id_at(&c, 1), &pos, &rot);
+    }
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return r;
+}
+
+# Reads a chain's joints from input k (their count, then 15 inputs each) into c. Returns the index after them, or -1.
+fn _par_ik64_joints(c: *Shar64IKChain, k): i64 {
+    var n = _par_in(k);
+    var at = k + 1;
+    var i = 0;
+    while (i < n) {
+        var j: Shar64Joint;
+        if (_par_jbuild64_at(&j, at) < 0) { return 0 - 1; }
+        if (_shar64_ik_chain_push_joint(c, &j) != SHAR_ERR_NONE) { return 0 - 1; }
+        at = at + 15;
+        i = i + 1;
+    }
+    return at;
+}
+
+# Reads a target from input k (its position, then its orientation and pole, each None or its floats) into t. Returns
+# the index after it.
+fn _par_ik64_target(t: *Shar64IKTarget, k): i64 {
+    var pos: Shar64Vec3;
+    var ori: Shar64Quat;
+    var pole: Shar64Vec3;
+    _par_vin64(&pos, k, 3);
+    var at = k + 3;
+    var op = 0;
+    if (load64(_par_in_k + 8 * at) == 110) {
+        at = at + 1;
+    } else {
+        _par_vin64(&ori, at, 4);
+        op = &ori;
+        at = at + 4;
+    }
+    var pp = 0;
+    if (load64(_par_in_k + 8 * at) == 110) {
+        at = at + 1;
+    } else {
+        _par_vin64(&pole, at, 3);
+        pp = &pole;
+        at = at + 3;
+    }
+    shar64_ik_target_new(t, &pos, op, pp);
+    return at;
+}
+
+# Appends bone id's tip after FK of the pose (ik.rs's test helper `tip_after`): its world matrix applied to its
+# direction times its length.
+fn _par_ik64_tip(s: *Shar64Skeleton, p: *Shar64Pose, id, pos: *Shar64Vec3, rot: *Shar64Quat): i64 {
+    var t, e = shar64_forward_kinematics(_par_wt64(), s, p, pos, rot);
+    if (t == Err) { return 0 - 1; }
+    var m: Shar64Mat4;
+    if (shar64_world_transforms_matrix(&m, _par_wt64(), id) == 0) { return 0 - 1; }
+    var d: Shar64Vec3;
+    if (shar64_skeleton_bone_direction(s, id, &d) == 0) { return 0 - 1; }
+    var b: *Shar64Bone = shar64_skeleton_get_bone(s, id);
+    var len: f64 = b.length;
+    shar64_vec3_scale(&d, &d, len);
+    var tip: Shar64Vec3;
+    shar64_mat4_transform_point3(&tip, &m, &d);
+    _par_vout64(&tip, 3);
+    return 1;
+}
+
+# One f64-tier `ik64::solve_two_bone` row: a skeleton, a chain, a target and a root; the pose and its tip, or None.
+fn _par_ik64_two_bone(): i64 {
+    var s: Shar64Skeleton;
+    var k = _par_skel64(&s);
+    if (k < 0) { return 0 - 1; }
+    var c: Shar64IKChain;
+    k = _par_ik64_ids(&c, k);
+    if (k < 0) { return 0 - 1; }
+    k = _par_ik64_joints(&c, k);
+    if (k < 0) { return 0 - 1; }
+    var tg: Shar64IKTarget;
+    k = _par_ik64_target(&tg, k);
+    var pos: Shar64Vec3;
+    var rot: Shar64Quat;
+    _par_vin64(&pos, k, 3);
+    _par_vin64(&rot, k + 3, 4);
+    if (k + 7 != _par_in_n) { return 0 - 1; }
+    var pose: Shar64Pose;
+    var tp, ep = shar64_pose_rest(&pose, 0);
+    var t, got = shar64_solve_two_bone(&pose, &c, &tg, &s, &pos, &rot);
+    if (t == Err) { return 0 - 1; }
+    var r = 1;
+    if (got == 0) {
+        _par_got_none();
+    } else {
+        _par_pose64_out(&pose);
+        r = _par_ik64_tip(&s, &pose, shar64_ik_chain_bone_id_at(&c, 1), &pos, &rot);
+    }
+    shar64_pose_drop(&pose);
+    shar64_ik_chain_drop(&c);
+    shar64_skeleton_drop(&s);
     return r;
 }
 

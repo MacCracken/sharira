@@ -42,7 +42,7 @@ and IK skeletons before their modules existed.
 | pose_blend_20 | 422 | 10,590 | 12,517 | pose (M2a) |
 | body_update_20 | 354 | 4,900 | 4,960 | body (M2c) |
 | world_center_of_mass_100 | 80 | 2,813 | 2,948 | kinematics (M2c) |
-| ik_two_bone | 444 | — | — | ik (M3) |
+| ik_two_bone | 444 | 4,860 | 4,790 | ik (M3) |
 | ik_fabrik_5_bone | 945 | — | — | ik (M3) |
 | ik_fabrik_5_bone_oriented | 1,100 | — | — | ik (M3) |
 | fatigue_update | 29 | — | — | fatigue (M4) |
@@ -92,6 +92,11 @@ bounds-checked accessor, FK 4.68 → 4.41 µs for 20 bones (minimum of four alte
 the body recomputes into the transforms it keeps, where Rust's update builds new ones each call. Measured while other
 builds ran elsewhere, so `fk_biped_20` ran in the same runs as a control: it gave 4.30 µs against 4.25 µs quiet, within
 1.5%. The update is FK (4.3 µs) plus the center of mass over 20 bones (0.6 µs): 14× Rust's 354 ns.
+
+**The two-bone solver (M3 part 2, 2026-12-03).** `tests/ik.bcyr` solves 1.2.0's bench arm into one reused pose, the
+geometry's scratch from the pool, where Rust returns a new pose each call. The 11× is mostly transcendentals: two
+shortest arcs (`acos` and `sin_cos` each) and two Euler clamps (two `atan2`, an `asin` and three `sin_cos` each), all
+correctly rounded, plus the geometry's walks. `fk_biped_20` ran beside it as a control, 3% above its quiet figure.
 
 ## Cyrius only: the allometric predictors (M2b)
 

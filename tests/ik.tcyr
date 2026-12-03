@@ -5,8 +5,9 @@
 # to_pose over ik.rs's fixtures, the Rust tests' skeletons, allometric and drawn ones, in both tiers; debug.tsv their
 # Debug. This suite ports ik.rs's chain tests and covers what the rows can't: the work-table pool (slots given back,
 # reused, more than eight at once), a geometry refused for an empty or broken chain, to_pose reusing its output pose,
-# a clone outliving its source, and the text. The solvers' tests join with them (M3 parts 2 and 3). Comments here name
-# no precision: every test holds in both tiers.
+# a clone outliving its source, and the text; part 2, ik.rs's eight two-bone tests, with refusals leaving the pose
+# untouched and the pool clean. FABRIK's tests join at part 3. Comments here name no precision: every test holds in both
+# tiers.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -198,6 +199,293 @@ fn text() {
     return 0;
 }
 
+# ik.rs's two_bone_skeleton: upper (length 1) at the origin, lower a unit up.
+fn two_bones(s: *SharSkeleton) {
+    var t, e = shar_skeleton_new(s, "two_bone", 8);
+    var b: SharBone;
+    var up: SharVec3;
+    shar_vec3_new(&up, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    shar_bone_new(&b, 0, "upper", 5, f32_from(1.0), f32_from(1.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 1, "lower", 5, f32_from(1.0), f32_from(1.0), 0);
+    shar_bone_with_position(&b, &up);
+    var t1, e1 = shar_skeleton_add_bone(s, &b);
+    return 0;
+}
+
+# Writes a free joint named name between parent and child into j, of joint type kind.
+fn free_joint(j: *SharJoint, name, n, kind, parent, child) {
+    j.name = name;
+    j.name_len = n;
+    j.joint_type = kind;
+    j.parent_bone = parent;
+    j.child_bone = child;
+    shar_joint_limits_free(_shar_joint_limits_at(j));
+    j.stiffness = f32_from(0.0);
+    j.damping = f32_from(0.0);
+    return 0;
+}
+
+# ik.rs's two_bone_chain: bones 0 and 1, a free ball shoulder and elbow.
+fn two_bone_chain(c: *SharIKChain) {
+    var ids[16];
+    store64(&ids, 0);
+    store64(&ids + 8, 1);
+    var js[512];
+    free_joint(_shar_joint_at(&js, 0), "shoulder", 8, SHAR_JOINT_TYPE_BALL, 0, 0);
+    free_joint(_shar_joint_at(&js, 1), "elbow", 5, SHAR_JOINT_TYPE_BALL, 0, 1);
+    var t, e = shar_ik_chain_new(c, &ids, 2, &js, 2);
+    return 0;
+}
+
+# ik.rs's downward_leg: pelvis, thigh, shin and foot hanging along −Y.
+fn downward_leg(s: *SharSkeleton) {
+    var t, e = shar_skeleton_new(s, "leg", 3);
+    var b: SharBone;
+    var p: SharVec3;
+    shar_bone_new(&b, 0, "pelvis", 6, f32_from(0.2), f32_from(10.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 1, "thigh", 5, f32_from(0.45), f32_from(4.0), 0);
+    shar_vec3_new(&p, f32_from(0.1), f32_from(-0.1), f32_from(0.0));
+    shar_bone_with_position(&b, &p);
+    var t1, e1 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 2, "shin", 4, f32_from(0.4), f32_from(3.0), 1);
+    shar_vec3_new(&p, f32_from(0.0), f32_from(-0.45), f32_from(0.0));
+    shar_bone_with_position(&b, &p);
+    var t2, e2 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 3, "foot", 4, f32_from(0.15), f32_from(1.0), 2);
+    shar_vec3_new(&p, f32_from(0.0), f32_from(-0.4), f32_from(0.0));
+    shar_bone_with_position(&b, &p);
+    var t3, e3 = shar_skeleton_add_bone(s, &b);
+    return 0;
+}
+
+# ik.rs's test helper tip_after: bone id's tip after FK of the pose, into out.
+fn tip_after(out: *SharVec3, s: *SharSkeleton, p: *SharPose, id, pos: *SharVec3, rot: *SharQuat) {
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var t, e = shar_forward_kinematics(&wt, s, p, pos, rot);
+    var m: SharMat4;
+    var got = shar_world_transforms_matrix(&m, &wt, id);
+    var d: SharVec3;
+    var gd = shar_skeleton_bone_direction(s, id, &d);
+    var b: *SharBone = shar_skeleton_get_bone(s, id);
+    var len: f32 = b.length;
+    shar_vec3_scale(&d, &d, len);
+    shar_mat4_transform_point3(out, &m, &d);
+    shar_world_transforms_drop(&wt);
+    return got + gd;
+}
+
+# 1 when |a − b| < tol.
+fn reaches(a: *SharVec3, b: *SharVec3, tol: f32) {
+    var d: SharVec3;
+    shar_vec3_sub(&d, a, b);
+    var l: f32 = shar_vec3_length(&d);
+    if (l < tol) { return 1; }
+    return 0;
+}
+
+# Solves the chain for a target at (x, y, z) with an optional pole into pose (set up already); Ok's payload.
+fn solve(pose: *SharPose, c: *SharIKChain, s: *SharSkeleton, x: f32, y: f32, z: f32, pole: *SharVec3) {
+    var tp: SharVec3;
+    shar_vec3_new(&tp, x, y, z);
+    var tg: SharIKTarget;
+    shar_ik_target_new(&tg, &tp, 0, pole);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, got = shar_solve_two_bone(pose, c, &tg, s, &zero, &id);
+    if (t == Err) { return 0 - 1; }
+    return got;
+}
+
+# rust src/ik.rs: two_bone_fk_round_trip, two_bone_reaches_target, two_bone_unreachable, two_bone_wrong_chain_length
+fn two_bone_basics() {
+    test_group("ik: two-bone, reaching");
+    var s: SharSkeleton;
+    two_bones(&s);
+    var c: SharIKChain;
+    two_bone_chain(&c);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var tip: SharVec3;
+    var goal: SharVec3;
+    var tol: f32 = f32_from(0.001);
+    var ok = 0;
+    shar_vec3_new(&goal, f32_from(1.0), f32_from(1.0), f32_from(0.0));
+    if (solve(&pose, &c, &s, goal.x, goal.y, goal.z, 0) == 1 && tip_after(&tip, &s, &pose, 1, &zero, &id) == 2) {
+        ok = ok + reaches(&tip, &goal, tol);
+    }
+    shar_vec3_new(&goal, f32_from(-0.5), f32_from(0.8), f32_from(0.6));
+    if (solve(&pose, &c, &s, goal.x, goal.y, goal.z, 0) == 1 && tip_after(&tip, &s, &pose, 1, &zero, &id) == 2) {
+        ok = ok + reaches(&tip, &goal, tol);
+    }
+    shar_vec3_new(&goal, f32_from(0.3), f32_from(-1.2), f32_from(0.2));
+    if (solve(&pose, &c, &s, goal.x, goal.y, goal.z, 0) == 1 && tip_after(&tip, &s, &pose, 1, &zero, &id) == 2) {
+        ok = ok + reaches(&tip, &goal, tol);
+    }
+    shar_vec3_new(&goal, f32_from(0.0), f32_from(1.5), f32_from(0.0));
+    if (solve(&pose, &c, &s, goal.x, goal.y, goal.z, 0) == 1 && tip_after(&tip, &s, &pose, 1, &zero, &id) == 2) {
+        ok = ok + reaches(&tip, &goal, tol);
+    }
+    assert_eq(ok, 4, "four goals reached, one along the rest axis (no bend plane)");
+    var before = shar_pose_len(&pose);
+    var r = solve(&pose, &c, &s, f32_from(0.0), f32_from(3.0), f32_from(0.0), 0);
+    assert(r == 0 && shar_pose_len(&pose) == before, "an unreachable target: none, the pose untouched");
+    var s3: SharSkeleton;
+    three_bones(&s3);
+    var c3: SharIKChain;
+    var t3, got3 = shar_ik_chain_from_skeleton(&c3, &s3, 0, 2);
+    var r3 = solve(&pose, &c3, &s3, f32_from(0.0), f32_from(1.0), f32_from(0.0), 0);
+    assert_eq(r3, 0, "a three-bone chain is refused");
+    var nan: f32 = f32_from(0.0) / f32_from(0.0);
+    assert_eq(solve(&pose, &c, &s, nan, f32_from(1.0), f32_from(0.0), 0), 0, "a NaN target is refused");
+    assert_eq(_shar_scratch_claimed(), 0, "every solve gave its scratch back");
+    shar_ik_chain_drop(&c3);
+    shar_skeleton_drop(&s3);
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/ik.rs: two_bone_pole_vector_sets_bend_side, two_bone_with_pole_vector
+fn two_bone_poles() {
+    test_group("ik: two-bone, poles");
+    var s: SharSkeleton;
+    two_bones(&s);
+    var c: SharIKChain;
+    two_bone_chain(&c);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var goal: SharVec3;
+    shar_vec3_new(&goal, f32_from(0.0), f32_from(1.5), f32_from(0.0));
+    var axis: SharVec3;
+    shar_vec3_normalize(&axis, &goal);
+    var poles[96];
+    shar_vec3_new(_shar_vec3_at(&poles, 0), f32_from(0.0), f32_from(0.5), f32_from(1.0));
+    shar_vec3_new(_shar_vec3_at(&poles, 1), f32_from(0.0), f32_from(0.5), f32_from(-1.0));
+    shar_vec3_new(_shar_vec3_at(&poles, 2), f32_from(1.0), f32_from(0.7), f32_from(0.0));
+    var good = 0;
+    var k = 0;
+    while (k < 3) {
+        var pole: *SharVec3 = _shar_vec3_at(&poles, k);
+        var tip: SharVec3;
+        if (solve(&pose, &c, &s, goal.x, goal.y, goal.z, pole) == 1 && tip_after(&tip, &s, &pose, 1, &zero, &id) == 2) {
+            var wt: SharWorldTransforms;
+            shar_world_transforms_init(&wt);
+            var tf, ef = shar_forward_kinematics(&wt, &s, &pose, &zero, &id);
+            var elbow: SharVec3;
+            var ge = shar_world_transforms_position(&elbow, &wt, 1);
+            var ea: f32 = shar_vec3_dot(&elbow, &axis);
+            var pa: f32 = shar_vec3_dot(pole, &axis);
+            var e1: SharVec3;
+            var p1: SharVec3;
+            shar_vec3_scale(&e1, &axis, ea);
+            shar_vec3_sub(&e1, &elbow, &e1);
+            shar_vec3_scale(&p1, &axis, pa);
+            shar_vec3_sub(&p1, pole, &p1);
+            var side: f32 = shar_vec3_dot(&e1, &p1);
+            if (reaches(&tip, &goal, f32_from(0.001)) == 1 && side > f32_from(0.0)) { good = good + 1; }
+            shar_world_transforms_drop(&wt);
+        }
+        k = k + 1;
+    }
+    assert_eq(good, 3, "each pole: the goal reached, the elbow on the pole's side");
+    var r = solve(&pose, &c, &s, goal.x, goal.y, goal.z, _shar_vec3_at(&poles, 0));
+    var q: SharQuat;
+    shar_pose_get_joint(&q, &pose, 0);
+    var w: f32 = q.w;
+    var aw: f32 = _shar_abs(w);
+    assert(r == 1 && aw < f32_from(0.9999), "a pole turns the root bone");
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/ik.rs: two_bone_downward_leg_under_rotated_root, two_bone_with_joint_limits
+fn two_bone_leg_and_limits() {
+    test_group("ik: two-bone, a rotated leg and limits");
+    var leg: SharSkeleton;
+    downward_leg(&leg);
+    var c: SharIKChain;
+    var tc, gc = shar_ik_chain_from_skeleton(&c, &leg, 1, 2);
+    var root_pos: SharVec3;
+    shar_vec3_new(&root_pos, f32_from(2.0), f32_from(1.0), f32_from(-1.0));
+    var qy: SharQuat;
+    var qz: SharQuat;
+    var root_rot: SharQuat;
+    shar_quat_from_rotation_y(&qy, f32_from(0.7));
+    shar_quat_from_rotation_z(&qz, f32_from(0.2));
+    shar_quat_mul(&root_rot, &qy, &qz);
+    var rest: SharPose;
+    var tr, er = shar_pose_rest(&rest, 4);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var tf, ef = shar_forward_kinematics(&wt, &leg, &rest, &root_pos, &root_rot);
+    var hip: SharVec3;
+    var gh = shar_world_transforms_position(&hip, &wt, 1);
+    var off: SharVec3;
+    shar_vec3_new(&off, f32_from(0.2), f32_from(-0.6), f32_from(0.25));
+    var goal: SharVec3;
+    shar_vec3_add(&goal, &hip, &off);
+    var tg: SharIKTarget;
+    shar_ik_target_new(&tg, &goal, 0, 0);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var ts, got = shar_solve_two_bone(&pose, &c, &tg, &leg, &root_pos, &root_rot);
+    var tip: SharVec3;
+    var gt = tip_after(&tip, &leg, &pose, 2, &root_pos, &root_rot);
+    assert(got == 1 && gt == 2 && reaches(&tip, &goal, f32_from(0.001)) == 1, "the shin's tip on the goal");
+    var s: SharSkeleton;
+    two_bones(&s);
+    var ids[16];
+    store64(&ids, 0);
+    store64(&ids + 8, 1);
+    var js[512];
+    var sh: *SharJoint = _shar_joint_at(&js, 0);
+    free_joint(sh, "shoulder", 8, SHAR_JOINT_TYPE_BALL, 0, 0);
+    var l: *SharJointLimits = _shar_joint_limits_at(sh);
+    l.has_x = 1;
+    l.has_y = 1;
+    l.has_z = 1;
+    shar_axis_limit_new(_shar_joint_limits_x_at(l), f32_from(-30.0), f32_from(30.0));
+    shar_axis_limit_new(_shar_joint_limits_y_at(l), f32_from(-30.0), f32_from(30.0));
+    shar_axis_limit_new(_shar_joint_limits_z_at(l), f32_from(-30.0), f32_from(30.0));
+    var el: *SharJoint = _shar_joint_at(&js, 1);
+    free_joint(el, "elbow", 5, SHAR_JOINT_TYPE_HINGE, 0, 1);
+    shar_joint_limits_hinge(_shar_joint_limits_at(el), f32_from(0.0), f32_from(90.0));
+    var lc: SharIKChain;
+    var tl, el2 = shar_ik_chain_new(&lc, &ids, 2, &js, 2);
+    var r = solve(&pose, &lc, &s, f32_from(1.0), f32_from(1.0), f32_from(0.0), 0);
+    var qb: SharQuat;
+    shar_pose_get_joint(&qb, &pose, 1);
+    var e: SharVec3;
+    shar_quat_to_euler_xyz(&e, &qb);
+    var x: f32 = e.x;
+    var lim: f32 = _shar_to_radians(f32_from(90.0)) + f32_from(0.01);
+    assert(r == 1 && x <= lim, "a clamped solution, the elbow within 90°");
+    shar_ik_chain_drop(&lc);
+    shar_skeleton_drop(&s);
+    shar_world_transforms_drop(&wt);
+    shar_pose_drop(&rest);
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&leg);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -205,6 +493,9 @@ fn main() {
     pool();
     geometry();
     text();
+    two_bone_basics();
+    two_bone_poles();
+    two_bone_leg_and_limits();
     return assert_summary();
 }
 

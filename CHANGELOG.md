@@ -55,6 +55,12 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **ik, the two-bone solver** (M3 part 2), both tiers: `shar_solve_two_bone`, 1.2.0's law-of-cosines solver with its
+  pole, fallbacks and unreachable test, into a caller's reused pose (Ok(1) / Ok(0) for Rust's Option); nothing
+  allocates once the pool and the pose have grown. 3,465 rows, all ok on the first run, each solved row checked through
+  FK; seven mutations fail 3,345. ik.rs's eight two-bone tests are ported. The `ik_two_bone` twin runs at 4.9 µs
+  (f32), 4.8 µs (f64), against Rust's 444 ns. `src/logging.cyr` gains `_shar64_ev_f32`, the f64 twin of an f32 event
+  field.
 - **ik, the chain and its geometry** (M3 part 1), both tiers.
   - `SharIKChain` (`new`, `from_skeleton` with 1.2.0's cycle guard, `total_length`, `clone`, `drop`, Debug) and
     `SharIKTarget` (Debug).

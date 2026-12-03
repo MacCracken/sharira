@@ -4376,7 +4376,187 @@ def ik_rows():
                 v = (x,) + yz
                 m.row(f"ik{d}::any_perpendicular", "A", [T.tok(c) for c in v],
                       [T.tok(c) for c in ik_any_perpendicular(T, P, v)])
+    ik_two_bone_rows(m)
     return m
+
+
+def ik_tip_after(P, bones, pose, bone, root_pos, root_rot):
+    """ik.rs's test helper `tip_after`: FK of the pose, then the bone's matrix applied to its direction × length."""
+    wt = fk_model(P, bones, pose, root_pos, root_rot)
+    k = wt_slot(wt, bone)
+    b = ik_bone(bones, bone)
+    d = sk_bone_direction(P, bones, bone)
+    return gl.mat4_transform_point3(P, wt[0][k], gl.vec3_scale(P, d, b[3]))
+
+
+def ik_solve_two_bone(T, P, bones, ids, joints, target, pole, root_pos, root_rot):
+    """`solve_two_bone` (ik.rs:247): None unless the chain has two bones and the target is finite, and unless the
+    geometry stands and the target is within the sum of the segments less 1e-6; else the elbow by the law of cosines in
+    the bend plane (toward a finite pole, else away from the first bone's rest direction, else any perpendicular), and
+    the pose aiming both bones through it to the target. Every operation in Rust's order at the tier's width."""
+    r = T.rnd
+    eps = rs.decimal_to("0.000001", T.width)
+    if len(ids) != 2 or not gl.vec3_is_finite(target):
+        return None
+    geom = ik_geometry(T, P, bones, ids, root_pos, root_rot)
+    if geom is None:
+        return None
+    la, lb = geom[1][0], geom[1][1]
+    root = geom[0][0]
+    to_target = gl.vec3_sub(P, target, root)
+    dist = gl.vec3_length(P, to_target)
+    if dist > r(r(la + lb) - eps):
+        return None
+    rest_dir = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, geom[0][1], geom[0][0]))
+    td = gl.vec3_try_normalize(P, to_target)
+    if td is None:
+        td = rest_dir
+
+    def perp(v):
+        return gl.vec3_try_normalize(P, gl.vec3_sub(P, v, gl.vec3_scale(P, td, gl.vec3_dot(P, v, td))))
+    bend = None
+    if pole is not None and gl.vec3_is_finite(pole):
+        bend = perp(gl.vec3_sub(P, pole, root))
+    if bend is None:
+        v = perp(rest_dir)
+        bend = None if v is None else gl.vec3_neg(v)
+    if bend is None:
+        bend = ik_any_perpendicular(T, P, td)
+    if dist > eps and la > eps:
+        num = r(r(r(la * la) + r(dist * dist)) - r(lb * lb))
+        cos_a = rclamp(r(num / r(r(2.0 * la) * dist)), -1.0, 1.0)
+    else:
+        cos_a = 0.0
+    sin_a = r(math.sqrt(rmax(r(1.0 - r(cos_a * cos_a)), 0.0)))
+    elbow = gl.vec3_add(P, root, gl.vec3_scale(P, gl.vec3_add(P, gl.vec3_scale(P, td, cos_a),
+                                                              gl.vec3_scale(P, bend, sin_a)), la))
+    return ik_to_pose(T, P, bones, ids, joints, geom, [root, elbow, target], None)
+
+
+def ik_two_bone_chains(T, bones, rng):
+    """Two-bone chains on a skeleton: parent → child pairs (from_skeleton's free joints, some given knee or shoulder
+    limits, some a joint short), and chains the solver refuses (one bone, three, a pair that is not parent → child)."""
+    out = []
+    pairs = [(b[2], b[0]) for b in bones if b[2] is not None and ik_bone(bones, b[2]) is not None]
+    for _ in range(min(3, len(pairs))):
+        root, eff = pairs[rng.int(0, len(pairs) - 1)]
+        ch = ik_from_skeleton(bones, root, eff)
+        if ch is None:
+            continue
+        ids, joints = ch
+        k = rng.int(0, 4)
+        if k == 0:
+            joints = [joint_preset(T, "human_shoulder", j[2], j[3]) for j in joints[:1]] + \
+                     [joint_preset(T, "human_knee", j[2], j[3]) for j in joints[1:]]
+        elif k == 1:
+            joints = joints[:1]
+        out.append((ids, joints))
+    if bones:
+        ids = [b[0] for b in bones]
+        out.append(([ids[0]], [ik_free_joint(b"j", ids[0], ids[0])]))
+        if len(ids) >= 3:
+            out.append((ids[:3], []))
+            out.append(([ids[2], ids[0]], []))
+    return out
+
+
+def ik_two_bone_targets(T, P, rng, geom, ids):
+    """(target, pole) pairs for a chain: reachable draws, the reach's edge (the threshold's neighbours in ulps), past
+    the reach, the root itself, along the rest axis, non-finite targets; poles absent, drawn, along the target line
+    (no bend plane), opposite, at the root, non-finite."""
+    r = T.rnd
+    if geom is None or len(ids) != 2:
+        return [((r(0.5), r(0.5), 0.0), None)]
+    la, lb = geom[1][0], geom[1][1]
+    root = geom[0][0]
+    eps = rs.decimal_to("0.000001", T.width)
+    edge = r(r(la + lb) - eps)
+
+    def unit():
+        return gl.vec3_normalize(P, tuple(r(rng.uniform(-1, 1)) for _ in range(3)))
+    out = []
+    for _ in range(3):
+        u = unit()
+        out.append((gl.vec3_add(P, root, gl.vec3_scale(P, u, r(rng.uniform(0.05, 0.95) * (la + lb)))), None))
+    u = unit()
+    s = edge
+    for _ in range(3):
+        s = T.next_down(s)
+    for _ in range(7):
+        out.append((gl.vec3_add(P, root, gl.vec3_scale(P, u, s)), None))
+        s = T.next_up(s)
+    out.append((gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(1.5 * (la + lb) + 0.1))), None))
+    out.append((root, None))
+    rest = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, geom[0][1], geom[0][0]))
+    out.append((gl.vec3_add(P, root, gl.vec3_scale(P, rest, r(0.75 * (la + lb)))), None))
+    out.append(((NAN, 0.0, 0.0), None))
+    out.append(((INF, 0.0, 0.0), None))
+    tgt = gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(0.6 * (la + lb))))
+    line = gl.vec3_sub(P, tgt, root)
+    for pole in [unit(), gl.vec3_add(P, root, gl.vec3_scale(P, line, r(2.0))),
+                 gl.vec3_sub(P, root, gl.vec3_scale(P, line, r(3.0))), root, (NAN, 0.0, 0.0), (0.0, INF, 0.0)]:
+        out.append((tgt, pole))
+    return out
+
+
+def ik_two_bone_rows(m):
+    """solve_two_bone (M3 part 2), both tiers (`ik::solve_two_bone` / `ik64::…`): every chain ik_two_bone_chains gives
+    on ik.rs's fixtures, the bench's arm, the Rust tests' skeletons, allometric and drawn ones, under drawn roots, at
+    every target and pole ik_two_bone_targets gives. A solved row also gives the effector's tip after FK of its pose
+    (ik.rs's `tip_after`): the FK round trip, on every row. Class A."""
+    rng = Rng(0x696B7432)  # "ikt2"
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        fixtures = [ik_two_bone_skeleton(T), ik_three_bone_skeleton(T), ik_downward_leg(T), ik_arm(T)]
+        skels = fixtures + ik_skeletons(T, rng)[5:]
+        reached = 0
+        for si, (name, bones) in enumerate(skels):
+            if bones and max(b[0] for b in bones) >= 64:
+                continue
+            sk = sk_skeleton_tokens(T, name, bones)
+            for ids, joints in ik_two_bone_chains(T, bones, rng):
+                pos, rot = fk_root_draw(T, P, rng) if rng.int(0, 2) else ((0.0, 0.0, 0.0), gl.IDENTITY)
+                geom = ik_geometry(T, P, bones, ids, pos, rot)
+                for tgt, pole in ik_two_bone_targets(T, P, rng, geom, ids):
+                    pose = ik_solve_two_bone(T, P, bones, ids, joints, tgt, pole, pos, rot)
+                    ins = sk + ik_chain_in(T, ids, joints) + [T.tok(x) for x in tgt] + [g.NONE]
+                    ins += [g.NONE] if pole is None else [T.tok(x) for x in pole]
+                    ins += [T.tok(x) for x in tuple(pos) + tuple(rot)]
+                    if pose is None:
+                        m.row(f"ik{d}::solve_two_bone", "A", ins, [g.NONE])
+                        continue
+                    tip = ik_tip_after(P, bones, pose, ids[1], pos, rot)
+                    # The round trip holds for free joints under a unit root rotation (glam's inverse is the
+                    # conjugate, so an unnormalized root scales the frames, in Rust as here) with no pole: a pole on
+                    # the root → target line leaves a rounding residual that try_normalize accepts, so 1.2.0 bends
+                    # toward noise and the elbow leaves the circle (port-parity.md §29).
+                    free = all(j[1] == 0 and j[4] == (None, None, None) for j in joints) and len(joints) == 2
+                    unit_root = abs(math.sqrt(sum(x * x for x in rot)) - 1.0) < 1e-5 and gl.vec3_is_finite(pos)
+                    # And only in the reachable shell: a target nearer the root than |a − b| gets 1.2.0's documented
+                    # best-effort fold toward it.
+                    geo = ik_geometry(T, P, bones, ids, pos, rot)
+                    dist = gl.vec3_length(P, gl.vec3_sub(P, tgt, geo[0][0]))
+                    shell = dist >= abs(geo[1][0] - geo[1][1]) + 1e-3
+                    # Nor with the target (nearly) along the first bone's rest direction: unless exactly along it,
+                    # rounding leaves a residual try_normalize accepts, and 1.2.0 bends toward noise (§29).
+                    rest = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, geo[0][1], geo[0][0]))
+                    tdir = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, tgt, geo[0][0]))
+                    shell = shell and abs(gl.vec3_dot(P, rest, tdir)) < 1.0 - 1e-4
+                    if si < len(fixtures) and free and unit_root and pole is None and shell and gl.vec3_is_finite(tip):
+                        miss = gl.vec3_length(P, gl.vec3_sub(P, tip, tgt))
+                        if miss > 1e-3 * max(1.0, gl.vec3_length(P, tgt)):
+                            raise SystemExit(f"gen: two-bone FK round trip misses by {miss} ({name}, {ids}, {tgt})")
+                        reached += 1
+                    m.row(f"ik{d}::solve_two_bone", "A", ins, pose_out(T, pose) + [T.tok(x) for x in tip])
+        if reached < 20:
+            raise SystemExit(f"gen: only {reached} two-bone round trips checked")
+
+
+def ik_chain_in(T, ids, joints):
+    """A chain as row inputs: its id count and ids, its joint count and each joint (jt_joint_tokens)."""
+    return [g.v(len(ids))] + [g.i(k) for k in ids] + [g.v(len(joints))] + [t for j in joints for t in jt_joint_tokens(T, j)]
 
 
 def ik_debug_rows(both, rng):

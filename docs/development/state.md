@@ -44,9 +44,19 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2c part 1: forward kinematics (`WorldTransforms`, reused; the world center of mass) | done 2026-12-03 |
 | M2c part 2: the body (`muscles` at M4) | done 2026-12-03: **M2c complete** |
 | M3 part 1: the IK chain, the target, the chain geometry; the work-table pool | done 2026-12-03 |
-| M3 part 2: the two-bone solver, `ik_two_bone` | next |
-| M3 part 3: FABRIK, the two FABRIK twins | — |
+| M3 part 2: the two-bone solver, `ik_two_bone` | done 2026-12-03 |
+| M3 part 3: FABRIK, the two FABRIK twins | next |
 | M4–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M3 part 2, 2026-12-03** (`port-parity.md` §29):
+- **The two-bone solver:** `shar_solve_two_bone`, 1.2.0's line by line, into a caller's reused pose (Ok(1) / Ok(0) for
+  Rust's Option), both tiers.
+- **Rows:** 3,465, all ok on the first run (the corpus is 233,070), every solved row with its effector tip after FK;
+  seven mutations fail 3,345. ik.rs's eight two-bone tests are ported (99 of 244); `tests/ik.tcyr` 34 assertions per
+  tier. The round-trip check found 1.2.0 bending toward rounding noise when the bend plane degenerates (a pole on the
+  target line, a target nearly along the rest direction); the port does the same, and the rows pin it.
+- **Bench:** `ik_two_bone` 4.9 µs (f32), 4.8 µs (f64), against Rust's 444 ns.
+- **Gates:** every step exits 0 in 892 s under outside load (coverage 427 of 427).
 
 **M3 part 1, 2026-12-03** (`port-parity.md` §28):
 - **The chain:** `SharIKChain` (`new`, `from_skeleton` with 1.2.0's cycle guard, `total_length`, `clone`, `drop`,
@@ -512,7 +522,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M3 part 2: `solve_two_bone` (the law of cosines, the pole or the rest bend side, the unreachable test at the sum
-of the segments minus 1e-6, a target at the root folding along the rest direction) into a caller's reused pose, both
-tiers, with ik.rs's eight two-bone tests, rows on, inside and outside the reach (±1 ulp of its test) with poles
-collinear, opposite and perpendicular, the FK round-trip invariant on every solved row, and the `ik_two_bone` twin.
+M3 part 3: `solve_fabrik` (the forward and backward passes from the rest pose to the tolerance or the iteration cap,
+the reachability test with its tolerance floor, an effector orientation fixing the last bone's rotation) into a
+caller's reused pose, its positions on pool scratch, both tiers, with ik.rs's nine FABRIK tests (the malformed chains
+among them), rows on, inside and outside the reach with orientations and joint limits, the FK round trip on every
+row, and the `ik_fabrik_5_bone` and `ik_fabrik_5_bone_oriented` twins. M3 is then complete.
