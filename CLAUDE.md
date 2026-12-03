@@ -249,8 +249,9 @@ time, with logs in `build/gates/`.
     returns `SHAR_ERR_OUT_OF_MEMORY` instead of aborting (D8).
   - No `vec_push` in `src/`: it aborts the process when an allocation fails.
 - **No allocation in the hot paths** — FK, `Body` update, both IK solvers, gait and fatigue updates, muscle force.
-  `WorldTransforms` is caller-owned and reused; IK scratch comes from the shared work-table pool (D8). The global heap
-  never frees.
+  `WorldTransforms` is caller-owned and reused; IK scratch comes from the shared work-table pool (D8:
+  `_shar_scratch_take` / `_shar_scratch_give` in `src/owned.cyr`), and every claim is given back on every return path
+  (the parity harness fails an IK row that leaves a slot claimed). The global heap never frees.
 
 ### Float hygiene (both tiers)
 

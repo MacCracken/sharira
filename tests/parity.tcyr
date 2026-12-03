@@ -82,6 +82,7 @@ include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
 include "src/body.cyr"
+include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
@@ -92,6 +93,7 @@ include "src/f64/allometry.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
 include "src/f64/body.cyr"
+include "src/f64/ik.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -640,6 +642,10 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     if (pk > 100) { return _par_ptext64(sb, pk - 100, alt); }
     if (pk > 0) { return _par_ptext32(sb, pk, alt); }
     if (_par_eq(fp, fl, "Debug<BodyPlan>") == 1) { return shar_body_plan_debug(sb, _par_in(0)); }
+    if (_par_eq(fp, fl, "Debug<IKChain>") == 1) { return _par_ikdbg32(sb, 1, alt); }
+    if (_par_eq(fp, fl, "Debug<IKTarget>") == 1) { return _par_ikdbg32(sb, 2, alt); }
+    if (_par_eq(fp, fl, "Debug<IKChain64>") == 1) { return _par_ikdbg64(sb, 1, alt); }
+    if (_par_eq(fp, fl, "Debug<IKTarget64>") == 1) { return _par_ikdbg64(sb, 2, alt); }
     if (_par_eq(fp, fl, "Debug<Body>") == 1) { return _par_bodyrow32(2 + alt, sb); }
     if (_par_eq(fp, fl, "Debug<Body64>") == 1) { return _par_bodyrow64(2 + alt, sb); }
     var kk = _par_kin_kind(fp, fl);
@@ -3810,6 +3816,434 @@ fn _par_body(fp, fl): i64 {
     return r;
 }
 
+# ── ik rows (M3: src/ik.cyr and its generated twin) ───────────────────────────────────────────────
+
+# Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
+fn _par_joint32_out(j: *SharJoint) {
+    _par_got_text(j.name, j.name_len);
+    _par_got_i(j.joint_type);
+    _par_got_i(j.parent_bone);
+    _par_got_i(j.child_bone);
+    _par_limits32_out(_shar_joint_limits_at(j));
+    var k: f32 = j.stiffness;
+    var c: f32 = j.damping;
+    _par_got_g(load32(&k));
+    _par_got_g(load32(&c));
+    return 0;
+}
+
+# Reads a chain's ids from input k (its count, then each) into c (no joints). Returns the index after them, or -1.
+fn _par_ik32_ids(c: *SharIKChain, k): i64 {
+    var n = _par_in(k);
+    var t, e = shar_ik_chain_new(c, 0, 0, 0, 0);
+    if (t == Err) { return 0 - 1; }
+    var i = 0;
+    while (i < n) {
+        if (_shar_ik_chain_push_id(c, _par_in(k + 1 + i)) != SHAR_ERR_NONE) { return 0 - 1; }
+        i = i + 1;
+    }
+    return k + 1 + n;
+}
+
+# One f32-tier ik row after its tier's prefix: fp, fl name the function (`IKChain::from_skeleton`, `ik::geometry`, …).
+fn _par_ik32(fp, fl): i64 {
+    var mine = 0;
+    if (fl > 4 && memeq(fp, "ik::", 4) == 1) { mine = 1; }
+    if (fl > 9 && memeq(fp, "IKChain::", 9) == 1) { mine = 1; }
+    if (mine == 0) { return 0; }
+    if (_par_eq(fp, fl, "ik::rotation_between") == 1) {
+        var a: SharVec3;
+        var b: SharVec3;
+        var q: SharQuat;
+        _par_vin(&a, 0, 3);
+        _par_vin(&b, 3, 3);
+        _shar_ik_rotation_between(&q, &a, &b);
+        _par_vout(&q, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ik::any_perpendicular") == 1) {
+        var v: SharVec3;
+        var w: SharVec3;
+        _par_vin(&v, 0, 3);
+        _shar_ik_any_perpendicular(&w, &v);
+        _par_vout(&w, 3);
+        return 1;
+    }
+    var s: SharSkeleton;
+    var k = _par_skel32(&s);
+    if (k < 0) { return 0 - 1; }
+    var r = 0;
+    var c: SharIKChain;
+    if (_par_eq(fp, fl, "IKChain::from_skeleton") == 1) {
+        var t, got = shar_ik_chain_from_skeleton(&c, &s, _par_in(k), _par_in(k + 1));
+        if (t == Err) { return 0 - 1; }
+        if (got == 0) {
+            _par_got_none();
+        } else {
+            var n = shar_ik_chain_len(&c);
+            _par_got_seq(n);
+            var i = 0;
+            while (i < n) {
+                _par_got_i(shar_ik_chain_bone_id_at(&c, i));
+                i = i + 1;
+            }
+            var nj = shar_ik_chain_joint_count(&c);
+            _par_got_seq(nj);
+            i = 0;
+            while (i < nj) {
+                _par_joint32_out(shar_ik_chain_joint_at(&c, i));
+                i = i + 1;
+            }
+            shar_ik_chain_drop(&c);
+        }
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "IKChain::total_length") == 1) {
+        if (_par_ik32_ids(&c, k) < 0) { return 0 - 1; }
+        var tl: f32 = shar_ik_chain_total_length(&c, &s);
+        _par_got_g(load32(&tl));
+        shar_ik_chain_drop(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "ik::geometry") == 1 || _par_eq(fp, fl, "ik::to_pose") == 1) {
+        k = _par_ik32_ids(&c, k);
+        if (k < 0) { return 0 - 1; }
+        var pos: SharVec3;
+        var rot: SharQuat;
+        _par_vin(&pos, k, 3);
+        _par_vin(&rot, k + 3, 4);
+        k = k + 7;
+        var g: SharIKGeometry;
+        var ok = _shar_ik_geometry_new(&g, &c, &s, &pos, &rot);
+        if (ok < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "ik::geometry") == 1) {
+            if (ok == 0) {
+                _par_got_none();
+            } else {
+                var n2 = g.n;
+                _par_got_seq(n2 + 1);
+                var j = 0;
+                while (j <= n2) {
+                    _par_vout(_shar_ik_segment_position_at(_shar_ik_segment_at(g.seg, j)), 3);
+                    j = j + 1;
+                }
+                j = 0;
+                while (j < n2) {
+                    var sg: *SharIKSegment = _shar_ik_segment_at(g.seg, j);
+                    var len: f32 = sg.length;
+                    _par_got_g(load32(&len));
+                    j = j + 1;
+                }
+                j = 0;
+                while (j < n2) {
+                    _par_vout(_shar_ik_segment_axis_at(_shar_ik_segment_at(g.seg, j)), 3);
+                    j = j + 1;
+                }
+                _par_vout(_shar_ik_geometry_parent_rotation_at(&g), 4);
+            }
+        } else {
+            if (ok == 0) { return 0 - 1; }
+            var nj2 = _par_in(k);
+            k = k + 1;
+            var jj = 0;
+            while (jj < nj2) {
+                var jt: SharJoint;
+                if (_par_jbuild32_at(&jt, k) < 0) { return 0 - 1; }
+                if (_shar_ik_chain_push_joint(&c, &jt) != SHAR_ERR_NONE) { return 0 - 1; }
+                k = k + 15;
+                jj = jj + 1;
+            }
+            var pbuf[1024];
+            var np = g.n + 1;
+            var q = 0;
+            while (q < np) {
+                _par_vin(_shar_vec3_at(&pbuf, q), k + 3 * q, 3);
+                q = q + 1;
+            }
+            k = k + 3 * np;
+            var eff: SharQuat;
+            var effp = 0;
+            if (load64(_par_in_k + 8 * k) != 110) {
+                _par_vin(&eff, k, 4);
+                effp = &eff;
+            }
+            var pose: SharPose;
+            var tp, ep = shar_pose_rest(&pose, 0);
+            if (_shar_ik_to_pose(&pose, &g, &c, &s, &pbuf, effp) != 1) { return 0 - 1; }
+            _par_pose32_out(&pose);
+            shar_pose_drop(&pose);
+        }
+        _shar_ik_geometry_free(&g);
+        shar_ik_chain_drop(&c);
+        r = 1;
+    }
+    shar_skeleton_drop(&s);
+    return r;
+}
+
+# Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
+fn _par_joint64_out(j: *Shar64Joint) {
+    _par_got_text(j.name, j.name_len);
+    _par_got_i(j.joint_type);
+    _par_got_i(j.parent_bone);
+    _par_got_i(j.child_bone);
+    _par_limits64_out(_shar64_joint_limits_at(j));
+    var k: f64 = j.stiffness;
+    var c: f64 = j.damping;
+    _par_got_f(load64(&k));
+    _par_got_f(load64(&c));
+    return 0;
+}
+
+# Reads a chain's ids from input k (its count, then each) into c (no joints). Returns the index after them, or -1.
+fn _par_ik64_ids(c: *Shar64IKChain, k): i64 {
+    var n = _par_in(k);
+    var t, e = shar64_ik_chain_new(c, 0, 0, 0, 0);
+    if (t == Err) { return 0 - 1; }
+    var i = 0;
+    while (i < n) {
+        if (_shar64_ik_chain_push_id(c, _par_in(k + 1 + i)) != SHAR_ERR_NONE) { return 0 - 1; }
+        i = i + 1;
+    }
+    return k + 1 + n;
+}
+
+# One f64-tier ik row after its tier's prefix: fp, fl name the function (`IKChain::from_skeleton`, `ik::geometry`, …).
+fn _par_ik64(fp, fl): i64 {
+    var mine = 0;
+    if (fl > 6 && memeq(fp, "ik64::", 6) == 1) { mine = 1; }
+    if (fl > 11 && memeq(fp, "IKChain64::", 11) == 1) { mine = 1; }
+    if (mine == 0) { return 0; }
+    if (_par_eq(fp, fl, "ik64::rotation_between") == 1) {
+        var a: Shar64Vec3;
+        var b: Shar64Vec3;
+        var q: Shar64Quat;
+        _par_vin64(&a, 0, 3);
+        _par_vin64(&b, 3, 3);
+        _shar64_ik_rotation_between(&q, &a, &b);
+        _par_vout64(&q, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ik64::any_perpendicular") == 1) {
+        var v: Shar64Vec3;
+        var w: Shar64Vec3;
+        _par_vin64(&v, 0, 3);
+        _shar64_ik_any_perpendicular(&w, &v);
+        _par_vout64(&w, 3);
+        return 1;
+    }
+    var s: Shar64Skeleton;
+    var k = _par_skel64(&s);
+    if (k < 0) { return 0 - 1; }
+    var r = 0;
+    var c: Shar64IKChain;
+    if (_par_eq(fp, fl, "IKChain64::from_skeleton") == 1) {
+        var t, got = shar64_ik_chain_from_skeleton(&c, &s, _par_in(k), _par_in(k + 1));
+        if (t == Err) { return 0 - 1; }
+        if (got == 0) {
+            _par_got_none();
+        } else {
+            var n = shar64_ik_chain_len(&c);
+            _par_got_seq(n);
+            var i = 0;
+            while (i < n) {
+                _par_got_i(shar64_ik_chain_bone_id_at(&c, i));
+                i = i + 1;
+            }
+            var nj = shar64_ik_chain_joint_count(&c);
+            _par_got_seq(nj);
+            i = 0;
+            while (i < nj) {
+                _par_joint64_out(shar64_ik_chain_joint_at(&c, i));
+                i = i + 1;
+            }
+            shar64_ik_chain_drop(&c);
+        }
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "IKChain64::total_length") == 1) {
+        if (_par_ik64_ids(&c, k) < 0) { return 0 - 1; }
+        var tl: f64 = shar64_ik_chain_total_length(&c, &s);
+        _par_got_f(load64(&tl));
+        shar64_ik_chain_drop(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "ik64::geometry") == 1 || _par_eq(fp, fl, "ik64::to_pose") == 1) {
+        k = _par_ik64_ids(&c, k);
+        if (k < 0) { return 0 - 1; }
+        var pos: Shar64Vec3;
+        var rot: Shar64Quat;
+        _par_vin64(&pos, k, 3);
+        _par_vin64(&rot, k + 3, 4);
+        k = k + 7;
+        var g: Shar64IKGeometry;
+        var ok = _shar64_ik_geometry_new(&g, &c, &s, &pos, &rot);
+        if (ok < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "ik64::geometry") == 1) {
+            if (ok == 0) {
+                _par_got_none();
+            } else {
+                var n2 = g.n;
+                _par_got_seq(n2 + 1);
+                var j = 0;
+                while (j <= n2) {
+                    _par_vout64(_shar64_ik_segment_position_at(_shar64_ik_segment_at(g.seg, j)), 3);
+                    j = j + 1;
+                }
+                j = 0;
+                while (j < n2) {
+                    var sg: *Shar64IKSegment = _shar64_ik_segment_at(g.seg, j);
+                    var len: f64 = sg.length;
+                    _par_got_f(load64(&len));
+                    j = j + 1;
+                }
+                j = 0;
+                while (j < n2) {
+                    _par_vout64(_shar64_ik_segment_axis_at(_shar64_ik_segment_at(g.seg, j)), 3);
+                    j = j + 1;
+                }
+                _par_vout64(_shar64_ik_geometry_parent_rotation_at(&g), 4);
+            }
+        } else {
+            if (ok == 0) { return 0 - 1; }
+            var nj2 = _par_in(k);
+            k = k + 1;
+            var jj = 0;
+            while (jj < nj2) {
+                var jt: Shar64Joint;
+                if (_par_jbuild64_at(&jt, k) < 0) { return 0 - 1; }
+                if (_shar64_ik_chain_push_joint(&c, &jt) != SHAR_ERR_NONE) { return 0 - 1; }
+                k = k + 15;
+                jj = jj + 1;
+            }
+            var pbuf[1024];
+            var np = g.n + 1;
+            var q = 0;
+            while (q < np) {
+                _par_vin64(_shar64_vec3_at(&pbuf, q), k + 3 * q, 3);
+                q = q + 1;
+            }
+            k = k + 3 * np;
+            var eff: Shar64Quat;
+            var effp = 0;
+            if (load64(_par_in_k + 8 * k) != 110) {
+                _par_vin64(&eff, k, 4);
+                effp = &eff;
+            }
+            var pose: Shar64Pose;
+            var tp, ep = shar64_pose_rest(&pose, 0);
+            if (_shar64_ik_to_pose(&pose, &g, &c, &s, &pbuf, effp) != 1) { return 0 - 1; }
+            _par_pose64_out(&pose);
+            shar64_pose_drop(&pose);
+        }
+        _shar64_ik_geometry_free(&g);
+        shar64_ik_chain_drop(&c);
+        r = 1;
+    }
+    shar64_skeleton_drop(&s);
+    return r;
+}
+
+# Writes the Debug of an IKChain or IKTarget a debug row's inputs give (which 1 / 2), in the form alt. Returns its
+# length, or -1.
+fn _par_ikdbg32(sb, which, alt): i64 {
+    if (which == 2) {
+        var pos: SharVec3;
+        var ori: SharQuat;
+        var pole: SharVec3;
+        _par_vin(&pos, 0, 3);
+        var k = 3;
+        var op = 0;
+        if (load64(_par_in_k + 8 * k) != 110) {
+            _par_vin(&ori, k, 4);
+            op = &ori;
+            k = k + 4;
+        } else {
+            k = k + 1;
+        }
+        var pp = 0;
+        if (load64(_par_in_k + 8 * k) != 110) {
+            _par_vin(&pole, k, 3);
+            pp = &pole;
+        }
+        var t: SharIKTarget;
+        shar_ik_target_new(&t, &pos, op, pp);
+        return shar_ik_target_debug(sb, &t, alt, 0);
+    }
+    var c: SharIKChain;
+    var k2 = _par_ik32_ids(&c, 0);
+    if (k2 < 0) { return 0 - 1; }
+    var nj = _par_in(k2);
+    k2 = k2 + 1;
+    var i = 0;
+    while (i < nj) {
+        var j: SharJoint;
+        if (_par_jbuild32_at(&j, k2) < 0) { return 0 - 1; }
+        if (_shar_ik_chain_push_joint(&c, &j) != SHAR_ERR_NONE) { return 0 - 1; }
+        k2 = k2 + 15;
+        i = i + 1;
+    }
+    var r = shar_ik_chain_debug(sb, &c, alt, 0);
+    shar_ik_chain_drop(&c);
+    return r;
+}
+
+# Writes the Debug of an IKChain or IKTarget a debug row's inputs give (which 1 / 2), in the form alt. Returns its
+# length, or -1.
+fn _par_ikdbg64(sb, which, alt): i64 {
+    if (which == 2) {
+        var pos: Shar64Vec3;
+        var ori: Shar64Quat;
+        var pole: Shar64Vec3;
+        _par_vin64(&pos, 0, 3);
+        var k = 3;
+        var op = 0;
+        if (load64(_par_in_k + 8 * k) != 110) {
+            _par_vin64(&ori, k, 4);
+            op = &ori;
+            k = k + 4;
+        } else {
+            k = k + 1;
+        }
+        var pp = 0;
+        if (load64(_par_in_k + 8 * k) != 110) {
+            _par_vin64(&pole, k, 3);
+            pp = &pole;
+        }
+        var t: Shar64IKTarget;
+        shar64_ik_target_new(&t, &pos, op, pp);
+        return shar64_ik_target_debug(sb, &t, alt, 0);
+    }
+    var c: Shar64IKChain;
+    var k2 = _par_ik64_ids(&c, 0);
+    if (k2 < 0) { return 0 - 1; }
+    var nj = _par_in(k2);
+    k2 = k2 + 1;
+    var i = 0;
+    while (i < nj) {
+        var j: Shar64Joint;
+        if (_par_jbuild64_at(&j, k2) < 0) { return 0 - 1; }
+        if (_shar64_ik_chain_push_joint(&c, &j) != SHAR_ERR_NONE) { return 0 - 1; }
+        k2 = k2 + 15;
+        i = i + 1;
+    }
+    var r = shar64_ik_chain_debug(sb, &c, alt, 0);
+    shar64_ik_chain_drop(&c);
+    return r;
+}
+
+# One `ik` row, its events silenced as the skeleton rows' are. A row is unusable (-1) when it leaves a scratch slot
+# claimed: every IK call gives its scratch back.
+fn _par_ik(fp, fl): i64 {
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = _par_ik32(fp, fl);
+    if (r == 0) { r = _par_ik64(fp, fl); }
+    sakshi_set_level(level);
+    if (_shar_scratch_claimed() != 0) { return 0 - 1; }
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -3835,6 +4269,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "morphology") == 1) { return _par_morphology(fp, fl); }
     if (_par_eq(mp, ml, "kinematics") == 1) { return _par_kinematics(fp, fl); }
     if (_par_eq(mp, ml, "body") == 1) { return _par_body(fp, fl); }
+    if (_par_eq(mp, ml, "ik") == 1) { return _par_ik(fp, fl); }
     return 0;
 }
 

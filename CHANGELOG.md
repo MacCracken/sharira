@@ -34,6 +34,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **layout.py** (M2a part 2a): an array helper whose name is already a field helper's takes `_item_at`
   (`_shar_joint_limits_item_at`); no earlier name changes. `scripts/surface_parity.py` drops ported modules from its
   schedule.
+- **layout.py** (M3 part 1): `snake` ends an acronym where a capitalized word starts (`SharIKChain` → `ik_chain`, D4's
+  name); every earlier helper is unchanged.
 - **gen.py** (M2b part 3): preset data skips `Vec::new()` fields and evaluates a field written as an expression of
   literals (`tall`'s `1.15 * 1.15 * 1.15`) at each width; `rustsrc.struct_fields` reads shorthand fields
   (`Self { bone_id, … }`). The data files' headers gain a sentence; no constant changes.
@@ -53,6 +55,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **ik, the chain and its geometry** (M3 part 1), both tiers.
+  - `SharIKChain` (`new`, `from_skeleton` with 1.2.0's cycle guard, `total_length`, `clone`, `drop`, Debug) and
+    `SharIKTarget` (Debug).
+  - 1.2.0's private chain geometry, `to_pose`, `rotation_between` and `any_perpendicular`, which the solvers (parts 2
+    and 3) build on.
+  - 5,462 rows, all ok; eight mutations fail 2,402. ik.rs's four chain tests are ported.
+- **owned**: the work-table pool (kimiya's ADR 0007 on the freelist: 8 grow-only buffers claimed atomically, an
+  overflow block freed on return), for IK's per-call scratch (D8); `src/pose.cyr` gains `_shar_pose_reset`, a rest
+  pose written into reused storage. The stdlib's `atomic` joins `[deps]` (already vendored; the lock is unchanged).
 - **body** (M2c part 2), both tiers.
   - `SharBody` owns its skeleton, pose and joints, and keeps its world transforms and center of mass as reused storage
     behind presence flags: `update` allocates nothing after its first call.

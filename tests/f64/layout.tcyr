@@ -30,6 +30,7 @@ include "src/morphology_data.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
 include "src/f64/body.cyr"
+include "src/f64/ik.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -676,6 +677,152 @@ fn main() {
     assert_eq(_shar64_body_transforms_at(m_Shar64Body), m_Shar64Body + 168, "_shar64_body_transforms_at");
     assert_eq(_shar64_body_center_of_mass_at(m_Shar64Body), m_Shar64Body + 240, "_shar64_body_center_of_mass_at");
     assert_eq(_shar64_body_at(m_Shar64Body, 3), m_Shar64Body + 792, "_shar64_body_at(base, 3)");
+    assert_eq(sizeof(Shar64IKChain), 88, "sizeof(Shar64IKChain)");
+    var m_Shar64IKChain = alloc(96);
+    var p_Shar64IKChain: *Shar64IKChain = _shar64_ik_chain_at(m_Shar64IKChain, 0);
+    p_Shar64IKChain.bone_ids.data = 91;
+    assert_eq(load64(m_Shar64IKChain + 0), 91, "Shar64IKChain.bone_ids.data at 0");
+    p_Shar64IKChain.bone_ids.len = 92;
+    assert_eq(load64(m_Shar64IKChain + 8), 92, "Shar64IKChain.bone_ids.len at 8");
+    p_Shar64IKChain.bone_ids.cap = 93;
+    assert_eq(load64(m_Shar64IKChain + 16), 93, "Shar64IKChain.bone_ids.cap at 16");
+    p_Shar64IKChain.bone_ids.stride = 94;
+    assert_eq(load64(m_Shar64IKChain + 24), 94, "Shar64IKChain.bone_ids.stride at 24");
+    p_Shar64IKChain.joints.data = 95;
+    assert_eq(load64(m_Shar64IKChain + 32), 95, "Shar64IKChain.joints.data at 32");
+    p_Shar64IKChain.joints.len = 96;
+    assert_eq(load64(m_Shar64IKChain + 40), 96, "Shar64IKChain.joints.len at 40");
+    p_Shar64IKChain.joints.cap = 97;
+    assert_eq(load64(m_Shar64IKChain + 48), 97, "Shar64IKChain.joints.cap at 48");
+    p_Shar64IKChain.joints.stride = 98;
+    assert_eq(load64(m_Shar64IKChain + 56), 98, "Shar64IKChain.joints.stride at 56");
+    p_Shar64IKChain.names.head = 99;
+    assert_eq(load64(m_Shar64IKChain + 64), 99, "Shar64IKChain.names.head at 64");
+    p_Shar64IKChain.names.used = 100;
+    assert_eq(load64(m_Shar64IKChain + 72), 100, "Shar64IKChain.names.used at 72");
+    p_Shar64IKChain.names.size = 101;
+    assert_eq(load64(m_Shar64IKChain + 80), 101, "Shar64IKChain.names.size at 80");
+    assert_eq(_shar64_ik_chain_bone_ids_at(m_Shar64IKChain), m_Shar64IKChain + 0, "_shar64_ik_chain_bone_ids_at");
+    assert_eq(_shar64_ik_chain_joints_at(m_Shar64IKChain), m_Shar64IKChain + 32, "_shar64_ik_chain_joints_at");
+    assert_eq(_shar64_ik_chain_names_at(m_Shar64IKChain), m_Shar64IKChain + 64, "_shar64_ik_chain_names_at");
+    assert_eq(_shar64_ik_chain_at(m_Shar64IKChain, 3), m_Shar64IKChain + 264, "_shar64_ik_chain_at(base, 3)");
+    assert_eq(sizeof(Shar64IKTarget), 96, "sizeof(Shar64IKTarget)");
+    var m_Shar64IKTarget = alloc(104);
+    var p_Shar64IKTarget: *Shar64IKTarget = _shar64_ik_target_at(m_Shar64IKTarget, 0);
+    var vShar64IKTarget1: f64 = 1.5;
+    p_Shar64IKTarget.position.x = vShar64IKTarget1;
+    var wShar64IKTarget1: f64 = 1.5;
+    assert_eq(load64(m_Shar64IKTarget + 0), load64(&wShar64IKTarget1), "Shar64IKTarget.position.x at 0");
+    var vShar64IKTarget2: f64 = 2.5;
+    p_Shar64IKTarget.position.y = vShar64IKTarget2;
+    var wShar64IKTarget2: f64 = 2.5;
+    assert_eq(load64(m_Shar64IKTarget + 8), load64(&wShar64IKTarget2), "Shar64IKTarget.position.y at 8");
+    var vShar64IKTarget3: f64 = 3.5;
+    p_Shar64IKTarget.position.z = vShar64IKTarget3;
+    var wShar64IKTarget3: f64 = 3.5;
+    assert_eq(load64(m_Shar64IKTarget + 16), load64(&wShar64IKTarget3), "Shar64IKTarget.position.z at 16");
+    p_Shar64IKTarget.has_orientation = 94;
+    assert_eq(load64(m_Shar64IKTarget + 24), 94, "Shar64IKTarget.has_orientation at 24");
+    var vShar64IKTarget5: f64 = 5.5;
+    p_Shar64IKTarget.orientation.x = vShar64IKTarget5;
+    var wShar64IKTarget5: f64 = 5.5;
+    assert_eq(load64(m_Shar64IKTarget + 32), load64(&wShar64IKTarget5), "Shar64IKTarget.orientation.x at 32");
+    var vShar64IKTarget6: f64 = 6.5;
+    p_Shar64IKTarget.orientation.y = vShar64IKTarget6;
+    var wShar64IKTarget6: f64 = 6.5;
+    assert_eq(load64(m_Shar64IKTarget + 40), load64(&wShar64IKTarget6), "Shar64IKTarget.orientation.y at 40");
+    var vShar64IKTarget7: f64 = 7.5;
+    p_Shar64IKTarget.orientation.z = vShar64IKTarget7;
+    var wShar64IKTarget7: f64 = 7.5;
+    assert_eq(load64(m_Shar64IKTarget + 48), load64(&wShar64IKTarget7), "Shar64IKTarget.orientation.z at 48");
+    var vShar64IKTarget8: f64 = 8.5;
+    p_Shar64IKTarget.orientation.w = vShar64IKTarget8;
+    var wShar64IKTarget8: f64 = 8.5;
+    assert_eq(load64(m_Shar64IKTarget + 56), load64(&wShar64IKTarget8), "Shar64IKTarget.orientation.w at 56");
+    p_Shar64IKTarget.has_pole_vector = 99;
+    assert_eq(load64(m_Shar64IKTarget + 64), 99, "Shar64IKTarget.has_pole_vector at 64");
+    var vShar64IKTarget10: f64 = 10.5;
+    p_Shar64IKTarget.pole_vector.x = vShar64IKTarget10;
+    var wShar64IKTarget10: f64 = 10.5;
+    assert_eq(load64(m_Shar64IKTarget + 72), load64(&wShar64IKTarget10), "Shar64IKTarget.pole_vector.x at 72");
+    var vShar64IKTarget11: f64 = 11.5;
+    p_Shar64IKTarget.pole_vector.y = vShar64IKTarget11;
+    var wShar64IKTarget11: f64 = 11.5;
+    assert_eq(load64(m_Shar64IKTarget + 80), load64(&wShar64IKTarget11), "Shar64IKTarget.pole_vector.y at 80");
+    var vShar64IKTarget12: f64 = 12.5;
+    p_Shar64IKTarget.pole_vector.z = vShar64IKTarget12;
+    var wShar64IKTarget12: f64 = 12.5;
+    assert_eq(load64(m_Shar64IKTarget + 88), load64(&wShar64IKTarget12), "Shar64IKTarget.pole_vector.z at 88");
+    assert_eq(_shar64_ik_target_position_at(m_Shar64IKTarget), m_Shar64IKTarget + 0, "_shar64_ik_target_position_at");
+    assert_eq(_shar64_ik_target_orientation_at(m_Shar64IKTarget), m_Shar64IKTarget + 32,
+      "_shar64_ik_target_orientation_at");
+    assert_eq(_shar64_ik_target_pole_vector_at(m_Shar64IKTarget), m_Shar64IKTarget + 72,
+      "_shar64_ik_target_pole_vector_at");
+    assert_eq(_shar64_ik_target_at(m_Shar64IKTarget, 3), m_Shar64IKTarget + 288, "_shar64_ik_target_at(base, 3)");
+    assert_eq(sizeof(Shar64IKSegment), 56, "sizeof(Shar64IKSegment)");
+    var m_Shar64IKSegment = alloc(64);
+    var p_Shar64IKSegment: *Shar64IKSegment = _shar64_ik_segment_at(m_Shar64IKSegment, 0);
+    var vShar64IKSegment1: f64 = 1.5;
+    p_Shar64IKSegment.position.x = vShar64IKSegment1;
+    var wShar64IKSegment1: f64 = 1.5;
+    assert_eq(load64(m_Shar64IKSegment + 0), load64(&wShar64IKSegment1), "Shar64IKSegment.position.x at 0");
+    var vShar64IKSegment2: f64 = 2.5;
+    p_Shar64IKSegment.position.y = vShar64IKSegment2;
+    var wShar64IKSegment2: f64 = 2.5;
+    assert_eq(load64(m_Shar64IKSegment + 8), load64(&wShar64IKSegment2), "Shar64IKSegment.position.y at 8");
+    var vShar64IKSegment3: f64 = 3.5;
+    p_Shar64IKSegment.position.z = vShar64IKSegment3;
+    var wShar64IKSegment3: f64 = 3.5;
+    assert_eq(load64(m_Shar64IKSegment + 16), load64(&wShar64IKSegment3), "Shar64IKSegment.position.z at 16");
+    var vShar64IKSegment4: f64 = 4.5;
+    p_Shar64IKSegment.length = vShar64IKSegment4;
+    var wShar64IKSegment4: f64 = 4.5;
+    assert_eq(load64(m_Shar64IKSegment + 24), load64(&wShar64IKSegment4), "Shar64IKSegment.length at 24");
+    var vShar64IKSegment5: f64 = 5.5;
+    p_Shar64IKSegment.axis.x = vShar64IKSegment5;
+    var wShar64IKSegment5: f64 = 5.5;
+    assert_eq(load64(m_Shar64IKSegment + 32), load64(&wShar64IKSegment5), "Shar64IKSegment.axis.x at 32");
+    var vShar64IKSegment6: f64 = 6.5;
+    p_Shar64IKSegment.axis.y = vShar64IKSegment6;
+    var wShar64IKSegment6: f64 = 6.5;
+    assert_eq(load64(m_Shar64IKSegment + 40), load64(&wShar64IKSegment6), "Shar64IKSegment.axis.y at 40");
+    var vShar64IKSegment7: f64 = 7.5;
+    p_Shar64IKSegment.axis.z = vShar64IKSegment7;
+    var wShar64IKSegment7: f64 = 7.5;
+    assert_eq(load64(m_Shar64IKSegment + 48), load64(&wShar64IKSegment7), "Shar64IKSegment.axis.z at 48");
+    assert_eq(_shar64_ik_segment_position_at(m_Shar64IKSegment), m_Shar64IKSegment + 0,
+      "_shar64_ik_segment_position_at");
+    assert_eq(_shar64_ik_segment_axis_at(m_Shar64IKSegment), m_Shar64IKSegment + 32, "_shar64_ik_segment_axis_at");
+    assert_eq(_shar64_ik_segment_at(m_Shar64IKSegment, 3), m_Shar64IKSegment + 168, "_shar64_ik_segment_at(base, 3)");
+    assert_eq(sizeof(Shar64IKGeometry), 56, "sizeof(Shar64IKGeometry)");
+    var m_Shar64IKGeometry = alloc(64);
+    var p_Shar64IKGeometry: *Shar64IKGeometry = _shar64_ik_geometry_at(m_Shar64IKGeometry, 0);
+    p_Shar64IKGeometry.n = 91;
+    assert_eq(load64(m_Shar64IKGeometry + 0), 91, "Shar64IKGeometry.n at 0");
+    p_Shar64IKGeometry.seg = 92;
+    assert_eq(load64(m_Shar64IKGeometry + 8), 92, "Shar64IKGeometry.seg at 8");
+    p_Shar64IKGeometry.slot = 93;
+    assert_eq(load64(m_Shar64IKGeometry + 16), 93, "Shar64IKGeometry.slot at 16");
+    var vShar64IKGeometry4: f64 = 4.5;
+    p_Shar64IKGeometry.parent_rotation.x = vShar64IKGeometry4;
+    var wShar64IKGeometry4: f64 = 4.5;
+    assert_eq(load64(m_Shar64IKGeometry + 24), load64(&wShar64IKGeometry4), "Shar64IKGeometry.parent_rotation.x at 24");
+    var vShar64IKGeometry5: f64 = 5.5;
+    p_Shar64IKGeometry.parent_rotation.y = vShar64IKGeometry5;
+    var wShar64IKGeometry5: f64 = 5.5;
+    assert_eq(load64(m_Shar64IKGeometry + 32), load64(&wShar64IKGeometry5), "Shar64IKGeometry.parent_rotation.y at 32");
+    var vShar64IKGeometry6: f64 = 6.5;
+    p_Shar64IKGeometry.parent_rotation.z = vShar64IKGeometry6;
+    var wShar64IKGeometry6: f64 = 6.5;
+    assert_eq(load64(m_Shar64IKGeometry + 40), load64(&wShar64IKGeometry6), "Shar64IKGeometry.parent_rotation.z at 40");
+    var vShar64IKGeometry7: f64 = 7.5;
+    p_Shar64IKGeometry.parent_rotation.w = vShar64IKGeometry7;
+    var wShar64IKGeometry7: f64 = 7.5;
+    assert_eq(load64(m_Shar64IKGeometry + 48), load64(&wShar64IKGeometry7), "Shar64IKGeometry.parent_rotation.w at 48");
+    assert_eq(_shar64_ik_geometry_parent_rotation_at(m_Shar64IKGeometry), m_Shar64IKGeometry + 24,
+      "_shar64_ik_geometry_parent_rotation_at");
+    assert_eq(_shar64_ik_geometry_at(m_Shar64IKGeometry, 3), m_Shar64IKGeometry + 168,
+      "_shar64_ik_geometry_at(base, 3)");
     return assert_summary();
 }
 

@@ -14,6 +14,7 @@ include "lib/io.cyr"
 include "lib/fmt.cyr"
 include "lib/bayan.cyr"
 include "lib/freelist.cyr"
+include "lib/atomic.cyr"
 
 # --- constants.cyr ---
 
@@ -8840,6 +8841,85 @@ fn _shar_arena_drop(ar: *SharArena) {
     return 0;
 }
 
+# ── the work-table pool (M3 part 1; D8, kimiya's ADR 0007) ──
+#
+# The scratch a hot path needs per call (IK's chain geometry and FABRIK's positions) comes from a pool of 8 grow-only
+# freelist buffers that every module shares, as kimiya's work-table pool does: a call claims a free slot with an atomic
+# compare-and-swap (so neither two threads nor a re-entrant call ever share one), grows its buffer when it is too small
+# (to at least twice its size, the old one freed), and gives the slot back before it returns, on every path. After the
+# first call at a size a call allocates nothing. With every slot claimed, the call takes a block of its own from the
+# freelist and frees it when it gives it back. The memory is not zeroed: each caller writes what it reads.
+
+const _SHAR_SCR_SLOTS = 8;
+var _shar_scr_busy: i64[_SHAR_SCR_SLOTS];
+var _shar_scr_ptr: i64[_SHAR_SCR_SLOTS];
+var _shar_scr_cap: i64[_SHAR_SCR_SLOTS];
+
+# Claims scratch of at least `bytes` bytes: (buffer, slot), the slot in 0 … 7, or −1 for a block of its own when every
+# slot is claimed; (0, −1) when the memory can't be had or bytes is not positive (nothing then to give back). A slot
+# already big enough is preferred. The caller gives it back with _shar_scratch_give(buffer, slot) before it returns.
+#must_use
+fn _shar_scratch_take(bytes): (i64, i64) {
+    if (bytes <= 0 || bytes > _SHAR_ARR_MAX_BYTES) { return (0, 0 - 1); }
+    var i = 0;
+    while (i < _SHAR_SCR_SLOTS) {
+        if (load64(&_shar_scr_busy + 8 * i) == 0 && load64(&_shar_scr_cap + 8 * i) >= bytes) {
+            if (atomic_cas(&_shar_scr_busy + 8 * i, 0, 1) == 1) { return (load64(&_shar_scr_ptr + 8 * i), i); }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < _SHAR_SCR_SLOTS) {
+        if (load64(&_shar_scr_busy + 8 * i) == 0) {
+            if (atomic_cas(&_shar_scr_busy + 8 * i, 0, 1) == 1) {
+                var cap = load64(&_shar_scr_cap + 8 * i);
+                var p = load64(&_shar_scr_ptr + 8 * i);
+                if (cap < bytes) {
+                    var want = 2 * cap;
+                    if (want < bytes || want > _SHAR_ARR_MAX_BYTES) { want = bytes; }
+                    var q = fl_alloc(want);
+                    if (q == 0) {
+                        _shar_scratch_give(0, i);
+                        return (0, 0 - 1);
+                    }
+                    if (p != 0) { fl_free(p); }
+                    store64(&_shar_scr_ptr + 8 * i, q);
+                    store64(&_shar_scr_cap + 8 * i, want);
+                    p = q;
+                }
+                return (p, i);
+            }
+        }
+        i = i + 1;
+    }
+    return (fl_alloc(bytes), 0 - 1);
+}
+
+# Gives back scratch claimed by _shar_scratch_take: the slot is released (its buffer kept for the next call), or a block
+# of its own (slot −1) is freed. Returns 0.
+fn _shar_scratch_give(p, slot): i64 {
+    if (slot < 0) {
+        if (p != 0) { fl_free(p); }
+        return 0;
+    }
+    atomic_fence();
+    atomic_store(&_shar_scr_busy + 8 * slot, 0);
+    return 0;
+}
+
+# The number of pool slots claimed now: 0 between calls (the suites and the parity harness check that every call gave
+# its scratch back).
+#must_use
+fn _shar_scratch_claimed(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < _SHAR_SCR_SLOTS) {
+        n = n + load64(&_shar_scr_busy + 8 * i);
+        i = i + 1;
+    }
+    return n;
+}
+
 # --- vecmath.cyr ---
 
 # vecmath.cyr — sharira's vector layer: glam 0.29.3's scalar path, the 3D math 1.2.0 calls (port plan D15, D16, §8.2).
@@ -11672,6 +11752,27 @@ fn shar_pose_rest(out: *SharPose, bone_count): Result {
     return Ok(0);
 }
 
+# Makes p (set up by shar_pose_rest, or any pose) the rest pose of bone_count slots, reusing its storage:
+# SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with p unchanged when it must grow and can't. What `Pose::rest` builds,
+# without allocating once p is large enough (IK's solvers write their poses this way, D8).
+#must_use
+fn _shar_pose_reset(p: *SharPose, bone_count): i64 {
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    var n = bone_count;
+    if (n < 0) { n = 0; }
+    if (_shar_arr_reserve(slots, n) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var s: SharPoseSlot;
+    s.has = 0;
+    shar_quat_identity(_shar_pose_slot_rotation_at(&s));
+    var i = 0;
+    while (i < n) {
+        memcpy(_shar_arr_at(slots, i), &s, sizeof(SharPoseSlot));
+        i = i + 1;
+    }
+    slots.len = n;
+    return SHAR_ERR_NONE;
+}
+
 # Frees the pose's slots and leaves it empty, so it can be dropped again.
 fn shar_pose_drop(p: *SharPose) {
     _shar_arr_drop(_shar_pose_slots_at(p));
@@ -13750,6 +13851,568 @@ fn shar_body_debug(sb, b: *SharBody, alt, depth): i64 {
     return w + _shar_dbg_struct_end(sb, alt, depth, 6);
 }
 
+# --- ik.cyr ---
+
+# ik.cyr — inverse kinematics: sharira 1.2.0's `ik.rs` (M3 part 1: the chain, the target, the chain geometry), on the
+# owned storage of src/owned.cyr (D8, ADR 007).
+#
+# **Records.** A `SharIKChain` holds Rust's two fields: `bone_ids` (an owned array of BoneIds, root first) and
+# `joints` (an owned array of joints, their names in the chain's arena); built into the caller's storage and
+# released with shar_ik_chain_drop. A `SharIKTarget` holds the target position and Rust's two `Option`s as presence
+# flags beside their values (ADR 002 row 6).
+#
+# **The geometry** is 1.2.0's private `ChainGeometry`: per chain bone its rest origin, segment length and unit axis,
+# then the effector tip, and the parent frame's rotation. It lives in scratch from the shared work-table pool
+# (src/owned.cyr, D8), one `SharIKSegment` per bone plus the tip and room for the first bone's ancestry, given back
+# before a solver returns: a solve allocates nothing once the pool has grown to the chain.
+#
+# The f64 tier (`shar64_ik_*`, `Shar64IKChain`) is generated from this file by scripts/gen_f64.py.
+
+struct SharIKChain { bone_ids: SharArray; joints: SharArray; names: SharArena; }
+
+struct SharIKTarget {
+    position: SharVec3;
+    has_orientation;
+    orientation: SharQuat;
+    has_pole_vector;
+    pole_vector: SharVec3;
+}
+
+# One chain bone's rest geometry (the last record holds only the effector tip's position).
+struct SharIKSegment { position: SharVec3; length: f32; axis: SharVec3; }
+
+# 1.2.0's ChainGeometry: n chain bones, their n + 1 segment records in pool scratch (claimed slot `slot`), and the
+# parent frame's rest rotation.
+struct SharIKGeometry { n; seg; slot; parent_rotation: SharQuat; }
+
+# ── IKChain ──
+
+# Sets *c to an empty chain. Allocates nothing.
+fn _shar_ik_chain_init(c: *SharIKChain) {
+    _shar_arr_init(_shar_ik_chain_bone_ids_at(c), 8);
+    _shar_arr_init(_shar_ik_chain_joints_at(c), sizeof(SharJoint));
+    _shar_arena_init(_shar_ik_chain_names_at(c));
+    return 0;
+}
+
+# Frees everything the chain owns and leaves it empty, so it can be dropped again.
+fn shar_ik_chain_drop(c: *SharIKChain) {
+    _shar_arr_drop(_shar_ik_chain_bone_ids_at(c));
+    _shar_arr_drop(_shar_ik_chain_joints_at(c));
+    _shar_arena_drop(_shar_ik_chain_names_at(c));
+    return 0;
+}
+
+# Appends a copy of the joint (its name copied into the chain's arena, its bone ids saturated into 0 … 65535):
+# SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with the joints unchanged.
+#must_use
+fn _shar_ik_chain_push_joint(c: *SharIKChain, joint: *SharJoint): i64 {
+    var rec: SharJoint;
+    memcpy(&rec, joint, sizeof(SharJoint));
+    var joints: *SharArray = _shar_ik_chain_joints_at(c);
+    if (_shar_arr_reserve(joints, joints.len + 1) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var p = _shar_arena_copy(_shar_ik_chain_names_at(c), rec.name, rec.name_len);
+    if (p == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
+    rec.name = p;
+    rec.parent_bone = _shar_bone_id_sat(rec.parent_bone);
+    rec.child_bone = _shar_bone_id_sat(rec.child_bone);
+    return _shar_arr_push(joints, &rec);
+}
+
+# Appends bone id (saturated) to the chain's ids: SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with them unchanged.
+#must_use
+fn _shar_ik_chain_push_id(c: *SharIKChain, id): i64 {
+    var w[8];
+    store64(&w, _shar_bone_id_sat(id));
+    return _shar_arr_push(_shar_ik_chain_bone_ids_at(c), &w);
+}
+
+# Builds a chain into out from n_ids bone ids (words at ids, root first; each saturated into 0 … 65535) and n_joints
+# joints (records at joints, copied with their names): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched and nothing
+# kept. Mirrors `IKChain::new`.
+fn shar_ik_chain_new(out: *SharIKChain, ids, n_ids, joints: *SharJoint, n_joints): Result {
+    var c: SharIKChain;
+    _shar_ik_chain_init(&c);
+    var ok = 1;
+    var i = 0;
+    while (ok == 1 && i < n_ids) {
+        if (_shar_ik_chain_push_id(&c, load64(ids + 8 * i)) != SHAR_ERR_NONE) { ok = 0; }
+        i = i + 1;
+    }
+    i = 0;
+    while (ok == 1 && i < n_joints) {
+        if (_shar_ik_chain_push_joint(&c, _shar_joint_at(joints, i)) != SHAR_ERR_NONE) { ok = 0; }
+        i = i + 1;
+    }
+    if (ok == 0) {
+        shar_ik_chain_drop(&c);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    memcpy(out, &c, sizeof(SharIKChain));
+    return Ok(0);
+}
+
+# Reverses the n words at p in place.
+fn _shar_ik_reverse_words(p, n) {
+    var i = 0;
+    var j = n - 1;
+    while (i < j) {
+        var t = load64(p + 8 * i);
+        store64(p + 8 * i, load64(p + 8 * j));
+        store64(p + 8 * j, t);
+        i = i + 1;
+        j = j - 1;
+    }
+    return 0;
+}
+
+# Builds into out the chain from root down to effector (each saturated into 0 … 65535), walking the skeleton from the
+# effector up through its parents: one free ball joint per bone (named for it, its parent the bone's parent, or the bone
+# itself for a root; stiffness and damping 0). Ok(1); Ok(0), out untouched, when root is not an ancestor of the
+# effector (or itself), a bone is missing, or the walk visits more bones than the skeleton has (a parent cycle);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors `IKChain::from_skeleton` (which returns an Option).
+fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effector): Result {
+    var r = _shar_bone_id_sat(root);
+    var cur = _shar_bone_id_sat(effector);
+    var count = shar_skeleton_bone_count(s);
+    var c: SharIKChain;
+    _shar_ik_chain_init(&c);
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(&c);
+    var found = 0;
+    var e = SHAR_ERR_NONE;
+    while (found == 0 && e == SHAR_ERR_NONE) {
+        if (ids.len >= count) { break; }
+        var b: *SharBone = shar_skeleton_get_bone(s, cur);
+        if (b == 0) { break; }
+        var parent = cur;
+        if (b.parent != SHAR_BONE_NONE) { parent = b.parent; }
+        var j: SharJoint;
+        j.name = b.name;
+        j.name_len = b.name_len;
+        j.joint_type = SHAR_JOINT_TYPE_BALL;
+        j.parent_bone = parent;
+        j.child_bone = cur;
+        shar_joint_limits_free(_shar_joint_limits_at(&j));
+        var zero: f32 = f32_from(0.0);
+        j.stiffness = zero;
+        j.damping = zero;
+        e = _shar_ik_chain_push_id(&c, cur);
+        if (e == SHAR_ERR_NONE) { e = _shar_ik_chain_push_joint(&c, &j); }
+        if (cur == r) {
+            found = 1;
+        } else {
+            if (b.parent == SHAR_BONE_NONE) { break; }
+            cur = b.parent;
+        }
+    }
+    if (e != SHAR_ERR_NONE) {
+        shar_ik_chain_drop(&c);
+        return Err(e);
+    }
+    if (found == 0) {
+        shar_ik_chain_drop(&c);
+        return Ok(0);
+    }
+    # Walked effector → root; a chain runs root → effector.
+    _shar_ik_reverse_words(ids.data, ids.len);
+    var joints: *SharArray = _shar_ik_chain_joints_at(&c);
+    var i = 0;
+    var k = joints.len - 1;
+    var t: SharJoint;
+    while (i < k) {
+        memcpy(&t, _shar_joint_at(joints.data, i), sizeof(SharJoint));
+        memcpy(_shar_joint_at(joints.data, i), _shar_joint_at(joints.data, k), sizeof(SharJoint));
+        memcpy(_shar_joint_at(joints.data, k), &t, sizeof(SharJoint));
+        i = i + 1;
+        k = k - 1;
+    }
+    memcpy(out, &c, sizeof(SharIKChain));
+    return Ok(1);
+}
+
+# Builds a copy of the chain into out (its own ids, joints and names): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out
+# untouched and nothing kept. Mirrors the derived `Clone`.
+fn shar_ik_chain_clone(out: *SharIKChain, c: *SharIKChain): Result {
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    var joints: *SharArray = _shar_ik_chain_joints_at(c);
+    return shar_ik_chain_new(out, ids.data, ids.len, joints.data, joints.len);
+}
+
+# The number of bones in the chain. Rust: `chain.bone_ids.len()`.
+#must_use
+fn shar_ik_chain_len(c: *SharIKChain): i64 {
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    return ids.len;
+}
+
+# The chain's bone id i (0 ≤ i < len, root first); −1 past the end. Rust: `chain.bone_ids[i]`.
+#must_use
+fn shar_ik_chain_bone_id_at(c: *SharIKChain, i): i64 {
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    if (i < 0 || i >= ids.len) { return 0 - 1; }
+    return load64(ids.data + 8 * i);
+}
+
+# The number of the chain's joints. Rust: `chain.joints.len()`.
+#must_use
+fn shar_ik_chain_joint_count(c: *SharIKChain): i64 {
+    var joints: *SharArray = _shar_ik_chain_joints_at(c);
+    return joints.len;
+}
+
+# The chain's joint i, to read or edit in place; 0 past the end. Rust: `&chain.joints[i]`.
+#must_use
+fn shar_ik_chain_joint_at(c: *SharIKChain, i): *SharJoint {
+    var joints: *SharArray = _shar_ik_chain_joints_at(c);
+    if (i < 0 || i >= joints.len) { return 0; }
+    return _shar_joint_at(joints.data, i);
+}
+
+# The chain's total length: the lengths of its bones that the skeleton has, summed in order from −0 (Rust's float
+# Sum). Mirrors `IKChain::total_length`. Returns the bits.
+#must_use
+fn shar_ik_chain_total_length(c: *SharIKChain, s: *SharSkeleton): i64 {  # f32
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    var zero: f32 = f32_from(0.0);
+    var sum: f32 = -zero;
+    var i = 0;
+    while (i < ids.len) {
+        var b: *SharBone = shar_skeleton_get_bone(s, load64(ids.data + 8 * i));
+        if (b != 0) {
+            var l: f32 = b.length;
+            sum = sum + l;
+        }
+        i = i + 1;
+    }
+    return sum;
+}
+
+# ── IKTarget ──
+
+# Writes a target: the world position, an effector orientation (honoured by FABRIK) unless orientation is 0, and a
+# pole the middle joint bends toward (honoured by the two-bone solver) unless pole_vector is 0. Rust: the struct
+# literal `IKTarget { position, orientation, pole_vector }`.
+fn shar_ik_target_new(out: *SharIKTarget, position: *SharVec3, orientation: *SharQuat,
+  pole_vector: *SharVec3) {
+    var t: SharIKTarget;
+    memcpy(_shar_ik_target_position_at(&t), position, sizeof(SharVec3));
+    t.has_orientation = 0;
+    shar_quat_identity(_shar_ik_target_orientation_at(&t));
+    if (orientation != 0) {
+        t.has_orientation = 1;
+        memcpy(_shar_ik_target_orientation_at(&t), orientation, sizeof(SharQuat));
+    }
+    t.has_pole_vector = 0;
+    shar_vec3_zero(_shar_ik_target_pole_vector_at(&t));
+    if (pole_vector != 0) {
+        t.has_pole_vector = 1;
+        memcpy(_shar_ik_target_pole_vector_at(&t), pole_vector, sizeof(SharVec3));
+    }
+    memcpy(out, &t, sizeof(SharIKTarget));
+    return 0;
+}
+
+# ── the private helpers: perpendiculars and shortest arcs ──
+
+# out = a unit vector perpendicular to the unit vector v: v × X when |v.x| < 0.9, else v × Z, normalized. Mirrors
+# 1.2.0's private `any_perpendicular`.
+fn _shar_ik_any_perpendicular(out: *SharVec3, v: *SharVec3) {
+    var helper: SharVec3;
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var x: f32 = v.x;
+    var ax: f32 = _shar_abs(x);
+    if (ax < f32_from(0.9)) {
+        shar_vec3_new(&helper, one, z, z);
+    } else {
+        shar_vec3_new(&helper, z, z, one);
+    }
+    var c: SharVec3;
+    shar_vec3_cross(&c, v, &helper);
+    shar_vec3_normalize(out, &c);
+    return 0;
+}
+
+# out = the rotation taking the unit vector a to the unit vector b: their dot clamped to [−1, 1] (a NaN kept); the
+# identity past 0.999999, a half turn about any perpendicular of a below −0.999999, else about a × b normalized by
+# acos(dot) (correctly rounded). Mirrors 1.2.0's private `rotation_between`.
+fn _shar_ik_rotation_between(out: *SharQuat, a: *SharVec3, b: *SharVec3) {
+    var d: f32 = shar_vec3_dot(a, b);
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var dot: f32 = _shar_clamp(d, lo, hi);
+    var lim: f32 = f32_from(0.999999);
+    var nlim: f32 = -lim;
+    if (dot > lim) {
+        shar_quat_identity(out);
+        return 0;
+    }
+    var axis: SharVec3;
+    if (dot < nlim) {
+        _shar_ik_any_perpendicular(&axis, a);
+        var pi: f32 = SHAR_CORE_PI;
+        shar_quat_from_axis_angle(out, &axis, pi);
+        return 0;
+    }
+    var c: SharVec3;
+    shar_vec3_cross(&c, a, b);
+    shar_vec3_normalize(&axis, &c);
+    var angle: f32 = _shar_cr_acosf(dot);
+    shar_quat_from_axis_angle(out, &axis, angle);
+    return 0;
+}
+
+# ── the chain geometry (1.2.0's private ChainGeometry) ──
+
+# Frees nothing and gives the geometry's scratch back to the pool. Safe on a geometry that failed or was given back.
+fn _shar_ik_geometry_free(g: *SharIKGeometry) {
+    if (g.seg != 0) { _shar_scratch_give(g.seg, g.slot); }
+    g.seg = 0;
+    g.slot = 0 - 1;
+    g.n = 0;
+    return 0;
+}
+
+# Builds the rest geometry of chain c on skeleton s placed at root_position with root_rotation into g: 1; 0 when the
+# chain is empty, a bone is missing, or two consecutive bones are not parent → child (a TRACE event, as 1.2.0's), or the
+# last bone has no direction; −1 when scratch can't be had. g holds scratch only after 1, to give back with
+# _shar_ik_geometry_free. Mirrors `ChainGeometry::new`: the parent frame from the root through the first bone's
+# ancestry (root first; a missing ancestor skipped, as FK leaves a bone below a dangling parent), then per chain bone
+# its rest origin, the segment to the next chain bone (the last bone's along its direction for its length), the
+# segment's length and its unit axis (the bone's direction when the segment is zero), and the effector tip.
+fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, root_position: *SharVec3,
+  root_rotation: *SharQuat): i64 {
+    g.n = 0;
+    g.seg = 0;
+    g.slot = 0 - 1;
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    var n = ids.len;
+    if (n == 0) { return 0; }
+    var k = 1;
+    while (k < n) {
+        var pp = load64(ids.data + 8 * (k - 1));
+        var pc = load64(ids.data + 8 * k);
+        var child: *SharBone = shar_skeleton_get_bone(s, pc);
+        if (child == 0) { return 0; }
+        if (child.parent != pp) {
+            if (_shar_trace_on() == 1) {
+                var h[24];
+                var buf[_SHAR_EV_CAP];
+                var ev = _shar_ev(&h, &buf, _SHAR_EV_CAP, "sharira::ik", "IK chain bones are not parent → child");
+                _shar_ev_i(ev, "parent", pp);
+                _shar_ev_i(ev, "child", pc);
+                _shar_trace(ev);
+            }
+            return 0;
+        }
+        k = k + 1;
+    }
+    var first: *SharBone = shar_skeleton_get_bone(s, load64(ids.data));
+    if (first == 0) { return 0; }
+    var count = shar_skeleton_bone_count(s);
+    var segbytes = (n + 1) * sizeof(SharIKSegment);
+    var p, slot = _shar_scratch_take(segbytes + 8 * (count + 2));
+    if (p == 0) { return 0 - 1; }
+    var prot: SharQuat;
+    var ppos: SharVec3;
+    memcpy(&prot, root_rotation, sizeof(SharQuat));
+    memcpy(&ppos, root_position, sizeof(SharVec3));
+    var t: SharVec3;
+    if (first.parent != SHAR_BONE_NONE) {
+        var anc = p + segbytes;
+        var m = shar_skeleton_chain_to_root(s, first.parent, anc, count + 2);
+        var j = m - 1;
+        while (j >= 0) {
+            var a: *SharBone = shar_skeleton_get_bone(s, load64(anc + 8 * j));
+            if (a != 0) {
+                shar_quat_rotate(&t, &prot, _shar_bone_local_position_at(a));
+                shar_vec3_add(&ppos, &ppos, &t);
+                shar_quat_mul(&prot, &prot, _shar_bone_local_rotation_at(a));
+            }
+            j = j - 1;
+        }
+    }
+    var origin: SharVec3;
+    shar_quat_rotate(&t, &prot, _shar_bone_local_position_at(first));
+    shar_vec3_add(&origin, &ppos, &t);
+    var frame: SharQuat;
+    memcpy(&frame, &prot, sizeof(SharQuat));
+    var seg: SharVec3;
+    var dir: SharVec3;
+    var i = 0;
+    while (i < n) {
+        var bone: *SharBone = shar_skeleton_get_bone(s, load64(ids.data + 8 * i));
+        shar_quat_mul(&frame, &frame, _shar_bone_local_rotation_at(bone));
+        if (i + 1 < n) {
+            var next: *SharBone = shar_skeleton_get_bone(s, load64(ids.data + 8 * (i + 1)));
+            memcpy(&seg, _shar_bone_local_position_at(next), sizeof(SharVec3));
+        } else {
+            if (shar_skeleton_bone_direction(s, bone.id, &dir) == 0) {
+                _shar_scratch_give(p, slot);
+                return 0;
+            }
+            var bl: f32 = bone.length;
+            shar_vec3_scale(&seg, &dir, bl);
+        }
+        var rec: *SharIKSegment = _shar_ik_segment_at(p, i);
+        var len: f32 = shar_vec3_length(&seg);
+        if (shar_vec3_try_normalize(_shar_ik_segment_axis_at(rec), &seg) == 0) {
+            if (shar_skeleton_bone_direction(s, bone.id, _shar_ik_segment_axis_at(rec)) == 0) {
+                _shar_scratch_give(p, slot);
+                return 0;
+            }
+        }
+        memcpy(_shar_ik_segment_position_at(rec), &origin, sizeof(SharVec3));
+        rec.length = len;
+        shar_quat_rotate(&t, &frame, &seg);
+        shar_vec3_add(&origin, &origin, &t);
+        i = i + 1;
+    }
+    memcpy(_shar_ik_segment_position_at(_shar_ik_segment_at(p, n)), &origin, sizeof(SharVec3));
+    memcpy(_shar_ik_geometry_parent_rotation_at(g), &prot, sizeof(SharQuat));
+    g.n = n;
+    g.seg = p;
+    g.slot = slot;
+    return 1;
+}
+
+# out = chain bone i's rest world direction: the unit vector from its origin to the next, or zero. Mirrors
+# `ChainGeometry::rest_direction`.
+fn _shar_ik_rest_direction(out: *SharVec3, g: *SharIKGeometry, i) {
+    var d: SharVec3;
+    shar_vec3_sub(&d, _shar_ik_segment_position_at(_shar_ik_segment_at(g.seg, i + 1)),
+      _shar_ik_segment_position_at(_shar_ik_segment_at(g.seg, i)));
+    shar_vec3_normalize_or_zero(out, &d);
+    return 0;
+}
+
+# Writes the pose that places chain c's bones at the solved positions (n + 1 Vec3 records at positions: the bone
+# origins, then the tip) into out (a pose set up by shar_pose_rest, reused: it becomes the rest pose of the skeleton's
+# bone count, then each chain bone's slot is set). Each bone gets the shortest arc from its axis to the next solved
+# position in its own frame (the identity when that direction is zero), or, for the last bone when effector is not 0,
+# the rotation making its world rotation *effector; clamped to its joint's limits when the chain has a joint for it,
+# the clamp feeding the frames below. 1; −1 when out can't grow (out then a valid pose, its contents unspecified).
+# Mirrors `ChainGeometry::to_pose`.
+fn _shar_ik_to_pose(out: *SharPose, g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, positions,
+  effector: *SharQuat): i64 {
+    if (_shar_pose_reset(out, shar_skeleton_bone_count(s)) != SHAR_ERR_NONE) { return 0 - 1; }
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    var joints: *SharArray = _shar_ik_chain_joints_at(c);
+    var n = g.n;
+    var prot: SharQuat;
+    memcpy(&prot, _shar_ik_geometry_parent_rotation_at(g), sizeof(SharQuat));
+    var frame: SharQuat;
+    var inv: SharQuat;
+    var local: SharQuat;
+    var clamped: SharQuat;
+    var d: SharVec3;
+    var desired: SharVec3;
+    var ld: SharVec3;
+    var z: f32 = f32_from(0.0);
+    var i = 0;
+    while (i < n) {
+        var id = load64(ids.data + 8 * i);
+        var bone: *SharBone = shar_skeleton_get_bone(s, id);
+        if (bone == 0) { return 0; }
+        shar_quat_mul(&frame, &prot, _shar_bone_local_rotation_at(bone));
+        shar_quat_inverse(&inv, &frame);
+        if (effector != 0 && i + 1 == n) {
+            shar_quat_mul(&local, &inv, effector);
+        } else {
+            shar_vec3_sub(&d, _shar_vec3_at(positions, i + 1), _shar_vec3_at(positions, i));
+            shar_vec3_normalize_or_zero(&desired, &d);
+            shar_quat_rotate(&ld, &inv, &desired);
+            var lx: f32 = ld.x;
+            var ly: f32 = ld.y;
+            var lz: f32 = ld.z;
+            if (lx == z && ly == z && lz == z) {
+                shar_quat_identity(&local);
+            } else {
+                _shar_ik_rotation_between(&local, _shar_ik_segment_axis_at(_shar_ik_segment_at(g.seg, i)), &ld);
+            }
+        }
+        if (i < joints.len) {
+            shar_joint_clamp_rotation(&clamped, _shar_joint_at(joints.data, i), &local);
+        } else {
+            memcpy(&clamped, &local, sizeof(SharQuat));
+        }
+        var t, e = shar_pose_set_joint(out, id, &clamped);
+        if (t == Err) { return 0 - 1; }
+        shar_quat_mul(&prot, &frame, &clamped);
+        i = i + 1;
+    }
+    return 1;
+}
+
+# ── text: Rust's derived Debug (IKChain and IKTarget derive no serde) ──
+
+# Appends the derived Debug of the chain at depth: `IKChain { bone_ids: [BoneId(1), BoneId(2)], joints: [Joint { … }]
+# }`; alternate, each field and item on its own lines. Returns its length. Rust: `format!("{:?}", chain)`.
+fn shar_ik_chain_debug(sb, c: *SharIKChain, alt, depth): i64 {
+    var ids: *SharArray = _shar_ik_chain_bone_ids_at(c);
+    var joints: *SharArray = _shar_ik_chain_joints_at(c);
+    var w = _shar_dbg_text(sb, "IKChain");
+    w = w + _shar_dbg_field(sb, alt, depth, "bone_ids", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < ids.len) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + shar_bone_id_debug(sb, load64(ids.data + 8 * i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, ids.len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "joints", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    i = 0;
+    while (i < joints.len) {
+        var first2 = 0;
+        if (i == 0) { first2 = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first2);
+        w = w + shar_joint_debug(sb, _shar_joint_at(joints.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, joints.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 2);
+}
+
+# Appends the derived Debug of the target at depth: `IKTarget { position: Vec3(…), orientation: Some(Quat(…)),
+# pole_vector: None }`; alternate, each field on its own lines. Returns its length. Rust: `format!("{:?}", target)`.
+fn shar_ik_target_debug(sb, t: *SharIKTarget, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "IKTarget");
+    w = w + _shar_dbg_field(sb, alt, depth, "position", 1);
+    w = w + shar_vec3_debug(sb, _shar_ik_target_position_at(t), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "orientation", 0);
+    if (t.has_orientation == 0) {
+        w = w + _shar_dbg_text(sb, "None");
+    } else {
+        w = w + _shar_dbg_text(sb, "Some");
+        w = w + _shar_dbg_tfield(sb, alt, depth + 1, 1);
+        w = w + shar_quat_debug(sb, _shar_ik_target_orientation_at(t), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_tuple_end(sb, alt, depth + 1, 1);
+    }
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "pole_vector", 0);
+    if (t.has_pole_vector == 0) {
+        w = w + _shar_dbg_text(sb, "None");
+    } else {
+        w = w + _shar_dbg_text(sb, "Some");
+        w = w + _shar_dbg_tfield(sb, alt, depth + 1, 1);
+        w = w + shar_vec3_debug(sb, _shar_ik_target_pole_vector_at(t), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_tuple_end(sb, alt, depth + 1, 1);
+    }
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 3);
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -14152,4 +14815,103 @@ fn _shar_body_transforms_at(p): *SharWorldTransforms {
 #pure
 fn _shar_body_center_of_mass_at(p): *SharVec3 {
     return p + 240;
+}
+
+# SharIKChain: 88 bytes.
+
+# The address of record i of a strided SharIKChain array at base (D8).
+#must_use
+#pure
+fn _shar_ik_chain_at(base, i): *SharIKChain {
+    return base + i * 88;
+}
+
+# The address of `bone_ids` (SharArray) in the SharIKChain at p: p + 0.
+#must_use
+#pure
+fn _shar_ik_chain_bone_ids_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `joints` (SharArray) in the SharIKChain at p: p + 32.
+#must_use
+#pure
+fn _shar_ik_chain_joints_at(p): *SharArray {
+    return p + 32;
+}
+
+# The address of `names` (SharArena) in the SharIKChain at p: p + 64.
+#must_use
+#pure
+fn _shar_ik_chain_names_at(p): *SharArena {
+    return p + 64;
+}
+
+# SharIKTarget: 56 bytes.
+
+# The address of record i of a strided SharIKTarget array at base (D8).
+#must_use
+#pure
+fn _shar_ik_target_at(base, i): *SharIKTarget {
+    return base + i * 56;
+}
+
+# The address of `position` (SharVec3) in the SharIKTarget at p: p + 0.
+#must_use
+#pure
+fn _shar_ik_target_position_at(p): *SharVec3 {
+    return p + 0;
+}
+
+# The address of `orientation` (SharQuat) in the SharIKTarget at p: p + 20.
+#must_use
+#pure
+fn _shar_ik_target_orientation_at(p): *SharQuat {
+    return p + 20;
+}
+
+# The address of `pole_vector` (SharVec3) in the SharIKTarget at p: p + 44.
+#must_use
+#pure
+fn _shar_ik_target_pole_vector_at(p): *SharVec3 {
+    return p + 44;
+}
+
+# SharIKSegment: 28 bytes.
+
+# The address of record i of a strided SharIKSegment array at base (D8).
+#must_use
+#pure
+fn _shar_ik_segment_at(base, i): *SharIKSegment {
+    return base + i * 28;
+}
+
+# The address of `position` (SharVec3) in the SharIKSegment at p: p + 0.
+#must_use
+#pure
+fn _shar_ik_segment_position_at(p): *SharVec3 {
+    return p + 0;
+}
+
+# The address of `axis` (SharVec3) in the SharIKSegment at p: p + 16.
+#must_use
+#pure
+fn _shar_ik_segment_axis_at(p): *SharVec3 {
+    return p + 16;
+}
+
+# SharIKGeometry: 40 bytes.
+
+# The address of record i of a strided SharIKGeometry array at base (D8).
+#must_use
+#pure
+fn _shar_ik_geometry_at(base, i): *SharIKGeometry {
+    return base + i * 40;
+}
+
+# The address of `parent_rotation` (SharQuat) in the SharIKGeometry at p: p + 24.
+#must_use
+#pure
+fn _shar_ik_geometry_parent_rotation_at(p): *SharQuat {
+    return p + 24;
 }

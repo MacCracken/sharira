@@ -359,3 +359,102 @@ fn _shar64_body_transforms_at(p): *Shar64WorldTransforms {
 fn _shar64_body_center_of_mass_at(p): *Shar64Vec3 {
     return p + 240;
 }
+
+# Shar64IKChain: 88 bytes.
+
+# The address of record i of a strided Shar64IKChain array at base (D8).
+#must_use
+#pure
+fn _shar64_ik_chain_at(base, i): *Shar64IKChain {
+    return base + i * 88;
+}
+
+# The address of `bone_ids` (SharArray) in the Shar64IKChain at p: p + 0.
+#must_use
+#pure
+fn _shar64_ik_chain_bone_ids_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `joints` (SharArray) in the Shar64IKChain at p: p + 32.
+#must_use
+#pure
+fn _shar64_ik_chain_joints_at(p): *SharArray {
+    return p + 32;
+}
+
+# The address of `names` (SharArena) in the Shar64IKChain at p: p + 64.
+#must_use
+#pure
+fn _shar64_ik_chain_names_at(p): *SharArena {
+    return p + 64;
+}
+
+# Shar64IKTarget: 96 bytes.
+
+# The address of record i of a strided Shar64IKTarget array at base (D8).
+#must_use
+#pure
+fn _shar64_ik_target_at(base, i): *Shar64IKTarget {
+    return base + i * 96;
+}
+
+# The address of `position` (Shar64Vec3) in the Shar64IKTarget at p: p + 0.
+#must_use
+#pure
+fn _shar64_ik_target_position_at(p): *Shar64Vec3 {
+    return p + 0;
+}
+
+# The address of `orientation` (Shar64Quat) in the Shar64IKTarget at p: p + 32.
+#must_use
+#pure
+fn _shar64_ik_target_orientation_at(p): *Shar64Quat {
+    return p + 32;
+}
+
+# The address of `pole_vector` (Shar64Vec3) in the Shar64IKTarget at p: p + 72.
+#must_use
+#pure
+fn _shar64_ik_target_pole_vector_at(p): *Shar64Vec3 {
+    return p + 72;
+}
+
+# Shar64IKSegment: 56 bytes.
+
+# The address of record i of a strided Shar64IKSegment array at base (D8).
+#must_use
+#pure
+fn _shar64_ik_segment_at(base, i): *Shar64IKSegment {
+    return base + i * 56;
+}
+
+# The address of `position` (Shar64Vec3) in the Shar64IKSegment at p: p + 0.
+#must_use
+#pure
+fn _shar64_ik_segment_position_at(p): *Shar64Vec3 {
+    return p + 0;
+}
+
+# The address of `axis` (Shar64Vec3) in the Shar64IKSegment at p: p + 32.
+#must_use
+#pure
+fn _shar64_ik_segment_axis_at(p): *Shar64Vec3 {
+    return p + 32;
+}
+
+# Shar64IKGeometry: 56 bytes.
+
+# The address of record i of a strided Shar64IKGeometry array at base (D8).
+#must_use
+#pure
+fn _shar64_ik_geometry_at(base, i): *Shar64IKGeometry {
+    return base + i * 56;
+}
+
+# The address of `parent_rotation` (Shar64Quat) in the Shar64IKGeometry at p: p + 24.
+#must_use
+#pure
+fn _shar64_ik_geometry_parent_rotation_at(p): *Shar64Quat {
+    return p + 24;
+}

@@ -1719,3 +1719,74 @@ quiet).
 
 **The gates:** every step exits 0 in 506 s, with the same parity line on all four runs (224,143 rows); coverage
 401 of 401.
+
+## 28. M3 part 1: the IK chain, the target and the chain geometry (2026-12-03)
+
+The plan splits M3 into geometry, two-bone and FABRIK parts. This is the first.
+
+**The port.** `src/ik.cyr`, both tiers:
+
+- `SharIKChain`, Rust's `bone_ids` and `joints` as owned arrays (joint names in the chain's arena): `new` (ids and
+  joints copied, ids saturated), `from_skeleton` (the walk from the effector up, a free ball joint per bone, with
+  1.2.0's cycle guard; Ok(1), or Ok(0) for Rust's None with out untouched), `total_length` (Rust's float sum from
+  −0), `clone`, `drop`, the field accessors and Debug.
+- `SharIKTarget`, its two `Option`s as presence flags, written by `shar_ik_target_new(out, position, orientation or 0,
+  pole or 0)`, and Debug.
+- 1.2.0's private `ChainGeometry` (`_shar_ik_geometry_new`: the contiguity check with its TRACE event, the parent
+  frame from the root through the first bone's ancestry, each bone's rest origin, segment length and axis, the tip),
+  `rest_direction`, `to_pose` (shortest arcs or the effector's rotation, clamped by each joint, written into a pose the
+  caller reuses), `rotation_between` and `any_perpendicular`.
+
+**Scratch from the work-table pool.** D8 put IK's per-call scratch in the shared pool of kimiya's ADR 0007. It is
+now in `src/owned.cyr`: 8 grow-only freelist buffers claimed by an atomic compare-and-swap (the stdlib's `atomic`,
+now in `[deps]`, already vendored), grown to at least twice their size and given back on every return path. Where
+kimiya's overflow takes a bump block that is never freed, here it takes a freelist block and frees it on the way back.
+The geometry holds one slot: a segment record per chain bone plus the tip, and room for the first bone's ancestry.
+`_shar_pose_reset` makes a caller's pose the rest pose again without allocating once it is big enough, which
+`to_pose` writes into. Every IK parity row checks that no slot is left claimed.
+
+**Names.** `scripts/oracle/layout.py`'s `snake` now ends an acronym where a capitalized word starts (`SharIKChain` →
+`ik_chain`), matching D4's `shar_ik_chain_`; every earlier helper name is unchanged.
+
+**Rows**, class A, both tiers, all ok (the corpus is 229,605). Two first-run failures were the harness's and the
+model's, not the library's: the model wrote a chain's joints in the input-token form, and the f32 dispatcher read an
+f64 rotation row's inputs as a skeleton before checking its name. Every row passed once those were fixed, with no
+change to `src/`.
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `IKChain::from_skeleton`: every leaf to its root, short spans, a bone with itself, missing ids, reversed pairs, on ik.rs's fixtures, the bench's arm and chain, the Rust tests' skeletons, allometric and drawn ones | 552 | 552 |
+| `IKChain::total_length` (those chains, some reversed) | 552 | 552 |
+| `ik::geometry` (those chains under drawn roots; empty, broken and missing-bone chains give None) | 552 | 552 |
+| `ik::to_pose` (moved rest positions, a repeated position, with and without an effector rotation, joints with knee limits, one joint short) | 626 | 652 |
+| `ik::rotation_between` (drawn unit pairs; equal, opposite, perpendicular; tilted either side of ±0.999999; zero; NaN) | 400 | 400 |
+| `ik::any_perpendicular` (|x| at 0.9 and its neighbours) | 24 | 24 |
+| `Debug<IKChain>`, `Debug<IKTarget>` | 4, 8 | 4, 8 |
+
+**It bites.** Eight mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| the cycle guard stopping one bone early | 127 |
+| a root's joint parented to bone 0, not itself | 195 |
+| the ancestry applied leaf first | 35 |
+| the last segment not scaled by the bone's length | 749 |
+| `rotation_between`'s threshold 0.99999 | 53 |
+| `any_perpendicular` taking X at \|x\| = 0.9 | 12 |
+| `to_pose` not clamping | 816 |
+| `to_pose` sending a zero direction through `rotation_between` | 415 |
+
+A ninth, the cycle guard one bone later (`>` for `>=`), changes nothing and fails no row: a walk revisits a bone only
+after it has seen every bone, and a root among them would have ended it.
+
+**Tests.** `tests/ik.tcyr` (25 assertions per tier) ports ik.rs's four chain tests. It also covers the pool (eight slots,
+then blocks of their own, all given back, a slot reused, nothing for no bytes), a geometry refused for an empty chain
+and a chain skipping a bone, `to_pose` reusing a 40-slot pose, a double free of the geometry, a clone outliving its
+source, a double drop, and the target's Debug. The solvers' 17 tests are listed for parts 2 and 3 in the test ledger,
+and `solve_two_bone` and `solve_fabrik` in the surface ledger.
+
+**Bench.** None: the three IK twins (`ik_two_bone`, `ik_fabrik_5_bone`, `ik_fabrik_5_bone_oriented`) time the solvers.
+
+**The gates:** every step exits 0 in 507 s, with the same parity line on all four runs (229,605 rows); coverage 425
+of 425.
+

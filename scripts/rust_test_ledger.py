@@ -33,7 +33,7 @@ check = "--check" in sys.argv[2:]
 out_path = root / "docs/development/rust-test-ledger.md"
 
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
-          "body"]
+          "body", "ik"]
 MILESTONE = {
     "error": "M1a", "logging": "M1a",
     "skeleton": "M2a", "joint": "M2a", "pose": "M2a",
@@ -49,6 +49,23 @@ MILESTONE = {
 LATER = {
     # Body.muscles holds M4's Muscle: the one body test that adds a muscle ports with muscles (port-parity.md §27).
     ("src/body.rs", "add_joint_and_muscle"): "M4 (muscle)",
+    ("src/ik.rs", "two_bone_fk_round_trip"): "M3 part 2",
+    ("src/ik.rs", "two_bone_pole_vector_sets_bend_side"): "M3 part 2",
+    ("src/ik.rs", "two_bone_downward_leg_under_rotated_root"): "M3 part 2",
+    ("src/ik.rs", "two_bone_reaches_target"): "M3 part 2",
+    ("src/ik.rs", "two_bone_unreachable"): "M3 part 2",
+    ("src/ik.rs", "two_bone_with_pole_vector"): "M3 part 2",
+    ("src/ik.rs", "two_bone_with_joint_limits"): "M3 part 2",
+    ("src/ik.rs", "two_bone_wrong_chain_length"): "M3 part 2",
+    ("src/ik.rs", "fabrik_fk_round_trip"): "M3 part 3",
+    ("src/ik.rs", "fabrik_downward_leg_under_rotated_root"): "M3 part 3",
+    ("src/ik.rs", "fabrik_on_allometric_skeleton"): "M3 part 3",
+    ("src/ik.rs", "malformed_chains_do_not_panic"): "M3 part 3",
+    ("src/ik.rs", "fabrik_orientation_constraint"): "M3 part 3",
+    ("src/ik.rs", "fabrik_reaches_target"): "M3 part 3",
+    ("src/ik.rs", "fabrik_unreachable"): "M3 part 3",
+    ("src/ik.rs", "fabrik_respects_joint_limits"): "M3 part 3",
+    ("src/ik.rs", "fabrik_converges_within_iterations"): "M3 part 3",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

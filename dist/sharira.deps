@@ -10,3 +10,4 @@ io
 fmt
 bayan
 freelist
+atomic

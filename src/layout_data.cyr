@@ -359,3 +359,102 @@ fn _shar_body_transforms_at(p): *SharWorldTransforms {
 fn _shar_body_center_of_mass_at(p): *SharVec3 {
     return p + 240;
 }
+
+# SharIKChain: 88 bytes.
+
+# The address of record i of a strided SharIKChain array at base (D8).
+#must_use
+#pure
+fn _shar_ik_chain_at(base, i): *SharIKChain {
+    return base + i * 88;
+}
+
+# The address of `bone_ids` (SharArray) in the SharIKChain at p: p + 0.
+#must_use
+#pure
+fn _shar_ik_chain_bone_ids_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `joints` (SharArray) in the SharIKChain at p: p + 32.
+#must_use
+#pure
+fn _shar_ik_chain_joints_at(p): *SharArray {
+    return p + 32;
+}
+
+# The address of `names` (SharArena) in the SharIKChain at p: p + 64.
+#must_use
+#pure
+fn _shar_ik_chain_names_at(p): *SharArena {
+    return p + 64;
+}
+
+# SharIKTarget: 56 bytes.
+
+# The address of record i of a strided SharIKTarget array at base (D8).
+#must_use
+#pure
+fn _shar_ik_target_at(base, i): *SharIKTarget {
+    return base + i * 56;
+}
+
+# The address of `position` (SharVec3) in the SharIKTarget at p: p + 0.
+#must_use
+#pure
+fn _shar_ik_target_position_at(p): *SharVec3 {
+    return p + 0;
+}
+
+# The address of `orientation` (SharQuat) in the SharIKTarget at p: p + 20.
+#must_use
+#pure
+fn _shar_ik_target_orientation_at(p): *SharQuat {
+    return p + 20;
+}
+
+# The address of `pole_vector` (SharVec3) in the SharIKTarget at p: p + 44.
+#must_use
+#pure
+fn _shar_ik_target_pole_vector_at(p): *SharVec3 {
+    return p + 44;
+}
+
+# SharIKSegment: 28 bytes.
+
+# The address of record i of a strided SharIKSegment array at base (D8).
+#must_use
+#pure
+fn _shar_ik_segment_at(base, i): *SharIKSegment {
+    return base + i * 28;
+}
+
+# The address of `position` (SharVec3) in the SharIKSegment at p: p + 0.
+#must_use
+#pure
+fn _shar_ik_segment_position_at(p): *SharVec3 {
+    return p + 0;
+}
+
+# The address of `axis` (SharVec3) in the SharIKSegment at p: p + 16.
+#must_use
+#pure
+fn _shar_ik_segment_axis_at(p): *SharVec3 {
+    return p + 16;
+}
+
+# SharIKGeometry: 40 bytes.
+
+# The address of record i of a strided SharIKGeometry array at base (D8).
+#must_use
+#pure
+fn _shar_ik_geometry_at(base, i): *SharIKGeometry {
+    return base + i * 40;
+}
+
+# The address of `parent_rotation` (SharQuat) in the SharIKGeometry at p: p + 24.
+#must_use
+#pure
+fn _shar_ik_geometry_parent_rotation_at(p): *SharQuat {
+    return p + 24;
+}

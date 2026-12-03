@@ -19,7 +19,7 @@ dce = true
 # sakshi + log (D12).
 [deps]
 stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "result", "sakshi", "log", "bayan",
-    "freelist"]
+    "freelist", "atomic"]
 
 # rasayan 2.0.1 for `bioenergetics` (port plan D17): optional, so only `cyrius deps --features bioenergetics` resolves
 # it, and only [lib.bio] (from M4) compiles against it. A consumer of [lib.bio] declares rasayan itself.
@@ -75,6 +75,7 @@ modules = [
     "src/morphology.cyr",
     "src/kinematics.cyr",
     "src/body.cyr",
+    "src/ik.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

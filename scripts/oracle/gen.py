@@ -1739,6 +1739,7 @@ def debug_rows():
     morphology_debug_rows(both, Rng(0x6D6F6462))  # "modb"
     kinematics_debug_rows(both, Rng(0x6B696462))  # "kidb"
     body_debug_rows(both, Rng(0x626F6462))  # "bodb"
+    ik_debug_rows(both, Rng(0x696B6462))  # "ikdb"
     return m
 
 
@@ -4087,10 +4088,331 @@ def body_debug_rows(both, rng):
                  + [t for op in ops for t in body_op_tokens(T, op)], body_debug_value(T, b))
 
 
+# ── ik (M3 part 1: the chain and its geometry): rust-old/src/ik.rs, transcribed ──
+# A chain is (bone ids, joints); a joint as the joint model's tuple. The geometry is (positions n + 1, lengths n,
+# axes n, the parent frame's rotation).
+
+def ik_bone(bones, bid):
+    """`Skeleton::get_bone`: the bone itself (sk_get_bone gives its index), or None."""
+    k = sk_get_bone(bones, bid)
+    return None if k is None else bones[k]
+
+
+def ik_free_joint(name, parent, child):
+    """IKChain::from_skeleton's joint per bone: a free ball joint, stiffness and damping 0."""
+    return (name, 0, parent, child, (None, None, None), 0.0, 0.0)
+
+
+def ik_from_skeleton(bones, root, effector):
+    """`IKChain::from_skeleton` (ik.rs:51): from the effector up to the root, a free ball joint per bone (its parent
+    the bone's parent, or itself for a root); None when a bone is missing, the walk leaves the skeleton before the
+    root, or it visits more bones than the skeleton has (a parent cycle). Returns (ids, joints) root first."""
+    path, joints = [], []
+    cur = effector
+    while True:
+        if len(path) >= len(bones):
+            return None
+        b = ik_bone(bones, cur)
+        if b is None:
+            return None
+        path.append(cur)
+        joints.append(ik_free_joint(b[1], cur if b[2] is None else b[2], cur))
+        if cur == root:
+            break
+        if b[2] is None:
+            return None
+        cur = b[2]
+    return path[::-1], joints[::-1]
+
+
+def ik_total_length(T, bones, ids):
+    """`IKChain::total_length`: the lengths of the chain's bones that exist, Rust's float sum (from −0)."""
+    total = -0.0
+    for k in ids:
+        b = ik_bone(bones, k)
+        if b is not None:
+            total = T.rnd(total + b[3])
+    return total
+
+
+def ik_any_perpendicular(T, P, v):
+    """ik.rs's `any_perpendicular`: v × X when |v.x| < 0.9, else v × Z, normalized."""
+    helper = (1.0, 0.0, 0.0) if abs(v[0]) < rs.decimal_to("0.9", T.width) else (0.0, 0.0, 1.0)
+    return gl.vec3_normalize(P, gl.vec3_cross(P, v, helper))
+
+
+def ik_rotation_between(T, P, a, b):
+    """ik.rs's `rotation_between`: the dot clamped to [−1, 1] (NaN kept); the identity past 0.999999, a half turn
+    about any perpendicular below −0.999999, else the axis a × b normalized and the angle acos(dot) (correctly
+    rounded)."""
+    lim = rs.decimal_to("0.999999", T.width)
+    dot = rclamp(gl.vec3_dot(P, a, b), -1.0, 1.0)
+    if dot > lim:
+        return gl.IDENTITY
+    if dot < -lim:
+        return gl.quat_from_axis_angle(P, ik_any_perpendicular(T, P, a), P.pi)
+    return gl.quat_from_axis_angle(P, gl.vec3_normalize(P, gl.vec3_cross(P, a, b)), T.acos(dot))
+
+
+def ik_geometry(T, P, bones, ids, root_pos, root_rot):
+    """`ChainGeometry::new` (ik.rs:116): None for an empty chain, a missing bone or a pair that is not parent → child;
+    else the parent frame from the root through the first bone's ancestry (root first, a missing ancestor skipped),
+    and per chain bone its rest origin, the segment to the next bone (or along its direction for its length), the
+    segment's length and unit axis (the bone's direction when the segment is zero)."""
+    if not ids:
+        return None
+    for pp, pc in zip(ids, ids[1:]):
+        c = ik_bone(bones, pc)
+        if c is None or c[2] != pp:
+            return None
+    first = ik_bone(bones, ids[0])
+    if first is None:
+        return None
+    prot, ppos = root_rot, root_pos
+    if first[2] is not None:
+        for k in reversed(sk_chain_to_root(bones, first[2])[0]):
+            b = ik_bone(bones, k)
+            if b is None:
+                continue
+            ppos = gl.vec3_add(P, ppos, gl.quat_mul_vec3(P, prot, b[5]))
+            prot = gl.quat_mul_quat(P, prot, b[6])
+    positions, lengths, axes = [], [], []
+    origin = gl.vec3_add(P, ppos, gl.quat_mul_vec3(P, prot, first[5]))
+    frame = prot
+    n = len(ids)
+    for i, k in enumerate(ids):
+        b = ik_bone(bones, k)
+        frame = gl.quat_mul_quat(P, frame, b[6])
+        if i + 1 < n:
+            seg = ik_bone(bones, ids[i + 1])[5]
+        else:
+            d = sk_bone_direction(P, bones, k)
+            if d is None:
+                return None
+            seg = gl.vec3_scale(P, d, b[3])
+        length = gl.vec3_length(P, seg)
+        axis = gl.vec3_try_normalize(P, seg)
+        if axis is None:
+            axis = sk_bone_direction(P, bones, k)
+            if axis is None:
+                return None
+        positions.append(origin)
+        lengths.append(length)
+        axes.append(axis)
+        origin = gl.vec3_add(P, origin, gl.quat_mul_vec3(P, frame, seg))
+    positions.append(origin)
+    return positions, lengths, axes, prot
+
+
+def ik_to_pose(T, P, bones, ids, joints, geom, positions, effector_rot):
+    """`ChainGeometry::to_pose` (ik.rs:193): a rest pose of the bone count's slots; per chain bone, the effector's
+    given world rotation (last bone) or the shortest arc from its axis to the next solved position (the identity when
+    that direction is zero), clamped to its joint's limits when it has one, the clamp feeding the frames below."""
+    pose = [None] * len(bones)
+    prot = geom[3]
+    n = len(ids)
+    for i, k in enumerate(ids):
+        b = ik_bone(bones, k)
+        frame = gl.quat_mul_quat(P, prot, b[6])
+        if effector_rot is not None and i + 1 == n:
+            local = gl.quat_mul_quat(P, gl.quat_inverse(frame), effector_rot)
+        else:
+            desired = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, positions[i + 1], positions[i]))
+            ld = gl.quat_mul_vec3(P, gl.quat_inverse(frame), desired)
+            local = gl.IDENTITY if ld == (0.0, 0.0, 0.0) else ik_rotation_between(T, P, geom[2][i], ld)
+        clamped = joint_clamp_rotation(P, joints[i][1], joints[i][4], local) if i < len(joints) else local
+        pose_set(pose, k, clamped)
+        prot = gl.quat_mul_quat(P, frame, clamped)
+    return pose
+
+
+def ik_two_bone_skeleton(T):
+    I, Z = gl.IDENTITY, (0.0, 0.0, 0.0)
+    return (b"two_bone", [(0, b"upper", None, 1.0, 1.0, Z, I), (1, b"lower", 0, 1.0, 1.0, (0.0, 1.0, 0.0), I)])
+
+
+def ik_three_bone_skeleton(T):
+    I, Z = gl.IDENTITY, (0.0, 0.0, 0.0)
+    up = (0.0, 1.0, 0.0)
+    return (b"three_bone", [(0, b"a", None, 1.0, 1.0, Z, I), (1, b"b", 0, 1.0, 1.0, up, I),
+                            (2, b"c", 1, 1.0, 1.0, up, I)])
+
+
+def ik_downward_leg(T):
+    """ik.rs's `downward_leg`: pelvis, thigh, shin and foot hanging along −Y."""
+    r = T.rnd
+    I = gl.IDENTITY
+    return (b"leg", [(0, b"pelvis", None, r(0.2), r(10.0), (0.0, 0.0, 0.0), I),
+                     (1, b"thigh", 0, r(0.45), r(4.0), (r(0.1), r(-0.1), 0.0), I),
+                     (2, b"shin", 1, r(0.4), r(3.0), (0.0, r(-0.45), 0.0), I),
+                     (3, b"foot", 2, r(0.15), r(1.0), (0.0, r(-0.4), 0.0), I)])
+
+
+def ik_arm(T):
+    """benchmarks.rs's `build_two_bone_chain` skeleton: shoulder, upper_arm and forearm hanging along −Y."""
+    r = T.rnd
+    I = gl.IDENTITY
+    return (b"arm", [(0, b"shoulder", None, 0.0, 1.0, (0.0, 0.0, 0.0), I),
+                     (1, b"upper_arm", 0, r(0.3), 1.0, (0.0, r(-0.3), 0.0), I),
+                     (2, b"forearm", 1, r(0.25), r(0.8), (0.0, r(-0.25), 0.0), I)])
+
+
+def ik_skeletons(T, rng):
+    """The skeletons IK rows run on: ik.rs's fixtures, the bench's arm and chain, the Rust tests' set, allometric ones,
+    and drawn ones of every mode."""
+    skels = [ik_two_bone_skeleton(T), ik_three_bone_skeleton(T), ik_downward_leg(T), ik_arm(T), fk_chain(T, 5)]
+    skels += [sk_literal(T, sk) for sk in sk_fixed()]
+    mam = al_preset("mammalian")
+    skels += [allometric_skeleton_model(T, 70.0, 0, mam), allometric_skeleton_model(T, 30.0, 1, mam)]
+    skels += [sk_random(T, rng, k % 5) for k in range(30)]
+    return [(n, bs) for n, bs in skels if len(bs) <= 25]
+
+
+def ik_chain_out(T, ids, joints):
+    """A chain as row outputs: its id count and ids, its joint count and each joint (jt_joint_out's form)."""
+    out = [g.v(len(ids))] + [g.i(k) for k in ids] + [g.v(len(joints))]
+    for j in joints:
+        out += jt_joint_out(T, j)
+    return out
+
+
+def ik_chains_of(bones, rng):
+    """(root, effector) pairs: every leaf to the root, short spans, a bone with itself, missing ids, reversed pairs."""
+    ids = [b[0] for b in bones]
+    pairs = []
+    for _ in range(4):
+        if not ids:
+            break
+        e = ids[rng.int(0, len(ids) - 1)]
+        chain = sk_chain_to_root(bones, e)[0]
+        pairs.append((chain[-1], e))
+        pairs.append((chain[min(len(chain) - 1, rng.int(0, 3))], e))
+    if ids:
+        pairs += [(ids[0], ids[0]), (ids[-1], ids[0]), (ids[0], 65535), (9999, ids[-1])]
+    return pairs
+
+
+def ik_rows():
+    """ik.rs part 1 (M3 part 1), both tiers (`IKChain::…` / `IKChain64::…`, `ik::…` / `ik64::…`): from_skeleton over
+    every kind of span (cycles, missing bones, a root that is no ancestor) and total_length; the chain geometry over
+    those chains and malformed ones (non-contiguous, empty, missing bones) under drawn roots; rotation_between over
+    unit pairs around its ±0.999999 thresholds (±1 ulp), parallel, opposite, perpendicular, zero and NaN;
+    any_perpendicular either side of |x| = 0.9; and to_pose over drawn solved positions, with and without an effector
+    rotation and joint limits. Class A: glam's scalar order, acos and sin_cos correctly rounded."""
+    m = g.Module("ik")
+    rng = Rng(0x696B6331)  # "ikc1"
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        for name, bones in ik_skeletons(T, rng):
+            sk = sk_skeleton_tokens(T, name, bones)
+            for root, eff in ik_chains_of(bones, rng):
+                ch = ik_from_skeleton(bones, root, eff)
+                out = [g.NONE] if ch is None else ik_chain_out(T, ch[0], ch[1])
+                m.row(f"IKChain{d}::from_skeleton", "A", sk + [g.i(root), g.i(eff)], out)
+                if ch is None:
+                    ids = [eff, root] if rng.int(0, 1) else []
+                    joints = []
+                else:
+                    ids, joints = ch
+                    if rng.int(0, 3) == 0 and len(ids) > 1:
+                        ids = ids[::-1]
+                m.row(f"IKChain{d}::total_length", "A", sk + [g.v(len(ids))] + [g.i(k) for k in ids],
+                      [T.tok(ik_total_length(T, bones, ids))])
+                pos, rot = fk_root_draw(T, P, rng)
+                geom = ik_geometry(T, P, bones, ids, pos, rot)
+                ins = sk + [g.v(len(ids))] + [g.i(k) for k in ids] + [T.tok(x) for x in tuple(pos) + tuple(rot)]
+                if geom is None:
+                    m.row(f"ik{d}::geometry", "A", ins, [g.NONE])
+                    continue
+                gout = [g.v(len(geom[0]))] + [T.tok(x) for v in geom[0] for x in v] + [T.tok(x) for x in geom[1]]
+                gout += [T.tok(x) for v in geom[2] for x in v] + [T.tok(x) for x in geom[3]]
+                m.row(f"ik{d}::geometry", "A", ins, gout)
+                # to_pose over the rest positions moved by a drawn amount, with or without an effector rotation (on
+                # skeletons whose ids stay small: the pose has a slot for every id up to the largest).
+                if max(b[0] for b in bones) >= 64:
+                    continue
+                if not joints:
+                    joints = [ik_free_joint(b"j", k, k) for k in ids]
+                joints = [j if rng.int(0, 2) else joint_preset(T, "human_knee", j[2], j[3]) for j in joints]
+                joints = joints[:len(joints) - rng.int(0, 1)]
+                for _ in range(2):
+                    sol = [gl.vec3_add(P, p, tuple(r(rng.uniform(-0.3, 0.3)) for _ in range(3))) for p in geom[0]]
+                    if rng.int(0, 5) == 0:
+                        sol[1] = sol[0]
+                    eff_rot = None if rng.int(0, 2) else pose_draw_quat(T, P, rng)
+                    pose = ik_to_pose(T, P, bones, ids, joints, geom, sol, eff_rot)
+                    tins = ins + [g.v(len(joints))] + [t for j in joints for t in jt_joint_tokens(T, j)]
+                    tins += [T.tok(x) for v in sol for x in v]
+                    tins += [g.NONE] if eff_rot is None else [T.tok(x) for x in eff_rot]
+                    m.row(f"ik{d}::to_pose", "A", tins, pose_out(T, pose))
+        for _ in range(400):
+            a = gl.vec3_normalize(P, tuple(r(rng.uniform(-1, 1)) for _ in range(3)))
+            k = rng.int(0, 7)
+            if k == 0:
+                b = a
+            elif k == 1:
+                b = tuple(-x for x in a)
+            elif k == 2:
+                b = ik_any_perpendicular(T, P, a)
+            elif k == 3:
+                # Near the thresholds: a tilted by a tiny angle either way.
+                tilt = r([1e-3, 1.4e-3, 1.414e-3, 1.415e-3, 1.42e-3, 1.5e-3, 2e-3][rng.int(0, 6)])
+                b = gl.vec3_normalize(P, gl.vec3_add(P, a, gl.vec3_scale(P, ik_any_perpendicular(T, P, a), tilt)))
+                if rng.int(0, 1):
+                    b = tuple(-x for x in b)
+            elif k == 4:
+                b = (0.0, 0.0, 0.0)
+            elif k == 5:
+                b = (NAN, 0.0, 0.0)
+            else:
+                b = gl.vec3_normalize(P, tuple(r(rng.uniform(-1, 1)) for _ in range(3)))
+            m.row(f"ik{d}::rotation_between", "A", [T.tok(x) for x in a + b],
+                  [T.tok(x) for x in ik_rotation_between(T, P, a, b)])
+        nine = r(rs.decimal_to("0.9", T.width))
+        for x in [nine, T.next_up(nine), T.next_down(nine), -nine, T.next_down(-nine), 0.0, 1.0, -1.0]:
+            for yz in [(0.0, 0.0), (r(0.3), r(0.1)), (r(rng.uniform(-1, 1)), r(rng.uniform(-1, 1)))]:
+                v = (x,) + yz
+                m.row(f"ik{d}::any_perpendicular", "A", [T.tok(c) for c in v],
+                      [T.tok(c) for c in ik_any_perpendicular(T, P, v)])
+    return m
+
+
+def ik_debug_rows(both, rng):
+    """IKChain's and IKTarget's derived Debug (M3 part 1), both tiers: `IKChain { bone_ids: [BoneId(1), …], joints:
+    [Joint { … }] }`, and `IKTarget { position: Vec3(…), orientation: None | Some(Quat(…)), pole_vector: … }`."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        kind = "f32" if w == 32 else "f64"
+        v3, q4 = glam_name("Vec3", w), glam_name("Quat", w)
+        for name, bones in [ik_two_bone_skeleton(T), ik_three_bone_skeleton(T), ik_downward_leg(T), ik_arm(T)]:
+            ch = ik_from_skeleton(bones, bones[0][0], bones[-1][0])
+            ids, joints = ch
+            joints = [j if rng.int(0, 1) else joint_preset(T, "human_knee", j[2], j[3]) for j in joints][:3]
+            ins = [g.v(len(ids))] + [g.i(k) for k in ids] + [g.v(len(joints))]
+            ins += [t for j in joints for t in jt_joint_tokens(T, j)]
+            both(f"Debug<IKChain{d}>", ins,
+                 ("struct", "IKChain", [("bone_ids", ("list", [("tuple", "BoneId", [("int", k)]) for k in ids])),
+                                        ("joints", ("list", [jt_joint_value(j, w) for j in joints]))]))
+        for _ in range(8):
+            pos = tuple(T.rnd(rng.uniform(-2, 2)) for _ in range(3))
+            ori = None if rng.int(0, 1) else pose_draw_quat(T, P, rng)
+            pole = None if rng.int(0, 1) else tuple(T.rnd(rng.uniform(-2, 2)) for _ in range(3))
+            ins = [T.tok(x) for x in pos] + ([g.NONE] if ori is None else [T.tok(x) for x in ori])
+            ins += [g.NONE] if pole is None else [T.tok(x) for x in pole]
+            some = lambda val, name: ("unit", "None") if val is None else ("tuple", "Some", [("tuple", name, [(kind, x) for x in val])])  # noqa: E731
+            both(f"Debug<IKTarget{d}>", ins,
+                 ("struct", "IKTarget", [("position", ("tuple", v3, [(kind, x) for x in pos])),
+                                         ("orientation", some(ori, q4)), ("pole_vector", some(pole, v3))]))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
-           ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows)]
+           ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows)]
 
 
 def outputs():

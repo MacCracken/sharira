@@ -43,6 +43,27 @@ fn shar64_pose_rest(out: *Shar64Pose, bone_count): Result {
     return Ok(0);
 }
 
+# Makes p (set up by shar64_pose_rest, or any pose) the rest pose of bone_count slots, reusing its storage:
+# SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with p unchanged when it must grow and can't. What `Pose::rest` builds,
+# without allocating once p is large enough (IK's solvers write their poses this way, D8).
+#must_use
+fn _shar64_pose_reset(p: *Shar64Pose, bone_count): i64 {
+    var slots: *SharArray = _shar64_pose_slots_at(p);
+    var n = bone_count;
+    if (n < 0) { n = 0; }
+    if (_shar_arr_reserve(slots, n) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var s: Shar64PoseSlot;
+    s.has = 0;
+    shar64_quat_identity(_shar64_pose_slot_rotation_at(&s));
+    var i = 0;
+    while (i < n) {
+        memcpy(_shar_arr_at(slots, i), &s, sizeof(Shar64PoseSlot));
+        i = i + 1;
+    }
+    slots.len = n;
+    return SHAR_ERR_NONE;
+}
+
 # Frees the pose's slots and leaves it empty, so it can be dropped again.
 fn shar64_pose_drop(p: *Shar64Pose) {
     _shar_arr_drop(_shar64_pose_slots_at(p));

@@ -36,6 +36,7 @@ include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
 include "src/body.cyr"
+include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 

@@ -114,9 +114,10 @@ def layouts(structs):
 
 
 def snake(name):
-    """`SharAxisLimit` → `axis_limit`; `Shar64Bone` → `bone`."""
+    """`SharAxisLimit` → `axis_limit`; `Shar64Bone` → `bone`; an acronym ends where a capitalized word starts:
+    `SharIKChain` → `ik_chain` (D4's `shar_ik_chain_`)."""
     base = re.sub(r"^Shar(64)?", "", name)
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", base).lower()
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", base).lower()
 
 
 def prefix(name):
