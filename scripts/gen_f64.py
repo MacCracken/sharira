@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Generates sharira's f64 tier from its hand-written f32 tier (port plan §0.3; D1, ADR 005).
 
-    python3 -I -B scripts/gen_f64.py .             # write src/f64/<module>.cyr (and tests/f64/, from M1)
+    python3 -I -B scripts/gen_f64.py .             # write src/f64/<module>.cyr and tests/f64/<module>.tcyr
     python3 -I -B scripts/gen_f64.py . --check     # exit 1 when a generated file differs, or a source breaks the rules
     python3 -I -B scripts/gen_f64.py . --self-test # the transform on a sample f32 module, against its expected f64 text
+    python3 -I -B scripts/gen_f64.py . --build     # compile the f64 tier as [lib.f64] will take it, warning-free
 
 Cyrius generics refuse `f32` as a type argument (port plan §1.2), so the f64 tier cannot be a generic instance; two
 hand-written tiers would drift. Instead every f32-tier module follows CLAUDE.md's f32 conventions, and this script
-rewrites it mechanically. It is jantu's scripts/gen_f64.py, with sharira's prefixes and its f64 islands:
+rewrites it mechanically. It is jantu's scripts/gen_f64.py (its shared names, suites and `--build` as of jantu's M1), with sharira's prefixes and
+its f64 islands:
 
 | f32 tier (hand-written)                         | f64 tier (generated)                      |
 |-------------------------------------------------|-------------------------------------------|
@@ -24,12 +26,21 @@ the start and calls the f64 tier's own names, `_shar64_*` helpers and `SHAR64_*`
 renames: an island reads the same in both tiers. It crosses into the f32 code only through `_shar_widen` (Rust's
 `as f64`) and `_shar_narrow` (`as f32`), which become the f64 tier's identities `_shar64_widen` / `_shar64_narrow`.
 
-Enum members, error codes and integer constants are precision-free and stay `SHAR_*`. A module that steps outside the
-conventions (bit operations on floats, `f32_to`, `load32` / `store32`, the vendored `_shar_km_` internals) is refused
-with the line, so the transform never guesses; a function the rules cannot express goes in EXCEPTIONS with a
-hand-written f64 twin. src/f64/ is never edited by hand.
+Enum members, error codes and integer constants are precision-free and stay `SHAR_*`, and so does every name a shared
+file defines without an f64 twin (`shar_sb_on`, `_shar_jw_key`, `shar_error_name`, `SharError`: shared_names). A
+module that steps outside the conventions (bit operations on floats, `f32_to`, `load32` / `store32`, the vendored
+`_shar_km_` internals) is refused with the line, so the transform never guesses. Where the two precisions differ in
+definition, the difference lives in a hand-written helper pair of src/mathx.cyr (glam's `acos_approx`: a polynomial
+in f32, the true arc cosine in f64), which the transform reaches by its renaming; no function needs an exception.
 
-Hand-written for both tiers, never transformed: the shared and math files in SHARED. Stdlib only.
+Each module's suite and bench, `tests/<module>.tcyr` and `tests/<module>.bcyr`, follow the same conventions and are
+transformed into `tests/f64/` (which `cyrius test` and `cyrius bench` descend into), their includes of f32-tier files
+pointed at their twins. `--build` compiles [lib]'s list
+with each f32-tier file replaced by its twin (src/layout_data.cyr by src/f64/layout_data.cyr, layout.py's), the plan's
+gate from M1 that the generated tier compiles.
+
+Hand-written for both tiers, never transformed: the shared and math files in SHARED, and each module's precision-free
+part, `src/<module>_shared.cyr`. Generated data (`src/*_data.cyr`) is never transformed either. Stdlib only.
 
 UPSTREAM(L5): cyrius:docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md (jantu's issue, with
 sharira's section). Retire this script, src/f64/ and the transformed tests once generics take `f32`; parity: both
@@ -42,18 +53,21 @@ import sys
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ".")
 CHECK = "--check" in sys.argv
 SELF_TEST = "--self-test" in sys.argv
+BUILD = "--build" in sys.argv
 
 # Hand-written files that serve both tiers (or neither): never transformed.
+# src/layout_data.cyr is not one: it holds the f32 tier's address helpers, whose twins are src/f64/layout_data.cyr
+# (layout.py's); src/layout_shared_data.cyr holds the shared structs' helpers.
 SHARED = {"main", "constants", "crmath", "crmath_data", "crf32", "mathx", "str_debug_data", "error", "logging",
-          "json", "fmtf", "debug", "layout_data"}
-# Files in src/f64/ another generator owns: scripts/oracle/layout.py writes the f64 tier's address helpers.
-OWNED_ELSEWHERE = {"layout_data.cyr"}
-# Functions with a hand-written f64 twin, by f32 name: `slerp` takes the correctly rounded acos in the f64 tier
-# (port plan D15, ADR 002 row 10); it joins this table when the vector layer lands (M1b).
-EXCEPTIONS = {}
+          "json", "fmtf", "debug", "layout_shared_data"}
+# Files under src/f64/ and tests/f64/ another generator owns: scripts/oracle/layout.py writes the f64 tier's address
+# helpers and their layout test.
+OWNED_ELSEWHERE = {os.path.join("src", "f64", "layout_data.cyr"), os.path.join("tests", "f64", "layout.tcyr")}
 
 HEADER = ("# {name}.cyr — sharira's f64 tier, GENERATED by scripts/gen_f64.py from src/{name}.cyr (the f32 tier).\n"
           "# Do not edit: change the f32 source or the transform. Regenerate: python3 -I -B scripts/gen_f64.py .\n")
+TEST_HEADER = ("# {name}{ext} — the f64 tier's {what}, GENERATED by scripts/gen_f64.py from tests/{name}{ext}.\n"
+               "# Do not edit: change the f32 {what} or the transform. Regenerate: python3 -I -B scripts/gen_f64.py .\n")
 
 # Constructs only the math shims may use (CLAUDE.md, "The two tiers").
 FORBIDDEN = [
@@ -65,12 +79,48 @@ FORBIDDEN = [
 
 
 def float_constants(root):
-    """The f32 float constants' base names: `var SHAR_<NAME>: f32` lines of src/constants.cyr."""
-    path = os.path.join(root, "src", "constants.cyr")
-    if not os.path.exists(path):
-        return set()
-    with open(path, encoding="utf-8") as f:
-        return set(re.findall(r"^var SHAR_(\w+): f32 =", f.read(), re.M))
+    """The f32 float constants' base names: `var SHAR_<NAME>: f32` lines of src/constants.cyr and of the generated
+    src/<module>_data.cyr files."""
+    src = os.path.join(root, "src")
+    names = set()
+    if not os.path.isdir(src):
+        return names
+    for f in sorted(os.listdir(src)):
+        if f == "constants.cyr" or f.endswith("_data.cyr"):
+            with open(os.path.join(src, f), encoding="utf-8") as fh:
+                names |= set(re.findall(r"^var SHAR_(\w+): f32 =", fh.read(), re.M))
+    return names
+
+
+def twin(name):
+    """The f64 tier's name for an f32-tier or shared `_shar_` / `shar_` / `Shar` name."""
+    if name.startswith("_shar_"):
+        return "_shar64_" + name[len("_shar_"):]
+    if name.startswith("Shar"):
+        return "Shar64" + name[len("Shar"):]
+    return "shar64_" + name[len("shar_"):]
+
+
+def shared_files(root):
+    """The files both tiers share: SHARED, and every module's `src/<module>_shared.cyr`."""
+    src = os.path.join(root, "src")
+    names = sorted(SHARED)
+    if os.path.isdir(src):
+        names += sorted(f[:-4] for f in os.listdir(src) if f.endswith("_shared.cyr"))
+    return [os.path.join(src, f"{n}.cyr") for n in names]
+
+
+def shared_names(root):
+    """The precision-free names of the shared files: every `_shar_` / `shar_` fn or global and every `Shar` struct or
+    enum defined there whose f64 twin is not. A tier module's use of one keeps its name in the f64 tier."""
+    names = set()
+    for path in shared_files(root):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            names |= set(re.findall(r"^(?:fn|var)\s+(_?shar(?:64)?_\w+)", text, re.M))
+            names |= set(re.findall(r"^(?:struct|enum)\s+(Shar\w+)", text, re.M))
+    return {n for n in names if not n.startswith(("_shar64_", "shar64_", "Shar64")) and twin(n) not in names}
 
 
 def violations(text):
@@ -84,8 +134,13 @@ def violations(text):
     return out
 
 
-def transform(text, consts):
-    """The f64 twin of one f32-tier module's text (see the module docstring's table)."""
+def transform(text, consts, keep=frozenset()):
+    """The f64 twin of one f32-tier module's text (see the module docstring's table); the names in keep (shared_names)
+    stay as they are."""
+
+    def rename(m):
+        return m.group(0) if m.group(0) in keep else twin(m.group(0))
+
     out = []
     for line in text.split("\n"):
         code, sep, comment = line.partition("#")
@@ -94,33 +149,60 @@ def transform(text, consts):
             sep, comment = "", ""
         code = re.sub(r"\bf32_from\((-?\d[\d_]*\.\d[\d_]*)\)", r"\1", code)
         code = re.sub(r"\b_shar_cr_(\w+?)f\(", r"_shar64_cr_\1(", code)
-        code = re.sub(r"\b_shar_", "_shar64_", code)
-        code = re.sub(r"\bshar_", "shar64_", code)
-        code = re.sub(r"\bShar([A-Z])", r"Shar64\1", code)
+        code = re.sub(r"\b_?shar_\w+", rename, code)
+        code = re.sub(r"\bShar[A-Z]\w*", rename, code)
         code = re.sub(r"\bSHAR_(\w+)", lambda m: f"SHAR64_{m.group(1)}" if m.group(1) in consts else m.group(0), code)
         code = re.sub(r"\bf32\b", "f64", code)
-        comment = re.sub(r"\bf32\b", "f64", comment)
-        comment = re.sub(r"\bshar_", "shar64_", comment)
+        # In a comment, the word after a `-` or `/`, or before a `/`, is part of a file name or a source path (a filed
+        # issue's name, glam's `f32/vec3.rs`), which the f64 tier cites unchanged; "f32-tier" is prose and changes.
+        comment = re.sub(r"(?<![-/])\bf32\b(?!/)", "f64", comment)
+        comment = re.sub(r"\bshar_\w+", rename, comment)
         out.append((code + sep + comment).rstrip() if sep else code.rstrip())
     return "\n".join(out)
 
 
 def tier_modules(root):
+    """The f32-tier modules (the files the transform rewrites), by name."""
     src = os.path.join(root, "src")
     names = sorted(f[:-4] for f in os.listdir(src) if f.endswith(".cyr"))
-    return [n for n in names if n not in SHARED and not n.endswith("_data")]
+    return [n for n in names if n not in SHARED and not n.endswith(("_data", "_shared"))]
+
+
+def f64_path(path, tiers):
+    """The f64 tier's file for one of [lib]'s or a suite's `src/<name>.cyr` paths: a tier module's twin, layout.py's
+    f64 helpers for src/layout_data.cyr, or the path itself (a shared or generated file both tiers take)."""
+    name = os.path.basename(path)[:-4]
+    if name in tiers or name == "layout_data":
+        return f"src/f64/{name}.cyr"
+    return path
 
 
 def generate(root):
     """({path: text} of every generated file, [violations])."""
     consts = float_constants(root)
+    keep = shared_names(root)
+    tiers = set(tier_modules(root))
     files, bad = {}, []
-    for name in tier_modules(root):
+    for name in sorted(tiers):
         with open(os.path.join(root, "src", f"{name}.cyr"), encoding="utf-8") as f:
             text = f.read()
         for n, what in violations(text):
             bad.append(f"src/{name}.cyr:{n}: {what}")
-        files[os.path.join("src", "f64", f"{name}.cyr")] = HEADER.format(name=name) + transform(text, consts)
+        files[os.path.join("src", "f64", f"{name}.cyr")] = HEADER.format(name=name) + transform(text, consts, keep)
+        # The module's suite and bench, if it has them, run against the twin: tests/f64/ (cyrius test and cyrius
+        # bench descend into it), their includes of f32-tier files pointed at their src/f64/ twins.
+        for ext, what in ((".tcyr", "suite"), (".bcyr", "bench")):
+            path = os.path.join(root, "tests", f"{name}{ext}")
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                ttext = f.read()
+            for n, v in violations(ttext):
+                bad.append(f"tests/{name}{ext}:{n}: {v}")
+            ttext = re.sub(r'^include "(src/\w+\.cyr)"', lambda m: f'include "{f64_path(m.group(1), tiers)}"', ttext,
+                           flags=re.M)
+            files[os.path.join("tests", "f64", f"{name}{ext}")] = (TEST_HEADER.format(name=name, ext=ext, what=what)
+                                                                   + transform(ttext, consts, keep))
     return files, bad
 
 
@@ -160,6 +242,14 @@ fn shar_bridge_kleiber(mass_kg: f32): f64 {
     var k: f64 = SHAR64_BRIDGE_SKIN_RADIATION_LOSS_SKIN_EMISSIVITY;
     var r: f64 = 3.5 * p;
     return r;
+}
+
+# A codec line: `shar_sb_on` and `_shar_jw_key` serve both tiers; `_shar_jw_num` has an f64 twin.
+fn shar_muscle_to_json(sb, p: *SharMuscle): i64 {
+    var w = _shar_jw_key(sb, "activation", 1);
+    var a: f32 = p.activation;
+    w = w + _shar_jw_num(sb, a);
+    return w + strlen(shar_error_name(SHAR_ERR_NONE));
 }"""
 
 SAMPLE_F64 = """# muscle.cyr — a sample f64-tier module.
@@ -198,11 +288,19 @@ fn shar64_bridge_kleiber(mass_kg: f64): f64 {
     var k: f64 = SHAR64_BRIDGE_SKIN_RADIATION_LOSS_SKIN_EMISSIVITY;
     var r: f64 = 3.5 * p;
     return r;
+}
+
+# A codec line: `shar_sb_on` and `_shar_jw_key` serve both tiers; `_shar_jw_num` has an f64 twin.
+fn shar64_muscle_to_json(sb, p: *Shar64Muscle): i64 {
+    var w = _shar_jw_key(sb, "activation", 1);
+    var a: f64 = p.activation;
+    w = w + _shar64_jw_num(sb, a);
+    return w + strlen(shar_error_name(SHAR_ERR_NONE));
 }"""
 
 
 def self_test():
-    got = transform(SAMPLE_F32, {"MUSCLE_FORCE_VELOCITY_K"})
+    got = transform(SAMPLE_F32, {"MUSCLE_FORCE_VELOCITY_K"}, {"shar_sb_on", "_shar_jw_key", "shar_error_name"})
     # The sample's first comment line names its tier; everything else must match exactly.
     if got != SAMPLE_F64:
         for n, (a, b) in enumerate(zip(got.split("\n"), SAMPLE_F64.split("\n")), 1):
@@ -218,13 +316,68 @@ def self_test():
     if not violations("fn f(x: f32): f64 { var d: f64 = f32_to(x); return d; }"):
         print("gen_f64 --self-test: a widening outside _shar_widen was not refused")
         return 1
+    # The shared files' names, as this checkout defines them: precision-free ones kept, those with twins renamed.
+    keep = shared_names(ROOT)
+    wrong = [n for n in ("_shar_jw_key", "_shar_jr_struct", "shar_sb_on", "shar_error_name", "SharError") if n not in keep]
+    wrong += [n for n in ("_shar_jw_num", "_shar_jr_num", "_shar_clamp", "_shar_sqrt", "_shar_widen") if n in keep]
+    # Every address helper of the f32 tier's structs has its twin in src/f64/layout_data.cyr: renamed, never kept.
+    lay = os.path.join(ROOT, "src", "layout_data.cyr")
+    if os.path.exists(lay):
+        with open(lay, encoding="utf-8") as f:
+            wrong += [n for n in re.findall(r"^fn\s+(_shar_\w+)", f.read(), re.M) if n in keep]
+    if wrong:
+        print(f"gen_f64 --self-test: the shared names are misread: {wrong}")
+        return 1
     print("gen_f64 --self-test: ok")
+    return 0
+
+
+def lib_modules(root):
+    """cyrius.cyml's [lib] list, in order (the src/ paths)."""
+    with open(os.path.join(root, "cyrius.cyml"), encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(r"^\[lib\]\s*\nmodules\s*=\s*\[(.*?)\]", text, re.M | re.S)
+    return re.findall(r'"(src/[^"]+\.cyr)"', m.group(1)) if m else []
+
+
+def f64_bundle(root):
+    """[lib.f64]'s list as M8 will take it: [lib]'s, each f32-tier file replaced by its f64 file (f64_path)."""
+    tiers = set(tier_modules(root))
+    return [f64_path(path, tiers) for path in lib_modules(root)]
+
+
+def build(root):
+    """Compiles the f64 tier (f64_bundle) through `cyrius build`: the plan's gate from M1 that the generated files
+    compile. 0 when it compiles with no warning."""
+    import subprocess
+    lines = ["# GENERATED by scripts/gen_f64.py --build: the f64 tier's compile check. Not committed (build/)."]
+    lines += [f'include "{path}"' for path in f64_bundle(root)]
+    lines += ["", "# Nothing runs: the tier must compile, and each module's code is type-checked before DCE drops it.",
+              "fn main(): i64 { return 0; }", "var r = main();", "sys_exit_group(r);", ""]
+    out = os.path.join(root, "build", "f64_tier")
+    os.makedirs(out, exist_ok=True)
+    src = os.path.join(out, "f64_tier.cyr")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    res = subprocess.run(["cyrius", "build", src, os.path.join(out, "f64_tier")], cwd=root, capture_output=True,
+                         text=True)
+    text = res.stdout + res.stderr
+    warnings = [ln for ln in text.splitlines() if "warning" in ln.lower() and "large static data" not in ln]
+    if res.returncode != 0 or warnings:
+        print("gen_f64 --build: the f64 tier does not compile cleanly:")
+        for ln in (warnings or text.splitlines())[:12]:
+            print("  " + ln)
+        return 1
+    tiers = tier_modules(root)
+    print(f"gen_f64 --build: the f64 tier compiles ({len(tiers)} generated modules, {len(lib_modules(root))} in [lib])")
     return 0
 
 
 def main():
     if SELF_TEST:
         return self_test()
+    if BUILD:
+        return build(ROOT)
     files, bad = generate(ROOT)
     if bad:
         print("gen_f64: the f32 tier breaks the conventions:\n  " + "\n  ".join(bad))
@@ -235,22 +388,23 @@ def main():
             full = os.path.join(ROOT, path)
             if not os.path.exists(full) or open(full, encoding="utf-8").read() != text:
                 stale.append(path)
-        f64dir = os.path.join(ROOT, "src", "f64")
-        if os.path.isdir(f64dir):
-            for f in os.listdir(f64dir):
-                if f not in OWNED_ELSEWHERE and os.path.join("src", "f64", f) not in files:
-                    stale.append(os.path.join("src", "f64", f) + " (no f32 source)")
+        for f64dir in (os.path.join("src", "f64"), os.path.join("tests", "f64")):
+            if os.path.isdir(os.path.join(ROOT, f64dir)):
+                for f in os.listdir(os.path.join(ROOT, f64dir)):
+                    rel = os.path.join(f64dir, f)
+                    if rel not in OWNED_ELSEWHERE and rel not in files:
+                        stale.append(rel + " (no f32 source)")
         if stale:
             print(f"gen_f64: stale: {', '.join(sorted(stale))} (regenerate: python3 -I -B scripts/gen_f64.py .)")
             return 1
-        print(f"gen_f64: ok ({len(files)} f64-tier modules)")
+        print(f"gen_f64: ok ({len(files)} f64-tier files)")
         return 0
     for path, text in files.items():
         full = os.path.join(ROOT, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
-    print(f"gen_f64: wrote {len(files)} f64-tier modules")
+    print(f"gen_f64: wrote {len(files)} f64-tier files (modules, their suites and benches)")
     return 0
 
 

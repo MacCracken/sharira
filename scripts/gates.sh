@@ -68,6 +68,8 @@ PAT='layout' run python3 -I -B scripts/oracle/layout.py --check .
 PAT='passed|layout' run python3 -I -B scripts/oracle/layout.py --self-test .
 PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --self-test
 PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --check
+# The f64 tier compiles, warning-free, as [lib.f64] will take it (port plan §0.3: the gate from M1).
+PAT='gen_f64|warn|error' run python3 -I -B scripts/gen_f64.py . --build
 # Class F, measured and never gated: where Rust 1.2.0's glibc bits differ from the reference.
 PAT='misrounded' TAILN=10 run python3 -I -B scripts/oracle/libm_model.py --report .
 
@@ -125,13 +127,13 @@ fi
 echo "=== fmt/lint/doc per file"
 s=$(now)
 fails=0
-for f in src/*.cyr tests/*.tcyr tests/*.bcyr tests/*.fcyr tests/*.cyr scripts/probes/*.cyr scripts/probes/*.bcyr \
-    docs/examples/*.cyr; do
+for f in src/*.cyr src/f64/*.cyr tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/*.fcyr tests/*.cyr \
+    scripts/probes/*.cyr scripts/probes/*.bcyr docs/examples/*.cyr; do
     [ -f "$f" ] || continue
     cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f"; fails=$((fails + 1)); }
     cyrius lint "$f" 2>&1 | grep -E '^[1-9][0-9]* warnings?$|: warning' && { echo "  ^ lint $f"; fails=$((fails + 1)); }
 done
-for f in src/*.cyr docs/examples/*.cyr; do
+for f in src/*.cyr src/f64/*.cyr docs/examples/*.cyr; do
     [ -f "$f" ] || continue
     cyrius doc --check "$f" 2>&1 | grep -E '[1-9][0-9]* undocumented' && { echo "  ^ doc $f"; fails=$((fails + 1)); }
 done

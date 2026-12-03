@@ -726,3 +726,79 @@ The fuzz harness adds the two float Debug writers over random bit patterns and c
 **The gates:** every step exits 0 in 319 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64 (87,390
 rows). The first run failed `gen_f64.py --check`: `src/debug.cyr` serves both tiers, as jantu's does, and had to join
 the transform's shared set.
+
+## 13. M1b part 1: the vector types and Vec2, Vec3, Vec4 (2026-12-02)
+
+**`src/vecmath.cyr`**, the vector layer (D15, D16, ADR 006), the first f32-tier module:
+- six types: `SharVec2`, `SharVec3`, `SharVec4`, `SharQuat` (packed f32 fields) and `SharMat3` / `SharMat4` (three
+  `SharVec3` or four `SharVec4` columns, L9);
+- glam 0.29.3's scalar Vec2, Vec3 and Vec4 operations 1.2.0 calls, each citing its glam file and line: `new`, `ZERO`,
+  `+`, `−`, `-v`, `v · s`, `v · w`, `v / s`, `dot`, `cross`, `length`, `length_recip`, `normalize`, `try_normalize`,
+  `normalize_or_zero`, `is_finite`, Vec2's `+ − ·`, `dot` and `length`, Vec4's `+`, `· s`, `is_finite` and `truncate`.
+
+Every value is passed by pointer and every vector result written through an out pointer. Each function reads all its
+inputs before it writes, so an out pointer may alias an input. Nothing allocates.
+
+Two of glam's definitions are easy to get wrong, and the suite pins both. `normalize` multiplies by `1 / length` rather
+than dividing by the length (they differ for (1, 7, 0) in both tiers). And `Sum` folds from `ZERO`, +0, where `f32`'s
+`Sum` starts from −0.0.
+
+**`acos_approx`** is the one glam function defined differently by precision: DirectXMath's polynomial at f32, and
+`acos(clamp(x, −1, 1))` at f64. It is a hand-written pair in `src/mathx.cyr` (`_shar_acos_approx`,
+`_shar64_acos_approx`). The transform renames one into the other, so `slerp` (part 2) needs no exception in
+`gen_f64.py`. ADR 005, ADR 006 and ADR 002 row 10 record this as built. Its eight literals round to the same binary32
+directly and through binary64, so they are decimal literals in typed globals.
+
+**The f64 transform on a real module (P11's path).** `gen_f64.py` now has jantu's M1 form:
+- a name a shared file defines without an f64 twin stays as it is (`shar_sb_on`, `SharError`);
+- each module's suite and bench are transformed into `tests/f64/`, which `cyrius test` and `cyrius bench` search;
+- `--build` compiles the f64 tier warning-free, in the gates and CI;
+- in comments, file names and source paths keep "f32" (`no-f32-value-type…`, glam's `f32/vec3.rs`).
+
+Two defects showed up while building it, and both were fixed before any gate run:
+- the shared-name rule kept `_shar_vec3_at` unrenamed, because `SHARED` still listed `layout_data`. The self-test now
+  requires every f32-tier layout helper to be renamed;
+- `layout.py` would have given the shared `SharError` an f64 twin that doesn't exist. It now writes three files:
+  `src/layout_data.cyr` (the f32 tier's structs), `src/f64/layout_data.cyr` (their twins, which the f64 bundle takes
+  instead) and `src/layout_shared_data.cyr` (the shared files' structs, which both bundles take). It also writes a
+  layout test per tier: 62 assertions for the f32 tier, 57 for the f64 tier.
+
+**Rows:** 35,238 `vecmath` rows, half per tier (`Vec3::dot` at binary32, `DVec3::dot` at binary64), class A against
+`scripts/oracle/glam.py`. All were ok on the first run. Their inputs:
+- every special, and zero vectors with every mix of zero signs;
+- the unit axes, and components whose squares overflow, underflow to zero or fall in the subnormal range;
+- vectors with one NaN or infinite component;
+- seeded draws over three magnitude ranges.
+
+182 of the 821 `try_normalize` rows per tier are `None`, and 841 rows per tier pin `acos_approx`. Every operation
+that writes a vector runs three times: with a separate out, with out = its first input, and with out = its second. A
+row whose three results differ by a byte fails, so aliasing is checked on all 33,556 vector rows. The corpus is 122,628
+rows.
+
+**The harness bites.** A mutation that made `normalize` divide by the length fails 326 of 821 rows at 1 ulp.
+
+**`tests/vecmath.tcyr`** (61 assertions, the same text in both tiers, through the transform):
+- exact small cases: the 3-4-5 length, the axes' cross products;
+- normalize as `· (1 / length)`;
+- what `try_normalize` refuses (zero, −zero, squares underflowing or overflowing, NaN), leaving out as it was;
+- `normalize_or_zero`'s +0;
+- negation and the zero seed's signs;
+- the unit-norm invariant, within 2 EPSILON (the suite finds EPSILON by halving, so each tier uses its own);
+- aliasing for every operation;
+- `acos_approx` within 32 EPSILON of the correctly rounded `acos` over [−1, 1]: the polynomial in one tier, `acos`
+  itself in the other.
+
+**Speed** (`tests/vecmath.bcyr`, transformed into `tests/f64/`; the record is `docs/benchmarks-rust-v-cyrius.md`).
+The normalizations wrote out the nested calls to `length_recip`, `length` and `dot`, with the same bits:
+`normalize` went from 79 to 53 ns, `try_normalize` from 88 to 62 ns and `length` from 48 to 42 ns (f32; the f64 tier
+alike). The loop with no call costs 22 ns.
+
+**Coverage** runs for the first time, now that `src/` has a public `shar_` function: 100% of functions executed.
+
+**The gates:** every step exits 0 in 564 s. The parity summary is the same line on ELF, ELF `--bounds`, PE and
+aarch64 (122,628 rows), and 10 test files pass on each, among them the f64 tier's suite and layout test. `gen_f64.py
+--build` compiles the f64 tier in 1.3 s, warning-free.
+
+The run before it failed one step: under wine, `tests/debug.tcyr` exited 0 with its output cut short and no summary.
+That is the truncation under load the gates' rules describe, and they caught it. The suite is unchanged since part 4;
+run alone it passed three times out of three, and the full rerun was clean.

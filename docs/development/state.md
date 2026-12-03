@@ -28,8 +28,32 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1a part 3a: `fmtf`, the JSON writers, the float event fields | done 2026-12-02 |
 | M1a part 3b: the JSON readers, probe P7, the JSON fuzz | done 2026-12-02 |
 | M1a part 4: Debug's primitives | done 2026-12-02: **M1a complete** |
-| M1b The vector layer | next |
+| M1b part 1: the vector types, Vec2/Vec3/Vec4, `acos_approx`, the first generated module (P11's path) | done 2026-12-02 |
+| M1b part 2: Quat, Mat3, Mat4 (`from_euler` / `to_euler`, `from_mat3`, `slerp`, the products) | next |
+| M1b part 3: probe P4 (10⁶ inputs per operation on three targets, `acos_approx` over [−1, 1], SSE2's rate) | — |
+| M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | — |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1b part 1, 2026-12-02** (`port-parity.md` §13):
+- **`src/vecmath.cyr`:** the six types (`SharVec2`, `SharVec3`, `SharVec4`, `SharQuat`, `SharMat3`, `SharMat4`, packed
+  f32 fields, the matrices as columns) and glam 0.29.3's scalar Vec2, Vec3 and Vec4 operations 1.2.0 calls, each
+  citing its glam file and line; by pointer, out pointers that may alias an input, nothing allocated.
+- **`acos_approx`:** glam defines it differently by precision, so it is a helper pair in `src/mathx.cyr` (the f32
+  polynomial; `acos(clamp)` at f64), and `slerp` (part 2) will transform mechanically: `gen_f64.py` has no exception.
+- **The first generated module:** `src/f64/vecmath.cyr`, `tests/f64/vecmath.tcyr` and `tests/f64/vecmath.bcyr`, from
+  `gen_f64.py` brought to jantu's M1 form (shared names kept, suites and benches transformed, `--build` in the gates
+  and CI). `layout.py` writes three files (f32 tier, f64 tier, shared) and a layout test per tier.
+- **Rows:** 35,238 `vecmath` rows, both tiers (`Vec3::dot`, `DVec3::dot`), all ok on the first run: specials, zero
+  vectors of every sign, squares that overflow, underflow or go subnormal, NaN and infinite components, seeded draws;
+  every vector result also computed with its out pointer aliasing each input. A mutation (normalize dividing by the
+  length) fails 326 rows. The corpus is 122,628 rows.
+- **Tests and benches:** `tests/vecmath.tcyr` (61 assertions, the same in both tiers: exact cases, normalize as
+  `· (1 / length)`, what `try_normalize` refuses, signs of zero, the unit-norm invariant, aliasing, `acos_approx`);
+  `tests/vecmath.bcyr`. Writing `dot` and `length_recip` out in the normalizations: `normalize` 79 → 53 ns, the same
+  bits. Coverage runs for the first time: 100% of functions executed.
+- **Gates:** every step exits 0 in 564 s, one parity summary line (122,628 rows) on ELF, `--bounds`, PE and aarch64,
+  10 test files on each. `docs/benchmarks-rust-v-cyrius.md` is new: the 35 Rust benches awaiting their twins, and the
+  vector layer's.
 
 **M1a part 4, 2026-12-02** (`port-parity.md` §12) — **M1a complete**:
 - **`src/debug.cyr`:** jantu's Debug primitives: the f32 and f64 `{:?}` (the f64 form beside the vendored printer,
@@ -275,7 +299,7 @@ and the parity harness replays 87,390 golden rows; the fuzz harness runs 50,000 
 
 ## Dependencies
 
-- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math.
+- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, result, sakshi, log, bayan, freelist.
 - **optional**: rasayan 2.0.1 (`[deps.rasayan]`, `bioenergetics`).
 - **test stdlib**: assert, bench, overflow.
 
@@ -289,8 +313,10 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1b, the vector layer (port plan §7): `src/vecmath.cyr`, the ~25 glam operations 1.2.0 calls in glam 0.29.3's
-scalar order, by pointer with out pointers (D15, D16); `SharVec2` / `SharVec3` / `SharQuat` / `SharMat3` /
-`SharMat4` with their JSON shapes and Debug; probe P4 (10⁶ rows per operation against `glam.py`); the `f32v4` column
-product measured as a bit-identical speedup (port plan §3.4). The first f32 module brings P11 (the f64 transform on a
-real module).
+M1b part 2: the quaternion and matrix operations in `src/vecmath.cyr` (`from_axis_angle`, `from_rotation_x/y/z`,
+`from_euler` / `to_euler` XYZ through `Mat3::from_quat`, `from_mat3`, `inverse`, `Quat * Quat`, `Quat * Vec3`,
+`normalize`, `is_finite`, `slerp` on `acos_approx`; `Mat4::from_rotation_translation`, `col`, `Mat4 * Vec4`,
+`Mat4 * Mat4`, `transform_point3`; `Mat3::from_cols`), their rows in both tiers against `glam.py`, and the unit-norm
+and round-trip invariants. Then part 3, probe P4: 10⁶ seeded inputs per operation on three targets, compared by
+digest with `glam.py` (the corpus keeps its smaller row set), `acos_approx` against `acosf` over every f32 in [−1, 1],
+and the SSE2 order's disagreement rate (class F); and part 4, the types' JSON and Debug and the `f32v4` column product.

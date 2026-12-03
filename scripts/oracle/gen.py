@@ -32,6 +32,7 @@ from fractions import Fraction
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import glam as gl  # noqa: E402
 import golden as g  # noqa: E402
 import mpfr_ref  # noqa: E402
 import rustsrc as rs  # noqa: E402
@@ -1386,8 +1387,110 @@ def debug_rows():
     return m
 
 
+# ── vecmath: glam 0.29.3's scalar path (D15) ──
+
+def vecmath_rows():
+    """Each glam operation sharira's library calls (port plan §8.2), through scripts/oracle/glam.py, in both tiers:
+    `Vec3::dot` at binary32 and `DVec3::dot` at binary64, as glam names its f64 types. Inputs: the specials; zero
+    vectors with every mix of zero signs; the unit axes; components whose squares overflow, underflow to zero or land
+    in the subnormal range (so `length` is infinite, zero or inexact, and `try_normalize` refuses); vectors with one
+    NaN or infinite component; and seeded draws over three ranges. Class A: the transcription's bits, every operation
+    rounded at the tier's precision in glam's order, compared bit for bit (a NaN matching any NaN)."""
+    m = g.Module("vecmath")
+    for t in TIERS:
+        P = gl.Prec(t.width)
+        T, R = t.tok, t.rnd
+        rng = Rng(0x76656331 + t.width)  # "vec1"
+        sp = t.specials()
+        d = "" if t.width == 32 else "D"
+        # Components whose squares overflow, sit at the edge, underflow to zero, or fall in the subnormal range.
+        e_big, e_edge, e_zero, e_sub = (64, 63, -80, -70) if t.width == 32 else (512, 511, -540, -530)
+        big, edge, tiny, sub = (R(math.ldexp(1.0, e)) for e in (e_big, e_edge, e_zero, e_sub))
+
+        def comp():
+            u = rng.unit()
+            if u < 0.08:
+                return sp[rng.int(0, len(sp) - 1)]
+            if u < 0.5:
+                return R(rng.uniform(-2.0, 2.0))
+            if u < 0.75:
+                return R(rng.uniform(-100.0, 100.0))
+            sign = -1.0 if rng.unit() < 0.5 else 1.0
+            return R(sign * (rng.log_uniform(-30, 30) if t.width == 32 else rng.log_uniform(-300, 300)))
+
+        def vec(n):
+            return tuple(comp() for _ in range(n))
+
+        z, nz = 0.0, -0.0
+        fixed3 = [(z, z, z), (nz, nz, nz), (z, nz, z), (nz, z, nz), (1.0, z, z), (z, 1.0, z), (z, z, 1.0),
+                  (-1.0, z, z), (3.0, 4.0, z), (1.0, 1.0, 1.0), (R(0.1), R(-0.2), R(0.3)), (big, z, z),
+                  (edge, edge, edge), (tiny, tiny, tiny), (sub, sub, z), (t.sub, z, z), (INF, z, z),
+                  (z, -INF, 1.0), (NAN, 1.0, 1.0), (1.0, z, NAN), (t.max, t.max, z)]
+        fixed2 = [(a[0], a[1]) for a in fixed3]
+        fixed4 = [a + (w,) for a in fixed3 for w in (1.0,)] + [(z, z, z, nz), (1.0, 2.0, 3.0, INF)]
+        scalars = sp + [R(v) for v in (0.25, -3.0, 1e-3, 7.5)] + [big, tiny]
+
+        def toks(v):
+            return [T(c) for c in v]
+
+        # Vec3: the binary operations over every pair of the fixed vectors, then seeded pairs.
+        pairs3 = [(a, b) for a in fixed3 for b in fixed3] + [(vec(3), vec(3)) for _ in range(500)]
+        for a, b in pairs3:
+            m.row(f"{d}Vec3::add", "A", toks(a) + toks(b), toks(gl.vec3_add(P, a, b)))
+            m.row(f"{d}Vec3::sub", "A", toks(a) + toks(b), toks(gl.vec3_sub(P, a, b)))
+            m.row(f"{d}Vec3::mul", "A", toks(a) + toks(b), toks(gl.vec3_mul(P, a, b)))
+            m.row(f"{d}Vec3::cross", "A", toks(a) + toks(b), toks(gl.vec3_cross(P, a, b)))
+            m.row(f"{d}Vec3::dot", "A", toks(a) + toks(b), [T(gl.vec3_dot(P, a, b))])
+        # Vec3 and a scalar: `* f32` and `/ f32`.
+        for a, s in [(a, s) for a in fixed3 for s in scalars] + [(vec(3), comp()) for _ in range(400)]:
+            m.row(f"{d}Vec3::mul_scalar", "A", toks(a) + [T(s)], toks(gl.vec3_scale(P, a, s)))
+            m.row(f"{d}Vec3::div_scalar", "A", toks(a) + [T(s)], toks(gl.vec3_div(P, a, s)))
+        # Vec3 alone: negation, length and the normalizations.
+        for a in fixed3 + [vec(3) for _ in range(800)]:
+            m.row(f"{d}Vec3::neg", "A", toks(a), toks(gl.vec3_neg(a)))
+            m.row(f"{d}Vec3::length", "A", toks(a), [T(gl.vec3_length(P, a))])
+            m.row(f"{d}Vec3::length_recip", "A", toks(a), [T(gl.vec3_length_recip(P, a))])
+            m.row(f"{d}Vec3::normalize", "A", toks(a), toks(gl.vec3_normalize(P, a)))
+            n = gl.vec3_try_normalize(P, a)
+            m.row(f"{d}Vec3::try_normalize", "A", toks(a), [g.NONE] if n is None else toks(n))
+            m.row(f"{d}Vec3::normalize_or_zero", "A", toks(a), toks(gl.vec3_normalize_or_zero(P, a)))
+            m.row(f"{d}Vec3::is_finite", "A", toks(a), [g.b(gl.vec3_is_finite(a))])
+
+        # Vec2: the hull's and the stability margin's operations.
+        pairs2 = [(a, b) for a in fixed2 for b in fixed2] + [(vec(2), vec(2)) for _ in range(300)]
+        for a, b in pairs2:
+            m.row(f"{d}Vec2::add", "A", toks(a) + toks(b), toks(gl.vec2_add(P, a, b)))
+            m.row(f"{d}Vec2::sub", "A", toks(a) + toks(b), toks(gl.vec2_sub(P, a, b)))
+            m.row(f"{d}Vec2::dot", "A", toks(a) + toks(b), [T(gl.vec2_dot(P, a, b))])
+        for a, s in [(a, s) for a in fixed2 for s in scalars[:6]] + [(vec(2), comp()) for _ in range(300)]:
+            m.row(f"{d}Vec2::mul_scalar", "A", toks(a) + [T(s)], toks(gl.vec2_scale(P, a, s)))
+        for a in fixed2 + [vec(2) for _ in range(400)]:
+            m.row(f"{d}Vec2::length", "A", toks(a), [T(gl.vec2_length(P, a))])
+
+        # Vec4: Mat4's columns (the sums and scalings of `Mat4 * Vec4`), is_finite and truncate.
+        for a, b in [(a, b) for a in fixed4[:8] for b in fixed4[:8]] + [(vec(4), vec(4)) for _ in range(300)]:
+            m.row(f"{d}Vec4::add", "A", toks(a) + toks(b), toks(gl.vec4_add(P, a, b)))
+        for a, s in [(a, s) for a in fixed4 for s in scalars[:6]] + [(vec(4), comp()) for _ in range(300)]:
+            m.row(f"{d}Vec4::mul_scalar", "A", toks(a) + [T(s)], toks(gl.vec4_scale(P, a, s)))
+        for a in fixed4 + [vec(4) for _ in range(300)]:
+            m.row(f"{d}Vec4::is_finite", "A", toks(a), [g.b(gl.vec4_is_finite(a))])
+            m.row(f"{d}Vec4::truncate", "A", toks(a), toks(gl.vec4_truncate(a)))
+
+        # glam's `math::acos_approx` (slerp's angle): the polynomial at binary32, acos(clamp) at binary64 (src/mathx.cyr);
+        # the specials, ±1 and their neighbours inside and out, and seeded draws in [-1, 1], denser near ±1.
+        xs = list(sp)
+        for e in (1.0, -1.0, 0.0, 0.5, -0.5):
+            xs += [R(e), t.next_up(R(e)), t.next_down(R(e))]
+        xs += [R(v) for v in (1.5, -1.5, 2.0, -7.0, 0.999, -0.999, 0.7071067811865476, 0.3)]
+        xs += [R(rng.uniform(-1.0, 1.0)) for _ in range(600)]
+        xs += [R((1.0 - rng.log_uniform(-7, -1)) * (-1.0 if rng.unit() < 0.5 else 1.0)) for _ in range(200)]
+        for x in xs:
+            m.row(f"glam::{t.ty}::acos_approx", "A", [T(x)], [T(P.acos_approx(x))])
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
-           ("json", json_rows), ("debug", debug_rows)]
+           ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows)]
 
 
 def outputs():

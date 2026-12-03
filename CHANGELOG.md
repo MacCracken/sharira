@@ -21,8 +21,25 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   tier, the field-address rule, no Rust in the tooling); `docs/development/roadmap.md` maps the 1.2.0 backlog to the
   port's releases and renumbers the 1.x milestones as 2.3–2.7; `docs/development/state.md` added. The Rust-era
   architecture overview and testing guide moved to `rust-old/docs/`.
+- **gen_f64.py** takes jantu's M1 form: a name a shared file defines without an f64 twin stays as it is; each module's
+  suite and bench are transformed into `tests/f64/`; `--build` compiles the f64 tier warning-free (in the gates and
+  CI); comments keep file names and source paths (`no-f32-…`, glam's `f32/vec3.rs`) as they are. The `slerp` exception
+  became `src/mathx.cyr`'s `acos_approx` pair, so no function is an exception (ADR 005, ADR 006 as built).
+- **layout.py** writes three files so each bundle takes each helper once: the f32 tier's structs
+  (`src/layout_data.cyr`), their twins (`src/f64/layout_data.cyr`), and the shared files' structs
+  (`src/layout_shared_data.cyr`, `SharError`), with a layout test per tier (`tests/f64/layout.tcyr` added).
+- **glam.py** adds `Vec3 * Vec3`, `Vec3 / f32`, `is_finite`, `Sum` (seeded with +0) and Vec2's `+` and `*`; an IEEE
+  division helper replaces the zero-divisor special case.
+- **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
 
 ### Added
+- **vecmath** (M1b part 1): `src/vecmath.cyr`, the vector layer's types (`SharVec2`, `SharVec3`, `SharVec4`,
+  `SharQuat`, `SharMat3`, `SharMat4`) and glam 0.29.3's scalar Vec2, Vec3 and Vec4 operations 1.2.0 calls, by pointer
+  with out pointers that may alias an input (D15, D16, ADR 006); glam's `acos_approx` as a helper pair in
+  `src/mathx.cyr` (the polynomial at f32, the correctly rounded `acos(clamp)` at f64). The first f32-tier module, so the
+  first generated one: `src/f64/vecmath.cyr` and its suite and bench in `tests/f64/`. 35,238 golden rows, both tiers,
+  bit for bit against `scripts/oracle/glam.py`, each vector result also computed with its out pointer aliasing every
+  input; `tests/vecmath.tcyr` (61 assertions per tier); `tests/vecmath.bcyr`.
 - **debug** (M1a part 4): `src/debug.cyr`, the primitives of Rust's derived Debug: the f32 and f64 `{:?}` and
   core::fmt's struct, tuple and list layout, into caller buffers (ADR 004). 25,482 golden rows; `scripts/oracle/
   debug_xcheck.py` checks the models against rustc's recorded text (0 differences); `tests/debug.tcyr`. M1a is
@@ -89,6 +106,11 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
     skeletons of `fk_chain_100` and `ik_two_bone`.
   - P10 builds `[lib]`'s modules for AGNOS userspace and the bare-metal kernel target.
   - P12 links rasayan 2.0.1 with sharira, pins its output on three targets, and checks that no name collides.
+
+### Performance
+- **vecmath**: `length`, `normalize`, `try_normalize` and `normalize_or_zero` write glam's `dot` and `length_recip`
+  out in one body instead of nesting calls, with the same bits (all 35,238 rows unchanged): `normalize` 79 → 53 ns,
+  `try_normalize` 88 → 62 ns, `length` 48 → 42 ns (f32; the f64 tier alike), against a 22 ns load-only floor.
 
 ### Fixed
 - **Reference tooling**: `rustsrc.decimal_to` rounded subnormal texts twice (`mpfr_set_str`'s success flag was

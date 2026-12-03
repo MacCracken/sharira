@@ -5,11 +5,15 @@
 # For sub-1us ops use batch_size >= 1000 to amortize clock_gettime overhead
 # (~240 ns per start/stop pair on x86_64 Linux). See lib/bench.cyr header for
 # the full overhead-vs-batching guidance.
+#
+# The baseline every bench is read against. Each module's benches are tests/<module>.bcyr, transformed with it into
+# tests/f64/ by scripts/gen_f64.py (from M1b: tests/vecmath.bcyr); each of the 35 Rust criterion benches gets a twin
+# there as its module lands (port plan §9).
 
 # Baseline: an empty call, the floor every twin is read against.
 fn bench_noop(): i64 { return 0; }
 
-# Runs the benches. Each of the 35 Rust criterion benches gets a twin here as its module lands (port plan §9).
+# Runs the baseline.
 fn main(): i64 {
     alloc_init();
     var b = bench_new("noop");

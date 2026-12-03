@@ -65,7 +65,10 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
      `src/f64/math.rs:116`), the true arc cosine, here the correctly rounded one. So the f64 tier's `slerp` is glam's
      `DQuat::slerp`, not a divergence; it is a hand-written exception in `gen_f64.py` only because the transform
      cannot turn the f32 polynomial into it (ADR 002 row 10). *(Amended 2026-12-02, M0 part 2b: found while
-     transcribing glam for `scripts/oracle/glam.py`.)*
+     transcribing glam for `scripts/oracle/glam.py`.)* *(As built, M1b part 1: the exception is a helper pair,
+     `_shar_acos_approx` / `_shar64_acos_approx` in `src/mathx.cyr`, hand-written for both tiers like every other
+     helper there. `slerp` in `src/vecmath.cyr` calls `_shar_acos_approx`, which the transform renames, so the f64
+     tier's `slerp` is generated like every other function and `gen_f64.py` keeps no exception table.)*
    - Probe P4 measures `acos_approx` against the correctly rounded `acosf` over every f32 in [−1, 1].
 5. **`convex_hull_2d` is transcribed** from hisab 1.4 into `src/biomechanics.cyr`, on finite points only (ADR 002
    row 11). On finite points any correct sort gives the same hull, so its unstable sort is no longer a hazard.
@@ -74,7 +77,10 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
    because of glam's order rather than libm.
 7. **Field addresses come only from generated helpers.** `scripts/oracle/layout.py` computes every struct's field
    offsets for both tiers and writes `src/layout_data.cyr` with `_shar_<type>_<field>_at(p)` helpers. A layout test in
-   every gate checks each offset by writing through the field and reading at the offset.
+   every gate checks each offset by writing through the field and reading at the offset. *(As built, M1b part 1:
+   three files, so that each bundle takes each helper once: the f32 tier's structs in `src/layout_data.cyr`, their
+   twins in `src/f64/layout_data.cyr` (which the f64 bundle takes in its place), and the structs of the shared files
+   (`SharError`) in `src/layout_shared_data.cyr`, which both take; a layout test for each tier.)*
 8. **hisab stays the intended home** (CLAUDE.md, "own the stack"). Request **L8** asks hisab for an f32, value-type,
    glam-ordered tier with correctly rounded trigonometry; sharira moves onto it when it ships, and deletes
    `vecmath.cyr`. At 2.1.0 the f64 tier may add `HVec3` / `HQuat` conversions if a consumer asks.

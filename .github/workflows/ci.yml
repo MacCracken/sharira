@@ -70,6 +70,8 @@ jobs:
         run: |
           mkdir -p build
           cyrius build src/main.cyr build/${{ github.event.repository.name }}
+          # The generated f64 tier compiles warning-free, as [lib.f64] will take it (port plan §0.3).
+          python3 -I -B scripts/gen_f64.py . --build
 
       - name: Test
         # v5.6.28: bare `cyrius test` picks up the [build].test entry

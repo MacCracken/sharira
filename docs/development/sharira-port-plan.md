@@ -148,7 +148,10 @@ soorat's method is the alternative the maintainer can choose instead.
    generated bits; f32 results returned as bits in an `i64`; transcendentals through `_shar_cr_<fn>f`; widening only
    through `f32_to`, inside the math shims; the f64 islands written as f64 from the start.
 2. `scripts/gen_f64.py` writes `src/f64/<module>.cyr`, and transforms the `.tcyr` suites and `.bcyr` benches the same
-   way. Its exception list names the hand-written functions (`slerp`, D15).
+   way. Its exception list names the hand-written functions (`slerp`, D15). *(As built, M1b part 1: the suites and
+   benches go to `tests/f64/`; names a shared file defines without a twin stay as they are; `--build` compiles the f64
+   tier; and the one difference of definition, glam's `acos_approx`, is a helper pair in `src/mathx.cyr`, so no
+   function is an exception.)*
 3. `gen.py` is one Python model with `--prec 32` / `--prec 64`.
 4. From M1, every gate checks that `gen_f64.py --check` passes and that the f64 files compile. The f64 golden rows and
    the shipping wait for M8 (2.1.0). Probe P11 proves the whole path on `fatigue` first.
@@ -397,7 +400,7 @@ Each f32 module listed here gets a generated f64 twin at M8.
 | M1a | `error.rs` | 18 | — | 1 | — | — | `src/error.cyr` (shared), `src/str_debug_data.cyr` (vendored from pravash 2.0.1: rustc's str escape set) |
 | M1a | `logging.rs` | 9 | 2 | 1 | 1 | — | `src/logging.cyr` (shared) |
 | M1a | *(constants, defaults, field layouts)* | — | — | — | — | — | `src/constants.cyr`, `src/layout_data.cyr`, `src/<module>_data.cyr` (generated) |
-| M1b | *(glam 0.29.3's scalar path, D15)* | — | — | — | — | — | `src/vecmath.cyr` |
+| M1b | *(glam 0.29.3's scalar path, D15)* | — | — | — | — | — | `src/vecmath.cyr`; glam's `acos_approx` pair in `src/mathx.cyr` |
 | M2a | `skeleton.rs` | 189 | 15 | 12 | — | 7 | `src/skeleton.cyr` |
 | M2a | `joint.rs` | 167 | 12 | 14 | — | — | `src/joint.cyr` |
 | M2a | `pose.rs` | 78 | 7 | 8 | — | 1 | `src/pose.cyr` |
@@ -535,7 +538,8 @@ Nothing observable is dropped.
    - `layout.py`: every struct's field offsets for both tiers. It writes `src/layout_data.cyr` (the f32 tier, in
      `[lib]`), `src/f64/layout_data.cyr` (the f64 tier's, which names `Shar64*` types `[lib]` lacks; gen_f64.py leaves
      it to layout.py) and the layout test; `--self-test` proves the model against the compiler before any struct
-     lands.
+     lands. *(As built, M1b part 1: the shared files' structs, which have no twin, go to `src/layout_shared_data.cyr`,
+     which both bundles take, and each tier has its layout test, `tests/layout.tcyr` and `tests/f64/layout.tcyr`.)*
    - `gen.py`: per-module input vectors (edges, the Rust tests' cases, seeded grids on rasayan's xorshift64*), the
      accurate outputs at `--prec 32` and `--prec 64`, the class F model, and the data files. `--check` regenerates in
      memory and compares bytes.
@@ -750,6 +754,8 @@ first).
 | `Vec3::length`, `dot`, `cross` | `shar_vec3_length(a): i64` (bits), `shar_vec3_dot`, `shar_vec3_cross(out, a, b)` |
 | `normalize` (`self * (1 / length)`), `try_normalize`, `normalize_or_zero` | `shar_vec3_normalize(out, a)`, `shar_vec3_try_normalize(out, a): i64` (presence), `shar_vec3_normalize_or_zero(out, a)` |
 | `Vec3` `+ − ×`; `Vec2::new` | `shar_vec3_add` / `_sub` / `_scale` / `_mul(out, …)` |
+| *(as built, M1b part 1)* `Vec3::new`, `ZERO`, `-v`, `v / s`, `is_finite`; `Vec2` `+ − ×`, `dot`, `length`; `Vec4::new`, `is_finite`, `truncate` | `shar_vec3_new(out, x, y, z)`, `shar_vec3_zero(out)`, `shar_vec3_neg`, `shar_vec3_div(out, a, s)`, `shar_vec3_is_finite(a): i64`; `shar_vec2_new` / `_add` / `_sub` / `_scale` / `_dot` / `_length`; `shar_vec4_new`, `shar_vec4_is_finite`, `shar_vec4_truncate(out, v)`; `Mat4 * Vec4`'s sums and scalings are `_shar_vec4_add` / `_scale`. glam's `Sum` folds from `ZERO` (+0): a caller seeds with `shar_vec3_zero` |
+| `math::acos_approx` (slerp's angle) | `_shar_acos_approx(x: f32): i64` (the polynomial) and `_shar64_acos_approx(x: f64): f64` (`acos(clamp)`), in `src/mathx.cyr` |
 | `Quat::from_axis_angle`, `from_euler(XYZ)`, `to_euler(XYZ)`, `from_mat3` | `shar_quat_from_axis_angle(out, axis, angle)`, `shar_quat_from_euler_xyz(out, a, b, c)`, `shar_quat_to_euler_xyz(q, ox, oy, oz)`, `shar_quat_from_mat3(out, m)` |
 | `Quat * Quat`, `Quat * Vec3`, `inverse`, `slerp` | `shar_quat_mul(out, a, b)`, `shar_quat_rotate(out, q, v)`, `shar_quat_inverse(out, q)`, `shar_quat_slerp(out, a, b, t)` |
 | `Mat4::from_rotation_translation`, `col`, `truncate`, `transform_point3`, `Mat4 * Mat4`; `Mat3::from_cols` | `shar_mat4_from_rotation_translation(out, q, t)`, `shar_mat4_col(out, m, i)`, `shar_vec4_truncate(out, v)`, `shar_mat4_transform_point3(out, m, p)`, `shar_mat4_mul(out, a, b)`, `shar_mat3_from_cols(out, c0, c1, c2)` |
@@ -905,7 +911,7 @@ filed requests:
 |---|---|---|---|---|---|
 | M0 Prep + scaffold + tooling + probes | part 1 done 2026-12-02 (steps 0–3: freeze checks, `cyrius port`, repairs, ADRs 001–006, manifest; `cyrius audit` clean); part 2a done 2026-12-02 (steps 4–7 on the shared math: the math probe, the Python/MPFR oracle core, the vendored primitives, `crf32`, `mathx`, constants, `gen_f64.py`, the harness); part 2b done 2026-12-02 (`glam.py`, `layout.py` with its compiler self-test, `libm_model.py`, `cr_verify.py`: every primitive correctly rounded and identical on ELF, aarch64 and PE; it found and the part fixed an `atan2f` tie-break defect, and added the binary32 `powf` the plan had missed); part 3a done 2026-12-02 (step 8: `scripts/gates.sh`, every step clean on three targets in 138 s; probes P0, P1, P2, P8; P4, P5, P7, P11 moved to their milestones); part 3b done 2026-12-02 (P3: 22 binary32 midpoints over all 2³² inputs, 34 golden rows; P6: ADR 005's table; P9: FK skeleton 12× Rust, `#inline` refuses every vector helper; P10: AGNOS and bare-metal builds; P12: rasayan 2.0.1 locked, no name shared); part 3c done 2026-12-02 (step 10: §10 as the ledger table, L1–L3 and L5–L11, checked by `scripts/upstream_ledger.py`; 13 requests filed upstream after a duplicate check: new issues L7 (cyrius), L8 (hisab) and jantu's f32 generics (cyrius, L5), and ten sections in open issues and proposals; `docs/development/issues/README.md` records them). **M0 done**; M1a next | constants 21, math 18,124 (A 6,077, B 2,080, C 9,967): **18,145 ok** on x86_64 ELF, `--bounds`, PE and aarch64 | — | — | crates.io reverse dependencies: bhava, kiran. Probe P1: `>>` is logical and `>>>` arithmetic in Cyrius. glam's f64 `slerp` is the true `acos` (D15 amended) |
 | M1a Foundation | part 1 done 2026-12-02 (`src/error.cyr` and `SharError`; rustc's str escape set vendored; `surface_parity.py` and `rust_test_ledger.py`; coverage on); part 2 done 2026-12-02 (`src/logging.cyr`: `SHARIRA_LOG`, `init` / `try_init`, the event helpers and the failure-site event; `logging_xcheck.py` against Rust's filter; the fuzz harness; ik.rs's `clamp(-1, 1)` rows restored); part 3a done 2026-12-02 (`src/fmtf.cyr` vendored from selah 1.0.1; `src/json.cyr`'s writers; the float event fields; `decimal_to`'s subnormal double rounding fixed); part 3b done 2026-12-02 (`src/json.cyr`'s readers; `json_xcheck.py` against serde_json's recorded text; P7's checks covered; the JSON fuzz; ledger L13–L16); part 4 done 2026-12-02 (`src/debug.cyr`: the f32 and f64 `{:?}` and core::fmt's struct, tuple and list layout; `debug_xcheck.py` against rustc's recorded text). **M1a done** | error 1,004, logging 140, json 42,571, debug 25,482 (A): **87,390 ok** | 3 of 3 | — | |
-| M1b The vector layer | — | — | — (glam has no sharira tests) | — | Cyrius-only benches |
+| M1b The vector layer | part 1 done 2026-12-02 (`src/vecmath.cyr`: the six types and the Vec2 / Vec3 / Vec4 operations; `acos_approx` as a `src/mathx.cyr` pair; the first generated module, `src/f64/vecmath.cyr` with its suite and bench in `tests/f64/`, from `gen_f64.py` in jantu's M1 form with `--build`; `layout.py`'s three files and a layout test per tier); part 2 (Quat, Mat3, Mat4) next | vecmath 35,238 (both tiers, every vector result also with its out pointer aliasing each input): **122,628 ok** in the corpus | — (glam has no sharira tests); `tests/vecmath.tcyr` 61 assertions per tier | — | `tests/vecmath.bcyr` (both tiers, transformed): `normalize` 53 ns, `length` 42 ns |
 | M2a Skeleton, joints, poses | — | — | 0 of 34 | 0 of 8 | |
 | M2b Builders and scaling | — | — | 0 of 31 | 0 of 2 | |
 | M2c Kinematics and the body | — | — | 0 of 19 | 0 of 4 | |

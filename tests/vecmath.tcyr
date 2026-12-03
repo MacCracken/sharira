@@ -1,0 +1,404 @@
+# sharira — src/vecmath.cyr: the vector layer's surface (glam 0.29.3's scalar path, D15)
+# Stdlib auto-included via cyrius.cyml
+#
+# glam has no sharira tests to port (port plan §13); tests/golden/vecmath.tsv pins every operation's bits against
+# scripts/oracle/glam.py, with each out pointer also aliasing each input. This suite states what glam does in words a
+# caller relies on: the exact small cases, normalize multiplying by 1 / length, what try_normalize refuses and how it
+# leaves out, the signs of zero, the unit-norm invariant, and aliasing. Comments here name no precision: the f64
+# transform rewrites the word in comments too, and every test holds in both tiers.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/vecmath.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# 1 when a and b are the same value with the same sign of zero (no NaN expected).
+fn same(a: f32, b: f32): i64 {
+    if (a != b) { return 0; }
+    if (a != f32_from(0.0)) { return 1; }
+    var ra: f32 = f32_from(1.0) / a;
+    var rb: f32 = f32_from(1.0) / b;
+    if (ra == rb) { return 1; }
+    return 0;
+}
+
+# 1 when x is +0 (and not −0).
+fn is_pos_zero(x: f32): i64 {
+    if (x != f32_from(0.0)) { return 0; }
+    var r: f32 = f32_from(1.0) / x;
+    if (r > f32_from(0.0)) { return 1; }
+    return 0;
+}
+
+# 1 when x is −0.
+fn is_neg_zero(x: f32): i64 {
+    if (x != f32_from(0.0)) { return 0; }
+    var r: f32 = f32_from(1.0) / x;
+    if (r < f32_from(0.0)) { return 1; }
+    return 0;
+}
+
+# 1 when the two vectors hold the same values with the same signs of zero.
+fn same3(a: *SharVec3, b: *SharVec3): i64 {
+    var ax: f32 = a.x;
+    var ay: f32 = a.y;
+    var az: f32 = a.z;
+    var bx: f32 = b.x;
+    var by: f32 = b.y;
+    var bz: f32 = b.z;
+    if (same(ax, bx) == 1 && same(ay, by) == 1 && same(az, bz) == 1) { return 1; }
+    return 0;
+}
+
+# The gap between 1 and the next value up: the tier's EPSILON, found by halving (no precision named).
+fn tier_epsilon(): i64 {  # f32
+    var e: f32 = f32_from(1.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var h: f32 = e * half;
+    var s: f32 = one + h;
+    while (s != one) {
+        e = h;
+        h = e * half;
+        s = one + h;
+    }
+    return e;
+}
+
+# Exact small cases: sums, products, the 3-4-5 length, the axes' cross products.
+fn vec3_exact_cases() {
+    test_group("vecmath: Vec3 exact cases");
+    var a: SharVec3;
+    var b: SharVec3;
+    var o: SharVec3;
+    var w: SharVec3;
+    shar_vec3_new(&a, f32_from(1.0), f32_from(2.0), f32_from(3.0));
+    shar_vec3_new(&b, f32_from(4.0), f32_from(5.0), f32_from(6.0));
+    var d: f32 = shar_vec3_dot(&a, &b);
+    assert(d == f32_from(32.0), "(1,2,3)·(4,5,6) = 32");
+    shar_vec3_add(&o, &a, &b);
+    shar_vec3_new(&w, f32_from(5.0), f32_from(7.0), f32_from(9.0));
+    assert(same3(&o, &w), "add");
+    shar_vec3_sub(&o, &a, &b);
+    shar_vec3_new(&w, f32_from(-3.0), f32_from(-3.0), f32_from(-3.0));
+    assert(same3(&o, &w), "sub");
+    shar_vec3_mul(&o, &a, &b);
+    shar_vec3_new(&w, f32_from(4.0), f32_from(10.0), f32_from(18.0));
+    assert(same3(&o, &w), "component-wise mul");
+    shar_vec3_scale(&o, &a, f32_from(2.0));
+    shar_vec3_new(&w, f32_from(2.0), f32_from(4.0), f32_from(6.0));
+    assert(same3(&o, &w), "scale");
+    shar_vec3_div(&o, &b, f32_from(2.0));
+    shar_vec3_new(&w, f32_from(2.0), f32_from(2.5), f32_from(3.0));
+    assert(same3(&o, &w), "div by a scalar");
+    shar_vec3_cross(&o, &a, &b);
+    shar_vec3_new(&w, f32_from(-3.0), f32_from(6.0), f32_from(-3.0));
+    assert(same3(&o, &w), "(1,2,3)×(4,5,6) = (-3,6,-3)");
+    shar_vec3_new(&a, f32_from(3.0), f32_from(4.0), f32_from(0.0));
+    var n: f32 = shar_vec3_length(&a);
+    assert(n == f32_from(5.0), "|(3,4,0)| = 5");
+    var x: SharVec3;
+    var y: SharVec3;
+    var z: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    shar_vec3_new(&y, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    shar_vec3_new(&z, f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    shar_vec3_cross(&o, &x, &y);
+    assert(same3(&o, &z), "X × Y = Z");
+    shar_vec3_cross(&o, &y, &z);
+    assert(same3(&o, &x), "Y × Z = X");
+    shar_vec3_cross(&o, &z, &x);
+    assert(same3(&o, &y), "Z × X = Y");
+    return 0;
+}
+
+# glam's normalize is self · (1 / length), which differs from self / length in the last bit for (1, 7, 0).
+fn vec3_normalize_multiplies_by_the_reciprocal() {
+    test_group("vecmath: normalize is self · (1 / length)");
+    var a: SharVec3;
+    var n: SharVec3;
+    var m: SharVec3;
+    var q: SharVec3;
+    shar_vec3_new(&a, f32_from(1.0), f32_from(7.0), f32_from(0.0));
+    shar_vec3_normalize(&n, &a);
+    var len: f32 = shar_vec3_length(&a);
+    var rcp: f32 = f32_from(1.0) / len;
+    shar_vec3_scale(&m, &a, rcp);
+    assert(same3(&n, &m), "normalize = scale by 1 / length");
+    shar_vec3_div(&q, &a, len);
+    assert(same3(&n, &q) == 0, "normalize differs from division by the length");
+    return 0;
+}
+
+# try_normalize refuses what has no finite, positive 1 / length, and leaves out as it was; normalize_or_zero gives +0s.
+fn vec3_try_normalize_refuses() {
+    test_group("vecmath: try_normalize and normalize_or_zero");
+    var keep: SharVec3;
+    var o: SharVec3;
+    var a: SharVec3;
+    shar_vec3_new(&keep, f32_from(9.0), f32_from(8.0), f32_from(7.0));
+    var z: f32 = f32_from(0.0);
+    var nz: f32 = -z;
+    var nan: f32 = z / z;
+    var tiny: f32 = _shar_powi(f32_from(0.5), 600);
+    var huge: f32 = _shar_powi(f32_from(2.0), 600);
+    var k = 0;
+    while (k < 5) {
+        if (k == 0) { shar_vec3_new(&a, z, z, z); }
+        if (k == 1) { shar_vec3_new(&a, nz, nz, nz); }
+        if (k == 2) { shar_vec3_new(&a, tiny, tiny, tiny); }
+        if (k == 3) { shar_vec3_new(&a, huge, z, z); }
+        if (k == 4) { shar_vec3_new(&a, f32_from(1.0), nan, f32_from(1.0)); }
+        o = keep;
+        var some = shar_vec3_try_normalize(&o, &a);
+        assert(some == 0, "refused: zero, -zero, squares underflowing, squares overflowing, NaN");
+        assert(same3(&o, &keep), "out left as it was");
+        shar_vec3_normalize_or_zero(&o, &a);
+        var ox: f32 = o.x;
+        var oy: f32 = o.y;
+        var oz: f32 = o.z;
+        assert(is_pos_zero(ox) == 1 && is_pos_zero(oy) == 1 && is_pos_zero(oz) == 1, "normalize_or_zero gives +0");
+        k = k + 1;
+    }
+    shar_vec3_new(&a, f32_from(0.0), f32_from(-2.0), f32_from(0.0));
+    var some2 = shar_vec3_try_normalize(&o, &a);
+    assert(some2 == 1, "a finite nonzero vector normalizes");
+    var oy2: f32 = o.y;
+    var ox2: f32 = o.x;
+    assert(oy2 == f32_from(-1.0) && is_pos_zero(ox2) == 1, "(0,-2,0) -> (+0,-1,+0)");
+    return 0;
+}
+
+# Negation flips each sign bit; glam's Sum seeds with +0, so zero + (-0, -0, -0) is (+0, +0, +0).
+fn vec3_signs_of_zero() {
+    test_group("vecmath: signs of zero");
+    var a: SharVec3;
+    var o: SharVec3;
+    var z: f32 = f32_from(0.0);
+    var nz: f32 = -z;
+    shar_vec3_new(&a, z, nz, f32_from(1.0));
+    shar_vec3_neg(&o, &a);
+    var ox: f32 = o.x;
+    var oy: f32 = o.y;
+    var oz: f32 = o.z;
+    assert(is_neg_zero(ox) == 1 && is_pos_zero(oy) == 1 && oz == f32_from(-1.0), "neg flips each sign");
+    var acc: SharVec3;
+    shar_vec3_zero(&acc);
+    shar_vec3_new(&a, nz, nz, nz);
+    shar_vec3_add(&acc, &acc, &a);
+    var sx: f32 = acc.x;
+    var sy: f32 = acc.y;
+    var sz: f32 = acc.z;
+    assert(is_pos_zero(sx) == 1 && is_pos_zero(sy) == 1 && is_pos_zero(sz) == 1, "the zero seed keeps +0");
+    return 0;
+}
+
+# is_finite: every component finite.
+fn vec3_is_finite() {
+    test_group("vecmath: is_finite");
+    var a: SharVec3;
+    var z: f32 = f32_from(0.0);
+    var inf: f32 = f32_from(1.0) / z;
+    var nan: f32 = z / z;
+    shar_vec3_new(&a, f32_from(1.0), f32_from(-2.0), f32_from(3.0));
+    assert(shar_vec3_is_finite(&a) == 1, "finite");
+    shar_vec3_new(&a, f32_from(1.0), inf, f32_from(3.0));
+    assert(shar_vec3_is_finite(&a) == 0, "an infinite component");
+    shar_vec3_new(&a, f32_from(1.0), f32_from(2.0), nan);
+    assert(shar_vec3_is_finite(&a) == 0, "a NaN component");
+    var v: SharVec4;
+    shar_vec4_new(&v, f32_from(1.0), f32_from(2.0), f32_from(3.0), f32_from(4.0));
+    assert(shar_vec4_is_finite(&v) == 1, "a finite Vec4");
+    shar_vec4_new(&v, f32_from(1.0), f32_from(2.0), f32_from(3.0), -inf);
+    assert(shar_vec4_is_finite(&v) == 0, "a Vec4 with -inf in w");
+    return 0;
+}
+
+# The unit-norm invariant: |normalize(v)| is within 2 EPSILON of 1 over a spread of directions and magnitudes.
+fn vec3_unit_norm() {
+    test_group("vecmath: unit norm after normalize");
+    var eps: f32 = tier_epsilon();
+    var two: f32 = f32_from(2.0);
+    var bound: f32 = two * eps;
+    var a: SharVec3;
+    var o: SharVec3;
+    var worst: f32 = f32_from(0.0);
+    var i = 1;
+    while (i <= 200) {
+        var fi: f32 = _shar_of_int(i);
+        var fj: f32 = _shar_of_int(i * 37 % 101 - 50);
+        var fk: f32 = _shar_of_int(i * 91 % 67 - 33);
+        var scale: f32 = _shar_powi(f32_from(1.5), i % 40 - 20);
+        var x: f32 = fi * scale;
+        var y: f32 = fj * scale;
+        var z: f32 = fk * scale;
+        shar_vec3_new(&a, x, y, z);
+        shar_vec3_normalize(&o, &a);
+        var n: f32 = shar_vec3_length(&o);
+        var dn: f32 = n - f32_from(1.0);
+        var ad: f32 = _shar_abs(dn);
+        if (ad > worst) { worst = ad; }
+        i = i + 1;
+    }
+    assert(worst <= bound, "every |normalize(v)| within 2 EPSILON of 1");
+    return 0;
+}
+
+# Aliasing: every vector-writing operation gives the same result with out = an input as with a separate out.
+fn vec3_aliasing() {
+    test_group("vecmath: an out pointer may alias an input");
+    var a: SharVec3;
+    var b: SharVec3;
+    var o: SharVec3;
+    var x: SharVec3;
+    shar_vec3_new(&a, f32_from(1.25), f32_from(-7.5), f32_from(0.375));
+    shar_vec3_new(&b, f32_from(-2.0), f32_from(3.0), f32_from(11.0));
+    var s: f32 = f32_from(1.75);
+    var op = 0;
+    while (op < 10) {
+        x = a;
+        if (op == 0) {
+            shar_vec3_add(&o, &a, &b);
+            shar_vec3_add(&x, &x, &b);
+        }
+        if (op == 1) {
+            shar_vec3_sub(&o, &a, &b);
+            shar_vec3_sub(&x, &x, &b);
+        }
+        if (op == 2) {
+            shar_vec3_mul(&o, &a, &b);
+            shar_vec3_mul(&x, &x, &b);
+        }
+        if (op == 3) {
+            shar_vec3_cross(&o, &a, &b);
+            shar_vec3_cross(&x, &x, &b);
+        }
+        if (op == 4) {
+            shar_vec3_scale(&o, &a, s);
+            shar_vec3_scale(&x, &x, s);
+        }
+        if (op == 5) {
+            shar_vec3_div(&o, &a, s);
+            shar_vec3_div(&x, &x, s);
+        }
+        if (op == 6) {
+            shar_vec3_neg(&o, &a);
+            shar_vec3_neg(&x, &x);
+        }
+        if (op == 7) {
+            shar_vec3_normalize(&o, &a);
+            shar_vec3_normalize(&x, &x);
+        }
+        if (op == 8) {
+            shar_vec3_normalize_or_zero(&o, &a);
+            shar_vec3_normalize_or_zero(&x, &x);
+        }
+        if (op == 9) {
+            var r1 = shar_vec3_try_normalize(&o, &a);
+            var r2 = shar_vec3_try_normalize(&x, &x);
+            assert(r1 == 1 && r2 == 1, "try_normalize aliased");
+        }
+        assert(same3(&x, &o), "out = a");
+        if (op <= 3) {
+            x = b;
+            if (op == 0) { shar_vec3_add(&x, &a, &x); }
+            if (op == 1) { shar_vec3_sub(&x, &a, &x); }
+            if (op == 2) { shar_vec3_mul(&x, &a, &x); }
+            if (op == 3) { shar_vec3_cross(&x, &a, &x); }
+            assert(same3(&x, &o), "out = b");
+        }
+        op = op + 1;
+    }
+    return 0;
+}
+
+# Vec2: the hull's and the stability margin's operations.
+fn vec2_cases() {
+    test_group("vecmath: Vec2");
+    var a: SharVec2;
+    var b: SharVec2;
+    var o: SharVec2;
+    shar_vec2_new(&a, f32_from(3.0), f32_from(4.0));
+    shar_vec2_new(&b, f32_from(-1.0), f32_from(0.5));
+    var n: f32 = shar_vec2_length(&a);
+    assert(n == f32_from(5.0), "|(3,4)| = 5");
+    var d: f32 = shar_vec2_dot(&a, &b);
+    assert(d == f32_from(-1.0), "(3,4)·(-1,0.5) = -1");
+    shar_vec2_add(&o, &a, &b);
+    var ox: f32 = o.x;
+    var oy: f32 = o.y;
+    assert(ox == f32_from(2.0) && oy == f32_from(4.5), "add");
+    shar_vec2_sub(&a, &a, &b);
+    var ax: f32 = a.x;
+    var ay: f32 = a.y;
+    assert(ax == f32_from(4.0) && ay == f32_from(3.5), "sub, out = a");
+    shar_vec2_scale(&b, &b, f32_from(4.0));
+    var bx: f32 = b.x;
+    var by: f32 = b.y;
+    assert(bx == f32_from(-4.0) && by == f32_from(2.0), "scale, out = a");
+    return 0;
+}
+
+# Vec4: truncate drops w exactly.
+fn vec4_truncate() {
+    test_group("vecmath: Vec4 truncate");
+    var v: SharVec4;
+    var t: SharVec3;
+    var w: SharVec3;
+    shar_vec4_new(&v, f32_from(0.1), f32_from(-0.2), f32_from(0.3), f32_from(1.0));
+    shar_vec4_truncate(&t, &v);
+    shar_vec3_new(&w, f32_from(0.1), f32_from(-0.2), f32_from(0.3));
+    assert(same3(&t, &w), "truncate keeps x, y, z");
+    return 0;
+}
+
+# glam's acos_approx (src/mathx.cyr), which slerp takes its angle from: exact at 1, and within 32 EPSILON of the
+# correctly rounded acos over [-1, 1] (the polynomial in one tier, acos itself in the other).
+fn acos_approx_cases() {
+    test_group("vecmath: glam's acos_approx");
+    var one: f32 = f32_from(1.0);
+    var a1: f32 = _shar_acos_approx(one);
+    assert(is_pos_zero(a1) == 1, "acos_approx(1) = +0");
+    var eps: f32 = tier_epsilon();
+    var bound: f32 = f32_from(32.0) * eps;
+    var worst: f32 = f32_from(0.0);
+    var i = 0;
+    while (i <= 400) {
+        var fi: f32 = _shar_of_int(i - 200);
+        var x: f32 = fi / f32_from(200.0);
+        var got: f32 = _shar_acos_approx(x);
+        var want: f32 = _shar_cr_acosf(x);
+        var dd: f32 = got - want;
+        var ad: f32 = _shar_abs(dd);
+        if (ad > worst) { worst = ad; }
+        i = i + 1;
+    }
+    assert(worst <= bound, "within 32 EPSILON of acos over [-1, 1]");
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    vec3_exact_cases();
+    vec3_normalize_multiplies_by_the_reciprocal();
+    vec3_try_normalize_refuses();
+    vec3_signs_of_zero();
+    vec3_is_finite();
+    vec3_unit_norm();
+    vec3_aliasing();
+    vec2_cases();
+    vec4_truncate();
+    acos_approx_cases();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

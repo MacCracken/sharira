@@ -54,7 +54,8 @@ python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C and -T row 
 python3 -I -B scripts/vendor_crmath.py . --check  # src/crmath*.cyr against kimiya's tag
 python3 -I -B scripts/vendor_str_debug.py . --check # src/str_debug_data.cyr against pravash's tag
 python3 -I -B scripts/vendor_fmtf.py . --check     # src/fmtf.cyr against selah's tag
-python3 -I -B scripts/gen_f64.py . --check        # src/f64/ is the transform of the f32 tier
+python3 -I -B scripts/gen_f64.py . --check        # src/f64/ and tests/f64/ are the transform of the f32 tier
+python3 -I -B scripts/gen_f64.py . --build        # the f64 tier compiles, warning-free, as [lib.f64] will take it
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
 python3 -I -B scripts/oracle/logging_xcheck.py .  # SHARIRA_LOG's forms against Rust's filter (rasayan's record)
 python3 -I -B scripts/oracle/json_xcheck.py .     # the JSON models against serde_json (selah's, rasayan's, pravash's)
@@ -64,9 +65,11 @@ python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives agai
 python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree
 ```
 
-Generated files are never edited by hand: `src/constants.cyr`, `src/layout_data.cyr`, `src/<module>_data.cyr` and
-the golden corpus (`gen.py`, `layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`); `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); everything
-under `src/f64/` and the transformed tests and benches (`gen_f64.py`).
+Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr` and the golden corpus
+(`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`, `src/f64/layout_data.cyr`, `tests/layout.tcyr` and
+`tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
+`src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); everything else under `src/f64/`
+and `tests/f64/`, the transformed suites and benches (`gen_f64.py`).
 
 ## Development Process
 
@@ -182,8 +185,14 @@ time, with logs in `build/gates/`.
 ### The two tiers
 
 - **Only the f32 tier is written by hand.** `src/f64/` and the transformed tests and benches come from
-  `scripts/gen_f64.py`; fix the f32 source or the transform, never the output. Its exception list names the
-  hand-written f64 functions (`slerp`, D15).
+  `scripts/gen_f64.py`; fix the f32 source or the transform, never the output. Where the two precisions differ in
+  definition, the difference is a hand-written helper pair in `src/mathx.cyr` (`_shar_` / `_shar64_`: glam's
+  `acos_approx` for `slerp`, D15), which the transform reaches by its renaming; no function is an exception.
+- **A name a shared file defines without an f64 twin stays as it is** in the f64 tier (`shar_sb_on`, `_shar_jw_key`,
+  `SharError`); one with a twin (`_shar_jw_num` / `_shar64_jw_num`) is renamed. `gen_f64.py --self-test` checks both.
+- **Comments in an f32-tier file and its suite** are transformed too: "f32" becomes "f64" except in a file name or a
+  path (after a `-` or `/`, or before a `/`). A suite names no precision where it matters, and every test holds in
+  both tiers (find EPSILON by halving rather than writing it).
 - **f32 conventions** (they keep the transform mechanical; port plan §0.3):
   - every float literal is `f32_from(<decimal>)`, a typed `f32` local or global, or a generated bit pattern (D9);
   - every f32 result is returned as its bits in an `i64` (Cyrius refuses `: f32` return types), and every caller binds

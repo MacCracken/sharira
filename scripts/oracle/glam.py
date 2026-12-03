@@ -37,6 +37,15 @@ NAN = math.nan
 INF = math.inf
 
 
+def _div(x, y):
+    """IEEE binary64 x / y: Python raises on a zero divisor, where IEEE gives ±inf (or NaN for 0/0 and NaN/0)."""
+    if y == 0:
+        if x != x or x == 0:
+            return NAN
+        return math.copysign(INF, x) * math.copysign(1.0, y)
+    return x / y
+
+
 def _sqrt64(x):
     """IEEE sqrt in binary64 (Python's math.sqrt is correctly rounded), with NaN for x < 0 and the specials."""
     if x != x or x < 0:
@@ -119,8 +128,19 @@ class Prec:
 
 # ── Vec2 (f32/vec2.rs) ──
 
+def vec2_add(P, a, b):
+    """vec2.rs:1280 `Add`: component-wise."""
+    return (P.r(a[0] + b[0]), P.r(a[1] + b[1]))
+
+
 def vec2_sub(P, a, b):
+    """vec2.rs:1415 `Sub`: component-wise."""
     return (P.r(a[0] - b[0]), P.r(a[1] - b[1]))
+
+
+def vec2_scale(P, a, s):
+    """vec2.rs:1195 `Vec2 * f32` and vec2.rs:1245 `f32 * Vec2` (s·x: IEEE multiplication commutes, so one model)."""
+    return (P.r(a[0] * s), P.r(a[1] * s))
 
 
 def vec2_dot(P, a, b):
@@ -156,7 +176,31 @@ def vec3_scale(P, a, s):
 
 
 def vec3_neg(a):
+    """vec3.rs:1806 `Neg`: each sign bit flips (−0 included)."""
     return tuple(-x for x in a)
+
+
+def vec3_mul(P, a, b):
+    """vec3.rs:1190 `Vec3 * Vec3`: component-wise."""
+    return tuple(P.r(x * y) for x, y in zip(a, b))
+
+
+def vec3_div(P, a, s):
+    """vec3.rs:1102 `Vec3 / f32`: each component divided (not multiplied by 1/s)."""
+    return tuple(P.r(_div(x, s)) for x in a)
+
+
+def vec3_is_finite(a):
+    """vec3.rs:420 `is_finite`: every component finite."""
+    return all(math.isfinite(x) for x in a)
+
+
+def vec3_sum(P, vs):
+    """vec3.rs:1765 `Sum`: `fold(ZERO, add)`, seeded with +0 (where `f32`'s own Sum starts from −0.0)."""
+    acc = (0.0, 0.0, 0.0)
+    for v in vs:
+        acc = vec3_add(P, acc, v)
+    return acc
 
 
 def vec3_dot(P, a, b):
@@ -180,8 +224,7 @@ def vec3_length(P, a):
 
 def vec3_length_recip(P, a):
     """vec3.rs:470 `length_recip`: 1 / length (f32::recip; 1/0 is +inf, as IEEE division, where Python raises)."""
-    n = vec3_length(P, a)
-    return P.r(1.0 / n) if n != 0 else math.copysign(INF, n)
+    return P.r(_div(1.0, vec3_length(P, a)))
 
 
 def vec3_normalize(P, a):
@@ -225,13 +268,17 @@ def vec4_length(P, a):
 
 def vec4_length_recip(P, a):
     """scalar/vec4.rs:524 `length_recip`: 1 / length."""
-    n = vec4_length(P, a)
-    return P.r(1.0 / n) if n != 0 else math.copysign(INF, n)
+    return P.r(_div(1.0, vec4_length(P, a)))
 
 
 def vec4_normalize(P, a):
     """scalar/vec4.rs:579 `normalize`: self · length_recip."""
     return vec4_scale(P, a, vec4_length_recip(P, a))
+
+
+def vec4_is_finite(a):
+    """scalar/vec4.rs:464 `is_finite`: every component finite."""
+    return all(math.isfinite(x) for x in a)
 
 
 def vec4_truncate(a):
@@ -361,6 +408,11 @@ def quat_inverse(q):
 def quat_dot(P, a, b):
     """scalar/quat.rs:477 `dot`: Vec4's."""
     return vec4_dot(P, a, b)
+
+
+def quat_is_finite(q):
+    """scalar/quat.rs:526 `is_finite`: Vec4's."""
+    return vec4_is_finite(q)
 
 
 def quat_normalize(P, q):

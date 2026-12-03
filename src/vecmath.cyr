@@ -1,0 +1,401 @@
+# vecmath.cyr — sharira's vector layer: glam 0.29.3's scalar path, the 3D math 1.2.0 calls (port plan D15, D16, §8.2).
+#
+# sharira 1.2.0 computes every vector, quaternion and matrix through glam 0.29.3 (via hisab 1.4). glam has scalar,
+# SSE2, NEON and wasm32 paths that order their arithmetic differently, so 1.2.0 has no single set of bits; the port's
+# spec is glam's portable **scalar path** (D15), the one its f64 types share. Each function transcribes one glam
+# function, cited by file and line in glam-0.29.3/src (read as text), with every operation in the source's order and
+# rounded at the tier's precision. scripts/oracle/glam.py is the same transcription in Python, from the same lines:
+# the golden `vecmath` rows hold its results, and the Cyrius bits must equal them (class A).
+#
+# **Types.** `SharVec2`, `SharVec3`, `SharVec4` and `SharQuat` (x, y, z, w) are packed f32 fields; `SharMat3` and
+# `SharMat4` are glam's column-major matrices, three `SharVec3` or four `SharVec4` columns (x_axis … w_axis), because a
+# struct field cannot be an array (L9). The address of a nested column comes from src/layout_data.cyr's generated
+# helpers (`_shar_mat4_w_axis_at(m)`), never from `&m.w_axis` or a byte offset.
+#
+# **Calls.** Every value is passed by pointer, and every vector result is written through an out pointer the caller
+# owns; a scalar result is returned (binary32 bits in an i64, bound with `var r: f32 = …`). Each function reads all of
+# its inputs before it writes any output, so an out pointer may be one of the inputs (`shar_vec3_add(&a, &a, &b)`).
+# Nothing allocates. Constants are constructors: `Vec3::ZERO` is `shar_vec3_zero(&v)`, and `Vec3::X` is
+# `shar_vec3_new` of (1, 0, 0).
+#
+# **What glam does that is easy to get wrong.** `normalize` multiplies by `1 / length` (`length_recip`); it does not
+# divide by the length, and the two differ in the last bit. `Vec3 / f32` divides each component. A negation flips the
+# sign bit (`-x`, never `0 − x`). glam's `Sum` for Vec3 folds from `ZERO` (+0), where `f32`'s own `Sum` starts from
+# −0.0; a caller that sums vectors seeds with `shar_vec3_zero`.
+#
+# The f64 tier (`shar64_*`, `Shar64*`) is generated from this file by scripts/gen_f64.py: glam's DVec types come from
+# the same templates in the same order.
+#   UPSTREAM(L8): hisab:docs/development/issues/2026-12-02-no-f32-value-type-vector-tier.md
+#     replace with hisab's value-type tier, at both precisions, once it ships in glam's scalar order; parity: the
+#     vecmath rows, and every class C row through the vector layer, unchanged
+#   UPSTREAM(L9): cyrius:docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md
+#     `SharMat4` as `f32[16]` (and `SharMat3` as `f32[9]`) once struct fields take fixed arrays; parity: the layout test
+#     and the vecmath rows unchanged
+
+struct SharVec2 { x: f32; y: f32; }
+struct SharVec3 { x: f32; y: f32; z: f32; }
+struct SharVec4 { x: f32; y: f32; z: f32; w: f32; }
+struct SharQuat { x: f32; y: f32; z: f32; w: f32; }
+struct SharMat3 { x_axis: SharVec3; y_axis: SharVec3; z_axis: SharVec3; }
+struct SharMat4 { x_axis: SharVec4; y_axis: SharVec4; z_axis: SharVec4; w_axis: SharVec4; }
+
+# ── Vec2 (glam f32/vec2.rs) ──
+
+# Writes (x, y) to out. Mirrors `Vec2::new` (vec2.rs:69).
+fn shar_vec2_new(out: *SharVec2, x: f32, y: f32) {
+    out.x = x;
+    out.y = y;
+    return 0;
+}
+
+# out = a + b, component-wise. Mirrors `Add for Vec2` (vec2.rs:1280).
+fn shar_vec2_add(out: *SharVec2, a: *SharVec2, b: *SharVec2) {
+    var x: f32 = a.x + b.x;
+    var y: f32 = a.y + b.y;
+    out.x = x;
+    out.y = y;
+    return 0;
+}
+
+# out = a − b, component-wise. Mirrors `Sub for Vec2` (vec2.rs:1415).
+fn shar_vec2_sub(out: *SharVec2, a: *SharVec2, b: *SharVec2) {
+    var x: f32 = a.x - b.x;
+    var y: f32 = a.y - b.y;
+    out.x = x;
+    out.y = y;
+    return 0;
+}
+
+# out = a · s, each component times s. Mirrors `Vec2 * f32` (vec2.rs:1195) and `f32 * Vec2` (vec2.rs:1245), which
+# give the same bits: IEEE multiplication commutes.
+fn shar_vec2_scale(out: *SharVec2, a: *SharVec2, s: f32) {
+    var x: f32 = a.x * s;
+    var y: f32 = a.y * s;
+    out.x = x;
+    out.y = y;
+    return 0;
+}
+
+# The dot product (x·x') + (y·y'), as bits (f32). Mirrors `Vec2::dot` (vec2.rs:166).
+#must_use
+#pure
+fn shar_vec2_dot(a: *SharVec2, b: *SharVec2): i64 {  # f32
+    var xx: f32 = a.x * b.x;
+    var yy: f32 = a.y * b.y;
+    var r: f32 = xx + yy;
+    return r;
+}
+
+# The length √(a·a), as bits (f32). Mirrors `Vec2::length` (vec2.rs:396), with `dot` (vec2.rs:166) written out.
+#must_use
+#pure
+fn shar_vec2_length(a: *SharVec2): i64 {  # f32
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var xx: f32 = x * x;
+    var yy: f32 = y * y;
+    var d: f32 = xx + yy;
+    var r: f32 = _shar_sqrt(d);
+    return r;
+}
+
+# ── Vec3 (glam f32/vec3.rs) ──
+
+# Writes (x, y, z) to out. Mirrors `Vec3::new` (vec3.rs:75).
+fn shar_vec3_new(out: *SharVec3, x: f32, y: f32, z: f32) {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# Writes (+0, +0, +0) to out. Mirrors `Vec3::ZERO` (vec3.rs:28).
+fn shar_vec3_zero(out: *SharVec3) {
+    var z: f32 = f32_from(0.0);
+    out.x = z;
+    out.y = z;
+    out.z = z;
+    return 0;
+}
+
+# out = a + b, component-wise. Mirrors `Add for Vec3` (vec3.rs:1330).
+fn shar_vec3_add(out: *SharVec3, a: *SharVec3, b: *SharVec3) {
+    var x: f32 = a.x + b.x;
+    var y: f32 = a.y + b.y;
+    var z: f32 = a.z + b.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# out = a − b, component-wise. Mirrors `Sub for Vec3` (vec3.rs:1470).
+fn shar_vec3_sub(out: *SharVec3, a: *SharVec3, b: *SharVec3) {
+    var x: f32 = a.x - b.x;
+    var y: f32 = a.y - b.y;
+    var z: f32 = a.z - b.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# out = −a: each sign bit flips, −0 and NaN included. Mirrors `Neg for Vec3` (vec3.rs:1806).
+fn shar_vec3_neg(out: *SharVec3, a: *SharVec3) {
+    var x: f32 = -a.x;
+    var y: f32 = -a.y;
+    var z: f32 = -a.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# out = a · s, each component times s. Mirrors `Vec3 * f32` (vec3.rs:1242) and `f32 * Vec3` (vec3.rs:1294), which
+# give the same bits: IEEE multiplication commutes.
+fn shar_vec3_scale(out: *SharVec3, a: *SharVec3, s: f32) {
+    var x: f32 = a.x * s;
+    var y: f32 = a.y * s;
+    var z: f32 = a.z * s;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# out = a · b, component-wise. Mirrors `Vec3 * Vec3` (vec3.rs:1190).
+fn shar_vec3_mul(out: *SharVec3, a: *SharVec3, b: *SharVec3) {
+    var x: f32 = a.x * b.x;
+    var y: f32 = a.y * b.y;
+    var z: f32 = a.z * b.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# out = a / s, each component divided by s (not multiplied by 1 / s). Mirrors `Vec3 / f32` (vec3.rs:1102).
+fn shar_vec3_div(out: *SharVec3, a: *SharVec3, s: f32) {
+    var x: f32 = a.x / s;
+    var y: f32 = a.y / s;
+    var z: f32 = a.z / s;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# The dot product ((x·x') + (y·y')) + (z·z'), as bits (f32). Mirrors `Vec3::dot` (vec3.rs:203).
+#must_use
+#pure
+fn shar_vec3_dot(a: *SharVec3, b: *SharVec3): i64 {  # f32
+    var xx: f32 = a.x * b.x;
+    var yy: f32 = a.y * b.y;
+    var zz: f32 = a.z * b.z;
+    var s: f32 = xx + yy;
+    var r: f32 = s + zz;
+    return r;
+}
+
+# out = a × b = (y·z' − y'·z, z·x' − z'·x, x·y' − x'·y). Mirrors `Vec3::cross` (vec3.rs:217).
+fn shar_vec3_cross(out: *SharVec3, a: *SharVec3, b: *SharVec3) {
+    var ax: f32 = a.x;
+    var ay: f32 = a.y;
+    var az: f32 = a.z;
+    var bx: f32 = b.x;
+    var by: f32 = b.y;
+    var bz: f32 = b.z;
+    var p0: f32 = ay * bz;
+    var q0: f32 = by * az;
+    var p1: f32 = az * bx;
+    var q1: f32 = bz * ax;
+    var p2: f32 = ax * by;
+    var q2: f32 = bx * ay;
+    var x: f32 = p0 - q0;
+    var y: f32 = p1 - q1;
+    var z: f32 = p2 - q2;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# The length √(a·a), as bits (f32). Mirrors `Vec3::length` (vec3.rs:451): `dot` (vec3.rs:203) written out, which
+# gives the same bits without the call.
+#must_use
+#pure
+fn shar_vec3_length(a: *SharVec3): i64 {  # f32
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    var xx: f32 = x * x;
+    var yy: f32 = y * y;
+    var zz: f32 = z * z;
+    var s: f32 = xx + yy;
+    var d: f32 = s + zz;
+    var r: f32 = _shar_sqrt(d);
+    return r;
+}
+
+# 1 / length, as bits (f32): +inf for the zero vector, 0 for an infinite one, NaN for a NaN component (IEEE
+# division). Mirrors `Vec3::length_recip` (vec3.rs:470, `f32::recip`).
+#must_use
+#pure
+fn _shar_vec3_length_recip(a: *SharVec3): i64 {  # f32
+    var n: f32 = shar_vec3_length(a);
+    var r: f32 = f32_from(1.0) / n;
+    return r;
+}
+
+# The normalizations below write `length_recip` and the scaling out in one body, in glam's order: the same bits as the
+# calls, at two thirds of the time (tests/sharira.bcyr, 79 → 54 ns for normalize).
+
+# out = a · (1 / |a|), with no check: the zero vector gives NaN components, an infinite one NaN or zeros. Mirrors
+# `Vec3::normalize` (vec3.rs:523; glam_assert is off in release builds).
+fn shar_vec3_normalize(out: *SharVec3, a: *SharVec3) {
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    var xx: f32 = x * x;
+    var yy: f32 = y * y;
+    var zz: f32 = z * z;
+    var s: f32 = xx + yy;
+    var d: f32 = s + zz;
+    var n: f32 = _shar_sqrt(d);
+    var rcp: f32 = f32_from(1.0) / n;
+    var ox: f32 = x * rcp;
+    var oy: f32 = y * rcp;
+    var oz: f32 = z * rcp;
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return 0;
+}
+
+# a normalized into out and 1 when 1 / |a| is finite and positive; else 0, and out is left as it was (Rust's None: the
+# zero vector, a length that underflows or overflows, a NaN or infinite component). Mirrors `Vec3::try_normalize`
+# (vec3.rs:538).
+#must_use
+fn shar_vec3_try_normalize(out: *SharVec3, a: *SharVec3): i64 {
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    var xx: f32 = x * x;
+    var yy: f32 = y * y;
+    var zz: f32 = z * z;
+    var s: f32 = xx + yy;
+    var d: f32 = s + zz;
+    var n: f32 = _shar_sqrt(d);
+    var rcp: f32 = f32_from(1.0) / n;
+    if (_shar_is_finite(rcp) == 1 && rcp > f32_from(0.0)) {
+        var ox: f32 = x * rcp;
+        var oy: f32 = y * rcp;
+        var oz: f32 = z * rcp;
+        out.x = ox;
+        out.y = oy;
+        out.z = oz;
+        return 1;
+    }
+    return 0;
+}
+
+# a normalized into out, or (+0, +0, +0) where try_normalize gives None. Mirrors `Vec3::normalize_or_zero`
+# (vec3.rs:573, `normalize_or(ZERO)` at vec3.rs:556).
+fn shar_vec3_normalize_or_zero(out: *SharVec3, a: *SharVec3) {
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    var xx: f32 = x * x;
+    var yy: f32 = y * y;
+    var zz: f32 = z * z;
+    var s: f32 = xx + yy;
+    var d: f32 = s + zz;
+    var n: f32 = _shar_sqrt(d);
+    var rcp: f32 = f32_from(1.0) / n;
+    if (_shar_is_finite(rcp) == 1 && rcp > f32_from(0.0)) {
+        var ox: f32 = x * rcp;
+        var oy: f32 = y * rcp;
+        var oz: f32 = z * rcp;
+        out.x = ox;
+        out.y = oy;
+        out.z = oz;
+        return 0;
+    }
+    var zero: f32 = f32_from(0.0);
+    out.x = zero;
+    out.y = zero;
+    out.z = zero;
+    return 0;
+}
+
+# 1 when every component is finite (no NaN, no infinity), else 0. Mirrors `Vec3::is_finite` (vec3.rs:420).
+#must_use
+#pure
+fn shar_vec3_is_finite(a: *SharVec3): i64 {
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    if (_shar_is_finite(x) == 1 && _shar_is_finite(y) == 1 && _shar_is_finite(z) == 1) { return 1; }
+    return 0;
+}
+
+# ── Vec4 (glam f32/scalar/vec4.rs): Mat4's columns ──
+
+# Writes (x, y, z, w) to out. Mirrors `Vec4::new` (scalar/vec4.rs:94).
+fn shar_vec4_new(out: *SharVec4, x: f32, y: f32, z: f32, w: f32) {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    out.w = w;
+    return 0;
+}
+
+# out = a + b, component-wise. Mirrors `Add for Vec4` (scalar/vec4.rs:1341).
+fn _shar_vec4_add(out: *SharVec4, a: *SharVec4, b: *SharVec4) {
+    var x: f32 = a.x + b.x;
+    var y: f32 = a.y + b.y;
+    var z: f32 = a.z + b.z;
+    var w: f32 = a.w + b.w;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    out.w = w;
+    return 0;
+}
+
+# out = a · s, each component times s. Mirrors `Vec4 * f32` (scalar/vec4.rs:1250).
+fn _shar_vec4_scale(out: *SharVec4, a: *SharVec4, s: f32) {
+    var x: f32 = a.x * s;
+    var y: f32 = a.y * s;
+    var z: f32 = a.z * s;
+    var w: f32 = a.w * s;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    out.w = w;
+    return 0;
+}
+
+# 1 when every component is finite, else 0. Mirrors `Vec4::is_finite` (scalar/vec4.rs:464).
+#must_use
+#pure
+fn shar_vec4_is_finite(a: *SharVec4): i64 {
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    var w: f32 = a.w;
+    if (_shar_is_finite(x) == 0 || _shar_is_finite(y) == 0) { return 0; }
+    if (_shar_is_finite(z) == 0 || _shar_is_finite(w) == 0) { return 0; }
+    return 1;
+}
+
+# out = (x, y, z) of a, exactly. Mirrors `Vec4::truncate` (scalar/vec4.rs:182).
+fn shar_vec4_truncate(out: *SharVec3, a: *SharVec4) {
+    var x: f32 = a.x;
+    var y: f32 = a.y;
+    var z: f32 = a.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}

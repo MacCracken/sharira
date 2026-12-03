@@ -52,7 +52,9 @@ rust for time being".
    - It relies on the f32 conventions in `CLAUDE.md`: literals through `f32_from` or typed floats, results as bits
      in an `i64`, transcendentals through `_shar_cr_<fn>f`, widening only in the shims, and the f64 islands written as
      f64.
-   - Anything it cannot express is a hand-written function in its exception list.
+   - Anything it cannot express is a hand-written function in its exception list. *(As built, M1b part 1: the one
+     such case, glam's `acos_approx`, is a helper pair in `src/mathx.cyr`, which the transform reaches by renaming,
+     so the list is empty; ADR 006 decision 4.)*
    - From M1, every gate run checks `gen_f64.py --check` and that the generated files compile; f64 golden rows are
      gated from M8.
 4. **One Python model, two precisions**: `gen.py --prec 32` rounds every f32 operation to binary32 and uses MPFR at

@@ -41,8 +41,9 @@ stdlib = ["assert", "bench", "overflow"]
 # part 2a it holds the generated constants and the math layer both tiers share: the vendored correctly rounded binary64
 # primitives (src/crmath_data.cyr before src/crmath.cyr, which reads its tables; scripts/vendor_crmath.py), the
 # binary32 narrowing and the f64 tier's wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). M1a
-# adds the field layouts, error, fmtf, json and logging, M1b the vector layer, then each f32-tier module as it lands
-# (port plan §5 step 3), soorat last. [lib.bio] ([lib] + bioenergetics) at M4; [lib.f64], [lib.bio64] and [lib.dual]
+# added error, fmtf, logging, json and debug, M1b the vector layer (src/vecmath.cyr, the first f32-tier module) with the
+# generated field layouts after every struct (src/layout_shared_data.cyr for the shared structs, src/layout_data.cyr
+# for the f32 tier's), then each f32-tier module lands before the layouts (port plan §5 step 3), soorat last. [lib.bio] ([lib] + bioenergetics) at M4; [lib.f64], [lib.bio64] and [lib.dual]
 # at M8 (2.1.0), from the generated src/f64/ modules (D1, D5).
 [lib]
 modules = [
@@ -57,5 +58,7 @@ modules = [
     "src/logging.cyr",
     "src/json.cyr",
     "src/debug.cyr",
+    "src/vecmath.cyr",
+    "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

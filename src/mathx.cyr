@@ -12,7 +12,10 @@
 #
 # The forms of `is_nan`, `is_finite`, `max`, `min` and `clamp` are rasayan 2.0.1's, mastishk's and jantu's (`_ry_*`,
 # `_msk_*`, `_jnt_*`), which their math rows proved on this toolchain; sharira's probe P1 confirms them on 6.7.18.
-# `to_radians`, `to_degrees` and `rem_euclid` transcribe Rust 1.100.0's core (library/core/src/num/f32.rs and f64.rs,
+# `_shar_acos_approx` / `_shar64_acos_approx` are glam 0.29.3's `math::acos_approx`, which `Quat::slerp` calls and
+# which glam defines differently by precision (a polynomial at f32, the true arc cosine at f64: port plan D15, ADR 006),
+# so the pair lives here rather than in a transformed module. `to_radians`, `to_degrees` and `rem_euclid` transcribe
+# Rust 1.100.0's core (library/core/src/num/f32.rs and f64.rs,
 # read as text: port-parity.md §0). `_shar_fmod_core` is mastishk's and jantu's exact remainder, transcribed from hisab
 # 3.5.0's `f64_fmod` (`hisab/src/f64_util.cyr:76`, fdlibm's e_fmod on integer bit operations).
 #   UPSTREAM(L2): cyrius:docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md
@@ -219,6 +222,56 @@ fn _shar_narrow(x: f64): i64 {
     return f32_from(x);
 }
 
+# glam's acos_approx literals (f32/math.rs:17-24), each the binary32 rustc reads its text as: no text here rounds twice
+# through binary64 (checked when written, and the golden `glam::f32::acos_approx` rows hold every bit). C0 is the
+# magnitude of glam's leading `-0.001_262_491_1`, negated where it is used (exactly).
+var _SHAR_ACOS_APPROX_C0: f32 = 0.0012624911;
+var _SHAR_ACOS_APPROX_C1: f32 = 0.00667009;
+var _SHAR_ACOS_APPROX_C2: f32 = 0.017088126;
+var _SHAR_ACOS_APPROX_C3: f32 = 0.03089188;
+var _SHAR_ACOS_APPROX_C4: f32 = 0.050174303;
+var _SHAR_ACOS_APPROX_C5: f32 = 0.08897899;
+var _SHAR_ACOS_APPROX_C6: f32 = 0.2145988;
+var _SHAR_ACOS_APPROX_C7: f32 = 1.5707963;
+# core::f32::consts::PI (0x40490FDB).
+var _SHAR_ACOS_APPROX_PI: f32 = 3.1415927;
+
+# glam's `math::acos_approx` at f32 (glam f32/math.rs:3, DirectXMath's XMScalarAcos): x = |v|, root = √max(1 − x, 0),
+# the 7-degree minimax polynomial in x by Horner's rule times root, each step rounded; π minus that when v < 0 (and for
+# a NaN v, which fails `v >= 0`). Within a few ulp of acos(clamp(v, −1, 1)); `Quat::slerp` takes the angle from it.
+# Returns the bits.
+#must_use
+#pure
+fn _shar_acos_approx(v: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var x: f32 = _shar_abs(v);
+    var omx: f32 = one - x;
+    if (omx < zero) { omx = zero; }
+    var root: f32 = _shar_sqrt(omx);
+    var c0: f32 = _SHAR_ACOS_APPROX_C0;
+    var nc0: f32 = -c0;
+    var r: f32 = nc0 * x;
+    r = r + _SHAR_ACOS_APPROX_C1;
+    r = r * x;
+    r = r - _SHAR_ACOS_APPROX_C2;
+    r = r * x;
+    r = r + _SHAR_ACOS_APPROX_C3;
+    r = r * x;
+    r = r - _SHAR_ACOS_APPROX_C4;
+    r = r * x;
+    r = r + _SHAR_ACOS_APPROX_C5;
+    r = r * x;
+    r = r - _SHAR_ACOS_APPROX_C6;
+    r = r * x;
+    r = r + _SHAR_ACOS_APPROX_C7;
+    r = r * root;
+    if (v >= zero) { return r; }
+    var pi: f32 = _SHAR_ACOS_APPROX_PI;
+    var d: f32 = pi - r;
+    return d;
+}
+
 # ── binary64: the f64 tier, and the f32 tier's f64 islands ──
 
 # 1 if x is a NaN, else 0. Mirrors `f64::is_nan`.
@@ -388,6 +441,19 @@ fn _shar64_widen(x: f64): f64 {
 #pure
 fn _shar64_narrow(x: f64): f64 {
     return x;
+}
+
+# glam's `math::acos_approx` at f64 (glam f64/math.rs:116): `acos(clamp(v, −1, 1))`, the true arc cosine, here the
+# correctly rounded one; a NaN v stays NaN (Rust's clamp passes it through). The f64 tier's `slerp` is glam's own
+# `DQuat::slerp` through it (ADR 002 row 10).
+#must_use
+#pure
+fn _shar64_acos_approx(v: f64): f64 {
+    var one: f64 = 1.0;
+    var lo: f64 = -one;
+    var c: f64 = _shar64_clamp(v, lo, one);
+    var r: f64 = _shar64_cr_acos(c);
+    return r;
 }
 
 # ── shared ──

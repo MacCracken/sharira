@@ -34,6 +34,10 @@
 #   writers), and the u64, bool and String writers, class A; from part 3b the readers: the f32 and f64 value of every
 #   1.x text (texts on and beside binary32 midpoints, malformed numbers, range edges, integers), u32, u64, bool and
 #   String, each a value or Err(Deserialize).
+# Added at M1b part 1:
+# - `vecmath` rows, both tiers: glam 0.29.3's scalar Vec2, Vec3 and Vec4 operations (D15) through src/vecmath.cyr and
+#   its generated twin src/f64/vecmath.cyr (`Vec3::dot` / `DVec3::dot`), class A against scripts/oracle/glam.py. Every
+#   operation that writes a vector also runs with its out pointer aliasing each input, and must give the same bytes.
 # Added at M1a part 2:
 # - `logging` rows: the level src/logging.cyr's shar_log_level_of gives sharira's events from SHARIRA_LOG (unset, or
 #   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
@@ -50,6 +54,11 @@ include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/vecmath.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+include "src/f64/vecmath.cyr"
+include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -492,6 +501,475 @@ fn _par_debug(fp, fl): i64 {
     return _par_text(sb2, _par_dbg_shape(fp, fl, sb2, 1));
 }
 
+# ── vecmath rows ────────────────────────────────────────────────────────────────────
+
+# Stores the inputs k … k + n − 1 (g: tokens) into the n binary32 fields at p.
+fn _par_vin(p, k, n) {
+    var j = 0;
+    while (j < n) {
+        store32(p + j * 4, _par_in(k + j));
+        j = j + 1;
+    }
+    return 0;
+}
+
+# Appends the n binary32 fields at p to the got list.
+fn _par_vout(p, n) {
+    var j = 0;
+    while (j < n) {
+        _par_got_g(load32(p + j * 4));
+        j = j + 1;
+    }
+    return 0;
+}
+
+# Stores the inputs k … k + n − 1 (f: tokens) into the n binary64 fields at p.
+fn _par_vin64(p, k, n) {
+    var j = 0;
+    while (j < n) {
+        store64(p + j * 8, _par_in(k + j));
+        j = j + 1;
+    }
+    return 0;
+}
+
+# Appends the n binary64 fields at p to the got list.
+fn _par_vout64(p, n) {
+    var j = 0;
+    while (j < n) {
+        _par_got_f(load64(p + j * 8));
+        j = j + 1;
+    }
+    return 0;
+}
+
+# One f32-tier Vec3 row. Every operation that writes a vector runs three times, into a separate out, into a copy of
+# its first input and into a copy of its second: the three must agree byte for byte (an out pointer may alias an
+# input), or the row is unusable (-1), so it fails.
+fn _par_vec3_32(fp, fl): i64 {
+    var a: SharVec3;
+    var b: SharVec3;
+    var o: SharVec3;
+    var x: SharVec3;
+    _par_vin(&a, 0, 3);
+    if (_par_in_n == 6) { _par_vin(&b, 3, 3); }
+    if (_par_eq(fp, fl, "Vec3::add") == 1) {
+        shar_vec3_add(&o, &a, &b);
+        x = a;
+        shar_vec3_add(&x, &x, &b);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        x = b;
+        shar_vec3_add(&x, &a, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::sub") == 1) {
+        shar_vec3_sub(&o, &a, &b);
+        x = a;
+        shar_vec3_sub(&x, &x, &b);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        x = b;
+        shar_vec3_sub(&x, &a, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::mul") == 1) {
+        shar_vec3_mul(&o, &a, &b);
+        x = a;
+        shar_vec3_mul(&x, &x, &b);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        x = b;
+        shar_vec3_mul(&x, &a, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::cross") == 1) {
+        shar_vec3_cross(&o, &a, &b);
+        x = a;
+        shar_vec3_cross(&x, &x, &b);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        x = b;
+        shar_vec3_cross(&x, &a, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::dot") == 1) { _par_got_g(shar_vec3_dot(&a, &b)); return 1; }
+    if (_par_eq(fp, fl, "Vec3::mul_scalar") == 1) {
+        var s: f32 = _par_in(3);
+        shar_vec3_scale(&o, &a, s);
+        x = a;
+        shar_vec3_scale(&x, &x, s);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::div_scalar") == 1) {
+        var ds: f32 = _par_in(3);
+        shar_vec3_div(&o, &a, ds);
+        x = a;
+        shar_vec3_div(&x, &x, ds);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::neg") == 1) {
+        shar_vec3_neg(&o, &a);
+        x = a;
+        shar_vec3_neg(&x, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::length") == 1) { _par_got_g(shar_vec3_length(&a)); return 1; }
+    if (_par_eq(fp, fl, "Vec3::length_recip") == 1) { _par_got_g(_shar_vec3_length_recip(&a)); return 1; }
+    if (_par_eq(fp, fl, "Vec3::normalize") == 1) {
+        shar_vec3_normalize(&o, &a);
+        x = a;
+        shar_vec3_normalize(&x, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::try_normalize") == 1) {
+        # Where the result is None, out is left as it was: both copies start as the input.
+        o = a;
+        var some = shar_vec3_try_normalize(&o, &a);
+        x = a;
+        var some2 = shar_vec3_try_normalize(&x, &x);
+        if (some2 != some || memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        if (some == 0) {
+            if (memeq(&o, &a, 12) == 0) { return 0 - 1; }
+            _par_got_none();
+        } else {
+            _par_vout(&o, 3);
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::normalize_or_zero") == 1) {
+        shar_vec3_normalize_or_zero(&o, &a);
+        x = a;
+        shar_vec3_normalize_or_zero(&x, &x);
+        if (memeq(&x, &o, 12) == 0) { return 0 - 1; }
+        _par_vout(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec3::is_finite") == 1) { _par_got_i(shar_vec3_is_finite(&a)); return 1; }
+    return 0;
+}
+
+# One f32-tier Vec2 row (aliasing checked as for Vec3).
+fn _par_vec2_32(fp, fl): i64 {
+    var a: SharVec2;
+    var b: SharVec2;
+    var o: SharVec2;
+    var x: SharVec2;
+    _par_vin(&a, 0, 2);
+    if (_par_in_n == 4) { _par_vin(&b, 2, 2); }
+    if (_par_eq(fp, fl, "Vec2::add") == 1) {
+        shar_vec2_add(&o, &a, &b);
+        x = a;
+        shar_vec2_add(&x, &x, &b);
+        if (memeq(&x, &o, 8) == 0) { return 0 - 1; }
+        x = b;
+        shar_vec2_add(&x, &a, &x);
+        if (memeq(&x, &o, 8) == 0) { return 0 - 1; }
+        _par_vout(&o, 2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec2::sub") == 1) {
+        shar_vec2_sub(&o, &a, &b);
+        x = a;
+        shar_vec2_sub(&x, &x, &b);
+        if (memeq(&x, &o, 8) == 0) { return 0 - 1; }
+        x = b;
+        shar_vec2_sub(&x, &a, &x);
+        if (memeq(&x, &o, 8) == 0) { return 0 - 1; }
+        _par_vout(&o, 2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec2::dot") == 1) { _par_got_g(shar_vec2_dot(&a, &b)); return 1; }
+    if (_par_eq(fp, fl, "Vec2::mul_scalar") == 1) {
+        var s: f32 = _par_in(2);
+        shar_vec2_scale(&o, &a, s);
+        x = a;
+        shar_vec2_scale(&x, &x, s);
+        if (memeq(&x, &o, 8) == 0) { return 0 - 1; }
+        _par_vout(&o, 2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec2::length") == 1) { _par_got_g(shar_vec2_length(&a)); return 1; }
+    return 0;
+}
+
+# One f32-tier Vec4 row (aliasing checked as for Vec3; truncate's out is a Vec3, so it cannot alias).
+fn _par_vec4_32(fp, fl): i64 {
+    var a: SharVec4;
+    var b: SharVec4;
+    var o: SharVec4;
+    var x: SharVec4;
+    _par_vin(&a, 0, 4);
+    if (_par_in_n == 8) { _par_vin(&b, 4, 4); }
+    if (_par_eq(fp, fl, "Vec4::add") == 1) {
+        _shar_vec4_add(&o, &a, &b);
+        x = a;
+        _shar_vec4_add(&x, &x, &b);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        x = b;
+        _shar_vec4_add(&x, &a, &x);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec4::mul_scalar") == 1) {
+        var s: f32 = _par_in(4);
+        _shar_vec4_scale(&o, &a, s);
+        x = a;
+        _shar_vec4_scale(&x, &x, s);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Vec4::is_finite") == 1) { _par_got_i(shar_vec4_is_finite(&a)); return 1; }
+    if (_par_eq(fp, fl, "Vec4::truncate") == 1) {
+        var t: SharVec3;
+        shar_vec4_truncate(&t, &a);
+        _par_vout(&t, 3);
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier Vec3 row. Every operation that writes a vector runs three times, into a separate out, into a copy of
+# its first input and into a copy of its second: the three must agree byte for byte (an out pointer may alias an
+# input), or the row is unusable (-1), so it fails.
+fn _par_vec3_64(fp, fl): i64 {
+    var a: Shar64Vec3;
+    var b: Shar64Vec3;
+    var o: Shar64Vec3;
+    var x: Shar64Vec3;
+    _par_vin64(&a, 0, 3);
+    if (_par_in_n == 6) { _par_vin64(&b, 3, 3); }
+    if (_par_eq(fp, fl, "DVec3::add") == 1) {
+        shar64_vec3_add(&o, &a, &b);
+        x = a;
+        shar64_vec3_add(&x, &x, &b);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        x = b;
+        shar64_vec3_add(&x, &a, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::sub") == 1) {
+        shar64_vec3_sub(&o, &a, &b);
+        x = a;
+        shar64_vec3_sub(&x, &x, &b);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        x = b;
+        shar64_vec3_sub(&x, &a, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::mul") == 1) {
+        shar64_vec3_mul(&o, &a, &b);
+        x = a;
+        shar64_vec3_mul(&x, &x, &b);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        x = b;
+        shar64_vec3_mul(&x, &a, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::cross") == 1) {
+        shar64_vec3_cross(&o, &a, &b);
+        x = a;
+        shar64_vec3_cross(&x, &x, &b);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        x = b;
+        shar64_vec3_cross(&x, &a, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::dot") == 1) { var r1: f64 = shar64_vec3_dot(&a, &b); _par_got_f(r1); return 1; }
+    if (_par_eq(fp, fl, "DVec3::mul_scalar") == 1) {
+        var s: f64 = _par_in(3);
+        shar64_vec3_scale(&o, &a, s);
+        x = a;
+        shar64_vec3_scale(&x, &x, s);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::div_scalar") == 1) {
+        var ds: f64 = _par_in(3);
+        shar64_vec3_div(&o, &a, ds);
+        x = a;
+        shar64_vec3_div(&x, &x, ds);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::neg") == 1) {
+        shar64_vec3_neg(&o, &a);
+        x = a;
+        shar64_vec3_neg(&x, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::length") == 1) { var r2: f64 = shar64_vec3_length(&a); _par_got_f(r2); return 1; }
+    if (_par_eq(fp, fl, "DVec3::length_recip") == 1) {
+        var r3: f64 = _shar64_vec3_length_recip(&a);
+        _par_got_f(r3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::normalize") == 1) {
+        shar64_vec3_normalize(&o, &a);
+        x = a;
+        shar64_vec3_normalize(&x, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::try_normalize") == 1) {
+        # Where the result is None, out is left as it was: both copies start as the input.
+        o = a;
+        var some = shar64_vec3_try_normalize(&o, &a);
+        x = a;
+        var some2 = shar64_vec3_try_normalize(&x, &x);
+        if (some2 != some || memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        if (some == 0) {
+            if (memeq(&o, &a, 24) == 0) { return 0 - 1; }
+            _par_got_none();
+        } else {
+            _par_vout64(&o, 3);
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::normalize_or_zero") == 1) {
+        shar64_vec3_normalize_or_zero(&o, &a);
+        x = a;
+        shar64_vec3_normalize_or_zero(&x, &x);
+        if (memeq(&x, &o, 24) == 0) { return 0 - 1; }
+        _par_vout64(&o, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec3::is_finite") == 1) { _par_got_i(shar64_vec3_is_finite(&a)); return 1; }
+    return 0;
+}
+
+# One f64-tier Vec2 row (aliasing checked as for Vec3).
+fn _par_vec2_64(fp, fl): i64 {
+    var a: Shar64Vec2;
+    var b: Shar64Vec2;
+    var o: Shar64Vec2;
+    var x: Shar64Vec2;
+    _par_vin64(&a, 0, 2);
+    if (_par_in_n == 4) { _par_vin64(&b, 2, 2); }
+    if (_par_eq(fp, fl, "DVec2::add") == 1) {
+        shar64_vec2_add(&o, &a, &b);
+        x = a;
+        shar64_vec2_add(&x, &x, &b);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        x = b;
+        shar64_vec2_add(&x, &a, &x);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout64(&o, 2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec2::sub") == 1) {
+        shar64_vec2_sub(&o, &a, &b);
+        x = a;
+        shar64_vec2_sub(&x, &x, &b);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        x = b;
+        shar64_vec2_sub(&x, &a, &x);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout64(&o, 2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec2::dot") == 1) { var r4: f64 = shar64_vec2_dot(&a, &b); _par_got_f(r4); return 1; }
+    if (_par_eq(fp, fl, "DVec2::mul_scalar") == 1) {
+        var s: f64 = _par_in(2);
+        shar64_vec2_scale(&o, &a, s);
+        x = a;
+        shar64_vec2_scale(&x, &x, s);
+        if (memeq(&x, &o, 16) == 0) { return 0 - 1; }
+        _par_vout64(&o, 2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec2::length") == 1) { var r5: f64 = shar64_vec2_length(&a); _par_got_f(r5); return 1; }
+    return 0;
+}
+
+# One f64-tier Vec4 row (aliasing checked as for Vec3; truncate's out is a Vec3, so it cannot alias).
+fn _par_vec4_64(fp, fl): i64 {
+    var a: Shar64Vec4;
+    var b: Shar64Vec4;
+    var o: Shar64Vec4;
+    var x: Shar64Vec4;
+    _par_vin64(&a, 0, 4);
+    if (_par_in_n == 8) { _par_vin64(&b, 4, 4); }
+    if (_par_eq(fp, fl, "DVec4::add") == 1) {
+        _shar64_vec4_add(&o, &a, &b);
+        x = a;
+        _shar64_vec4_add(&x, &x, &b);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        x = b;
+        _shar64_vec4_add(&x, &a, &x);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec4::mul_scalar") == 1) {
+        var s: f64 = _par_in(4);
+        _shar64_vec4_scale(&o, &a, s);
+        x = a;
+        _shar64_vec4_scale(&x, &x, s);
+        if (memeq(&x, &o, 32) == 0) { return 0 - 1; }
+        _par_vout64(&o, 4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DVec4::is_finite") == 1) { _par_got_i(shar64_vec4_is_finite(&a)); return 1; }
+    if (_par_eq(fp, fl, "DVec4::truncate") == 1) {
+        var t: Shar64Vec3;
+        shar64_vec4_truncate(&t, &a);
+        _par_vout64(&t, 3);
+        return 1;
+    }
+    return 0;
+}
+
+# One `vecmath` row: glam's operation it names, through src/vecmath.cyr (Vec2, Vec3, Vec4) or its generated f64 twin
+# src/f64/vecmath.cyr (DVec2, DVec3, DVec4), or glam's `math::acos_approx` through src/mathx.cyr's pair.
+fn _par_vecmath(fp, fl): i64 {
+    if (_par_eq(fp, fl, "glam::f32::acos_approx") == 1) {
+        var x: f32 = _par_in(0);
+        _par_got_g(_shar_acos_approx(x));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "glam::f64::acos_approx") == 1) {
+        var xd: f64 = _par_in(0);
+        var rd: f64 = _shar64_acos_approx(xd);
+        _par_got_f(rd);
+        return 1;
+    }
+    var r = _par_vec3_32(fp, fl);
+    if (r == 0) { r = _par_vec2_32(fp, fl); }
+    if (r == 0) { r = _par_vec4_32(fp, fl); }
+    if (r == 0) { r = _par_vec3_64(fp, fl); }
+    if (r == 0) { r = _par_vec2_64(fp, fl); }
+    if (r == 0) { r = _par_vec4_64(fp, fl); }
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -508,6 +986,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "debug") == 1) { return _par_debug(fp, fl); }
+    if (_par_eq(mp, ml, "vecmath") == 1) { return _par_vecmath(fp, fl); }
     return 0;
 }
 
