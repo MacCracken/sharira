@@ -608,3 +608,71 @@ correctly rounded `float()` reads them. M0's literals and constants are all norm
 rows). The first run failed `cyrius fmt --check` on one continuation line of `tests/logging.tcyr`, which `cyrius fmt`
 rewrote. sharira's section in the cyrius printer issue (ledger L12) was filed after this run, with its three-target
 result.
+
+## 11. M1a part 3b: the JSON readers (2026-12-02)
+
+**`src/json.cyr`, the reading half** (D6, ADR 004): jantu's readers, with sharira's names. jantu's came from
+pramana 2.0.1's pre-pass and document, mastishk's and rasayan's readers, and pravash's f32 reader. A codec reads a
+document as serde's derive reads it from serde_json:
+1. **The pre-pass** (`_shar_json_lift`) rewrites the text so that bayan's tree reads every number as serde_json does.
+2. **The document** is parsed by bayan into an arena: first inside the caller's stack storage, then, for a larger tree,
+   a freelist block that grows. Everything is released at close, and the global heap never moves.
+3. **The readers:**
+   - an f32 or f64 is the value nearest its decimal text, a number past binary64 refused, an f32 past binary32 ±∞;
+   - unsigned integers in range, bools, and UTF-8 Strings;
+   - fixed arrays, structs by field name or as a sequence, and unit and newtype variants.
+
+Four gaps get ledger rows, each pointing at its open upstream issue. sharira uses jantu's code for them unchanged, so
+it files no sections of its own:
+- **L13:** bayan's integer, `-0`, control-byte and range gaps, which the pre-pass works around;
+- **L14:** the stdlib's f64 parse drops exponent digits past six;
+- **L15:** no decimal → binary32 parse, and bayan keeps no number's source text;
+- **L16:** `vec_push_a` aborts.
+
+**Rows** (`tests/golden/json.tsv`, class A, now 42,571; all ok on the first run):
+
+| Function | Rows | What |
+|---|---|---|
+| `json::f32::from_json` | 9,235 | every layout of the written values' text, and texts on and beside binary32 midpoints of every kind (on, just above, just below, past 800 digits), each signed; malformed numbers, range edges, integers |
+| `json::f64::from_json` | 7,509 | the same at binary64 |
+| `json::u32::from_json` / `u64` | 98 / 98 | integers, floats (refused), range edges, malformed |
+| `json::bool::from_json` | 12 | the two words, cases and other shapes |
+| `json::String::from_json` | 105 | every escape, surrogate pairs and lone halves, raw controls and bytes that are not UTF-8 (refused), BOMs |
+
+The corpus is now 61,908 rows.
+
+**Against serde_json itself** (`scripts/oracle/json_xcheck.py`, jantu's, in the gates and CI). It runs sharira's
+models over what three siblings recorded serde_json writing and deciding, when they still ran Rust, and finds 0
+differences:
+- selah 1.0.1's 12,030 f32 and f64 texts;
+- rasayan 2.0.1's 19,922 rows: f64, String, u32, usize and `[f64; 5]` both ways, an all-f64 struct by serde's derive,
+  and Rust's Display of 9,262 f64s;
+- pravash's 20 unit-variant rows.
+
+Five of rasayan's rows map to bayan's known refusals in members serde skips: a lone surrogate escape, a repeated key,
+and nesting too deep.
+
+**Probe P7.** jantu's P7 checked the float model against selah's recorded Rust text, and printed bayan's tree for each
+document shape a 1.x reader meets, which informed these readers' design. sharira inherits the readers unchanged. P7's
+checks are covered here:
+- `json_xcheck.py` covers the model against recorded text, over more records;
+- the golden rows cover every reader on every target;
+- `tests/json.tcyr` covers the shapes.
+
+**`tests/json.tcyr`** (135 assertions, jantu's with sharira's names; the struct shape is a joint's,
+`{joint_type, stiffness, damping}` over `JointType`'s six variants):
+- the writers, and the writers on a buffer too small;
+- the pre-pass's rewrites;
+- the struct and variant readers on every shape 1.x meets;
+- the scalar readers;
+- a midpoint text found by its place;
+- a million-digit mantissa;
+- the document's memory: a soak where the global heap does not move.
+
+**Fuzz** (`tests/sharira.fcyr`): each input is also opened as a document and read as every kind. The readers'
+verdicts must be exclusive, and a number read as an f32 or f64 must write back to text that reads to the same bits.
+50,000 inputs pass under `--poison --bounds` in 0.89 s, with 3,298 numbers read, written and read back.
+
+**The gates:** every step exits 0 in 303 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64 (61,908
+rows). The corpus is 3.2× part 2's, and wine and qemu replay it in full, so the run is longer. The first run failed
+the lint on one comment line of `tests/parity.tcyr`, rewrapped.

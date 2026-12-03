@@ -23,6 +23,10 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   architecture overview and testing guide moved to `rust-old/docs/`.
 
 ### Added
+- **json readers** (M1a part 3b): `src/json.cyr`'s pre-pass, document and readers: any number text to the nearest f32
+  or f64, integers, bools, Strings, arrays, structs and variants by serde's derive rules (D6, ADR 004). 16,977 golden
+  rows; `scripts/oracle/json_xcheck.py` checks the models against serde_json's recorded text and decisions (31,972
+  rows, 0 differences); `tests/json.tcyr`; the readers in the fuzz harness.
 - **json writers and fmtf** (M1a part 3a): `src/fmtf.cyr` (selah 1.0.1's shortest-digit printer, vendored by
   `scripts/vendor_fmtf.py`) and `src/json.cyr`'s writers: serde_json's text of f32 and f64 values, Strings, u64 and bool,
   and the array, struct and variant helpers, into caller buffers (D6, ADR 004). 25,514 golden rows (10,294 f32,

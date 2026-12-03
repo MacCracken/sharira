@@ -62,6 +62,7 @@ PAT='MISMATCH|DIFFER|cr_verify:|special values' TAILN=6 run python3 -I -B script
     --targets elf,aarch64,pe
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam.py
 PAT='logging_xcheck' run python3 -I -B scripts/oracle/logging_xcheck.py .
+PAT='json_xcheck' run python3 -I -B scripts/oracle/json_xcheck.py .
 PAT='layout' run python3 -I -B scripts/oracle/layout.py --check .
 PAT='passed|layout' run python3 -I -B scripts/oracle/layout.py --self-test .
 PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --self-test

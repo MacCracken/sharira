@@ -18,7 +18,8 @@ dce = true
 # result / tagged, freelist and atomic (owned record arrays and the work-table pool, D8), bayan (JSON, D6),
 # sakshi + log (D12).
 [deps]
-stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "result", "sakshi", "log"]
+stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "result", "sakshi", "log", "bayan",
+    "freelist"]
 
 # rasayan 2.0.1 for `bioenergetics` (port plan D17): optional, so only `cyrius deps --features bioenergetics` resolves
 # it, and only [lib.bio] (from M4) compiles against it. A consumer of [lib.bio] declares rasayan itself.

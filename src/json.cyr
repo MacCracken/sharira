@@ -19,7 +19,41 @@
 #   variant (serde's external tagging), `null` for a `None`.
 #
 # ── reading (M1a part 3b) ──
-# The readers, on bayan's value tree with serde's derive semantics, join at part 3b.
+# A codec reads a document the way serde's derive reads it from serde_json (ADR 004):
+# 1. **The pre-pass** (`_shar_json_lift`) rewrites the text so that bayan's tree reads every number as serde_json does,
+#    and refuses a raw control byte in a string, as serde_json does anywhere (P7, port-parity.md §11).
+# 2. **The document** (`_shar_json_open` / `_shar_json_close`): bayan parses the rewritten text into an arena, first one
+#    inside the document's own storage (the caller's stack), then, for a larger tree, a freelist block that starts at
+#    24 times the text and doubles up to 128 times. The arena and the rewritten text are released at close: a read
+#    keeps nothing past its call, and the global heap is never touched (D8; tests/json.tcyr's soak).
+# 3. **The readers** take values from the tree by serde's rules for each Rust type; each returns 1, or 0 where serde
+#    would refuse the value, and a codec turns a 0 into Err(SHAR_ERR_DESERIALIZE):
+#    - an f32 (f64): any JSON number, as the binary32 (binary64) nearest its decimal text. A number past binary64's
+#      range refuses (serde_json's "number out of range"); an f32 past binary32's range reads as ±∞, as 1.x's
+#      `as f32` gives it (port-parity.md §11). An integer converts with one rounding, as `as f32` does;
+#    - a u32, u64 or usize: a JSON integer in the type's range; a float refuses, even `1.0` or `-0`;
+#    - a bool: `true` or `false`; a String: a JSON string whose bytes are UTF-8 (serde_json checks a string it reads,
+#      not one it skips);
+#    - a fixed array: a JSON array of exactly its length; a struct: an object by field name (unknown fields skipped
+#      unread, a missing or repeated one refused, every key UTF-8) or an array of exactly its fields, in order;
+#    - a unit variant: `"Name"` or `{"Name":null}`; a newtype variant: `{"Name":value}`.
+# A codec reads every field before it judges any value: serde reports a malformed field before a constructor sees it.
+#
+# Where bayan refuses what serde_json reads, the document is refused: a repeated key or a lone surrogate escape in an
+# unread member, nesting past 128 levels in one. Each is a filed bayan issue (port-parity.md §11); none appears in a
+# document serde_json writes.
+#
+# UPSTREAM(L13): bayan:docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md
+#   (with -0, raw control bytes and numbers past binary64: bayan's 2026-11-11 and 2026-11-12 issues) the pre-pass goes
+#   once bayan's tree has a u64 node, a signed zero, strict strings and a range error; parity: tests/golden/json.tsv
+# UPSTREAM(L14): cyrius:docs/development/issues/2026-11-17-f64-parse-drops-exponent-digits-past-six.md
+#   `_shar_json_big_exp` goes once the stdlib's f64 parse takes an exponent of any length; parity: the json read rows
+# UPSTREAM(L15): cyrius:docs/development/issues/2026-11-12-no-f32-decimal-parse.md
+#   (and bayan's 2026-11-12-json-tree-number-keeps-no-source-text) `_shar_jr_num`'s midpoint step goes once the stdlib
+#   parses a decimal to binary32 and bayan keeps a number's span; parity: the json::f32 read rows
+# UPSTREAM(L16): cyrius:docs/development/issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md
+#   the document-size guard in `_shar_json_open` goes once vec_push_a returns -1 past VEC_CAP_MAX; parity: the json
+#   rows
 
 # ── 1. writers ──────────────────────────────────────────────────────────────────────────────────
 
@@ -214,4 +248,994 @@ fn _shar64_jw_fields(sb, p, n, names): i64 {
         k = k + 1;
     }
     return w + _shar_sb_byte(sb, 125);
+}
+
+# ── 2. the pre-pass (UPSTREAM(L13), pramana's `_pmn_json_lift`) ─────────────────────────────────────
+
+# 1 when the n digits at p (no leading zero) are at most the decimal `bound`'s.
+#must_use
+fn _shar_json_digits_le(p, n, bound): i64 {
+    var bn = strlen(bound);
+    if (n < bn) { return 1; }
+    if (n > bn) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var a = load8(p + i);
+        var b = load8(bound + i);
+        if (a < b) { return 1; }
+        if (a > b) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Writes `-` and the decimal of 2^64 − v at out, for the 19 or 20 digits of v in [2^63, 2^64): the negative integer
+# with v's bits, by decimal subtraction. Returns the bytes written.
+fn _shar_json_neg_complement(p, nd, out): i64 {
+    var t[24];
+    var two64 = "18446744073709551616";
+    var borrow = 0;
+    var k = 19;
+    while (k >= 0) {
+        var a = load8(two64 + k) - 48;
+        var b = 0;
+        var at = k - (20 - nd);
+        if (at >= 0) { b = load8(p + at) - 48; }
+        var d = a - b - borrow;
+        borrow = 0;
+        if (d < 0) {
+            d = d + 10;
+            borrow = 1;
+        }
+        store8(&t + k, 48 + d);
+        k = k - 1;
+    }
+    var z = 0;
+    while (z < 19 && load8(&t + z) == 48) { z = z + 1; }
+    store8(out, 45);
+    memcpy(out + 1, &t + z, 20 - z);
+    return 21 - z;
+}
+
+# UPSTREAM(L14) stand-in: the stdlib's `_f64_parse_n` (under bayan's float reader) stops adding exponent digits once
+# the exponent reaches 100000, so an exponent of 7 or more significant digits is cut to its first 6 ("0." + 999,700
+# zeros + "1e1000000" is exactly 1e299 and reads as 0.0). For the number token t[0, n) whose exponent has 7 or more
+# significant digits, writes the same value at out with a small exponent (its significant digits d0.d1… and the
+# exponent of d0) and returns the bytes written (never more than n). Past 10^400 it writes ±1e400 (bayan's ±∞, which
+# a reader refuses, as serde_json's "number out of range"), below 10^-400 a signed zero (serde_json's 0.0 or −0.0); an
+# all-zero mantissa is a signed zero too. −1 for any other token, which is copied as it is. pramana's
+# `_pmn_json_big_exp` (its ledger L16).
+#must_use
+fn _shar_json_big_exp(t, n, out): i64 {
+    var i = 0;
+    var neg = 0;
+    if (i < n && load8(t + i) == 45) {
+        neg = 1;
+        i = i + 1;
+    }
+    var ip = i;
+    while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
+    var ni = i - ip;
+    if (ni == 0 || (ni > 1 && load8(t + ip) == 48)) { return 0 - 1; }
+    var fp = i;
+    var nf = 0;
+    if (i < n && load8(t + i) == 46) {
+        i = i + 1;
+        fp = i;
+        while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
+        nf = i - fp;
+        if (nf == 0) { return 0 - 1; }
+    }
+    if (i >= n || (load8(t + i) != 101 && load8(t + i) != 69)) { return 0 - 1; }
+    i = i + 1;
+    var eneg = 0;
+    if (i < n && (load8(t + i) == 43 || load8(t + i) == 45)) {
+        if (load8(t + i) == 45) { eneg = 1; }
+        i = i + 1;
+    }
+    var xp = i;
+    while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
+    if (i != n || i == xp) { return 0 - 1; }
+    while (xp < n - 1 && load8(t + xp) == 48) { xp = xp + 1; }
+    var nx = n - xp;
+    if (nx < 7) { return 0 - 1; }
+    # The mantissa's digits run int then frac; digit j is worth 10^(ni − 1 − j). f is the first nonzero, z the last.
+    var nd = ni + nf;
+    var f = 0 - 1;
+    var z = 0 - 1;
+    var j = 0;
+    while (j < nd) {
+        var dj = 0;
+        if (j < ni) { dj = load8(t + ip + j); } else { dj = load8(t + fp + j - ni); }
+        if (dj != 48) {
+            if (f < 0) { f = j; }
+            z = j;
+        }
+        j = j + 1;
+    }
+    var o = 0;
+    if (neg == 1) {
+        store8(out, 45);
+        o = 1;
+    }
+    var e = 0;
+    var big = 0;
+    if (nx > 18) { big = 1; }
+    if (big == 0) {
+        var k = xp;
+        while (k < n) {
+            e = e * 10 + load8(t + k) - 48;
+            k = k + 1;
+        }
+        if (eneg == 1) { e = 0 - e; }
+    }
+    var eff = 0;
+    if (f >= 0 && big == 0) { eff = e + (ni - 1 - f); }
+    if (f < 0 || (big == 1 && eneg == 1) || (big == 0 && eff < 0 - 400)) {
+        memcpy(out + o, "0.0", 3);
+        return o + 3;
+    }
+    if (big == 1 || eff > 400) {
+        memcpy(out + o, "1e400", 5);
+        return o + 5;
+    }
+    var q = f;
+    while (q <= z) {
+        var dq = 0;
+        if (q < ni) { dq = load8(t + ip + q); } else { dq = load8(t + fp + q - ni); }
+        store8(out + o, dq);
+        o = o + 1;
+        if (q == f && z > f) {
+            store8(out + o, 46);
+            o = o + 1;
+        }
+        q = q + 1;
+    }
+    store8(out + o, 101);
+    o = o + 1;
+    if (eff < 0) {
+        store8(out + o, 45);
+        o = o + 1;
+        eff = 0 - eff;
+    }
+    if (eff >= 100) {
+        store8(out + o, 48 + eff / 100);
+        o = o + 1;
+    }
+    if (eff >= 10) {
+        store8(out + o, 48 + (eff / 10) % 10);
+        o = o + 1;
+    }
+    store8(out + o, 48 + eff % 10);
+    return o + 1;
+}
+
+# The pre-pass (UPSTREAM(L13)) over three gaps in bayan's tree: it refuses an integer at or above 2^63, reads `-0` as
+# +0, and accepts a raw control byte in a string. Rewrites src[0, n) into dst[0, cap):
+# - a negative integer, `-0` included, becomes a float (`-1.0`, `-0.0`): serde_json reads `-0` as −0.0, refuses any
+#   negative for an unsigned type, and reads the same value for a float;
+# - an integer in 2^63 … 2^64 − 1 becomes the negative integer with its bits, −(2^64 − v), which nothing else now
+#   yields, so an unsigned reader takes it back exactly and a float reader rounds it as unsigned;
+# - a larger integer becomes a float, which a float reader rounds and an unsigned reader refuses;
+# - a number whose exponent has 7 or more significant digits is rewritten by _shar_json_big_exp (UPSTREAM(L14));
+# - a raw byte below 0x20 in a string refuses the document. UTF-8 is not checked here: serde_json checks a string it
+#   reads and skips one it ignores, so the readers check theirs.
+# Anything else is copied as it is, for bayan to judge. Every number token stays one token, in its place, so the k-th
+# number of the rewritten text is the k-th of the original. Returns the new length, −1 for a refusal, or −2 when cap
+# is below 2n + 32: a number grows by at most 2 bytes, and every number but the last is followed by a byte that is no
+# number's, so the text grows to at most 2n + 1.
+#must_use
+fn _shar_json_lift(src, n, dst, cap): i64 {
+    if (n < 0 || cap < 2 * n + 32) { return 0 - 2; }
+    var i = 0;
+    var o = 0;
+    while (i < n) {
+        var c = load8(src + i);
+        if (c == 34) {
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+            while (i < n) {
+                var s = load8(src + i);
+                if (s < 32) { return 0 - 1; }
+                store8(dst + o, s);
+                o = o + 1;
+                i = i + 1;
+                if (s == 34) { break; }
+                if (s == 92 && i < n) {
+                    var e = load8(src + i);
+                    if (e < 32) { return 0 - 1; }
+                    store8(dst + o, e);
+                    o = o + 1;
+                    i = i + 1;
+                }
+            }
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var st = i;
+            var neg = 0;
+            if (c == 45) {
+                neg = 1;
+                i = i + 1;
+            }
+            var ds = i;
+            while (i < n) {
+                var d = load8(src + i);
+                if (d < 48 || d > 57) { break; }
+                i = i + 1;
+            }
+            var de = i;
+            var other = 0;
+            while (i < n) {
+                var x = load8(src + i);
+                if ((x < 48 || x > 57) && x != 46 && x != 101 && x != 69 && x != 43 && x != 45) { break; }
+                other = 1;
+                i = i + 1;
+            }
+            var len = i - st;
+            var nd = de - ds;
+            var plain = 1;                       # a well-formed integer: digits only, no leading zero
+            if (other == 1 || nd == 0) { plain = 0; }
+            if (nd > 1 && load8(src + ds) == 48) { plain = 0; }
+            memcpy(dst + o, src + st, len);
+            if (plain == 1 && neg == 1) {
+                store8(dst + o + len, 46);
+                store8(dst + o + len + 1, 48);
+                o = o + len + 2;
+            } elif (plain == 1 && nd >= 19 && _shar_json_digits_le(src + ds, nd, "9223372036854775807") == 0) {
+                if (_shar_json_digits_le(src + ds, nd, "18446744073709551615") == 1) {
+                    o = o + _shar_json_neg_complement(src + ds, nd, dst + o);
+                } else {
+                    store8(dst + o + len, 46);
+                    store8(dst + o + len + 1, 48);
+                    o = o + len + 2;
+                }
+            } else {
+                var w = 0 - 1;
+                if (plain == 0) { w = _shar_json_big_exp(src + st, len, dst + o); }
+                if (w >= 0) { o = o + w; } else { o = o + len; }
+            }
+        } else {
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    return o;
+}
+
+# ── 3. the document ─────────────────────────────────────────────────────────────────────────────
+
+# The arena inside a document: room for the tree of a small document (a bone, a joint, a struct of a few dozen fields),
+# so most reads take no allocation at all.
+const _SHAR_JSON_INLINE = 4096;
+
+# A document's state, in the caller's storage (`var doc[_SHAR_JSON_DOC]`): the root node (+0), the freelist arena block
+# or 0 (+8), the rewritten text's block (+16) and length (+24), the arena's Allocator (+32, 40 bytes), its bump state
+# (+72, 32 bytes: next, end, base, refusals), then the inline arena (+104).
+const _SHAR_JSON_DOC = 4200;
+
+# A freelist arena starts at this many bytes per byte of rewritten text, plus _SHAR_JSON_ARENA_PAD, and doubles up to
+# _SHAR_JSON_ARENA_LIMIT per byte (plus 64 KiB): a tree is at most 88 times its text (pramana measured: an empty
+# container costs 176 bytes for its 2), so the doubling stops by 128 times.
+const _SHAR_JSON_ARENA_FACTOR = 24;
+const _SHAR_JSON_ARENA_PAD = 4096;
+const _SHAR_JSON_ARENA_LIMIT = 128;
+
+# The bump allocator's entry points (lib/alloc.cyr's Allocator vtable over the state st: next, end, base, refusals).
+# pramana's src/pool.cyr `_pmn_bump_*`.
+#must_use
+fn _shar_bump_alloc(st, size): i64 {
+    if (size < 0) { return 0; }
+    var cur = load64(st);
+    var n = (size + 7) & (0 - 8);
+    if (n > load64(st + 8) - cur) {
+        store64(st + 24, load64(st + 24) + 1);
+        return 0;
+    }
+    store64(st, cur + n);
+    return cur;
+}
+
+# The bump allocator's realloc: a new block and a copy (the old one is reclaimed with the arena).
+#must_use
+fn _shar_bump_realloc(st, old, old_size, new_size): i64 {
+    var q = _shar_bump_alloc(st, new_size);
+    if (q == 0) { return 0; }
+    if (old != 0) {
+        var n = old_size;
+        if (new_size < n) { n = new_size; }
+        memcpy(q, old, n);
+    }
+    return q;
+}
+
+# The bump allocator's free: nothing (the arena goes at once).
+fn _shar_bump_free(st, p): i64 {
+    return 0;
+}
+
+# The bump allocator's reset: back to its base.
+fn _shar_bump_reset(st): i64 {
+    store64(st, load64(st + 16));
+    return 0;
+}
+
+# Makes a (40 bytes) an Allocator handing out the cap bytes at buf by bumping, with its state at st (32 bytes).
+# Returns a.
+fn _shar_bump_on(a, st, buf, cap): i64 {
+    store64(st, buf);
+    store64(st + 8, buf + cap);
+    store64(st + 16, buf);
+    store64(st + 24, 0);
+    store64(a, &_shar_bump_alloc);
+    store64(a + 8, &_shar_bump_realloc);
+    store64(a + 16, &_shar_bump_free);
+    store64(a + 24, &_shar_bump_reset);
+    store64(a + 32, st);
+    return a;
+}
+
+# Parses doc's rewritten text into a tree in the arena [buf, buf + cap): 1 with the root stored, 0 when bayan refused
+# the text, -1 when the arena ran out.
+fn _shar_json_parse_in(doc, buf, cap): i64 {
+    var ps[_JP_STATE_SIZE];
+    _shar_bump_on(doc + 32, doc + 72, buf, cap);
+    var v = bayan_json_v_parse_ctx_a(doc + 32, &ps, load64(doc + 16), load64(doc + 24));
+    if (v != 0) {
+        store64(doc, v);
+        return 1;
+    }
+    if (load64(doc + 96) != 0) { return 0 - 1; }
+    return 0;
+}
+
+# Releases what a document holds. Safe on a document whose open failed, and twice.
+fn _shar_json_close(doc): i64 {
+    if (load64(doc + 8) != 0) { fl_free(load64(doc + 8)); }
+    if (load64(doc + 16) != 0) { fl_free(load64(doc + 16)); }
+    store64(doc, 0);
+    store64(doc + 8, 0);
+    store64(doc + 16, 0);
+    store64(doc + 24, 0);
+    return 0;
+}
+
+# Parses the n bytes at text into the document doc (_SHAR_JSON_DOC bytes of the caller's): SHAR_ERR_NONE with the tree
+# at `_shar_json_root(doc)`; SHAR_ERR_DESERIALIZE when the text is not one JSON value as serde_json reads it, or
+# SHAR_ERR_OUT_OF_MEMORY when its tree can't be had. Close it with `_shar_json_close(doc)` either way.
+#must_use
+fn _shar_json_open(doc, text, n): i64 {
+    store64(doc, 0);
+    store64(doc + 8, 0);
+    store64(doc + 16, 0);
+    store64(doc + 24, 0);
+    if (n < 0 || (text == 0 && n > 0)) { return SHAR_ERR_DESERIALIZE; }
+    # UPSTREAM(L16) stand-in: vec_push_a aborts the process when a vec of capacity c would double past VEC_CAP_MAX,
+    # and an array holds at most (n + 1) / 2 elements. A vec starts at 16 and doubles, so it can hold the largest
+    # 16·2^k ≤ VEC_CAP_MAX (pramana 2.0.1's guard, which used VEC_CAP_MAX as given and let a smaller cap abort).
+    var cmax = 16;
+    while (cmax <= VEC_CAP_MAX / 2) { cmax = cmax * 2; }
+    if (n > 2 * cmax - 1) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var lcap = 2 * n + 32;
+    var lb = fl_alloc(lcap);
+    if (lb == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
+    store64(doc + 16, lb);
+    var m = _shar_json_lift(text, n, lb, lcap);
+    if (m < 0) { return SHAR_ERR_DESERIALIZE; }
+    store64(doc + 24, m);
+    var r = _shar_json_parse_in(doc, doc + 104, _SHAR_JSON_DOC - 104);
+    if (r == 1) { return SHAR_ERR_NONE; }
+    if (r == 0) { return SHAR_ERR_DESERIALIZE; }
+    var cap = _SHAR_JSON_ARENA_FACTOR * m + _SHAR_JSON_ARENA_PAD;
+    var limit = _SHAR_JSON_ARENA_LIMIT * m + 65536;
+    while (1 == 1) {
+        var ab = fl_alloc(cap);
+        if (ab == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
+        store64(doc + 8, ab);
+        r = _shar_json_parse_in(doc, ab, cap);
+        if (r == 1) { return SHAR_ERR_NONE; }
+        fl_free(ab);
+        store64(doc + 8, 0);
+        if (r == 0) { return SHAR_ERR_DESERIALIZE; }
+        if (cap >= limit) { return SHAR_ERR_OUT_OF_MEMORY; }
+        cap = 2 * cap;
+    }
+    return SHAR_ERR_OUT_OF_MEMORY;
+}
+
+# The root node of an open document, or 0.
+#must_use
+fn _shar_json_root(doc): i64 {
+    return load64(doc);
+}
+
+# ── 4. readers ──────────────────────────────────────────────────────────────────────────────────
+
+# 1 when the n bytes at p are UTF-8 (Rust's `str::from_utf8`: no overlong form, no surrogate, nothing past U+10FFFF),
+# else 0.
+#must_use
+fn _shar_utf8_ok(p, n): i64 {
+    var cpw[8];
+    var i = 0;
+    while (i < n) {
+        var k = _shar_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) { return 0; }
+        i = i + k;
+    }
+    return 1;
+}
+
+# The index of the Str key among the nf NUL-separated names at names (`"drive\0priority\0"`), or -1.
+#must_use
+fn _shar_jr_name_index(key, names, nf): i64 {
+    var p = str_data(key);
+    var len = str_len(key);
+    var name = names;
+    var j = 0;
+    while (j < nf) {
+        var nl = strlen(name);
+        if (nl == len && memeq(p, name, len) == 1) { return j; }
+        name = name + nl + 1;
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+# A struct node by serde derive's rules: slots[0, nf) (a word each) get the nodes of the fields named by the nf
+# NUL-separated names (declaration order). The map form, a JSON object: each member whose key is a field's name fills
+# that field's slot; an unknown member is skipped, unread; a field named twice refuses, and so does one never named;
+# every key must be UTF-8, the unknown ones too (serde_json parses a struct's keys as strings). The sequence form, a
+# JSON array of exactly nf values, in field order. Anything else refuses. 1, or 0; the fields' values are the caller's
+# to read.
+#must_use
+fn _shar_jr_struct(v, names, nf, slots): i64 {
+    var i = 0;
+    while (i < nf) {
+        store64(slots + i * 8, 0);
+        i = i + 1;
+    }
+    if (v == 0) { return 0; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_ARR) {
+        if (bayan_json_v_arr_len(v) != nf) { return 0; }
+        i = 0;
+        while (i < nf) {
+            store64(slots + i * 8, bayan_json_v_arr_get(v, i));
+            i = i + 1;
+        }
+        return 1;
+    }
+    if (t != JTAG_OBJ) { return 0; }
+    var m = bayan_json_v_obj_len(v);
+    var k = 0;
+    while (k < m) {
+        var key = bayan_json_v_obj_key(v, k);
+        if (key == 0 || _shar_utf8_ok(str_data(key), str_len(key)) == 0) { return 0; }
+        var j = _shar_jr_name_index(key, names, nf);
+        if (j >= 0) {
+            if (load64(slots + j * 8) != 0) { return 0; }   # bayan refuses a repeated key first, today
+            store64(slots + j * 8, bayan_json_v_obj_val(v, k));
+        }
+        k = k + 1;
+    }
+    i = 0;
+    while (i < nf) {
+        if (load64(slots + i * 8) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# A unit variant, externally tagged: the string `"Name"`, or the one-member object `{"Name":null}`, among the n
+# NUL-separated names (the variants in declaration order). Its index into *out: 1, or 0.
+#must_use
+fn _shar_jr_unit(v, names, n, out): i64 {
+    if (v == 0) { return 0; }
+    var t = bayan_json_v_tag(v);
+    var key = 0;
+    if (t == JTAG_STR) {
+        key = bayan_json_v_str(v);
+    } elif (t == JTAG_OBJ) {
+        if (bayan_json_v_obj_len(v) != 1) { return 0; }
+        if (bayan_json_v_tag(bayan_json_v_obj_val(v, 0)) != JTAG_NULL) { return 0; }
+        key = bayan_json_v_obj_key(v, 0);
+    } else {
+        return 0;
+    }
+    var j = _shar_jr_name_index(key, names, n);
+    if (j < 0) { return 0; }
+    store64(out, j);
+    return 1;
+}
+
+# A newtype variant, externally tagged: the one-member object `{"Name":value}`, among the n NUL-separated names. Its
+# index into *out and the value's node into *val: 1, or 0. A bare `"Name"` refuses: serde reads it as a unit variant.
+#must_use
+fn _shar_jr_newtype(v, names, n, out, val): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_OBJ || bayan_json_v_obj_len(v) != 1) { return 0; }
+    var j = _shar_jr_name_index(bayan_json_v_obj_key(v, 0), names, n);
+    if (j < 0) { return 0; }
+    store64(out, j);
+    store64(val, bayan_json_v_obj_val(v, 0));
+    return 1;
+}
+
+# A String: a JSON string whose bytes are UTF-8, as its pointer into *pp and its byte length into *np (no copy: the
+# bytes live in the document, until _shar_json_close). 1, or 0.
+#must_use
+fn _shar_jr_str(v, pp, np): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_STR) { return 0; }
+    var s = bayan_json_v_str(v);
+    if (_shar_utf8_ok(str_data(s), str_len(s)) == 0) { return 0; }
+    store64(pp, str_data(s));
+    store64(np, str_len(s));
+    return 1;
+}
+
+# An unsigned integer: a JSON integer from 0 to max (a u32's 4294967295, or -1 for a u64's or usize's 2^64 − 1, as
+# its word) into *out. A float refuses, even `1.0` or `-0`. 1, or 0.
+#must_use
+fn _shar_jr_uint(v, max, out): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_INT) { return 0; }
+    var n = bayan_json_v_int(v);
+    if (max >= 0 && (n < 0 || n > max)) { return 0; }
+    store64(out, n);
+    return 1;
+}
+
+# A bool: `true` or `false`, as 1 or 0 into *out. 1, or 0 for anything else.
+#must_use
+fn _shar_jr_bool(v, out): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_BOOL) { return 0; }
+    store64(out, bayan_json_v_bool(v));
+    return 1;
+}
+
+# The length of an array node (a Vec, before its elements are read into storage of that size), or -1 for any other
+# value.
+#must_use
+fn _shar_jr_len(v): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR) { return 0 - 1; }
+    return bayan_json_v_arr_len(v);
+}
+
+# ── numbers ──
+# An integer node holds a u64's bits after the pre-pass (a negative word is 2^64 plus it), and converts as Rust's
+# `as f32` / `as f64` does, rounding once. A float node holds the binary64 nearest the number's decimal text (bayan's
+# parse is correctly rounded). In the f64 tier that is the value. In the f32 tier, narrowing it to binary32 gives the
+# binary32 nearest the text, except where the binary64 is itself exactly halfway between two binary32 values: every
+# such midpoint is a binary64, so the text and its nearest binary64 can't lie on opposite sides of one, but the text
+# may lie off it, and narrowing would tie to even. There the text's own side decides, read from the document
+# (UPSTREAM(L15): bayan keeps no number's text, so it is found by its place among the numbers).
+
+# Rust's `v as f32` for the u64 v (a negative word is 2^64 plus it): one rounding to nearest even, exact on integer
+# bits. Returns the binary32 bits.
+#must_use
+#pure
+fn _shar_of_u64(n): i64 {
+    if (n == 0) { return 0; }
+    var b = 63;
+    while (((n >> b) & 1) == 0) { b = b - 1; }
+    if (b <= 23) { return ((b + 127) << 23) | ((n << (23 - b)) & 8388607); }
+    var sh = b - 23;
+    var m = n >> sh;
+    var rem = n & ((1 << sh) - 1);
+    var half = 1 << (sh - 1);
+    if (rem > half || (rem == half && (m & 1) == 1)) { m = m + 1; }
+    # m may carry to 2^24, which steps the exponent: the sum is the next binary32's bits.
+    return ((b + 127) << 23) + (m - 8388608);
+}
+
+# Rust's `v as f64` for the u64 v (a negative word is 2^64 plus it): one rounding to nearest even. Below 2^63 the
+# conversion is the hardware's; above, v / 2 with its lost bit kept as a sticky one converts to the same rounding at
+# half the value, and doubling is exact.
+#must_use
+#pure
+fn _shar64_of_u64(n): f64 {
+    if (n >= 0) {
+        var x: f64 = f64_from(n);
+        return x;
+    }
+    var h = (n >> 1) | (n & 1);
+    var y: f64 = f64_from(h);
+    var r: f64 = y + y;
+    return r;
+}
+
+# The decimal digits the midpoint comparison keeps (an f64 has at most 767 significant digits), and its bignums'
+# size in 32-bit limbs, a word each (5,440 bits: the largest product, m·10^1200·2^971, needs 5,011). pravash's.
+const _SHAR_DEC_CAP = 800;
+const _SHAR_BIG_LIMBS = 170;
+
+# a·k + c on the n little-endian 32-bit limbs at a (a word each), 0 ≤ k, c < 2^31: the new limb count, or -1 when it
+# would pass _SHAR_BIG_LIMBS.
+fn _shar_big_madd(a, n, k, c): i64 {
+    var carry = c;
+    var i = 0;
+    while (i < n) {
+        var t = load64(a + i * 8) * k + carry;
+        store64(a + i * 8, t & 4294967295);
+        carry = t >> 32;
+        i = i + 1;
+    }
+    if (carry == 0) { return n; }
+    if (n >= _SHAR_BIG_LIMBS) { return 0 - 1; }
+    store64(a + n * 8, carry);
+    return n + 1;
+}
+
+# The n-limb a times base^e (base 10 or 2, e ≥ 0), in place: the new count, or -1.
+fn _shar_big_mul_pow(a, n, base, e): i64 {
+    var step = 1000000000;
+    var sk = 9;
+    if (base == 2) {
+        step = 1073741824;
+        sk = 30;
+    }
+    while (e >= sk) {
+        n = _shar_big_madd(a, n, step, 0);
+        if (n < 0) { return n; }
+        e = e - sk;
+    }
+    var k = 1;
+    var i = 0;
+    while (i < e) {
+        k = k * base;
+        i = i + 1;
+    }
+    return _shar_big_madd(a, n, k, 0);
+}
+
+# The sign of a − b for the bignums of na and nb limbs.
+#must_use
+fn _shar_big_cmp(a, na, b, nb): i64 {
+    while (na > 0 && load64(a + (na - 1) * 8) == 0) { na = na - 1; }
+    while (nb > 0 && load64(b + (nb - 1) * 8) == 0) { nb = nb - 1; }
+    if (na > nb) { return 1; }
+    if (na < nb) { return 0 - 1; }
+    var i = na - 1;
+    while (i >= 0) {
+        var x = load64(a + i * 8);
+        var y = load64(b + i * 8);
+        if (x > y) { return 1; }
+        if (x < y) { return 0 - 1; }
+        i = i - 1;
+    }
+    return 0;
+}
+
+# The sign of |v| − |x|, exactly, for the JSON number text s[0, n) (value v; bayan has checked its grammar) and a
+# finite, nonzero f64 x: -1, 0 or 1. Digits past _SHAR_DEC_CAP count only as "a nonzero digit follows", which decides
+# every comparison the kept digits leave equal. pravash's `_pv_dec_cmp`.
+#must_use
+fn _shar_dec_cmp(s, n, x: f64): i64 {
+    var dg[800];
+    var nd = 0;
+    var e = 0;
+    var sticky = 0;
+    var seen = 0;
+    var i = 0;
+    if (n > 0 && load8(s) == 45) { i = 1; }
+    while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
+        var c = load8(s + i) - 48;
+        if (seen == 1 || c != 0) {
+            seen = 1;
+            if (nd < _SHAR_DEC_CAP) {
+                store8(&dg + nd, c);
+                nd = nd + 1;
+            } else {
+                if (c != 0) { sticky = 1; }
+                e = e + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if (i < n && load8(s + i) == 46) {
+        i = i + 1;
+        while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
+            var cf = load8(s + i) - 48;
+            if (seen == 0 && cf == 0) {
+                e = e - 1;
+            } elif (nd < _SHAR_DEC_CAP) {
+                seen = 1;
+                store8(&dg + nd, cf);
+                nd = nd + 1;
+                e = e - 1;
+            } elif (cf != 0) {
+                sticky = 1;
+            }
+            i = i + 1;
+        }
+    }
+    if (i < n && (load8(s + i) == 101 || load8(s + i) == 69)) {
+        i = i + 1;
+        var xneg = 0;
+        if (i < n && load8(s + i) == 45) { xneg = 1; }
+        if (i < n && (load8(s + i) == 45 || load8(s + i) == 43)) { i = i + 1; }
+        var xe = 0;
+        while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
+            if (xe < 100000) { xe = xe * 10 + (load8(s + i) - 48); }
+            i = i + 1;
+        }
+        if (xneg == 1) { xe = 0 - xe; }
+        e = e + xe;
+    }
+    while (nd > 0 && load8(&dg + nd - 1) == 0) {
+        nd = nd - 1;
+        e = e + 1;
+    }
+    if (nd == 0) { return 0 - 1; }
+    # |x| lies in [2^-1074, 2^1024), so a decimal past these orders is decided by its order alone (and the bignums
+    # stay inside _SHAR_BIG_LIMBS).
+    if (e + nd > 400) { return 1; }
+    if (e + nd < 0 - 400) { return 0 - 1; }
+    # |x| = m·2^q, m odd.
+    var bx = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    var ef = bx >> 52;
+    var m = bx & 0xFFFFFFFFFFFFF;
+    var q = 0 - 1074;
+    if (ef != 0) {
+        m = m | 0x10000000000000;
+        q = ef - 1075;
+    }
+    while ((m & 1) == 0) {
+        m = m >> 1;
+        q = q + 1;
+    }
+    var big_a[1360];
+    var big_b[1360];
+    var na = 0;
+    var j = 0;
+    while (j < nd) {
+        var take = nd - j;
+        if (take > 9) { take = 9; }
+        var cv = 0;
+        var k = 1;
+        var t = 0;
+        while (t < take) {
+            cv = cv * 10 + load8(&dg + j + t);
+            k = k * 10;
+            t = t + 1;
+        }
+        na = _shar_big_madd(&big_a, na, k, cv);
+        j = j + take;
+    }
+    store64(&big_b, m & 4294967295);
+    store64(&big_b + 8, m >> 32);
+    var nb = 2;
+    if (e > 0) { na = _shar_big_mul_pow(&big_a, na, 10, e); }
+    if (e < 0) { nb = _shar_big_mul_pow(&big_b, nb, 10, 0 - e); }
+    if (q > 0) { nb = _shar_big_mul_pow(&big_b, nb, 2, q); }
+    if (q < 0 && na >= 0) { na = _shar_big_mul_pow(&big_a, na, 2, 0 - q); }
+    # Unreachable inside the order bounds above; a tie is then kept as the f64's.
+    if (na < 0 || nb < 0) { return 0; }
+    var r = _shar_big_cmp(&big_a, na, &big_b, nb);
+    if (r == 0 && sticky == 1) { return 1; }
+    return r;
+}
+
+# The pre-order place of `node` among the number nodes of the tree v, counted on from *st: 1 when found (its place
+# then in *st), else 0 with *st advanced past v's numbers. Recursion is bounded by bayan's nesting cap (128).
+fn _shar_jr_num_pos(v, node, st): i64 {
+    if (v == node) { return 1; }
+    var tag = bayan_json_v_tag(v);
+    if (tag == JTAG_INT || tag == JTAG_FLOAT) {
+        store64(st, load64(st) + 1);
+        return 0;
+    }
+    if (tag == JTAG_ARR) {
+        var na = bayan_json_v_arr_len(v);
+        var i = 0;
+        while (i < na) {
+            if (_shar_jr_num_pos(bayan_json_v_arr_get(v, i), node, st) == 1) { return 1; }
+            i = i + 1;
+        }
+    }
+    if (tag == JTAG_OBJ) {
+        var no = bayan_json_v_obj_len(v);
+        var k = 0;
+        while (k < no) {
+            if (_shar_jr_num_pos(bayan_json_v_obj_val(v, k), node, st) == 1) { return 1; }
+            k = k + 1;
+        }
+    }
+    return 0;
+}
+
+# 1 when the byte b can continue a JSON number (a digit, `.`, `e`, `E`, `+` or `-`).
+#must_use
+#pure
+fn _shar_jr_num_byte(b): i64 {
+    if (b >= 48 && b <= 57) { return 1; }
+    if (b == 46 || b == 101 || b == 69 || b == 43 || b == 45) { return 1; }
+    return 0;
+}
+
+# The text of the number node v of the open document doc: (pointer, length) into its rewritten text, or (0, 0) when v
+# is no number of its tree. The k-th number of the tree in pre-order (bayan keeps members and elements in document
+# order) is the k-th number token of the text; the scan skips strings with their escapes, so only a number starts
+# with `-` or a digit.
+fn _shar_jr_num_text(doc, v) {
+    var tag = bayan_json_v_tag(v);
+    if (v == 0 || (tag != JTAG_INT && tag != JTAG_FLOAT)) { return (0, 0); }
+    var st[8];
+    store64(&st, 0);
+    if (_shar_jr_num_pos(_shar_json_root(doc), v, &st) == 0) { return (0, 0); }
+    var want = load64(&st);
+    var s = load64(doc + 16);
+    var n = load64(doc + 24);
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(s + i);
+        if (c == 34) {
+            i = i + 1;
+            var open = 1;
+            while (i < n && open == 1) {
+                var d = load8(s + i);
+                if (d == 92) {
+                    i = i + 2;
+                } else {
+                    if (d == 34) { open = 0; }
+                    i = i + 1;
+                }
+            }
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var start = i;
+            i = i + 1;
+            while (i < n && _shar_jr_num_byte(load8(s + i)) == 1) { i = i + 1; }
+            if (k == want) { return (s + start, i - start); }
+            k = k + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return (0, 0);
+}
+
+# An f32: any JSON number of the open document doc, as the binary32 nearest its decimal text (ties to even; ±∞ past
+# binary32's range, as 1.x's `as f32` gives it), its bits into the 4 bytes at out. 1, or 0 for any other value and for
+# a number past binary64's range. The f32 tier's float reader.
+#must_use
+fn _shar_jr_num(doc, v, out): i64 {
+    if (v == 0) { return 0; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_INT) {
+        store32(out, _shar_of_u64(bayan_json_v_int(v)));
+        return 1;
+    }
+    if (t != JTAG_FLOAT) { return 0; }
+    var b = bayan_json_v_float(v);
+    if (((b >> 52) & 0x7FF) == 0x7FF) { return 0; }
+    var y: f64 = b;
+    if (_shar_f32_is_mid(y) == 0) {
+        store32(out, f32_from(y));
+        return 1;
+    }
+    var p, pn = _shar_jr_num_text(doc, v);
+    if (p == 0) { return 0; }
+    var side = _shar_dec_cmp(p, pn, y);
+    if (b < 0) { side = 0 - side; }
+    store32(out, _shar_f32_pick(y, side));
+    return 1;
+}
+
+# An f64: any JSON number, as the binary64 nearest its decimal text, its bits into the 8 bytes at out. 1, or 0 for
+# any other value and for a number past binary64's range. The f64 tier's float reader (doc unused: the f32 twin needs
+# it).
+#must_use
+fn _shar64_jr_num(doc, v, out): i64 {
+    if (v == 0) { return 0; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_INT) {
+        var x: f64 = _shar64_of_u64(bayan_json_v_int(v));
+        store64(out, x);
+        return 1;
+    }
+    if (t != JTAG_FLOAT) { return 0; }
+    var b = bayan_json_v_float(v);
+    if (((b >> 52) & 0x7FF) == 0x7FF) { return 0; }
+    store64(out, b);
+    return 1;
+}
+
+# A `[f32; N]` (or a Vec<f32> of the length _shar_jr_len gave): a JSON array of exactly n numbers, read by _shar_jr_num
+# into the n binary32 slots at p. 1, or 0.
+#must_use
+fn _shar_jr_nums(doc, v, p, n): i64 {
+    if (_shar_jr_len(v) != n) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (_shar_jr_num(doc, bayan_json_v_arr_get(v, k), p + 4 * k) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The f64 twin of _shar_jr_nums: n numbers into the n binary64 slots at p. 1, or 0.
+#must_use
+fn _shar64_jr_nums(doc, v, p, n): i64 {
+    if (_shar_jr_len(v) != n) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (_shar64_jr_num(doc, bayan_json_v_arr_get(v, k), p + 8 * k) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The most fields a struct reader takes (_shar_jr_fields reads them all before it stores any).
+const _SHAR_JR_FIELDS_MAX = 64;
+
+# A struct of n f32 fields named by the NUL-separated names, by serde derive's rules (_shar_jr_struct), each an f32
+# (_shar_jr_num): 1 with the n values stored consecutively at p (the struct itself), or 0 with p untouched. Every field
+# is read before any is stored.
+#must_use
+fn _shar_jr_fields(doc, v, p, n, names): i64 {
+    if (n > _SHAR_JR_FIELDS_MAX) { return 0; }
+    var slots[512];
+    var vals[256];
+    if (_shar_jr_struct(v, names, n, &slots) == 0) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (_shar_jr_num(doc, load64(&slots + 8 * k), &vals + 4 * k) == 0) { return 0; }
+        k = k + 1;
+    }
+    memcpy(p, &vals, 4 * n);
+    return 1;
+}
+
+# The f64 twin of _shar_jr_fields: n f64 fields into the struct at p. 1, or 0 with p untouched.
+#must_use
+fn _shar64_jr_fields(doc, v, p, n, names): i64 {
+    if (n > _SHAR_JR_FIELDS_MAX) { return 0; }
+    var slots[512];
+    var vals[512];
+    if (_shar_jr_struct(v, names, n, &slots) == 0) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (_shar64_jr_num(doc, load64(&slots + 8 * k), &vals + 8 * k) == 0) { return 0; }
+        k = k + 1;
+    }
+    memcpy(p, &vals, 8 * n);
+    return 1;
+}
+
+# Reads a document holding a struct of n f32 fields (the names) into the struct at p: Ok(0);
+# Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had; p is
+# then untouched. The body of an all-f32 type's `shar_<type>_from_json`.
+fn _shar_fields_from_json(text, len, p, n, names): Result {
+    var doc[_SHAR_JSON_DOC];
+    var e = _shar_json_open(&doc, text, len);
+    if (e == SHAR_ERR_NONE && _shar_jr_fields(&doc, _shar_json_root(&doc), p, n, names) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# The f64 twin of _shar_fields_from_json: n f64 fields into the struct at p.
+fn _shar64_fields_from_json(text, len, p, n, names): Result {
+    var doc[_SHAR_JSON_DOC];
+    var e = _shar_json_open(&doc, text, len);
+    if (e == SHAR_ERR_NONE && _shar64_jr_fields(&doc, _shar_json_root(&doc), p, n, names) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# Reads a document holding a unit variant of an enum whose n variants are the NUL-separated names (`"Name"` or
+# `{"Name":null}`): Ok(its index); Err(SHAR_ERR_DESERIALIZE) for anything else, Err(SHAR_ERR_OUT_OF_MEMORY) when the
+# tree can't be had. The body of a unit enum's `shar_<enum>_from_json`.
+fn _shar_variant_from_json(text, len, names, n): Result {
+    var doc[_SHAR_JSON_DOC];
+    var k[8];
+    var e = _shar_json_open(&doc, text, len);
+    if (e == SHAR_ERR_NONE && _shar_jr_unit(_shar_json_root(&doc), names, n, &k) == 0) { e = SHAR_ERR_DESERIALIZE; }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    return Ok(load64(&k));
 }

@@ -1,0 +1,459 @@
+# sharira — src/json.cyr: the JSON helpers every codec is built from
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/json.tsv pins each scalar writer and reader against the model of serde_json (gen.py; json_xcheck.py
+# compares the model with serde_json's recorded text). This suite covers what the rows can't: the writers on a buffer
+# too small (each returns the whole length and writes nothing past the room), the struct and variant readers on the
+# document shapes a 1.x reader meets (port-parity.md §11's), the pre-pass's rewrites, a number found by its place in a
+# document full of strings, the document-size guard, a tree too big for the inline arena, and a soak that shows a read
+# keeps nothing: the global heap does not move.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/json.cyr"
+
+var _t_hdr[24];
+var _t_buf[512];
+
+# A builder over the 512-byte test buffer with room for cap bytes, the rest filled with 0xAA.
+fn sbuf(cap) {
+    var k = 0;
+    while (k < 512) {
+        store8(&_t_buf + k, 170);
+        k = k + 1;
+    }
+    return shar_sb_on(&_t_hdr, &_t_buf, cap);
+}
+
+# 1 when builder sb holds exactly the C string want.
+fn holds(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# 1 when nothing past byte cap of the test buffer was written.
+fn untouched_past(cap) {
+    var k = cap;
+    while (k < 512) {
+        if (load8(&_t_buf + k) != 170) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The C strings a and b joined, in fresh memory (a document too long for one source line).
+fn cat2(a, b) {
+    var na = strlen(a);
+    var nb = strlen(b);
+    var out = alloc(na + nb + 1);
+    memcpy(out, a, na);
+    memcpy(out + na, b, nb);
+    store8(out + na + nb, 0);
+    return out;
+}
+
+# The binary32 bits of x.
+fn b32(x: f32) {
+    return load32(&x) & 0xFFFFFFFF;
+}
+
+# ── writers ──
+
+# Each writer's text on a buffer with room: floats, arrays, keys, a unit variant, a bool, u64::MAX, a String's
+# escapes.
+fn writers() {
+    test_group("json: the writers");
+    var sb = sbuf(512);
+    var x: f32 = f32_from(0.1);
+    assert_eq(_shar_jw_num(sb, x), 3, "0.1 is 3 bytes");
+    assert_eq(holds(sb, "0.1"), 1, "f32 0.1 is written as 1.x writes it");
+    sb = sbuf(512);
+    var y: f64 = 0.1;
+    _shar64_jw_num(sb, y);
+    assert_eq(holds(sb, "0.1"), 1, "f64 0.1");
+    var one: f32 = f32_from(1.0);
+    sb = sbuf(512);
+    _shar_jw_num(sb, one);
+    assert_eq(holds(sb, "1.0"), 1, "an integer keeps its .0");
+    var arr: f32[3];
+    arr[0] = f32_from(0.5);
+    arr[1] = f32_from(-0.0);
+    arr[2] = f32_from(0.000001);
+    sb = sbuf(512);
+    assert_eq(_shar_jw_nums(sb, &arr, 3), 19, "an f32 array's length");
+    assert_eq(holds(sb, "[0.5,-0.0,0.000001]"), 1, "[f32; 3]: serde_json's f32 text is positional down to 1e-6");
+    var arr64: f64[2];
+    arr64[0] = 2.5;
+    arr64[1] = 0.0;
+    sb = sbuf(512);
+    _shar64_jw_nums(sb, &arr64, 2);
+    assert_eq(holds(sb, "[2.5,0.0]"), 1, "[f64; 2]");
+    sb = sbuf(512);
+    _shar64_jw_nums(sb, &arr64, 0);
+    assert_eq(holds(sb, "[]"), 1, "an empty array");
+    sb = sbuf(512);
+    var w = _shar_jw_key(sb, "stiffness", 1);
+    w = w + _shar_jw_num(sb, x);
+    w = w + _shar_jw_key(sb, "joint_type", 0);
+    w = w + _shar_jw_unit(sb, "Ball");
+    w = w + _shar_jw_key(sb, "alive", 0);
+    w = w + _shar_jw_bool(sb, 1);
+    w = w + _shar_jw_key(sb, "owner_id", 0);
+    w = w + _shar_jw_u64(sb, 0 - 1);
+    var want = "\"stiffness\":0.1,\"joint_type\":\"Ball\",\"alive\":true,\"owner_id\":18446744073709551615";
+    assert_eq(holds(sb, want), 1,
+      "keys, a unit variant, a bool and u64::MAX");
+    assert_eq(w, load64(sb + 8), "the lengths add up");
+    sb = sbuf(512);
+    _shar_jw_u64(sb, 0 - 9223372036854775807 - 1);
+    assert_eq(holds(sb, "9223372036854775808"), 1, "2^63 unsigned");
+    sb = sbuf(512);
+    _shar_jw_str(sb, "a\"b\\c\x01\x1f\x7f/", 9);
+    assert_eq(holds(sb, "\"a\\\"b\\\\c\\u0001\\u001f\x7f/\""), 1, "a String's escapes: DEL and / raw");
+    sb = sbuf(512);
+    _shar_jw_str(sb, "\xe2\x82", 2);
+    assert_eq(holds(sb, "\"\xef\xbf\xbd\""), 1, "an ill-formed subpart is U+FFFD");
+    return 0;
+}
+
+# Every writer appends as far as the room allows, returns the whole length, and writes nothing past the room.
+fn writers_cut() {
+    test_group("json: writers on a buffer too small");
+    var x: f32 = f32_from(0.123456);
+    var sb = sbuf(4);
+    assert_eq(_shar_jw_num(sb, x), 8, "the whole length of 0.123456");
+    assert_eq(load64(sb + 8), 4, "4 bytes written");
+    assert_eq(untouched_past(4), 1, "nothing past the room");
+    sb = sbuf(5);
+    assert_eq(_shar_jw_str(sb, "a\nb\x01", 4), 12, "the whole escaped length");
+    assert_eq(load64(sb + 8), 5, "cut at the room");
+    assert_eq(untouched_past(5), 1, "nothing past it");
+    sb = sbuf(0);
+    assert_eq(_shar_jw_u64(sb, 12345), 5, "u64 into no room");
+    assert_eq(untouched_past(0), 1, "nothing written");
+    var c = 0 - 1;
+    while (c < 8) {
+        sb = sbuf(512);
+        var w = _shar_jw_variant(sb, "Ball\0Hinge\0Pivot\0Saddle\0Fixed\0Planar\0", 6, c);
+        if (c >= 0 && c < 6) {
+            assert_eq(w > 0, 1, "a unit variant is written: its name in quotes");
+            assert_eq(w, load64(sb + 8), "and returns its length");
+        } else {
+            assert_eq(w, 0 - 1, "a value that is no variant writes nothing: -1");
+            assert_eq(load64(sb + 8), 0, "and nothing is written");
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+# ── the pre-pass ──
+
+var _t_lift[256];
+
+# The pre-pass of the C string s, as a C string in _t_lift (or "<refused>" / "<room>").
+fn lift(s) {
+    var n = _shar_json_lift(s, strlen(s), &_t_lift, 255);
+    if (n == 0 - 1) { return "<refused>"; }
+    if (n == 0 - 2) { return "<room>"; }
+    store8(&_t_lift + n, 0);
+    return &_t_lift;
+}
+
+# The pre-pass's rewrites (integers as bayan can't hold them, long exponents) and its refusals.
+fn prepass() {
+    test_group("json: the pre-pass");
+    assert_eq(streq(lift("[-0,-5,0,7]"), "[-0.0,-5.0,0,7]"), 1, "negative integers become floats");
+    assert_eq(streq(lift("[9223372036854775807,9223372036854775808]"), "[9223372036854775807,-9223372036854775808]"),
+      1, "2^63 becomes the negative word with its bits");
+    assert_eq(streq(lift("18446744073709551615"), "-1"), 1, "u64::MAX is -1");
+    assert_eq(streq(lift("18446744073709551616"), "18446744073709551616.0"), 1, "past u64 a float");
+    assert_eq(streq(lift("[1.5,-2e3,01,-]"), "[1.5,-2e3,01,-]"), 1, "floats and malformed numbers are copied");
+    assert_eq(streq(lift("{\"-1\":\"a\\\"-2\"}"), "{\"-1\":\"a\\\"-2\"}"), 1, "strings are copied, escapes too");
+    assert_eq(streq(lift("[\"a\x01\"]"), "<refused>"), 1, "a raw control byte in a string");
+    assert_eq(streq(lift("[\"\\\x0a\"]"), "<refused>"), 1, "a raw control byte after a backslash");
+    assert_eq(streq(lift("[1]\x0a"), "[1]\x0a"), 1, "a control byte outside a string is bayan's to judge");
+    assert_eq(streq(lift("1e1000000"), "1e400"), 1, "an exponent past six digits, too big: 1e400");
+    assert_eq(streq(lift("-1e-1000000"), "-0.0"), 1, "too small: a signed zero");
+    assert_eq(streq(lift("-0.000e9999999"), "-0.0"), 1, "an all-zero mantissa: a signed zero");
+    assert_eq(streq(lift("120.5e-0000100001"), "120.5e-0000100001"), 1,
+      "leading zeros don't count: six digits, copied");
+    var big[512];
+    assert_eq(_shar_json_lift("[1]", 3, &big, 37), 0 - 2, "less room than 2n + 32 refuses the call");
+    return 0;
+}
+
+# ── readers ──
+
+var _t_doc[_SHAR_JSON_DOC];
+
+# Opens the C string s as a document: its root, or 0 when the open failed.
+fn open(s) {
+    _shar_json_close(&_t_doc);
+    if (_shar_json_open(&_t_doc, s, strlen(s)) != SHAR_ERR_NONE) { return 0; }
+    return _shar_json_root(&_t_doc);
+}
+
+var _T_FIELDS = "joint_type\0stiffness\0damping\0";
+var _T_KINDS = "Ball\0Hinge\0Pivot\0Saddle\0Fixed\0Planar\0";
+var _T_NEWTYPES = "InvalidSkeleton\0InvalidJoint\0BoneNotFound\0IKError\0";
+
+# Reads a joint-shaped document (`{joint_type, stiffness, damping}`; P7's forms) by the struct, unit and f32 readers:
+# 1 with the three values in *kind, *stiff and *damp (bits), or 0.
+fn joint_doc(s, kind, stiff, damp) {
+    var v = open(s);
+    var slots[24];
+    if (v == 0 || _shar_jr_struct(v, _T_FIELDS, 3, &slots) == 0) { return 0; }
+    var d: f32 = f32_from(0.0);
+    var p: f32 = f32_from(0.0);
+    var ok = _shar_jr_unit(load64(&slots), _T_KINDS, 6, kind);
+    ok = ok & _shar_jr_num(&_t_doc, load64(&slots + 8), &d);
+    ok = ok & _shar_jr_num(&_t_doc, load64(&slots + 16), &p);
+    store64(stiff, b32(d));
+    store64(damp, b32(p));
+    return ok;
+}
+
+# A struct by serde derive's rules, on the shapes a 1.x reader meets (port-parity.md §11).
+fn struct_reader() {
+    test_group("json: a struct by serde derive's rules");
+    var k[8];
+    var d[8];
+    var p[8];
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0.75}", &k, &d, &p), 1,
+      "a joint-shaped struct as 1.x writes it");
+    assert_eq(load64(&k), 0, "Ball");
+    assert_eq(load64(&d), 0x3F000000, "stiffness 0.5");
+    assert_eq(load64(&p), 0x3F400000, "damping 0.75");
+    assert_eq(joint_doc("{\"damping\":-0.0,\"stiffness\":1.5,\"joint_type\":\"Hinge\"}", &k, &d, &p), 1,
+      "fields in any order");
+    assert_eq(load64(&k), 1, "Hinge");
+    assert_eq(load64(&p), 0x80000000, "-0.0 keeps its sign");
+    assert_eq(joint_doc("{\"joint_type\":\"Pivot\",\"stiffness\":1,\"damping\":1e-7}", &k, &d, &p), 1,
+      "an integer where an f32 goes");
+    assert_eq(load64(&d), 0x3F800000, "1 reads as 1.0");
+    var doc4 = cat2("{\"joint_type\":{\"Saddle\":null},\"stiffness\":1e39,\"damping\":-1E-45,",
+      "\"extra\":[1,{\"x\":null}],\"flag\":true}");
+    assert_eq(joint_doc(doc4, &k, &d, &p), 1, "unknown fields skipped; the variant's map form");
+    assert_eq(load64(&k), 3, "Saddle");
+    assert_eq(load64(&d), 0x7F800000, "1e39 is +inf, as 1.x's `as f32` gives it");
+    assert_eq(load64(&p), 0x80000001, "-1E-45 is the least negative subnormal");
+    assert_eq(joint_doc("[\"Ball\",0.25,0.5]", &k, &d, &p), 1, "the sequence form");
+    assert_eq(load64(&d), 0x3E800000, "in field order");
+    assert_eq(joint_doc("[\"Ball\",0.25]", &k, &d, &p), 0, "too short a sequence");
+    assert_eq(joint_doc("[\"Ball\",0.25,0.5,1]", &k, &d, &p), 0, "too long a sequence");
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5}", &k, &d, &p), 0, "a missing field");
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"stiffness\":0.5,\"damping\":0}", &k, &d, &p), 0,
+      "a repeated field");
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0,\"\xff\":1}", &k, &d, &p), 0,
+      "an unknown key that is not UTF-8");
+    var doc5 = cat2("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0,", "\"x\":\"\xff\",\"y\":{\"\xc0\":1}}");
+    assert_eq(joint_doc(doc5, &k, &d, &p), 1,
+      "bytes that are not UTF-8 in a member skipped unread: serde_json skips them too");
+    assert_eq(joint_doc("{\"joint_type\":\"ball\",\"stiffness\":0.5,\"damping\":0}", &k, &d, &p), 0,
+      "a variant's case");
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":\"0.5\",\"damping\":0}", &k, &d, &p), 0,
+      "a number in a string");
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":null,\"damping\":0}", &k, &d, &p), 0, "null");
+    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":1e400,\"damping\":0}", &k, &d, &p), 0,
+      "past binary64's range");
+    assert_eq(joint_doc("\"Ball\"", &k, &d, &p), 0, "a string is no struct");
+    assert_eq(joint_doc("{}", &k, &d, &p), 0, "an empty object");
+    return 0;
+}
+
+# Unit variants in both forms, a newtype variant, and the shapes serde refuses.
+fn variants() {
+    test_group("json: unit and newtype variants");
+    var k[8];
+    var val[8];
+    assert_eq(_shar_jr_unit(open("\"Pivot\""), _T_KINDS, 6, &k), 1, "a bare unit variant");
+    assert_eq(load64(&k), 2, "Pivot");
+    assert_eq(_shar_jr_unit(open(" { \"Hinge\" : null } "), _T_KINDS, 6, &k), 1, "its map form");
+    assert_eq(load64(&k), 1, "Hinge");
+    assert_eq(_shar_jr_unit(open("{\"Hinge\":1}"), _T_KINDS, 6, &k), 0, "a map form with a value");
+    assert_eq(_shar_jr_unit(open("{\"Hinge\":null,\"Ball\":null}"), _T_KINDS, 6, &k), 0, "two members");
+    assert_eq(_shar_jr_unit(open("\"Sliding\""), _T_KINDS, 6, &k), 0, "an unknown variant");
+    assert_eq(_shar_jr_unit(open("1"), _T_KINDS, 6, &k), 0, "a variant index");
+    assert_eq(_shar_jr_unit(open("\"\""), _T_KINDS, 6, &k), 0, "an empty name");
+    assert_eq(_shar_jr_newtype(open("{\"InvalidJoint\":\"x\"}"), _T_NEWTYPES, 4, &k, &val), 1, "a newtype");
+    assert_eq(load64(&k), 1, "InvalidJoint");
+    assert_eq(bayan_json_v_tag(load64(&val)), JTAG_STR, "its value's node");
+    assert_eq(_shar_jr_newtype(open("\"InvalidJoint\""), _T_NEWTYPES, 4, &k, &val), 0, "a bare name");
+    assert_eq(_shar_jr_newtype(open("{}"), _T_NEWTYPES, 4, &k, &val), 0, "no member");
+    return 0;
+}
+
+# Unsigned integers, bools, lengths, Strings and fixed arrays at both precisions.
+fn scalars() {
+    test_group("json: scalars, arrays and lengths");
+    var w[8];
+    assert_eq(_shar_jr_uint(open("4294967295"), 4294967295, &w), 1, "u32::MAX");
+    assert_eq(_shar_jr_uint(open("4294967296"), 4294967295, &w), 0, "past u32");
+    assert_eq(_shar_jr_uint(open("18446744073709551615"), 0 - 1, &w), 1, "u64::MAX");
+    assert_eq(load64(&w), 0 - 1, "as its word");
+    assert_eq(_shar_jr_uint(open("-1"), 0 - 1, &w), 0, "a negative");
+    assert_eq(_shar_jr_uint(open("-0"), 0 - 1, &w), 0, "-0 is a float to serde_json");
+    assert_eq(_shar_jr_uint(open("1.0"), 0 - 1, &w), 0, "a float");
+    assert_eq(_shar_jr_bool(open("false"), &w), 1, "false");
+    assert_eq(load64(&w), 0, "as 0");
+    assert_eq(_shar_jr_bool(open("0"), &w), 0, "0 is no bool");
+    assert_eq(_shar_jr_len(open("[1,[2,3],{}]")), 3, "an array's length");
+    assert_eq(_shar_jr_len(open("{}")), 0 - 1, "an object has none");
+    var sp[8];
+    var sn[8];
+    assert_eq(_shar_jr_str(open("\"a\\u0000b\\ud83d\\ude00\""), &sp, &sn), 1, "a String with NUL and a pair");
+    assert_eq(load64(&sn), 7, "its 7 bytes");
+    assert_eq(_shar_jr_str(open("\"\xc0\xaf\""), &sp, &sn), 0, "an overlong form");
+    var arr: f32[3];
+    var v = open("[0.1, 2, -0.0]");
+    assert_eq(_shar_jr_nums(&_t_doc, v, &arr, 3), 1, "a [f32; 3]");
+    var a0: f32 = arr[0];
+    var a2: f32 = arr[2];
+    assert_eq(b32(a0), 0x3DCCCCCD, "0.1");
+    assert_eq(b32(a2), 0x80000000, "-0.0");
+    assert_eq(_shar_jr_nums(&_t_doc, v, &arr, 2), 0, "the wrong length");
+    assert_eq(_shar_jr_nums(&_t_doc, open("[0.1,null,1]"), &arr, 3), 0, "a null element");
+    var arr64: f64[2];
+    assert_eq(_shar64_jr_nums(&_t_doc, open("[18446744073709551615,-9223372036854775809]"), &arr64, 2), 1, "[f64; 2]");
+    var e0: f64 = arr64[0];
+    var e1: f64 = arr64[1];
+    assert_eq(load64(&e0), 0x43F0000000000000, "u64::MAX as f64 is 2^64");
+    assert_eq(load64(&e1), 0xC3E0000000000000, "-(2^63 + 1) as f64 is -2^63");
+    return 0;
+}
+
+# A binary32 midpoint deep in a document whose strings hold digits, minus signs and escaped quotes: its text is found
+# by its place among the numbers, and its side decides.
+fn midpoint_place() {
+    test_group("json: a midpoint's text found by its place");
+    var v = open(cat2("{\"a\":\"-1\\\"2\",\"b\":[1,\"x\\\\\",-3e-2],\"c\":{\"d\":[[1.0000000596046448]]},",
+        "\"e\":1.00000005960464477539062500}"));
+    var c = bayan_json_v_obj_get_by_cstr(v, "c");
+    var d = bayan_json_v_obj_get_by_cstr(c, "d");
+    var x: f32 = f32_from(0.0);
+    assert_eq(_shar_jr_num(&_t_doc, bayan_json_v_arr_get(bayan_json_v_arr_get(d, 0), 0), &x), 1, "read");
+    assert_eq(b32(x), 0x3F800001, "above the midpoint over 1: up");
+    var e = bayan_json_v_obj_get_by_cstr(v, "e");
+    assert_eq(_shar_jr_num(&_t_doc, e, &x), 1, "read");
+    assert_eq(b32(x), 0x3F800000, "exactly on it: to even");
+    var y: f32 = f32_from(0.0);
+    assert_eq(_shar_jr_num(&_t_doc, open("-0.99999997019767761230468749"), &y), 1, "read");
+    assert_eq(b32(y), 0xBF7FFFFF, "a negative just inside a midpoint: toward zero");
+    var big: f32 = f32_from(0.0);
+    assert_eq(_shar_jr_num(&_t_doc, open("3.4028235677973366e38"), &big), 1, "read");
+    assert_eq(b32(big), 0x7F7FFFFF, "just below the overflow threshold: f32::MAX");
+    var int: f32 = f32_from(0.0);
+    assert_eq(_shar_jr_num(&_t_doc, open("1152921573326323713"), &int), 1, "read");
+    assert_eq(b32(int), 0x5D800001, "an integer next to a midpoint rounds once");
+    return 0;
+}
+
+# An exponent of seven digits on a mantissa of a million (UPSTREAM(L9)): exactly 1e299.
+fn long_exponent() {
+    test_group("json: a mantissa of a million digits");
+    var n = 999702 + 9;                  # "0.", 999,700 zeros, "1e1000000"
+    var s = alloc(n + 1);
+    memcpy(s, "0.", 2);
+    var k = 2;
+    while (k < 999702) {
+        store8(s + k, 48);
+        k = k + 1;
+    }
+    memcpy(s + 999702, "1e1000000", 9);
+    store8(s + n, 0);
+    _shar_json_close(&_t_doc);
+    assert_eq(_shar_json_open(&_t_doc, s, n), SHAR_ERR_NONE, "opens");
+    var y: f64 = 0.0;
+    assert_eq(_shar64_jr_num(&_t_doc, _shar_json_root(&_t_doc), &y), 1, "reads");
+    var sb = sbuf(512);
+    _shar64_jw_num(sb, y);
+    assert_eq(holds(sb, "1e+299"), 1, "the value is 1e299: \"0.\", 999,700 zeros and \"1e1000000\"");
+    _shar_json_close(&_t_doc);
+    return 0;
+}
+
+# The size guard (UPSTREAM(L11)), a tree past the inline arena, and a soak: reads keep nothing.
+fn memory() {
+    test_group("json: the document's memory");
+    var saved = VEC_CAP_MAX;
+    VEC_CAP_MAX = 100;
+    var doc[_SHAR_JSON_DOC];
+    var t200 = alloc(201);
+    memset(t200, 32, 200);
+    store8(t200, 91);
+    store8(t200 + 199, 93);
+    assert_eq(_shar_json_open(&doc, t200, 200), SHAR_ERR_OUT_OF_MEMORY, "a document a vec can't hold: refused");
+    _shar_json_close(&doc);
+    var a50 = alloc(101);
+    store8(a50, 91);
+    var k = 0;
+    while (k < 49) {
+        store8(a50 + 1 + 2 * k, 49);
+        store8(a50 + 2 + 2 * k, 44);
+        k = k + 1;
+    }
+    store8(a50 + 99, 49);
+    store8(a50 + 100, 93);
+    assert_eq(_shar_json_open(&doc, a50, 101), SHAR_ERR_NONE, "50 elements fit a vec of 64");
+    assert_eq(_shar_jr_len(_shar_json_root(&doc)), 50, "all of them");
+    _shar_json_close(&doc);
+    VEC_CAP_MAX = saved;
+    # 2,000 numbers: past the inline arena, into a freelist block.
+    var n = 2000 * 4 + 1;
+    var big = alloc(n + 1);
+    store8(big, 91);
+    k = 0;
+    while (k < 2000) {
+        memcpy(big + 1 + 4 * k, "0.5,", 4);
+        k = k + 1;
+    }
+    store8(big + n - 1, 93);
+    var before = alloc_used();
+    var round = 0;
+    var ok = 1;
+    while (round < 10000) {
+        var d = big;
+        var m = n;
+        if (round % 2 == 1) {
+            d = "{\"InvalidJoint\":\"negative hunger\"}";
+            m = strlen(d);
+        }
+        if (_shar_json_open(&doc, d, m) != SHAR_ERR_NONE) { ok = 0; }
+        if (round % 2 == 0 && _shar_jr_len(_shar_json_root(&doc)) != 2000) { ok = 0; }
+        if (round % 2 == 0 && load64(&doc + 8) == 0) { ok = 0; }
+        if (round % 2 == 1 && load64(&doc + 8) != 0) { ok = 0; }
+        _shar_json_close(&doc);
+        round = round + 1;
+    }
+    assert_eq(ok, 1, "10,000 reads: the big tree in a freelist block, the small one inline");
+    assert_eq(alloc_used(), before, "and the global heap did not move");
+    return 0;
+}
+
+# Runs every group; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    writers();
+    writers_cut();
+    prepass();
+    struct_reader();
+    variants();
+    scalars();
+    midpoint_place();
+    long_exponent();
+    memory();
+    _shar_json_close(&_t_doc);
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

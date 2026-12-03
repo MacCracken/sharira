@@ -28,7 +28,9 @@
 #   src/str_debug_data.cyr), class A.
 # Added at M1a part 3a:
 # - `json` rows: serde_json's text of 10,294 f32 and 15,130 f64 values (src/fmtf.cyr through src/json.cyr's number
-#   writers), and the u64, bool and String writers, class A.
+#   writers), and the u64, bool and String writers, class A; from part 3b the readers: the f32 and f64 value of every
+#   1.x text (texts on and beside binary32 midpoints, malformed numbers, range edges, integers), u32, u64, bool and
+#   String, each a value or Err(Deserialize).
 # Added at M1a part 2:
 # - `logging` rows: the level src/logging.cyr's shar_log_level_of gives sharira's events from SHARIRA_LOG (unset, or
 #   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
@@ -269,7 +271,54 @@ fn _par_logging(fp, fl): i64 {
 
 # ── json rows ───────────────────────────────────────────────────────────────────────
 
-# One `json` row (src/json.cyr, src/fmtf.cyr): a writer's text, checked against the length it returns.
+# One reader row: opens the document in input 0 and reads its root with the reader the row names, appending the value
+# or the error. 0 when the row names no reader.
+fn _par_json_read(fp, fl): i64 {
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var doc[_SHAR_JSON_DOC];
+    var e = _shar_json_open(&doc, dp, load64(&lw));
+    var root = _shar_json_root(&doc);
+    var ok = 0;
+    var known = 1;
+    if (_par_eq(fp, fl, "json::f32::from_json") == 1) {
+        var x: f32 = f32_from(0.0);
+        if (e == SHAR_ERR_NONE) { ok = _shar_jr_num(&doc, root, &x); }
+        if (ok == 1) { _par_got_g(load32(&x)); }
+    } elif (_par_eq(fp, fl, "json::f64::from_json") == 1) {
+        var y: f64 = 0.0;
+        if (e == SHAR_ERR_NONE) { ok = _shar64_jr_num(&doc, root, &y); }
+        if (ok == 1) { _par_got_f(y); }
+    } elif (_par_eq(fp, fl, "json::u32::from_json") == 1 || _par_eq(fp, fl, "json::u64::from_json") == 1) {
+        var max = 0 - 1;
+        if (_par_eq(fp, fl, "json::u32::from_json") == 1) { max = 4294967295; }
+        var w[8];
+        if (e == SHAR_ERR_NONE) { ok = _shar_jr_uint(root, max, &w); }
+        if (ok == 1) { _par_got_i(load64(&w)); }
+    } elif (_par_eq(fp, fl, "json::bool::from_json") == 1) {
+        var bw[8];
+        if (e == SHAR_ERR_NONE) { ok = _shar_jr_bool(root, &bw); }
+        if (ok == 1) { _par_got_i(load64(&bw)); }
+    } elif (_par_eq(fp, fl, "json::String::from_json") == 1) {
+        var sp[8];
+        var sn[8];
+        if (e == SHAR_ERR_NONE) { ok = _shar_jr_str(root, &sp, &sn); }
+        if (ok == 1) { _par_got_text(load64(&sp), load64(&sn)); }
+    } else {
+        known = 0;
+    }
+    _shar_json_close(&doc);
+    if (known == 0) { return 0; }
+    if (ok == 0) {
+        if (e == SHAR_ERR_NONE) { e = SHAR_ERR_DESERIALIZE; }
+        _par_got_err(e);
+    }
+    return 1;
+}
+
+# One `json` row (src/json.cyr, src/fmtf.cyr): a writer's text, checked against the length it returns, or a
+# reader's value or error.
 fn _par_json(fp, fl): i64 {
     var hdr[24];
     var buf[_PAR_TEXT_CAP];
@@ -290,7 +339,7 @@ fn _par_json(fp, fl): i64 {
         if (p == 0) { return 0 - 1; }
         return _par_text(sb, _shar_jw_str(sb, p, load64(&lw)));
     }
-    return 0;
+    return _par_json_read(fp, fl);
 }
 
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────

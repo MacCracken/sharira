@@ -4,8 +4,8 @@
 # quarter random bytes, the rest mutations of seeds (mastishk's harness, rasayan's before it: xorshift64*, byte edits,
 # insertions, deletions, truncations, case flips). M1a part 2: SHARIRA_LOG, which comes from the environment, and the
 # text writers that read a caller's bytes (Rust's Display and `{:?}` of a String, ShariraError's Display and Debug).
-# The JSON decoders (M1a part 3), skeleton building from arbitrary bone tables and the soorat builders join with their
-# modules.
+# M1a part 3b: the JSON readers (src/json.cyr's pre-pass, document and readers), each input opened as a document and
+# read as every kind. Skeleton building from arbitrary bone tables and the soorat builders join with their modules.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -16,6 +16,7 @@ include "src/str_debug_data.cyr"
 include "src/error.cyr"
 include "src/fmtf.cyr"
 include "src/logging.cyr"
+include "src/json.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
@@ -23,6 +24,11 @@ var _fz_read = 0;
 var _fz_cut = 0;
 var _fz_hdr[24];
 var _fz_out[256];
+var _fz_json_num = 0;
+var _fz_json_hdr[24];
+var _fz_json_out = 0;                    # 8,192 bytes, from main
+var _fz_names = "joint_type\0stiffness\0damping\0";
+var _fz_kinds = "Ball\0Hinge\0Pivot\0Saddle\0Fixed\0Planar\0";
 
 # xorshift64*: the next pseudo-random word.
 fn fz_next(): i64 {
@@ -143,12 +149,84 @@ fn fuzz_text(data, len) {
     return 0;
 }
 
+# The document and the readers on one input: every reader answers on whatever tree it is given, and a number read as
+# an f32 (an f64) writes back to text that reads to the same bits.
+fn fuzz_json(data, len) {
+    var doc[_SHAR_JSON_DOC];
+    var e = _shar_json_open(&doc, data, len);
+    if (e != SHAR_ERR_NONE) {
+        if (e != SHAR_ERR_DESERIALIZE) { _fz_bad = _fz_bad + 1; }
+        _shar_json_close(&doc);
+        return 0;
+    }
+    var root = _shar_json_root(&doc);
+    var slots[24];
+    var w[8];
+    var sp[8];
+    var sn[8];
+    # The readers' verdicts on one tree are exclusive: at most one of string, uint, bool and the struct's or a unit
+    # variant's forms can take a root (a unit variant's map form is an object a 3-field struct refuses).
+    var kinds = _shar_jr_str(root, &sp, &sn) + _shar_jr_uint(root, 4294967295, &w) + _shar_jr_bool(root, &w);
+    kinds = kinds + _shar_jr_struct(root, _fz_names, 3, &slots);
+    if (kinds > 1) { _fz_bad = _fz_bad + 1; }
+    if (_shar_jr_unit(root, _fz_kinds, 6, &w) == 1 && load64(&w) > 5) { _fz_bad = _fz_bad + 1; }
+    var n = _shar_jr_len(root);
+    if (n > len) { _fz_bad = _fz_bad + 1; }
+    var x: f32 = f32_from(0.0);
+    var y: f64 = 0.0;
+    var ok32 = _shar_jr_num(&doc, root, &x);
+    var ok64 = _shar64_jr_num(&doc, root, &y);
+    if (ok32 != ok64) { _fz_bad = _fz_bad + 1; }
+    if (n > 0) {
+        # The array reader takes the array exactly when every element reads as a number.
+        var arr: f32[4];
+        var all = 1;
+        var k = 0;
+        while (k < n) {
+            var z: f32 = f32_from(0.0);
+            if (_shar_jr_num(&doc, bayan_json_v_arr_get(root, k), &z) == 0) { all = 0; }
+            k = k + 1;
+        }
+        if (n <= 4 && _shar_jr_nums(&doc, root, &arr, n) != all) { _fz_bad = _fz_bad + 1; }
+    }
+    _shar_json_close(&doc);
+    if (ok32 == 1) {
+        _fz_json_num = _fz_json_num + 1;
+        var bx = load32(&x) & 0x7FFFFFFF;
+        if (bx < 0x7F800000) {
+            var sb = shar_sb_on(&_fz_json_hdr, _fz_json_out, 8192);
+            var wn = _shar_jw_num(sb, x);
+            var d2[_SHAR_JSON_DOC];
+            var x2: f32 = f32_from(1.0);
+            if (_shar_json_open(&d2, _fz_json_out, wn) != SHAR_ERR_NONE) { _fz_bad = _fz_bad + 1; }
+            if (_shar_jr_num(&d2, _shar_json_root(&d2), &x2) == 0 || load32(&x2) != load32(&x)) {
+                _fz_bad = _fz_bad + 1;
+            }
+            _shar_json_close(&d2);
+        }
+        var by = load64(&y) & 0x7FFFFFFFFFFFFFFF;
+        if (by < 0x7FF0000000000000) {
+            var sb2 = shar_sb_on(&_fz_json_hdr, _fz_json_out, 8192);
+            var wn2 = _shar64_jw_num(sb2, y);
+            var d3[_SHAR_JSON_DOC];
+            var y2: f64 = 1.0;
+            if (_shar_json_open(&d3, _fz_json_out, wn2) != SHAR_ERR_NONE) { _fz_bad = _fz_bad + 1; }
+            if (_shar64_jr_num(&d3, _shar_json_root(&d3), &y2) == 0 || load64(&y2) != load64(&y)) {
+                _fz_bad = _fz_bad + 1;
+            }
+            _shar_json_close(&d3);
+        }
+    }
+    return 0;
+}
+
 # Runs 50,000 inputs; 0 when every reader and writer kept its contract.
 fn main() {
     alloc_init();
     var cap = 4096;
     var buf = alloc(cap + 1);
-    var seeds = alloc(8 * 16);
+    var seeds = alloc(8 * 32);
+    _fz_json_out = alloc(8192);
     store64(seeds, "debug");
     store64(seeds + 8, "sharira=trace");
     store64(seeds + 16, "info,sharira=warn");
@@ -165,6 +243,22 @@ fn main() {
     store64(seeds + 104, "bone 3 has parent 7");
     store64(seeds + 112, "\xF3\xA0\x80\xA1\xF0\x9D\x85\xA5\xE3\x85\xA4");
     store64(seeds + 120, "sharira=,warn");
+    store64(seeds + 128, "{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0.75}");
+    store64(seeds + 136, "[\"Hinge\",1e39,-1E-45]");
+    store64(seeds + 144, "1.0000000596046448");
+    store64(seeds + 152, "1152921573326323713");
+    store64(seeds + 160, "[18446744073709551615,-0,9223372036854775808,1e400]");
+    store64(seeds + 168, "{\"Pivot\":null}");
+    store64(seeds + 176, "1.40129846432481707092372958328991613128026194187651577175706828388979108268586e-45");
+    store64(seeds + 184, "[[[{\"a\":[1,2,{\"b\":\"-1\\\"2\"}]}]],7.006492321624085e-46]");
+    store64(seeds + 192, "1e-1000000");
+    store64(seeds + 200, "{\"x\":1,\"x\":2}");
+    store64(seeds + 208, "16777217.000000000000000000000000001");
+    store64(seeds + 216, "[0.25,0.5,1.0]");
+    store64(seeds + 224, "{\"damping\":1,\"joint_type\":{\"Saddle\":null},\"stiffness\":1e39,\"extra\":[{}]}");
+    store64(seeds + 232, "\"a\\u0000\\ud83d\\ude00 \\\"q\\\" \xc3\xa9\"");
+    store64(seeds + 240, "[1.7976931348623157e308,5e-324,-0.0,0.016666668]");
+    store64(seeds + 248, "true");
     var i = 0;
     while (i < 50000) {
         var n = 0;
@@ -176,10 +270,11 @@ fn main() {
                 k = k + 1;
             }
         } else {
-            n = fz_mutate(buf, cap, load64(seeds + 8 * fz_below(16)));
+            n = fz_mutate(buf, cap, load64(seeds + 8 * fz_below(32)));
         }
         fuzz_main(buf, n);
         fuzz_text(buf, n);
+        fuzz_json(buf, n);
         i = i + 1;
     }
     if (_fz_bad != 0) {
@@ -191,6 +286,8 @@ fn main() {
     fmt_int(_fz_read);
     print(", Debug texts cut at their buffer: ", 35);
     fmt_int(_fz_cut);
+    print(", JSON numbers read and written back: ", 38);
+    fmt_int(_fz_json_num);
     println(")");
     return 0;
 }

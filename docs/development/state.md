@@ -26,8 +26,19 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1a part 1: error, rustc's str escape set, surface parity, the Rust-test ledger, coverage | done 2026-12-02 |
 | M1a part 2: logging, `SHARIRA_LOG`, fuzz | done 2026-12-02 |
 | M1a part 3a: `fmtf`, the JSON writers, the float event fields | done 2026-12-02 |
-| M1a part 3b: the JSON readers, probe P7, the JSON fuzz | next |
+| M1a part 3b: the JSON readers, probe P7, the JSON fuzz | done 2026-12-02 |
+| M1a part 4: Debug's primitives | next |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1a part 3b, 2026-12-02** (`port-parity.md` §11):
+- **`src/json.cyr`, the readers:** jantu's (pramana's pre-pass and document, mastishk's and rasayan's readers,
+  pravash's f32 reader): any number text to the nearest f32 or f64, integers, bools, Strings, arrays, structs and
+  variants by serde's derive rules, on bayan's tree in an arena released at close. Ledger rows L13–L16 for the bayan
+  and stdlib gaps the pre-pass and guards work around.
+- **Rows:** 16,977 read rows, all ok on the first run; the JSON module is 42,571 rows and the corpus 61,908.
+- **`json_xcheck.py`:** the models against serde_json as selah, rasayan and pravash recorded it (31,972 rows): 0
+  differences. It covers P7's model check; the rows and `tests/json.tcyr` cover its document shapes.
+- **Tests and fuzz:** `tests/json.tcyr` (135 assertions, a soak among them); the fuzz reads every input as a document.
 
 **M1a part 3a, 2026-12-02** (`port-parity.md` §10):
 - **`src/fmtf.cyr`:** selah 1.0.1's shortest-digit printer, vendored by `scripts/vendor_fmtf.py` as jantu does (ledger
@@ -248,8 +259,8 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 ## Tests
 
-The smoke suite has 2 assertions, `tests/error.tcyr` 73, `tests/logging.tcyr` 95, the layout test 5, and the parity
-harness replays 44,851 golden rows; the fuzz harness runs 50,000 inputs. The Rust test ledger
+The smoke suite has 2 assertions, `tests/error.tcyr` 73, `tests/logging.tcyr` 95, `tests/json.tcyr` 135, the layout test 5,
+and the parity harness replays 61,908 golden rows; the fuzz harness runs 50,000 inputs. The Rust test ledger
 (`docs/development/rust-test-ledger.md`, generated) stands at 3 of 244 (236 unit, 6 integration, 2 doc): M1a's three.
 
 ## Dependencies
@@ -269,8 +280,6 @@ The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, 
 filed), uncommitted: committing them there is the maintainer's.
 
 M1a's remaining parts (port plan §7):
-- **part 3b:** the JSON readers (bayan's tree with serde's derive semantics; a text to the nearest f32 or f64), probe P7
-  (the documents a 1.x reader meets; the float model against selah's recorded Rust text), and the JSON fuzz;
 - **part 4:** Debug's primitives (an f32's `{:?}`, the `{:#?}` layout), after jantu lands its own;
 - the generated defaults and field offsets arrive with the first structs (M1b).
 The first f32 module brings P11 (the f64 transform on a real module). At M1b, P4 checks the vector layer against
