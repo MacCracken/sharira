@@ -23,15 +23,17 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   architecture overview and testing guide moved to `rust-old/docs/`.
 
 ### Added
-- **The conversion ledger and the upstream drafts** (M0 part 3c): the port plan's §10 is a ledger table (L1–L3,
+- **The conversion ledger and the upstream requests** (M0 part 3c): the port plan's §10 is a ledger table (L1–L3,
   L5–L11), and `scripts/upstream_ledger.py --check` (a gate and CI step) keeps every `UPSTREAM(Ln)` stand-in, ledger
-  row and draft in step. `docs/development/issues/` holds 13 drafts for the maintainer to file:
-  - two new issues: L7 for cyrius (the refusal of `&x.f` advises `&x + offset`, which silently lands in another
-    record or on the stack for a `*T`) and L8 for hisab (an f32 value-type tier in glam's order);
-  - eleven addenda with the probes' numbers: the binary32 midpoints for ganita's correctly rounded tier, gait's
-    `rem_euclid`, the Rust float surface with `total_cmp`, f32 generics and returns, array fields, data-carrying
-    enums, a stable sort, the field-store miscompile with f32 fields, `#inline`, and the float codegen (about 11
-    instructions per operation).
+  row and request in step. 13 requests were filed in the upstream repos, each checked for duplicates first;
+  `docs/development/issues/README.md` records where each went:
+  - three new issues: L7 for cyrius (the refusal of `&x.f` advises `&x + offset`, which silently lands in another
+    record or on the stack for a `*T`); L8 for hisab (an f32 value-type tier in glam's order); and jantu's f32-generics
+    issue for cyrius (L5), with sharira's section;
+  - ten sections in open issues and proposals, with the probes' numbers: the binary32 midpoints for ganita's
+    correctly rounded tier, gait's `rem_euclid`, the Rust float surface with `total_cmp`, f32 returns, array fields,
+    data-carrying enums, a stable sort, the field-store miscompile with f32 fields, `#inline`, and the float codegen
+    (about 11 instructions per operation).
 - **ADRs 001–006**: the port and its accepted decisions D1–D17; API divergences; correct rounding at both precisions;
   JSON byte-identical to serde_json and Rust's Debug text; two precision tiers, f32 first; glam's scalar path and
   owning the vector layer.

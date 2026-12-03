@@ -1,49 +1,50 @@
 # Issues — sharira
 
-sharira's issues folder, as every project in the ecosystem keeps one. It holds what sharira raises in other
-repositories, drafted here in the target repository's own format for the maintainer to file. sharira's own issues are
-added here in the same format.
+sharira's issues folder, as every project in the ecosystem keeps one. What sharira raises in another repository is
+filed **in that repository** (its `docs/development/issues/` or `proposals/`), where its maintainers read it; this
+folder records where each request went. A draft waits here only until it is filed, and
+`python3 -I -B scripts/upstream_ledger.py --check` fails while a draft here is named by no ledger row (port plan §10).
+sharira's own issues are added here in the target repository's format.
 
-Each draft names its target file in its first line. Each one is a request in the port plan's conversion ledger (§10),
-on an `UPSTREAM(Ln)` row or in its "Also filed" block. `python3 -I -B scripts/upstream_ledger.py --check` fails on a
-draft that the ledger doesn't name. When the maintainer files a draft, its ledger row names the upstream file instead,
-and the draft moves to `filed/`.
+## Filed at M0 part 3c (2026-12-02)
 
-**Filing order.** Seven of these follow drafts that jantu or mastishk wrote the same day and have not filed yet, so
-theirs go first:
-- jantu's `2026-12-02-generics-refuse-f32-type-argument.md` is a new issue, and sharira's L5 addendum is its first
-  section;
-- jantu's sections on the correctly rounded tier, the fmod proposal, the float surface, `: f32` returns and `#inline`,
-  and mastishk's on the field-store bug, come before sharira's on the same files.
+Each was verified on cyrius 6.7.18 (x86_64; P0, P1 and P2 also on aarch64 and PE), hisab 3.5.0 and ganita's open
+issue. Before filing, every target was checked for an existing sharira section and for the same ask in the file, its
+archived siblings, and every sibling repo's pending drafts. Each section stands alone: it cites only text that is
+upstream or a file in a repository.
 
-## Drafted at M0 part 3c (2026-12-02), not yet filed
-
-All verified on cyrius 6.7.18 (x86_64; P0, P1 and P2 also on aarch64 and PE), hisab 3.5.0 and ganita's open issue.
-
-Addenda to issues or proposals that are already open:
-
-| Draft | Target | What it adds | Ledger |
+| Request | Filed in | What sharira added | Ledger |
 |---|---|---|---|
-| [correctly rounded tier](2026-11-09-correctly-rounded-exp-sin-cos-hypot.addendum.md) | ganita `docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md` | binary32 at ln, acos, atan2, sincos and pow; P3's midpoints (ln 8 and acos 2 new; sin, cos and exp match jantu's scan), 13 of 22 misrounded by plain narrowing; the `atan2f` subnormal tie case; P9's costs | L1 |
-| [exact fmod](2026-12-02-exact-f64-fmod-and-rem-euclid.addendum.md) | cyrius `docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md` | gait's `rem_euclid(1.0)` with 1.2.0's own strict-range compare, reachable at binary32; P2's 10⁶ pairs per precision, about 10⁵ of them on the `|y|` edge, identical on three targets | L2 |
-| [Rust float surface](2026-11-11-f64-min-max-drop-nan-only-as-first-operand.addendum.md) | cyrius `docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md` | 1.2.0's counts at f32; 45 of 624 rows; `as u16`; and `f32_total_cmp` / `f64_total_cmp` | L3 |
-| [f32 generics](2026-12-02-generics-refuse-f32-type-argument.addendum.md) | cyrius `docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md` (jantu's draft) | still refused on 6.7.18; glam defines `slerp` differently by precision, so generics need a per-type specialization | L5 |
-| [f32 returns and consts](2026-11-15-f32-returns-consts-and-f16.addendum.md) | cyrius `docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md` | ~31 f32-returning functions and 9 constants; an untyped binding of a result multiplies the bits as integers, silently | L6 |
-| [array fields](2026-12-02-inline-fixed-array-struct-fields.addendum.md) | cyrius `docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md` | `Mat4` and the soorat bridge's `[f32; 3]`; the field-store bug at 12 bytes of f32; a nested-struct address beside rule 7 | L9 |
-| [data-carrying enums](2026-12-02-data-carrying-enum-variants.addendum.md) | cyrius `docs/development/proposals/2026-12-02-data-carrying-enum-variants.md` | `ShariraError`'s six `String` variants; what codes lose | L10 |
-| [stable sort](2026-11-11-no-stable-sort.addendum.md) | cyrius `docs/development/issues/2026-11-11-no-stable-sort.md` | `GaitController::new`, where the order of equal speeds is API | L11 |
-| [field-store bug](2026-11-09-field-store-of-struct-call-copies-a-field-argument.addendum.md) | cyrius `docs/development/issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md` | reproduced with packed f32 fields (12 bytes), on three targets (P0) | — |
-| [inline](2026-11-11-inline-refuses-small-numeric-helpers.addendum.md) | cyrius `docs/development/issues/2026-11-11-inline-refuses-small-numeric-helpers.md` | `#inline`'s exact limits; no out-pointer vector helper qualifies; a call costs about 3 ns (P9) | — |
-| [float codegen](2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.addendum.md) | cyrius `docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md` | about 11 instructions and 1 ns per float operation, with the disassembly; `Mat4 * Mat4` 111 ns at either precision; FK 12× Rust (P9) | — |
+| new issue: `&x + offset`, the refusal's advice, is wrong for a `*T` | cyrius `docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md` | `p + 40` lands 40 records on and `&p + 40` on the stack, both silently; the repro overwrites bone 40 under `--bounds`. Asks for `offsetof(T, f)` or `&p.f` for nested fields, a correct message, and two warnings | L7 |
+| new issue: an f32 value-type vector tier in glam's order | hisab `docs/development/issues/2026-12-02-no-f32-value-type-vector-tier.md` | four private layers (impetus, pravash, sharira, soorat), three in glam's order; what `hisab_alloc_scope` solves and what it doesn't | L8 |
+| new issue: generics refuse `f32` | cyrius `docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md` | jantu's issue (marked filed in jantu's folder), with a Placement and a Related line, and sharira's section: glam defines `slerp` differently by precision | L5 |
+| section | ganita `docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md` | all eight functions at binary32; P3's midpoints (ln 8 and acos 2 new; sin, cos and exp match jantu's scan); 13 of 22 misrounded by plain narrowing; the `atan2f` subnormal tie case; P9's costs | L1 |
+| section | cyrius `docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md` | gait's `rem_euclid(1.0)`, a second strict-range caller after mastishk's `wrap_24`, reachable at binary32; P2's 10⁶ pairs per precision, about 10⁵ of them on the `|y|` edge | L2 |
+| section | cyrius `docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md` | 1.2.0's counts; 45 of 624 rows; `as u16`; the f32 surface; `f32_total_cmp` / `f64_total_cmp` | L3 |
+| section | cyrius `docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md` | ~31 f32-returning functions and 9 constants; an untyped binding multiplies the bits as integers, silently | L6 |
+| section | cyrius `docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md` | `Mat4` and the soorat bridge's `[f32; 3]`; the field-store bug at 12 bytes of f32; open question 1 for nested fields | L9 |
+| section | cyrius `docs/development/proposals/2026-12-02-data-carrying-enum-variants.md` | `ShariraError`'s six `String` variants; what codes lose | L10 |
+| section | cyrius `docs/development/issues/2026-11-11-no-stable-sort.md` | `GaitController::new`, where the order of equal speeds is API | L11 |
+| section | cyrius `docs/development/issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md` | reproduced with packed f32 fields (12 bytes), on three targets (P0) | — |
+| section | cyrius `docs/development/issues/2026-11-11-inline-refuses-small-numeric-helpers.md` | `#inline`'s exact limits; a call costs about 3 ns; no new ask | — |
+| section | cyrius `docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md` | the disassembly: about 11 instructions per float operation; `Mat4 * Mat4` 111 ns at either precision; FK 12× Rust | — |
 
-New issues:
+## Still pending elsewhere, on the same files (not sharira's to file)
 
-| Draft | Target | What it asks | Ledger |
-|---|---|---|---|
-| [field-offset advice](2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md) | cyrius `docs/development/issues/` | `offsetof(T, f)` or `&p.f` for nested struct fields; a correct message for a `*T`; warnings for `p + k` stored into another pointer type and for `&p + k` (P0; the draft's repro overwrites bone 40 under `--bounds`) | L7 |
-| [f32 vector tier](2026-12-02-no-f32-value-type-vector-tier.md) | hisab `docs/development/issues/` | a value-type tier in glam's scalar order, f32 and f64, with correctly rounded trigonometry; sharira, soorat and impetus each carry a private layer (D16) | L8 |
+Other ports drafted sections for these files on 2026-12-02 and have not filed them. sharira's sections went in without
+them. Where one of theirs now repeats an ask sharira's section makes, it can say "as above" when it is filed:
 
-## Checked and not drafted
+| Target | Pending drafts | Overlap with sharira's filed section |
+|---|---|---|
+| ganita's correctly rounded tier | bodh, jivanu, jantu, sangha | jantu's asks for binary32 exp, log1p, sin, cos and pow; sharira's covers all but log1p |
+| cyrius's float surface (min / max) | bodh, jivanu, jantu, sangha | jantu's asks for the f32 surface, which sharira's section now lists |
+| cyrius's fmod proposal | jantu | jantu's asks for f32 forms, which sharira's section now asks too |
+| cyrius's `: f32` returns | jantu | — |
+| cyrius's `#inline` | jantu | — |
+| cyrius's stable sort | bodh, sangha | — |
+| cyrius's field-store bug | mastishk, sangha | evidence only |
+
+## Checked and not filed
 
 - **`>>` is the logical shift and `>>>` the arithmetic one** (P1). The guide documents it, with the note that it is
   the reverse of Java's and JavaScript's. sharira's `CLAUDE.md` carries the rule.
@@ -64,3 +65,5 @@ New issues:
   so it needs nothing either one lacks.
 - **`vec` aborts on a refused allocation.** sharira's owned data lives in freelist record arrays (D8), and `src/` has
   no `vec_push`.
+- **cyrius's open-queue list** in `docs/development/issues/README.md` is generated from the files by cyrius's own
+  process, so the two new cyrius issues were not added to it by hand.

@@ -21,8 +21,8 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M0 part 2b: sharira's own generators (`glam.py`, `layout.py`, `libm_model.py`, `cr_verify.py`) | done 2026-12-02 |
 | M0 part 3a: step 8 (`scripts/gates.sh`, the three-target baselines) and probes P0, P1, P2, P8 | done 2026-12-02 |
 | M0 part 3b: probes P3 (the 2³² midpoint scan), P6, P9, P10, P12 | done 2026-12-02 |
-| M0 part 3c: step 10, the upstream drafts and the conversion ledger | done 2026-12-02 |
-| M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream drafts) | done 2026-12-02 (parts 3a–3c) |
+| M0 part 3c: step 10, the upstream requests (filed) and the conversion ledger | done 2026-12-02 |
+| M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream requests) | done 2026-12-02 (parts 3a–3c) |
 | M1a Foundation | next |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
 
@@ -31,25 +31,31 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
   is new), plus three requests with no stand-in. `scripts/upstream_ledger.py --check`, a gate and CI step, checks:
   - every `UPSTREAM(Ln)` note in `src/` and `scripts/` against an open row;
   - every existing stand-in for its note;
-  - every request's file (upstream where a sibling is checked out; sharira's drafts always);
-  - every draft against the ledger.
+  - every request's file (upstream where a sibling is checked out, and any draft still here);
+  - that no draft is left here unnamed.
   The notes the checker found missing were added: L3 in `mathx`, L1 in `crf32`, L5 in `gen_f64.py`, L7 in the header
   `layout.py` writes.
-- **13 drafts** for the maintainer to file, each confirmed on 6.7.18. Seven follow jantu's or mastishk's unfiled
-  sections.
-  - **Two new issues:**
+- **13 requests filed upstream**, each confirmed on 6.7.18. Before filing, every target was checked for an existing
+  sharira section and for the same ask in the file, its archived siblings, and every sibling repo's pending drafts.
+  Each section cites only what is upstream or in a repository's files.
+  - **Three new issues:**
     - **L7, cyrius:** the refusal of `&x.f` advises `&x + offset`, which is wrong for a `*T`. `p + 40` lands 40
       records on and `&p + 40` on the stack, both silently; the repro overwrites bone 40's id under `--bounds`. Asks
       for `offsetof` (or `&p.f` for nested fields), a correct message, and two warnings.
-    - **L8, hisab:** an f32 value-type tier in glam's scalar order; sharira, soorat and impetus each carry a private
-      one.
-  - **Eleven addenda.** The L1 addendum gives ganita's tier P3's binary32 midpoint lists:
+    - **L8, hisab:** an f32 value-type tier in glam's scalar order; impetus, pravash, sharira and soorat each carry a
+      private layer.
+    - **L5, cyrius:** jantu's f32-generics issue, never filed until now, with sharira's section; jantu's folder marks
+      it filed.
+  - **Ten sections in open issues and proposals.** The ganita section gives the correctly rounded tier P3's binary32
+    midpoint lists:
     - ln 8 and acos 2 are new, and sin, cos and exp match jantu's scan;
     - plain narrowing misrounds 13 of the 22;
     - it adds the `atan2f` subnormal tie case.
-  - **The float codegen addendum** carries the disassembly: about 11 instructions per float operation, every
-    operand crossing from a general register into XMM.
-- **Checked and not drafted:** the shift operators and the default NaN's sign (both documented in the guide), the
+  - **The float codegen section** carries the disassembly: about 11 instructions per float operation, every operand
+    crossing from a general register into XMM.
+  - bodh, jivanu, jantu, mastishk and sangha still have unfiled sections on the same files; the README lists them and
+    where they now repeat sharira's asks.
+- **Checked and not filed:** the shift operators and the default NaN's sign (both documented in the guide), the
   typed-pointer rules (by design), `memcpy` (sharira's records copy in 3–8 ns), the exponent-literal message
   (rasayan's issue covers it), duplicate names (P12 checks), the platforms (P10), `vec` (unused).
 - **Corrected:** the plan's §8.1 call counts (`min` / `max` / `clamp` 6 / 6 / 11 on f32 in library code; `is_finite`
@@ -219,9 +225,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 
 ## Next
 
-The maintainer files the 13 drafts in `docs/development/issues/`, after jantu's and mastishk's where sharira's
-follow theirs (the README gives the order). Each ledger row then names the upstream file, and its draft moves to
-`issues/filed/`.
+The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
+filed), uncommitted: committing them there is the maintainer's.
 
 M1a, the foundation (port plan §7):
 - the primitives' and helpers' range-edge rows;
