@@ -47,6 +47,7 @@ decision is quoted here.
 | 16 | `derive(Debug)` on 35 types; `derive(PartialEq)` on 15 | `shar_<type>_debug(sb, alternate)`; `shar_<type>_eq` (D13) | class A |
 | 17 | `bioenergetics` on rasayan 1.2 (Rust): `MetabolicCoupling.energy` is `rasayan::energy::BioenergyState` | `[lib.bio]` on rasayan 2.0.1 (Cyrius): the field is an `RyBioenergyState`, driven through rasayan's `ry_*` functions (D17) | the tick's state, class T |
 | 18 | glam's `Mat4::col(index)` panics for an index past 3 | `shar_mat4_col(out, m, i)` returns 0 and leaves `out` as it was for any i outside 0 … 3, and 1 otherwise (no aborts in library code); 1.2.0 passes 0 … 3 only (M1b part 2) | the `Mat4::col` rows at 0 … 3, 4 and −1 |
+| 19 | `Body::new(skeleton)` and `Body::set_pose(pose)` take their argument by value (moved) | `shar_body_new(out, skeleton)` and `shar_body_set_pose(b, pose)` move the record and its storage into the body and leave the caller's record empty, so dropping it again is harmless (M2c part 2) | the body's skeleton and pose, class A |
 
 ## Consequences
 

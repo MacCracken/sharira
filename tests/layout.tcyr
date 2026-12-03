@@ -29,6 +29,7 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
+include "src/body.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -553,6 +554,85 @@ fn main() {
       "_shar_world_transforms_index_at");
     assert_eq(_shar_world_transforms_at(m_SharWorldTransforms, 3), m_SharWorldTransforms + 192,
       "_shar_world_transforms_at(base, 3)");
+    assert_eq(sizeof(SharBody), 252, "sizeof(SharBody)");
+    var m_SharBody = alloc(260);
+    var p_SharBody: *SharBody = _shar_body_at(m_SharBody, 0);
+    p_SharBody.skeleton.name = 91;
+    assert_eq(load64(m_SharBody + 0), 91, "SharBody.skeleton.name at 0");
+    p_SharBody.skeleton.name_len = 92;
+    assert_eq(load64(m_SharBody + 8), 92, "SharBody.skeleton.name_len at 8");
+    p_SharBody.skeleton.bones.data = 93;
+    assert_eq(load64(m_SharBody + 16), 93, "SharBody.skeleton.bones.data at 16");
+    p_SharBody.skeleton.bones.len = 94;
+    assert_eq(load64(m_SharBody + 24), 94, "SharBody.skeleton.bones.len at 24");
+    p_SharBody.skeleton.bones.cap = 95;
+    assert_eq(load64(m_SharBody + 32), 95, "SharBody.skeleton.bones.cap at 32");
+    p_SharBody.skeleton.bones.stride = 96;
+    assert_eq(load64(m_SharBody + 40), 96, "SharBody.skeleton.bones.stride at 40");
+    p_SharBody.skeleton.names.head = 97;
+    assert_eq(load64(m_SharBody + 48), 97, "SharBody.skeleton.names.head at 48");
+    p_SharBody.skeleton.names.used = 98;
+    assert_eq(load64(m_SharBody + 56), 98, "SharBody.skeleton.names.used at 56");
+    p_SharBody.skeleton.names.size = 99;
+    assert_eq(load64(m_SharBody + 64), 99, "SharBody.skeleton.names.size at 64");
+    p_SharBody.pose.slots.data = 100;
+    assert_eq(load64(m_SharBody + 72), 100, "SharBody.pose.slots.data at 72");
+    p_SharBody.pose.slots.len = 101;
+    assert_eq(load64(m_SharBody + 80), 101, "SharBody.pose.slots.len at 80");
+    p_SharBody.pose.slots.cap = 102;
+    assert_eq(load64(m_SharBody + 88), 102, "SharBody.pose.slots.cap at 88");
+    p_SharBody.pose.slots.stride = 103;
+    assert_eq(load64(m_SharBody + 96), 103, "SharBody.pose.slots.stride at 96");
+    p_SharBody.joints.data = 104;
+    assert_eq(load64(m_SharBody + 104), 104, "SharBody.joints.data at 104");
+    p_SharBody.joints.len = 105;
+    assert_eq(load64(m_SharBody + 112), 105, "SharBody.joints.len at 112");
+    p_SharBody.joints.cap = 106;
+    assert_eq(load64(m_SharBody + 120), 106, "SharBody.joints.cap at 120");
+    p_SharBody.joints.stride = 107;
+    assert_eq(load64(m_SharBody + 128), 107, "SharBody.joints.stride at 128");
+    p_SharBody.joint_names.head = 108;
+    assert_eq(load64(m_SharBody + 136), 108, "SharBody.joint_names.head at 136");
+    p_SharBody.joint_names.used = 109;
+    assert_eq(load64(m_SharBody + 144), 109, "SharBody.joint_names.used at 144");
+    p_SharBody.joint_names.size = 110;
+    assert_eq(load64(m_SharBody + 152), 110, "SharBody.joint_names.size at 152");
+    p_SharBody.has_transforms = 111;
+    assert_eq(load64(m_SharBody + 160), 111, "SharBody.has_transforms at 160");
+    p_SharBody.transforms.matrices.data = 112;
+    assert_eq(load64(m_SharBody + 168), 112, "SharBody.transforms.matrices.data at 168");
+    p_SharBody.transforms.matrices.len = 113;
+    assert_eq(load64(m_SharBody + 176), 113, "SharBody.transforms.matrices.len at 176");
+    p_SharBody.transforms.matrices.cap = 114;
+    assert_eq(load64(m_SharBody + 184), 114, "SharBody.transforms.matrices.cap at 184");
+    p_SharBody.transforms.matrices.stride = 115;
+    assert_eq(load64(m_SharBody + 192), 115, "SharBody.transforms.matrices.stride at 192");
+    p_SharBody.transforms.index.data = 116;
+    assert_eq(load64(m_SharBody + 200), 116, "SharBody.transforms.index.data at 200");
+    p_SharBody.transforms.index.len = 117;
+    assert_eq(load64(m_SharBody + 208), 117, "SharBody.transforms.index.len at 208");
+    p_SharBody.transforms.index.cap = 118;
+    assert_eq(load64(m_SharBody + 216), 118, "SharBody.transforms.index.cap at 216");
+    p_SharBody.transforms.index.stride = 119;
+    assert_eq(load64(m_SharBody + 224), 119, "SharBody.transforms.index.stride at 224");
+    p_SharBody.has_center_of_mass = 120;
+    assert_eq(load64(m_SharBody + 232), 120, "SharBody.has_center_of_mass at 232");
+    var vSharBody31: f32 = f32_from(31.5);
+    p_SharBody.center_of_mass.x = vSharBody31;
+    assert_eq(load32(m_SharBody + 240), f32_from(31.5), "SharBody.center_of_mass.x at 240");
+    var vSharBody32: f32 = f32_from(32.5);
+    p_SharBody.center_of_mass.y = vSharBody32;
+    assert_eq(load32(m_SharBody + 244), f32_from(32.5), "SharBody.center_of_mass.y at 244");
+    var vSharBody33: f32 = f32_from(33.5);
+    p_SharBody.center_of_mass.z = vSharBody33;
+    assert_eq(load32(m_SharBody + 248), f32_from(33.5), "SharBody.center_of_mass.z at 248");
+    assert_eq(_shar_body_skeleton_at(m_SharBody), m_SharBody + 0, "_shar_body_skeleton_at");
+    assert_eq(_shar_body_pose_at(m_SharBody), m_SharBody + 72, "_shar_body_pose_at");
+    assert_eq(_shar_body_joints_at(m_SharBody), m_SharBody + 104, "_shar_body_joints_at");
+    assert_eq(_shar_body_joint_names_at(m_SharBody), m_SharBody + 136, "_shar_body_joint_names_at");
+    assert_eq(_shar_body_transforms_at(m_SharBody), m_SharBody + 168, "_shar_body_transforms_at");
+    assert_eq(_shar_body_center_of_mass_at(m_SharBody), m_SharBody + 240, "_shar_body_center_of_mass_at");
+    assert_eq(_shar_body_at(m_SharBody, 3), m_SharBody + 756, "_shar_body_at(base, 3)");
     return assert_summary();
 }
 

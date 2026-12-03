@@ -7,14 +7,14 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 78 ported; 10 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 87 ported, 1 at a later part of their milestone; 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
 | `src/allometry.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/bioenergetics.rs` | 7 | 0 | 0 | 0 | 0 | 7 (M4) |
 | `src/biomechanics.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M5) |
-| `src/body.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M2c) |
+| `src/body.rs` | 10 | 0 | 9 | 0 | 1 | — |
 | `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
 | `src/fatigue.rs` | 19 | 1 | 0 | 0 | 0 | 20 (M4) |
@@ -30,7 +30,13 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **78** | **0** | **0** | |
+| **Total** | **242** | **2** | **87** | **0** | **1** | |
+
+## Due at a later part of their milestone
+
+| Rust test | Ported at |
+|---|---|
+| `src/body.rs` `add_joint_and_muscle` | M4 (muscle) |
 
 ## Where each is ported
 
@@ -50,6 +56,15 @@
 | `src/allometry.rs` `stride_frequency_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `walking_speed_reasonable` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `zero_mass_returns_zero` | `tests/allometry.tcyr` `invalid_masses` |
+| `src/body.rs` `bone_positions_match_fk` | `tests/body.tcyr` `positions` |
+| `src/body.rs` `com_is_weighted_average` | `tests/body.tcyr` `positions` |
+| `src/body.rs` `constrain_pose_clamps_violations` | `tests/body.tcyr` `constraints` |
+| `src/body.rs` `constrain_pose_no_op_when_valid` | `tests/body.tcyr` `constraints` |
+| `src/body.rs` `new_body_not_updated` | `tests/body.tcyr` `updates` |
+| `src/body.rs` `pose_changes_bone_positions` | `tests/body.tcyr` `positions` |
+| `src/body.rs` `pose_mut_invalidates` | `tests/body.tcyr` `positions` |
+| `src/body.rs` `set_pose_invalidates` | `tests/body.tcyr` `updates` |
+| `src/body.rs` `update_computes_transforms` | `tests/body.tcyr` `updates` |
 | `src/error.rs` `error_display` | `tests/error.tcyr` `error_display` |
 | `src/joint.rs` `axis_clamp_never_panics` | `tests/joint.tcyr` `axis_limits` |
 | `src/joint.rs` `axis_limit_clamp` | `tests/joint.tcyr` `axis_limits` |

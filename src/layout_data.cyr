@@ -308,3 +308,54 @@ fn _shar_world_transforms_matrices_at(p): *SharArray {
 fn _shar_world_transforms_index_at(p): *SharArray {
     return p + 32;
 }
+
+# SharBody: 252 bytes.
+
+# The address of record i of a strided SharBody array at base (D8).
+#must_use
+#pure
+fn _shar_body_at(base, i): *SharBody {
+    return base + i * 252;
+}
+
+# The address of `skeleton` (SharSkeleton) in the SharBody at p: p + 0.
+#must_use
+#pure
+fn _shar_body_skeleton_at(p): *SharSkeleton {
+    return p + 0;
+}
+
+# The address of `pose` (SharPose) in the SharBody at p: p + 72.
+#must_use
+#pure
+fn _shar_body_pose_at(p): *SharPose {
+    return p + 72;
+}
+
+# The address of `joints` (SharArray) in the SharBody at p: p + 104.
+#must_use
+#pure
+fn _shar_body_joints_at(p): *SharArray {
+    return p + 104;
+}
+
+# The address of `joint_names` (SharArena) in the SharBody at p: p + 136.
+#must_use
+#pure
+fn _shar_body_joint_names_at(p): *SharArena {
+    return p + 136;
+}
+
+# The address of `transforms` (SharWorldTransforms) in the SharBody at p: p + 168.
+#must_use
+#pure
+fn _shar_body_transforms_at(p): *SharWorldTransforms {
+    return p + 168;
+}
+
+# The address of `center_of_mass` (SharVec3) in the SharBody at p: p + 240.
+#must_use
+#pure
+fn _shar_body_center_of_mass_at(p): *SharVec3 {
+    return p + 240;
+}

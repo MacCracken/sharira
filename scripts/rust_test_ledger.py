@@ -19,7 +19,8 @@ and a Rust test whose assertions are spread over several groups is named by each
 milestone has come (PORTED); a test of rust-old/tests/ when every module it calls is PORTED, the modules read from its
 body: a `module::` path, or a name the file imports from a module (`use sharira::skeleton::{Skeleton, ..}`). A due test
 with no port is an error, unless LATER names the part of its milestone that ports it (a test that needs a later part's
-code); a marker naming no Rust test is an error too. Tests not yet due are counted under their milestone. The example
+code), or the later milestone whose type it needs (body.rs's muscle test, M4); a marker naming no Rust test is an error
+too. Tests not yet due are counted under their milestone. The example
 (`rust-old/examples/basic.rs`) ports at M7 as docs/examples/basic.cyr, with its expected output, outside this ledger.
 Nothing here runs Rust (ADR 001).
 """
@@ -31,7 +32,8 @@ root = Path(sys.argv[1]).resolve()
 check = "--check" in sys.argv[2:]
 out_path = root / "docs/development/rust-test-ledger.md"
 
-PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics"]
+PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
+          "body"]
 MILESTONE = {
     "error": "M1a", "logging": "M1a",
     "skeleton": "M2a", "joint": "M2a", "pose": "M2a",
@@ -45,6 +47,8 @@ MILESTONE = {
 }
 # Due tests a later part of their milestone ports, with that part (a stale entry is an error).
 LATER = {
+    # Body.muscles holds M4's Muscle: the one body test that adds a muscle ports with muscles (port-parity.md §27).
+    ("src/body.rs", "add_joint_and_muscle"): "M4 (muscle)",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

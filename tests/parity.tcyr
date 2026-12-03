@@ -81,6 +81,7 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
+include "src/body.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
@@ -90,6 +91,7 @@ include "src/f64/pose.cyr"
 include "src/f64/allometry.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
+include "src/f64/body.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -638,6 +640,8 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     if (pk > 100) { return _par_ptext64(sb, pk - 100, alt); }
     if (pk > 0) { return _par_ptext32(sb, pk, alt); }
     if (_par_eq(fp, fl, "Debug<BodyPlan>") == 1) { return shar_body_plan_debug(sb, _par_in(0)); }
+    if (_par_eq(fp, fl, "Debug<Body>") == 1) { return _par_bodyrow32(2 + alt, sb); }
+    if (_par_eq(fp, fl, "Debug<Body64>") == 1) { return _par_bodyrow64(2 + alt, sb); }
     var kk = _par_kin_kind(fp, fl);
     if (kk == 106) { return _par_kin64(6 + alt, sb); }
     if (kk == 6) { return _par_kin32(6 + alt, sb); }
@@ -2176,17 +2180,22 @@ fn _par_joint64(fp, fl): i64 {
 # Builds the joint whose inputs start at 0 (name, joint type, parent, child, limits (9), stiffness, damping) into j;
 # its name is a fresh copy of the input. 1, or -1.
 fn _par_jbuild32(j: *SharJoint): i64 {
+    return _par_jbuild32_at(j, 0);
+}
+
+# _par_jbuild32, from the inputs at k0 on (15 of them).
+fn _par_jbuild32_at(j: *SharJoint, k0): i64 {
     var lw[8];
-    var np = _par_in_bytes(0, &lw);
+    var np = _par_in_bytes(k0, &lw);
     if (np == 0) { return 0 - 1; }
     j.name = np;
     j.name_len = load64(&lw);
-    j.joint_type = _par_in(1);
-    j.parent_bone = _par_in(2);
-    j.child_bone = _par_in(3);
-    _par_limits32(_shar_joint_limits_at(j), 4);
-    var k: f32 = _par_in(13);
-    var c: f32 = _par_in(14);
+    j.joint_type = _par_in(k0 + 1);
+    j.parent_bone = _par_in(k0 + 2);
+    j.child_bone = _par_in(k0 + 3);
+    _par_limits32(_shar_joint_limits_at(j), k0 + 4);
+    var k: f32 = _par_in(k0 + 13);
+    var c: f32 = _par_in(k0 + 14);
     j.stiffness = k;
     j.damping = c;
     return 1;
@@ -2250,17 +2259,22 @@ fn _par_jtext32(sb, which, alt): i64 {
 # Builds the joint whose inputs start at 0 (name, joint type, parent, child, limits (9), stiffness, damping) into j;
 # its name is a fresh copy of the input. 1, or -1.
 fn _par_jbuild64(j: *Shar64Joint): i64 {
+    return _par_jbuild64_at(j, 0);
+}
+
+# _par_jbuild64, from the inputs at k0 on (15 of them).
+fn _par_jbuild64_at(j: *Shar64Joint, k0): i64 {
     var lw[8];
-    var np = _par_in_bytes(0, &lw);
+    var np = _par_in_bytes(k0, &lw);
     if (np == 0) { return 0 - 1; }
     j.name = np;
     j.name_len = load64(&lw);
-    j.joint_type = _par_in(1);
-    j.parent_bone = _par_in(2);
-    j.child_bone = _par_in(3);
-    _par_limits64(_shar64_joint_limits_at(j), 4);
-    var k: f64 = _par_in(13);
-    var c: f64 = _par_in(14);
+    j.joint_type = _par_in(k0 + 1);
+    j.parent_bone = _par_in(k0 + 2);
+    j.child_bone = _par_in(k0 + 3);
+    _par_limits64(_shar64_joint_limits_at(j), k0 + 4);
+    var k: f64 = _par_in(k0 + 13);
+    var c: f64 = _par_in(k0 + 14);
     j.stiffness = k;
     j.damping = c;
     return 1;
@@ -3594,6 +3608,208 @@ fn _par_kinematics(fp, fl): i64 {
     return r;
 }
 
+# ── body rows (M2c part 2: src/body.cyr and its generated twin) ───────────────────────────────────
+
+# Builds the body a row's inputs give into b (its skeleton, then a script of operations: 1 update, 2 set_pose, 3 a
+# joint set through pose_mut, 4 add_joint, 5 constrain_pose, 6 total_violation, 7 a query) and runs the script,
+# appending each operation's outputs when emit is 1. Returns 1, or -1 for an unusable row.
+fn _par_body32(b: *SharBody, emit): i64 {
+    var s: SharSkeleton;
+    var k = _par_skel32(&s);
+    if (k < 0) { return 0 - 1; }
+    var t, e = shar_body_new(b, &s);
+    if (t == Err) { return 0 - 1; }
+    shar_skeleton_drop(&s);
+    var nops = _par_in(k);
+    k = k + 1;
+    var pos: SharVec3;
+    var rot: SharQuat;
+    var com: SharVec3;
+    var i = 0;
+    while (i < nops) {
+        var op = _par_in(k);
+        k = k + 1;
+        if (op == 1) {
+            _par_vin(&pos, k, 3);
+            _par_vin(&rot, k + 3, 4);
+            k = k + 7;
+            var t1, e1 = shar_body_update(b, &pos, &rot);
+            if (t1 == Err) { return 0 - 1; }
+        }
+        if (op == 2) {
+            var p: SharPose;
+            k = _par_pose32(&p, k);
+            if (k < 0) { return 0 - 1; }
+            shar_body_set_pose(b, &p);
+            shar_pose_drop(&p);
+        }
+        if (op == 3) {
+            _par_vin(&rot, k + 1, 4);
+            var t3, e3 = shar_pose_set_joint(shar_body_pose_mut(b), _par_in(k), &rot);
+            if (t3 == Err) { return 0 - 1; }
+            k = k + 5;
+        }
+        if (op == 4) {
+            var j: SharJoint;
+            if (_par_jbuild32_at(&j, k) < 0) { return 0 - 1; }
+            k = k + 15;
+            var t4, e4 = shar_body_add_joint(b, &j);
+            if (t4 == Err) { return 0 - 1; }
+            if (emit == 1) { _par_got_i(shar_body_joint_count(b)); }
+        }
+        if (op == 5) {
+            var t5, c5 = shar_body_constrain_pose(b);
+            if (t5 == Err) { return 0 - 1; }
+            if (emit == 1) { _par_got_i(c5); }
+        }
+        if (op == 6 && emit == 1) {
+            var v: f32 = shar_body_total_violation(b);
+            _par_got_g(load32(&v));
+        }
+        if (op == 7) {
+            var id = _par_in(k);
+            k = k + 1;
+            if (emit == 1) {
+                if (shar_body_bone_world_position(&pos, b, id) == 1) {
+                    _par_vout(&pos, 3);
+                } else {
+                    _par_got_none();
+                }
+                if (shar_body_bone_world_rotation(&rot, b, id) == 1) {
+                    _par_vout(&rot, 4);
+                } else {
+                    _par_got_none();
+                }
+            }
+        }
+        if (emit == 1) {
+            _par_got_i(shar_body_is_updated(b));
+            if (op == 1 || op == 7) {
+                if (shar_body_center_of_mass(&com, b) == 1) { _par_vout(&com, 3); } else { _par_got_none(); }
+            }
+        }
+        i = i + 1;
+    }
+    if (k != _par_in_n) { return 0 - 1; }
+    return 1;
+}
+
+# One f32-tier body row: which 1 a script (`Body::script`), 2 / 3 its body's Debug, compact / alternate, into sb.
+fn _par_bodyrow32(which, sb): i64 {
+    var b: SharBody;
+    var r = _par_body32(&b, which == 1);
+    if (r == 1 && which > 1) { r = shar_body_debug(sb, &b, which - 2, 0); }
+    shar_body_drop(&b);
+    return r;
+}
+
+# Builds the body a row's inputs give into b (its skeleton, then a script of operations: 1 update, 2 set_pose, 3 a
+# joint set through pose_mut, 4 add_joint, 5 constrain_pose, 6 total_violation, 7 a query) and runs the script,
+# appending each operation's outputs when emit is 1. Returns 1, or -1 for an unusable row.
+fn _par_body64(b: *Shar64Body, emit): i64 {
+    var s: Shar64Skeleton;
+    var k = _par_skel64(&s);
+    if (k < 0) { return 0 - 1; }
+    var t, e = shar64_body_new(b, &s);
+    if (t == Err) { return 0 - 1; }
+    shar64_skeleton_drop(&s);
+    var nops = _par_in(k);
+    k = k + 1;
+    var pos: Shar64Vec3;
+    var rot: Shar64Quat;
+    var com: Shar64Vec3;
+    var i = 0;
+    while (i < nops) {
+        var op = _par_in(k);
+        k = k + 1;
+        if (op == 1) {
+            _par_vin64(&pos, k, 3);
+            _par_vin64(&rot, k + 3, 4);
+            k = k + 7;
+            var t1, e1 = shar64_body_update(b, &pos, &rot);
+            if (t1 == Err) { return 0 - 1; }
+        }
+        if (op == 2) {
+            var p: Shar64Pose;
+            k = _par_pose64(&p, k);
+            if (k < 0) { return 0 - 1; }
+            shar64_body_set_pose(b, &p);
+            shar64_pose_drop(&p);
+        }
+        if (op == 3) {
+            _par_vin64(&rot, k + 1, 4);
+            var t3, e3 = shar64_pose_set_joint(shar64_body_pose_mut(b), _par_in(k), &rot);
+            if (t3 == Err) { return 0 - 1; }
+            k = k + 5;
+        }
+        if (op == 4) {
+            var j: Shar64Joint;
+            if (_par_jbuild64_at(&j, k) < 0) { return 0 - 1; }
+            k = k + 15;
+            var t4, e4 = shar64_body_add_joint(b, &j);
+            if (t4 == Err) { return 0 - 1; }
+            if (emit == 1) { _par_got_i(shar64_body_joint_count(b)); }
+        }
+        if (op == 5) {
+            var t5, c5 = shar64_body_constrain_pose(b);
+            if (t5 == Err) { return 0 - 1; }
+            if (emit == 1) { _par_got_i(c5); }
+        }
+        if (op == 6 && emit == 1) {
+            var v: f64 = shar64_body_total_violation(b);
+            _par_got_f(load64(&v));
+        }
+        if (op == 7) {
+            var id = _par_in(k);
+            k = k + 1;
+            if (emit == 1) {
+                if (shar64_body_bone_world_position(&pos, b, id) == 1) {
+                    _par_vout64(&pos, 3);
+                } else {
+                    _par_got_none();
+                }
+                if (shar64_body_bone_world_rotation(&rot, b, id) == 1) {
+                    _par_vout64(&rot, 4);
+                } else {
+                    _par_got_none();
+                }
+            }
+        }
+        if (emit == 1) {
+            _par_got_i(shar64_body_is_updated(b));
+            if (op == 1 || op == 7) {
+                if (shar64_body_center_of_mass(&com, b) == 1) { _par_vout64(&com, 3); } else { _par_got_none(); }
+            }
+        }
+        i = i + 1;
+    }
+    if (k != _par_in_n) { return 0 - 1; }
+    return 1;
+}
+
+# One f64-tier body row: which 1 a script (`Body64::script`), 2 / 3 its body's Debug, compact / alternate, into sb.
+fn _par_bodyrow64(which, sb): i64 {
+    var b: Shar64Body;
+    var r = _par_body64(&b, which == 1);
+    if (r == 1 && which > 1) { r = shar64_body_debug(sb, &b, which - 2, 0); }
+    shar64_body_drop(&b);
+    return r;
+}
+
+# One `body` row, its events silenced as the skeleton rows' are.
+fn _par_body(fp, fl): i64 {
+    var which = 0;
+    if (_par_eq(fp, fl, "Body::script") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "Body64::script") == 1) { which = 101; }
+    if (which == 0) { return 0; }
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = 0;
+    if (which == 101) { r = _par_bodyrow64(1, 0); } else { r = _par_bodyrow32(1, 0); }
+    sakshi_set_level(level);
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -3618,6 +3834,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "allometry") == 1) { return _par_allometry(fp, fl); }
     if (_par_eq(mp, ml, "morphology") == 1) { return _par_morphology(fp, fl); }
     if (_par_eq(mp, ml, "kinematics") == 1) { return _par_kinematics(fp, fl); }
+    if (_par_eq(mp, ml, "body") == 1) { return _par_body(fp, fl); }
     return 0;
 }
 

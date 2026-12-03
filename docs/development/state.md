@@ -42,8 +42,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2b part 2: `scale_skeleton`, `allometric_skeleton` (an exact `{:.N}` float printer for their names) | done 2026-12-03 |
 | M2b part 3: morphology, `apply_morphology_20` | done 2026-12-03: **M2b complete** |
 | M2c part 1: forward kinematics (`WorldTransforms`, reused; the world center of mass) | done 2026-12-03 |
-| M2c part 2: the body | next |
-| M3–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M2c part 2: the body (`muscles` at M4) | done 2026-12-03: **M2c complete** |
+| M3: inverse kinematics | next |
+| M4–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2c part 2, 2026-12-03** (`port-parity.md` §27), **M2c complete**:
+- **The body:** `SharBody` owns its skeleton, pose and joints and keeps its world transforms and center of mass as
+  reused storage behind presence flags (`update` allocates nothing after its first call). `new` and `set_pose` move
+  their argument in (ADR 002 row 19). `pose_mut`, `add_joint`, the queries, `constrain_pose`, `total_violation`,
+  `clone`, `drop` and Debug, both tiers. `muscles` waits for M4: Debug writes `muscles: []`, and `add_muscle` with
+  `add_joint_and_muscle` are listed under M4 in both ledgers.
+- **Rows:** 357, all ok on the first run (the corpus is 224,143); seven mutations fail 809. body.rs's tests but the
+  muscle one are ported (87 of 244); `tests/body.tcyr` 35 assertions per tier.
+- **Bench:** `body_update_20` 4.9 µs (f32), 5.0 µs (f64), against Rust's 354 ns.
+- **Gates:** every step exits 0 in 506 s (coverage 401 of 401).
+- **M2c:** kinematics and the body done; surface parity 9 of 9 and 14 of 15 (`add_muscle` at M4); 18 of M2c's 19 Rust
+  tests; all four bench twins.
 
 **M2c part 1, 2026-12-03** (`port-parity.md` §26):
 - **Kinematics:** `SharWorldTransforms` (owned matrices and a direct id index, caller-owned and reused: FK allocates
@@ -486,10 +500,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2c part 2: the body, both tiers. `Body` owns its skeleton, pose and joints (their names in its arena) and keeps its
-world transforms and center of mass as reused storage with a validity flag: `new`, `set_pose`, `pose_mut` (both
-invalidate), `add_joint`, `update` (FK and the center of mass, allocating nothing after the first), the world-space
-queries, `constrain_pose`, `total_violation`, `is_updated`, Debug, `clone`, `drop`, body.rs's tests and the
-`body_update_20` twin. `Body.muscles` holds M4's `Muscle`: until M4, Debug writes `muscles: []` (exact for every
-body that can exist), and `add_muscle` with the one test that calls it (`add_joint_and_muscle`) arrives with muscles,
-listed in both ledgers.
+M3: inverse kinematics (the plan's M3 row): `ChainGeometry` with its contiguity checks and parent frame, the
+two-bone solver (law of cosines, pole, fallbacks), FABRIK with effector orientation, `IKChain::from_skeleton` with its
+cycle guard, and scratch from a pool (D8), both tiers, with ik.rs's 21 tests and the three bench twins. It is one
+large module, so it starts with the plan's split into parts.

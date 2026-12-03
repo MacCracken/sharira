@@ -74,6 +74,7 @@ modules = [
     "src/morphology_data.cyr",
     "src/morphology.cyr",
     "src/kinematics.cyr",
+    "src/body.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

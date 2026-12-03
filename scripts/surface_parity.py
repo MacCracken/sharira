@@ -26,9 +26,9 @@ give (the f32 tier, which 2.0.0 ships; the f64 tier's `shar64_` twins are genera
 Where the rules give no single name, MAPPED lists the Cyrius names that carry the item, and they are checked too:
 there are no exemptions. Every file under rust-old/src is PORTED, SCHEDULED (its milestone not yet come; counted) or
 WIRING (module declarations, which Cyrius's flat namespace and the [lib] lists replace). Items of a PORTED module that
-a later part of its milestone delivers are LATER: listed with that part, never silently passed. Exits 1 on a missing
-name, an unaccounted file, a stale LATER entry or a MAPPED entry that names no Rust item. Nothing here runs Rust
-(ADR 001).
+a later part of its milestone delivers are LATER: listed with that part, never silently passed; so is one that needs
+a later milestone's type (Body's muscles, M4). Exits 1 on a missing name, an unaccounted file, a stale LATER entry or a
+MAPPED entry that names no Rust item. Nothing here runs Rust (ADR 001).
 """
 import re
 import sys
@@ -37,10 +37,10 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
-PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics"]
+PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
+          "body"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "body": "M2c",
     "ik": "M3",
     "muscle": "M4", "fatigue": "M4", "bioenergetics": "M4",
     "gait": "M5", "biomechanics": "M5",
@@ -69,6 +69,7 @@ TYPES = {
     "BoneScale": ("SharBoneScale", "bone_scale"),
     "Morphology": ("SharMorphology", "morphology"),
     "WorldTransforms": ("SharWorldTransforms", "world_transforms"),
+    "Body": ("SharBody", "body"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.
@@ -92,6 +93,8 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
+    # Body.muscles holds M4's Muscle: add_muscle ports with muscles (port-parity.md §27).
+    "body::Body::add_muscle": "M4 (muscle)",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

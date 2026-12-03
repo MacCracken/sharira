@@ -40,7 +40,7 @@ and IK skeletons before their modules existed.
 | fk_biped_20 | 317 | 4,247 | 4,299 | kinematics (M2c) |
 | fk_chain_100 | 1,431 | 20,905 | 21,133 | kinematics (M2c) |
 | pose_blend_20 | 422 | 10,590 | 12,517 | pose (M2a) |
-| body_update_20 | 354 | — | — | body (M2c) |
+| body_update_20 | 354 | 4,900 | 4,960 | body (M2c) |
 | world_center_of_mass_100 | 80 | 2,813 | 2,948 | kinematics (M2c) |
 | ik_two_bone | 444 | — | — | ik (M3) |
 | ik_fabrik_5_bone | 945 | — | — | ik (M3) |
@@ -87,6 +87,11 @@ band P9 predicted (12×): a quaternion product, a matrix from it and a matrix pr
 changes, measured A/B in this part: the center of mass reads each matrix's `w_axis` in place instead of copying it out
 through `col(3)` (bitwise the same), 4.69 → 2.97 µs; both loops index the bone records directly instead of through the
 bounds-checked accessor, FK 4.68 → 4.41 µs for 20 bones (minimum of four alternating runs each).
+
+**The body (M2c part 2, 2026-12-03).** `tests/body.bcyr` updates a body on 1.2.0's `build_skeleton(20)` at the origin;
+the body recomputes into the transforms it keeps, where Rust's update builds new ones each call. Measured while other
+builds ran elsewhere, so `fk_biped_20` ran in the same runs as a control: it gave 4.30 µs against 4.25 µs quiet, within
+1.5%. The update is FK (4.3 µs) plus the center of mass over 20 bones (0.6 µs): 14× Rust's 354 ns.
 
 ## Cyrius only: the allometric predictors (M2b)
 

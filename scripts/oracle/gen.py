@@ -1738,6 +1738,7 @@ def debug_rows():
     fixed_rows(m, Rng(0x66697864), pool32, pool64)  # "fixd"
     morphology_debug_rows(both, Rng(0x6D6F6462))  # "modb"
     kinematics_debug_rows(both, Rng(0x6B696462))  # "kidb"
+    body_debug_rows(both, Rng(0x626F6462))  # "bodb"
     return m
 
 
@@ -3900,10 +3901,196 @@ def kinematics_debug_rows(both, rng):
             both(f"Debug<WorldTransforms{d}>", fk_in_tokens(T, (name, bones, pose, pos, rot)), wt_debug_value(wt, T.width))
 
 
+# ── body (M2c part 2): rust-old/src/body.rs, transcribed ──
+# A body is (skeleton name, bones, pose, joints, transforms or None, center of mass or None). A script is a list of
+# operations; a row gives what each one leaves observable.
+
+BODY_UPDATE, BODY_SET_POSE, BODY_SET_JOINT, BODY_ADD_JOINT, BODY_CONSTRAIN, BODY_VIOLATION, BODY_QUERY = range(1, 8)
+
+
+def body_new(name, bones):
+    """`Body::new` (body.rs:34): a rest pose of the bone count's slots, no joints, nothing computed."""
+    return {"name": name, "bones": bones, "pose": [None] * len(bones), "joints": [], "wt": None, "com": None}
+
+
+def body_violation(T, P, b, j):
+    return joint_violation(T, P, j[1], j[4], pose_get(b["pose"], j[3]))
+
+
+def body_step(T, P, b, op):
+    """One operation on body b (updated in place): its outputs."""
+    r = T.rnd
+    k = op[0]
+    out = []
+    if k == BODY_UPDATE:
+        b["wt"] = fk_model(P, b["bones"], b["pose"], op[1], op[2])
+        b["com"] = world_com_model(T, P, b["bones"], b["wt"])
+    elif k == BODY_SET_POSE:
+        b["pose"], b["wt"], b["com"] = list(op[1]), None, None
+    elif k == BODY_SET_JOINT:
+        b["wt"], b["com"] = None, None
+        pose_set(b["pose"], op[1], op[2])
+    elif k == BODY_ADD_JOINT:
+        b["joints"].append(op[1])
+        out.append(g.i(len(b["joints"])))
+    elif k == BODY_CONSTRAIN:
+        # `constrain_pose` (body.rs:118): each joint in order clamps its child's pose rotation when its violation
+        # passes 1e-6 (a NaN does not), and any clamp invalidates.
+        count = 0
+        for j in b["joints"]:
+            cur = pose_get(b["pose"], j[3])
+            if joint_violation(T, P, j[1], j[4], cur) > rs.decimal_to("0.000001", T.width):
+                pose_set(b["pose"], j[3], joint_clamp_rotation(P, j[1], j[4], cur))
+                count += 1
+        if count:
+            b["wt"], b["com"] = None, None
+        out.append(g.i(count))
+    elif k == BODY_VIOLATION:
+        # `total_violation` (body.rs:141): Rust's float Sum, seeded with −0.
+        total = -0.0
+        for j in b["joints"]:
+            total = r(total + body_violation(T, P, b, j))
+        out.append(T.tok(total))
+    elif k == BODY_QUERY:
+        wt = b["wt"]
+        pos = None if wt is None else wt_position(wt, op[1])
+        rot = None if wt is None else wt_rotation(P, wt, op[1])
+        out += [g.NONE] if pos is None else [T.tok(x) for x in pos]
+        out += [g.NONE] if rot is None else [T.tok(x) for x in rot]
+    out.append(g.b(b["wt"] is not None))
+    if k in (BODY_UPDATE, BODY_QUERY):
+        out += [g.NONE] if b["com"] is None else [T.tok(x) for x in b["com"]]
+    return out
+
+
+def body_op_tokens(T, op):
+    k = op[0]
+    if k == BODY_UPDATE:
+        return [g.i(k)] + [T.tok(x) for x in tuple(op[1]) + tuple(op[2])]
+    if k == BODY_SET_POSE:
+        return [g.i(k)] + pose_tokens(T, op[1])
+    if k == BODY_SET_JOINT:
+        return [g.i(k), g.i(op[1])] + [T.tok(x) for x in op[2]]
+    if k == BODY_ADD_JOINT:
+        return [g.i(k)] + jt_joint_tokens(T, op[1])
+    if k == BODY_QUERY:
+        return [g.i(k), g.i(op[1])]
+    return [g.i(k)]
+
+
+def body_biped(T):
+    """body.rs's test skeleton: pelvis (0.2 m, 10 kg), femur_l off it, tibia_l below the femur."""
+    r = T.rnd
+    I = gl.IDENTITY
+    return (b"biped", [(0, b"pelvis", None, r(0.2), r(10.0), (0.0, 0.0, 0.0), I),
+                       (1, b"femur_l", 0, r(0.45), r(4.0), (r(-0.1), r(-0.1), 0.0), I),
+                       (2, b"tibia_l", 1, r(0.4), r(3.0), (0.0, r(-0.45), 0.0), I)])
+
+
+def body_script(T, P, rng, bones, nops):
+    """A drawn script: updates, poses set whole or joint by joint (ids inside, past the end, the skeleton's own),
+    joints added (the presets on the skeleton's bones, drawn ones with every type and limit kind), constraints, the
+    total violation, and queries before and after updates."""
+    ids = sorted({b[0] for b in bones}) or [0]
+    _, _, joints = jt_draws(T, rng)
+    ops = []
+    for _ in range(nops):
+        k = rng.int(1, 7)
+        if k == BODY_UPDATE:
+            ops.append((k,) + fk_root_draw(T, P, rng))
+        elif k == BODY_SET_POSE:
+            ops.append((k, pose_draw(T, P, rng, min(len(bones) + 2, 10))))
+        elif k == BODY_SET_JOINT:
+            bid = ids[rng.int(0, len(ids) - 1)] if rng.int(0, 2) else rng.int(0, len(bones) + 3)
+            ops.append((k, bid, pose_draw_quat(T, P, rng)))
+        elif k == BODY_ADD_JOINT:
+            if rng.int(0, 1):
+                c = ids[rng.int(0, len(ids) - 1)]
+                j = joint_preset(T, ("human_knee", "human_shoulder")[rng.int(0, 1)], max(c - 1, 0), c)
+            else:
+                j = joints[rng.int(0, len(joints) - 1)]
+                j = j[:3] + (ids[rng.int(0, len(ids) - 1)] if rng.int(0, 2) else j[3],) + j[4:]
+            ops.append((k, j))
+        elif k == BODY_QUERY:
+            ops.append((k, ids[rng.int(0, len(ids) - 1)] if rng.int(0, 3) else rng.int(0, 70000)))
+        else:
+            ops.append((k,))
+    return ops
+
+
+def body_rows():
+    """body.rs (M2c part 2), both tiers (`Body::script` / `Body64::script`): scripts of updates, whole and per-joint
+    pose changes, joints added, constraints, total violations and queries on body.rs's biped, kinematics.rs's chain,
+    the Rust tests' skeletons, chains and drawn ones (sparse, faulty, ill-valued), each output what the operation
+    leaves observable: whether the body is updated, its center of mass, a query's position and rotation, a
+    constraint's count, the violation. Class A: FK in glam's scalar order, `acos` correctly rounded."""
+    m = g.Module("body")
+    rng = Rng(0x626F6479)  # "body"
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        skels = [body_biped(T), fk_tests_skeletons(T)[0]] + [sk_literal(T, sk) for sk in sk_fixed()]
+        skels += [fk_chain(T, n) for n in (5, 20)] + [sk_random(T, rng, k % 5) for k in range(40)]
+        skels = [(n, bs) for n, bs in skels if len(bs) <= 30]
+        for name, bones in skels:
+            scripts = [body_script(T, P, rng, bones, rng.int(4, 12)) for _ in range(2)]
+            # One aimed at constrain_pose: a knee bent backwards is clamped once (invalidating an update), then a NaN
+            # rotation on the same bone gives a NaN violation, which clamps nothing.
+            c = bones[-1][0] if bones else 1
+            back = gl.quat_from_rotation_x(P, T.rnd(-0.8))
+            origin = ((0.0, 0.0, 0.0), gl.IDENTITY)
+            scripts.append([(BODY_ADD_JOINT, joint_preset(T, "human_knee", max(c - 1, 0), c)), (BODY_SET_JOINT, c, back),
+                            (BODY_UPDATE,) + origin, (BODY_VIOLATION,), (BODY_CONSTRAIN,), (BODY_QUERY, c),
+                            (BODY_VIOLATION,), (BODY_UPDATE,) + origin, (BODY_SET_JOINT, c, (NAN, 0.0, 0.0, 1.0)),
+                            (BODY_CONSTRAIN,), (BODY_VIOLATION,), (BODY_QUERY, c)])
+            for ops in scripts:
+                b = body_new(name, bones)
+                ins = sk_skeleton_tokens(T, name, bones) + [g.v(len(ops))]
+                outs = []
+                for op in ops:
+                    ins += body_op_tokens(T, op)
+                    outs += body_step(T, P, b, op)
+                m.row(f"Body{d}::script", "A", ins, outs)
+    return m
+
+
+def body_debug_value(T, b):
+    w = T.width
+    kind = "f32" if w == 32 else "f64"
+    skel = ("struct", "Skeleton", [("name", ("str", rs.from_utf8_lossy(b["name"]))),
+                                   ("bones", ("list", [sk_bone_value(x, w) for x in b["bones"]]))])
+    wt = ("unit", "None") if b["wt"] is None else ("tuple", "Some", [wt_debug_value(b["wt"], w)])
+    com = ("unit", "None") if b["com"] is None else ("tuple", "Some", [("tuple", glam_name("Vec3", w),
+                                                                         [(kind, x) for x in b["com"]])])
+    return ("struct", "Body", [("skeleton", skel), ("pose", pose_value(b["pose"], w)),
+                               ("joints", ("list", [jt_joint_value(j, w) for j in b["joints"]])),
+                               ("muscles", ("list", [])), ("transforms", wt), ("center_of_mass", com)])
+
+
+def body_debug_rows(both, rng):
+    """Body's derived Debug (M2c part 2), both tiers, after short scripts on body.rs's biped and small skeletons:
+    `Body { skeleton: …, pose: …, joints: […], muscles: [], transforms: None | Some(…), center_of_mass: … }`. Until M4
+    ports muscles, `muscles` is always `[]`, which is exact for every body that can exist."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        skels = [body_biped(T), body_biped(T)] + [sk_random(T, rng, 0) for _ in range(6)]
+        for name, bones in skels:
+            bones = [x for x in bones if x[0] < 6 and (x[2] is None or x[2] < 6)][:3]
+            ops = [op for op in body_script(T, P, rng, bones, rng.int(1, 4)) if op[0] != BODY_SET_POSE]
+            b = body_new(name, bones)
+            for op in ops:
+                body_step(T, P, b, op)
+            if len(b["pose"]) > 6:
+                continue
+            both(f"Debug<Body{d}>", sk_skeleton_tokens(T, name, bones) + [g.v(len(ops))]
+                 + [t for op in ops for t in body_op_tokens(T, op)], body_debug_value(T, b))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
-           ("morphology", morphology_rows), ("kinematics", kinematics_rows)]
+           ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows)]
 
 
 def outputs():

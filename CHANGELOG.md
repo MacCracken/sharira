@@ -53,6 +53,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **body** (M2c part 2), both tiers.
+  - `SharBody` owns its skeleton, pose and joints, and keeps its world transforms and center of mass as reused storage
+    behind presence flags: `update` allocates nothing after its first call.
+  - `shar_body_new` and `shar_body_set_pose` move their argument in, leaving the caller's record empty (ADR 002 row
+    19). Also `pose_mut` and `set_pose` (both invalidate), `add_joint`, the world-space queries, `constrain_pose`,
+    `total_violation`, `is_updated`, `clone`, `drop`, and the derived Debug.
+  - `Body.muscles` holds M4's `Muscle`: until then Debug writes `muscles: []`, and `add_muscle` arrives with muscles.
+  - 357 rows, all ok on the first run; seven mutations fail 809. body.rs's tests but the muscle one are ported.
+  - **M2c is complete.**
 - **kinematics** (M2c part 1), both tiers.
   - `SharWorldTransforms` (owned matrices and a direct bone-id index), caller-owned and reused: compute into it as
     often as needed, and FK allocates nothing after its first call for a skeleton (D8).

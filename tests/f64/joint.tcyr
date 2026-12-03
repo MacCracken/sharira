@@ -35,6 +35,7 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
+include "src/f64/body.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 

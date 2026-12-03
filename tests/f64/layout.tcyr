@@ -29,6 +29,7 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
+include "src/f64/body.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -593,6 +594,88 @@ fn main() {
       "_shar64_world_transforms_index_at");
     assert_eq(_shar64_world_transforms_at(m_Shar64WorldTransforms, 3), m_Shar64WorldTransforms + 192,
       "_shar64_world_transforms_at(base, 3)");
+    assert_eq(sizeof(Shar64Body), 264, "sizeof(Shar64Body)");
+    var m_Shar64Body = alloc(272);
+    var p_Shar64Body: *Shar64Body = _shar64_body_at(m_Shar64Body, 0);
+    p_Shar64Body.skeleton.name = 91;
+    assert_eq(load64(m_Shar64Body + 0), 91, "Shar64Body.skeleton.name at 0");
+    p_Shar64Body.skeleton.name_len = 92;
+    assert_eq(load64(m_Shar64Body + 8), 92, "Shar64Body.skeleton.name_len at 8");
+    p_Shar64Body.skeleton.bones.data = 93;
+    assert_eq(load64(m_Shar64Body + 16), 93, "Shar64Body.skeleton.bones.data at 16");
+    p_Shar64Body.skeleton.bones.len = 94;
+    assert_eq(load64(m_Shar64Body + 24), 94, "Shar64Body.skeleton.bones.len at 24");
+    p_Shar64Body.skeleton.bones.cap = 95;
+    assert_eq(load64(m_Shar64Body + 32), 95, "Shar64Body.skeleton.bones.cap at 32");
+    p_Shar64Body.skeleton.bones.stride = 96;
+    assert_eq(load64(m_Shar64Body + 40), 96, "Shar64Body.skeleton.bones.stride at 40");
+    p_Shar64Body.skeleton.names.head = 97;
+    assert_eq(load64(m_Shar64Body + 48), 97, "Shar64Body.skeleton.names.head at 48");
+    p_Shar64Body.skeleton.names.used = 98;
+    assert_eq(load64(m_Shar64Body + 56), 98, "Shar64Body.skeleton.names.used at 56");
+    p_Shar64Body.skeleton.names.size = 99;
+    assert_eq(load64(m_Shar64Body + 64), 99, "Shar64Body.skeleton.names.size at 64");
+    p_Shar64Body.pose.slots.data = 100;
+    assert_eq(load64(m_Shar64Body + 72), 100, "Shar64Body.pose.slots.data at 72");
+    p_Shar64Body.pose.slots.len = 101;
+    assert_eq(load64(m_Shar64Body + 80), 101, "Shar64Body.pose.slots.len at 80");
+    p_Shar64Body.pose.slots.cap = 102;
+    assert_eq(load64(m_Shar64Body + 88), 102, "Shar64Body.pose.slots.cap at 88");
+    p_Shar64Body.pose.slots.stride = 103;
+    assert_eq(load64(m_Shar64Body + 96), 103, "Shar64Body.pose.slots.stride at 96");
+    p_Shar64Body.joints.data = 104;
+    assert_eq(load64(m_Shar64Body + 104), 104, "Shar64Body.joints.data at 104");
+    p_Shar64Body.joints.len = 105;
+    assert_eq(load64(m_Shar64Body + 112), 105, "Shar64Body.joints.len at 112");
+    p_Shar64Body.joints.cap = 106;
+    assert_eq(load64(m_Shar64Body + 120), 106, "Shar64Body.joints.cap at 120");
+    p_Shar64Body.joints.stride = 107;
+    assert_eq(load64(m_Shar64Body + 128), 107, "Shar64Body.joints.stride at 128");
+    p_Shar64Body.joint_names.head = 108;
+    assert_eq(load64(m_Shar64Body + 136), 108, "Shar64Body.joint_names.head at 136");
+    p_Shar64Body.joint_names.used = 109;
+    assert_eq(load64(m_Shar64Body + 144), 109, "Shar64Body.joint_names.used at 144");
+    p_Shar64Body.joint_names.size = 110;
+    assert_eq(load64(m_Shar64Body + 152), 110, "Shar64Body.joint_names.size at 152");
+    p_Shar64Body.has_transforms = 111;
+    assert_eq(load64(m_Shar64Body + 160), 111, "Shar64Body.has_transforms at 160");
+    p_Shar64Body.transforms.matrices.data = 112;
+    assert_eq(load64(m_Shar64Body + 168), 112, "Shar64Body.transforms.matrices.data at 168");
+    p_Shar64Body.transforms.matrices.len = 113;
+    assert_eq(load64(m_Shar64Body + 176), 113, "Shar64Body.transforms.matrices.len at 176");
+    p_Shar64Body.transforms.matrices.cap = 114;
+    assert_eq(load64(m_Shar64Body + 184), 114, "Shar64Body.transforms.matrices.cap at 184");
+    p_Shar64Body.transforms.matrices.stride = 115;
+    assert_eq(load64(m_Shar64Body + 192), 115, "Shar64Body.transforms.matrices.stride at 192");
+    p_Shar64Body.transforms.index.data = 116;
+    assert_eq(load64(m_Shar64Body + 200), 116, "Shar64Body.transforms.index.data at 200");
+    p_Shar64Body.transforms.index.len = 117;
+    assert_eq(load64(m_Shar64Body + 208), 117, "Shar64Body.transforms.index.len at 208");
+    p_Shar64Body.transforms.index.cap = 118;
+    assert_eq(load64(m_Shar64Body + 216), 118, "Shar64Body.transforms.index.cap at 216");
+    p_Shar64Body.transforms.index.stride = 119;
+    assert_eq(load64(m_Shar64Body + 224), 119, "Shar64Body.transforms.index.stride at 224");
+    p_Shar64Body.has_center_of_mass = 120;
+    assert_eq(load64(m_Shar64Body + 232), 120, "Shar64Body.has_center_of_mass at 232");
+    var vShar64Body31: f64 = 31.5;
+    p_Shar64Body.center_of_mass.x = vShar64Body31;
+    var wShar64Body31: f64 = 31.5;
+    assert_eq(load64(m_Shar64Body + 240), load64(&wShar64Body31), "Shar64Body.center_of_mass.x at 240");
+    var vShar64Body32: f64 = 32.5;
+    p_Shar64Body.center_of_mass.y = vShar64Body32;
+    var wShar64Body32: f64 = 32.5;
+    assert_eq(load64(m_Shar64Body + 248), load64(&wShar64Body32), "Shar64Body.center_of_mass.y at 248");
+    var vShar64Body33: f64 = 33.5;
+    p_Shar64Body.center_of_mass.z = vShar64Body33;
+    var wShar64Body33: f64 = 33.5;
+    assert_eq(load64(m_Shar64Body + 256), load64(&wShar64Body33), "Shar64Body.center_of_mass.z at 256");
+    assert_eq(_shar64_body_skeleton_at(m_Shar64Body), m_Shar64Body + 0, "_shar64_body_skeleton_at");
+    assert_eq(_shar64_body_pose_at(m_Shar64Body), m_Shar64Body + 72, "_shar64_body_pose_at");
+    assert_eq(_shar64_body_joints_at(m_Shar64Body), m_Shar64Body + 104, "_shar64_body_joints_at");
+    assert_eq(_shar64_body_joint_names_at(m_Shar64Body), m_Shar64Body + 136, "_shar64_body_joint_names_at");
+    assert_eq(_shar64_body_transforms_at(m_Shar64Body), m_Shar64Body + 168, "_shar64_body_transforms_at");
+    assert_eq(_shar64_body_center_of_mass_at(m_Shar64Body), m_Shar64Body + 240, "_shar64_body_center_of_mass_at");
+    assert_eq(_shar64_body_at(m_Shar64Body, 3), m_Shar64Body + 792, "_shar64_body_at(base, 3)");
     return assert_summary();
 }
 

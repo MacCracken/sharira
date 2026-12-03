@@ -1655,3 +1655,67 @@ to 3.0 µs and FK 6% down (`docs/benchmarks-rust-v-cyrius.md`).
 **The gates:** every step exits 0 in 528 s, with the same parity line on all four runs (223,786 rows); coverage 363
 of 363.
 
+## 27. M2c part 2: the body, and M2c complete (2026-12-03)
+
+**The port.** `src/body.cyr` holds body.rs in both tiers. A `SharBody` keeps Rust's fields in Rust's order:
+
+- the skeleton and the pose, owned. `shar_body_new(out, skeleton)` and `shar_body_set_pose(b, pose)` move their
+  argument in, as Rust's by-value parameters do: the body takes the record and its storage, and the caller's record is
+  left empty, so dropping it again is harmless (ADR 002 row 19);
+- the joints, an owned array, each joint's name copied into the body's arena and its bone ids saturated on the way in;
+- the cached world transforms and center of mass, Rust's `Option`s, as a presence flag beside storage the body keeps.
+  Invalidating clears the flag only, so `update` recomputes into the same transforms and allocates nothing after its
+  first call (D8).
+
+`update` (FK and the center of mass), `set_pose` and `pose_mut` (both invalidate), `add_joint`, the world-space
+queries (0 until updated), `constrain_pose` (each joint in order clamps its child bone's pose rotation when its
+violation passes 1e-6, a NaN not; any clamp invalidates; Ok(count)), `total_violation` (Rust's float sum from −0),
+`is_updated`, `clone`, `drop`, the public fields' accessors, and the derived Debug.
+
+**Muscles wait for M4.** Rust's `Body.muscles` is a `Vec<Muscle>`, and muscle.rs is M4. Until then a body has no
+muscles: its Debug writes `muscles: []`, exact for every body that can exist before M4, and `add_muscle` with the one
+test that calls it (`add_joint_and_muscle`) ports with muscles. Both ledgers list them under M4, so neither is passed
+silently.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 224,143). A `Body::script` row builds a body on a
+skeleton and replays a script of operations (update, a whole pose set, a joint set through `pose_mut`, add_joint,
+constrain_pose, total_violation, a query), each giving what it leaves observable: whether the body is updated, the
+center of mass, a query's position and rotation, a constraint's count, the violation. The plan had named these loops
+class T; class T rows here are the MPFR-checked primitives', so the scripts are class A, exact.
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `Body::script`: two drawn scripts of 4–12 operations on each of 57 skeletons (body.rs's biped, kinematics.rs's chain, the Rust tests' set, chains of 5 and 20, drawn ones), and one aimed at `constrain_pose`: a knee bent backwards clamped once, then a NaN rotation, whose NaN violation clamps nothing | 171 | 171 |
+| `Debug<Body>` (before and after updates, with joints) | 8 | 7 |
+
+**It bites.** Seven mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| `constrain_pose` never invalidating | 120 |
+| a NaN violation clamped | 114 |
+| `total_violation` keeping only the last joint's | 8 |
+| `pose_mut` not invalidating | 172 |
+| `new` with an empty rest pose | 13 |
+| `update` leaving no center of mass | 281 |
+| `total_violation` seeded with +0 | 101 |
+
+The aimed script was added after the first run of these: the drawn scripts never reached a NaN violation (the second
+mutation failed no row) and reached an invalidating clamp in 6 rows.
+
+**Tests.** `tests/body.tcyr` (35 assertions per tier) ports body.rs's tests but `add_joint_and_muscle`. It also covers
+both moves (the caller's records left empty), a joint's name copied in, `−0` from no joints, a clone keeping the
+transforms and joints after its source is dropped, a double drop, and the Debug text.
+
+**Bench.** `body_update_20` takes 4.9 µs in the f32 tier and 5.0 µs in the f64 tier, against Rust's 354 ns: FK (4.3 µs)
+plus the center of mass. Other builds were running, so `fk_biped_20` ran beside it as a control (4.30 µs against 4.25
+quiet).
+
+**M2c complete:**
+- kinematics and the body ported in both tiers;
+- surface parity 9 of 9 and 14 of 15 (`add_muscle` at M4);
+- 18 of M2c's 19 Rust tests (the muscle one at M4), 87 of 244 in all;
+- all four bench twins.
+
+**The gates:** every step exits 0 in 506 s, with the same parity line on all four runs (224,143 rows); coverage
+401 of 401.
