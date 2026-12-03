@@ -47,7 +47,7 @@ and IK skeletons before their modules existed.
 | ik_fabrik_5_bone_oriented | 1,100 | — | — | ik (M3) |
 | fatigue_update | 29 | — | — | fatigue (M4) |
 | fatigue_time_to_exhaustion | 8 | — | — | fatigue (M4) |
-| allometric_skeleton_biped_70kg | 804 | — | — | allometry (M2b) |
+| allometric_skeleton_biped_70kg | 804 | 8,266 | 10,575 | allometry (M2b) |
 | apply_morphology_20 | 764 | — | — | morphology (M2b) |
 | soorat_skeleton_viz_20 | 840 | — | — | soorat (M6) |
 | soorat_muscle_overlay_19 | 671 | — | — | soorat (M6) |
@@ -66,6 +66,13 @@ dropping each result as Rust's blend drops its new `Pose` (minimum of three runs
 each with three correctly rounded sines (`sinf` at 70–160 ns, P9), where 1.2.0's x86_64 `slerp` evaluates glam's
 `m128_sin` polynomial (port-parity.md §16). The f64 tier adds the correctly rounded `acos` that glam's f64 `slerp`
 takes. No speedup is claimed: the cost is the accuracy the port chose (ADR 003).
+
+**The allometric skeleton (M2b part 2, 2026-12-03).** `tests/allometry.bcyr` builds 1.2.0's 70 kg biped under the
+mammalian preset and drops it, as Rust drops its returned `Skeleton` (minimum of three runs). Of the 8.3 µs, the name's
+`{:.1}` takes 220 ns and the three pows 470 ns. The fifteen `add_bone`s take 5.4 µs, about 360 ns a bone, and 244 ns
+of that is the bone's two 68-byte record copies through the stdlib's `memcpy`, a byte loop (30 ns as nine word
+copies; cyrius's open `memcpy` issue, where sharira's numbers went). The f64 tier's records are 104 bytes, hence its
+2.3 µs more. No stand-in is carried; no speedup is claimed.
 
 ## Cyrius only: the allometric predictors (M2b)
 

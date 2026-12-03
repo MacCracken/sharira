@@ -7,11 +7,11 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 52 ported, 6 at a later part of their milestone; 11 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 58 ported; 11 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
-| `src/allometry.rs` | 14 | 0 | 8 | 0 | 6 | — |
+| `src/allometry.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/bioenergetics.rs` | 7 | 0 | 0 | 0 | 0 | 7 (M4) |
 | `src/biomechanics.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M5) |
 | `src/body.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M2c) |
@@ -30,28 +30,23 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **52** | **0** | **6** | |
-
-## Due at a later part of their milestone
-
-| Rust test | Ported at |
-|---|---|
-| `src/allometry.rs` `allometric_skeleton_biped` | M2b part 2 |
-| `src/allometry.rs` `allometric_skeleton_quadruped` | M2b part 2 |
-| `src/allometry.rs` `generated_skeletons_are_valid` | M2b part 2 |
-| `src/allometry.rs` `invalid_mass_yields_zero_not_nan` | M2b part 2 |
-| `src/allometry.rs` `scale_skeleton_doubles_size` | M2b part 2 |
-| `src/allometry.rs` `scale_skeleton_preserves_hierarchy` | M2b part 2 |
+| **Total** | **242** | **2** | **58** | **0** | **0** | |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
+| `src/allometry.rs` `allometric_skeleton_biped` | `tests/allometry.tcyr` `generated` |
+| `src/allometry.rs` `allometric_skeleton_quadruped` | `tests/allometry.tcyr` `generated` |
 | `src/allometry.rs` `avian_params_differ_from_mammalian` | `tests/allometry.tcyr` `kleiber_and_birds` |
+| `src/allometry.rs` `generated_skeletons_are_valid` | `tests/allometry.tcyr` `every_plan` |
 | `src/allometry.rs` `heart_rate_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
+| `src/allometry.rs` `invalid_mass_yields_zero_not_nan` | `tests/allometry.tcyr` `invalid_skeleton_masses` |
 | `src/allometry.rs` `mammalian_bone_length_scales` | `tests/allometry.tcyr` `sizes` |
 | `src/allometry.rs` `metabolic_rate_matches_kleiber` | `tests/allometry.tcyr` `kleiber_and_birds` |
 | `src/allometry.rs` `muscle_force_scales_sublinearly` | `tests/allometry.tcyr` `sizes` |
+| `src/allometry.rs` `scale_skeleton_doubles_size` | `tests/allometry.tcyr` `scaling` |
+| `src/allometry.rs` `scale_skeleton_preserves_hierarchy` | `tests/allometry.tcyr` `scaling` |
 | `src/allometry.rs` `stride_frequency_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `walking_speed_reasonable` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `zero_mass_returns_zero` | `tests/allometry.tcyr` `invalid_masses` |

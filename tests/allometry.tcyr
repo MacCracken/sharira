@@ -1,11 +1,13 @@
-# sharira — src/allometry.cyr: allometric scaling (M2b part 1: AllometricParams)
+# sharira — src/allometry.cyr: allometric scaling (M2b part 1: AllometricParams; part 2: the skeletons)
 # Stdlib auto-included via cyrius.cyml
 #
 # tests/golden/allometry.tsv pins every predictor's bits over the presets, drawn and edge parameters and masses from
-# 10⁻³ to 10⁴ kg with every edge, in both tiers; tests/golden/json.tsv and debug.tsv their text. This suite ports
-# allometry.rs's 8 parameter tests and covers what the rows can't: Default being the mammalian preset, a predictor
-# reading only its own fields, invalid masses giving 0 and never NaN, the exact JSON and Debug texts, and a refused
-# document leaving its target as it was. The parameters are an f64 island, the same in every tier.
+# 10⁻³ to 10⁴ kg with every edge, and scale_skeleton's and allometric_skeleton's whole skeletons, in both tiers;
+# tests/golden/json.tsv and debug.tsv the text, debug.tsv Rust's `{:.N}`. This suite ports allometry.rs's 14 tests and
+# covers what the rows can't: Default being the mammalian preset, a predictor reading only its own fields, invalid
+# masses giving 0 and never NaN, the exact JSON and Debug texts, a refused document leaving its target as it was, the
+# builders' names and their refusals, and a scaled skeleton outliving its source. The parameters are an f64 island,
+# the same in every tier.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -227,6 +229,206 @@ fn text() {
     return 0;
 }
 
+# The Rust tests' two-bone skeleton: root (length 1, mass 10) and child (0.5, 5, one up from the root).
+fn two_bones(s: *SharSkeleton) {
+    var t, e = shar_skeleton_new(s, "test", 4);
+    var b: SharBone;
+    shar_bone_new(&b, 0, "root", 4, f32_from(1.0), f32_from(10.0), SHAR_BONE_NONE);
+    var t1, e1 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 1, "child", 5, f32_from(0.5), f32_from(5.0), 0);
+    var up: SharVec3;
+    shar_vec3_new(&up, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    shar_bone_with_position(&b, &up);
+    var t2, e2 = shar_skeleton_add_bone(s, &b);
+    return 0;
+}
+
+# |a − b| < 0.01, for the Rust tests' tolerances.
+fn close(a: f32, b: f32) {
+    var d: f32 = a - b;
+    var tol: f32 = f32_from(0.01);
+    var z: f32 = f32_from(0.0);
+    if (d < tol && d > z - tol) { return 1; }
+    return 0;
+}
+
+# 1 when the skeleton's name is the C string want.
+fn named(s: *SharSkeleton, want) {
+    var n = strlen(want);
+    if (s.name_len != n) { return 0; }
+    return memeq(s.name, want, n);
+}
+
+# rust src/allometry.rs: scale_skeleton_doubles_size, scale_skeleton_preserves_hierarchy
+fn scaling() {
+    test_group("allometry: scale_skeleton");
+    var orig: SharSkeleton;
+    two_bones(&orig);
+    var big: SharSkeleton;
+    var t, e = shar_scale_skeleton(&big, &orig, f32_from(2.0));
+    assert(is_ok(t) == 1, "scaling builds");
+    assert_eq(shar_skeleton_bone_count(&big), 2, "two bones");
+    var b0: *SharBone = shar_skeleton_bone_at(&big, 0);
+    var b1: *SharBone = shar_skeleton_bone_at(&big, 1);
+    assert(close(b0.length, f32_from(2.0)) == 1, "length doubled");
+    assert(close(b0.mass, f32_from(80.0)) == 1, "mass scales with volume (8x)");
+    var y: f32 = b1.local_position.y;
+    assert(close(y, f32_from(2.0)) == 1, "position doubled");
+    assert(named(&big, "test_scaled_2.00x") == 1, "named {name}_scaled_{factor:.2}x");
+    var half: SharSkeleton;
+    var t2, e2 = shar_scale_skeleton(&half, &orig, f32_from(0.5));
+    var h1: *SharBone = shar_skeleton_bone_at(&half, 1);
+    assert_eq(h1.parent, 0, "the hierarchy is kept");
+    assert_eq(h1.id, 1, "and the ids");
+    assert(h1.name_len == 5 && memeq(h1.name, "child", 5) == 1, "and the names");
+    shar_skeleton_drop(&orig);
+    var hb: *SharBone = shar_skeleton_bone_at(&half, 1);
+    assert(hb.name_len == 5 && memeq(hb.name, "child", 5) == 1, "a scaled skeleton outlives its source");
+    var z: f32 = f32_from(0.0);
+    var nan: f32 = z / z;
+    var odd: SharSkeleton;
+    var t3, e3 = shar_scale_skeleton(&odd, &half, nan);
+    assert(named(&odd, "test_scaled_0.50x_scaled_NaNx") == 1, "a NaN factor prints NaN");
+    var neg: SharSkeleton;
+    var t4, e4 = shar_scale_skeleton(&neg, &half, -z);
+    assert(named(&neg, "test_scaled_0.50x_scaled_-0.00x") == 1, "-0 prints -0.00");
+    shar_skeleton_drop(&big);
+    shar_skeleton_drop(&half);
+    shar_skeleton_drop(&odd);
+    shar_skeleton_drop(&neg);
+    return 0;
+}
+
+# rust src/allometry.rs: allometric_skeleton_biped, allometric_skeleton_quadruped
+fn generated() {
+    test_group("allometry: allometric_skeleton");
+    var p: SharAllometricParams;
+    shar_allometric_params_mammalian(&p);
+    var s: SharSkeleton;
+    var t, e = shar_allometric_skeleton(&s, 70.0, SHAR_BODY_PLAN_BIPEDAL, &p);
+    assert(is_ok(t) == 1, "a biped builds");
+    assert(shar_skeleton_bone_count(&s) > 5, "a biped has many bones");
+    var roots[64];
+    assert_eq(shar_skeleton_roots(&s, &roots, 8), 1, "one root");
+    var m: f32 = shar_skeleton_total_mass(&s);
+    assert(m > f32_from(1.0), "its bones weigh something");
+    assert(named(&s, "Bipedal_70.0kg") == 1, "named {plan:?}_{mass:.1}kg");
+    assert(shar_skeleton_find_bone(&s, "limb_1_extremity", 16) != 0, "a foot");
+    shar_skeleton_drop(&s);
+    var q: SharSkeleton;
+    var t2, e2 = shar_allometric_skeleton(&q, 30.0, SHAR_BODY_PLAN_QUADRUPED, &p);
+    assert(shar_skeleton_bone_count(&q) > 10, "a quadruped has more bones");
+    var mq: f32 = shar_skeleton_total_mass(&q);
+    assert(mq > f32_from(0.5), "and positive mass");
+    shar_skeleton_drop(&q);
+    var x: SharSkeleton;
+    x.name_len = 77;
+    var t3, e3 = shar_allometric_skeleton(&x, 70.0, SHAR_BODY_PLAN_COUNT, &p);
+    assert(is_ok(t3) == 0 && e3 == SHAR_ERR_INVALID_SKELETON, "a plan that is no member is refused");
+    assert_eq(x.name_len, 77, "and out is untouched");
+    return 0;
+}
+
+# 1 when every bone's length, mass and position are finite.
+fn all_finite(s: *SharSkeleton) {
+    var n = shar_skeleton_bone_count(s);
+    var i = 0;
+    while (i < n) {
+        var b: *SharBone = shar_skeleton_bone_at(s, i);
+        var l: f32 = b.length;
+        var m: f32 = b.mass;
+        if (_shar_is_finite(l) == 0 || _shar_is_finite(m) == 0) { return 0; }
+        if (shar_vec3_is_finite(_shar_bone_local_position_at(b)) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# rust src/allometry.rs: invalid_mass_yields_zero_not_nan
+fn invalid_skeleton_masses() {
+    test_group("allometry: invalid masses give finite skeletons");
+    var p: SharAllometricParams;
+    shar_allometric_params_mammalian(&p);
+    var z: f64 = 0.0;
+    var nan: f64 = z / z;
+    var inf: f64 = 1.0 / z;
+    var r0: f64 = shar_allometric_params_bone_length(&p, nan);
+    var r1: f64 = shar_allometric_params_heart_rate(&p, inf);
+    assert_eq(bits_of(r0), 0, "a NaN mass gives a zero length");
+    assert_eq(bits_of(r1), 0, "an infinite one a zero heart rate");
+    var s: SharSkeleton;
+    var t, e = shar_allometric_skeleton(&s, nan, SHAR_BODY_PLAN_QUADRUPED, &p);
+    assert(is_ok(t) == 1 && all_finite(&s) == 1, "NaN: every bone finite");
+    assert(named(&s, "Quadruped_0.0kg") == 1, "read as 0 kg");
+    shar_skeleton_drop(&s);
+    var t2, e2 = shar_allometric_skeleton(&s, 0.0 - 5.0, SHAR_BODY_PLAN_QUADRUPED, &p);
+    assert(is_ok(t2) == 1 && all_finite(&s) == 1, "-5: every bone finite");
+    shar_skeleton_drop(&s);
+    var t3, e3 = shar_allometric_skeleton(&s, inf, SHAR_BODY_PLAN_QUADRUPED, &p);
+    assert(is_ok(t3) == 1 && all_finite(&s) == 1, "∞: every bone finite");
+    shar_skeleton_drop(&s);
+    var t4, e4 = shar_allometric_skeleton(&s, -z, SHAR_BODY_PLAN_AVIAN, &p);
+    assert(named(&s, "Avian_0.0kg") == 1, "-0 is floored to +0 (Rust's max)");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/allometry.rs: generated_skeletons_are_valid
+fn every_plan() {
+    test_group("allometry: every plan's skeleton is valid");
+    var p: SharAllometricParams;
+    shar_allometric_params_mammalian(&p);
+    var plan = 0;
+    var valid = 0;
+    var indexed = 0;
+    while (plan < SHAR_BODY_PLAN_COUNT) {
+        var s: SharSkeleton;
+        var t, e = shar_allometric_skeleton(&s, 25.0, plan, &p);
+        var tv, ev = shar_skeleton_validate(&s);
+        if (is_ok(t) == 1 && is_ok(tv) == 1) { valid = valid + 1; }
+        var n = shar_skeleton_bone_count(&s);
+        var ok = 1;
+        var i = 0;
+        while (i < n) {
+            var b: *SharBone = shar_skeleton_bone_at(&s, i);
+            if (b.id != i) { ok = 0; }
+            i = i + 1;
+        }
+        indexed = indexed + ok;
+        shar_skeleton_drop(&s);
+        plan = plan + 1;
+    }
+    assert_eq(valid, SHAR_BODY_PLAN_COUNT, "every plan validates");
+    assert_eq(indexed, SHAR_BODY_PLAN_COUNT, "and stores each bone at its id");
+    return 0;
+}
+
+# Rust's `{:.N}`: the exact value rounded half to even, a sign on −0, Rust's NaN and infinities.
+fn fixed_text() {
+    test_group("allometry: Rust's {:.N}");
+    var sb = sbuf();
+    _shar_text_fixed(sb, f32_from(0.125), 2);
+    assert(holds_at(sb, 0, "0.12") == 1 && load64(sb + 8) == 4, "0.125 to two places: a tie, to even");
+    sb = sbuf();
+    _shar_text_fixed(sb, f32_from(0.375), 2);
+    assert(holds_at(sb, 0, "0.38") == 1, "0.375: a tie, up to even");
+    sb = sbuf();
+    _shar_text_fixed(sb, f32_from(2.5), 0);
+    assert(holds_at(sb, 0, "2") == 1 && load64(sb + 8) == 1, "2.5 with no decimals: 2, no point");
+    sb = sbuf();
+    _shar_text_fixed(sb, f32_from(-0.001), 2);
+    assert(holds_at(sb, 0, "-0.00") == 1, "a negative value that rounds to zero keeps its sign");
+    sb = sbuf();
+    var z: f32 = f32_from(0.0);
+    var inf: f32 = f32_from(1.0) / z;
+    _shar_text_fixed(sb, -inf, 2);
+    assert(holds_at(sb, 0, "-inf") == 1 && load64(sb + 8) == 4, "-inf, no decimals");
+    sb = sbuf();
+    assert_eq(_shar_text_fixed(sb, f32_from(1234.5), 3), 8, "the length: 1234.500");
+    assert(holds_at(sb, 0, "1234.500") == 1, "padded with zeros");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -236,6 +438,11 @@ fn main() {
     invalid_masses();
     own_fields();
     text();
+    scaling();
+    generated();
+    invalid_skeleton_masses();
+    every_plan();
+    fixed_text();
     return assert_summary();
 }
 

@@ -45,12 +45,6 @@ MILESTONE = {
 }
 # Due tests a later part of their milestone ports, with that part (a stale entry is an error).
 LATER = {
-    ("src/allometry.rs", "scale_skeleton_doubles_size"): "M2b part 2",
-    ("src/allometry.rs", "scale_skeleton_preserves_hierarchy"): "M2b part 2",
-    ("src/allometry.rs", "allometric_skeleton_biped"): "M2b part 2",
-    ("src/allometry.rs", "allometric_skeleton_quadruped"): "M2b part 2",
-    ("src/allometry.rs", "invalid_mass_yields_zero_not_nan"): "M2b part 2",
-    ("src/allometry.rs", "generated_skeletons_are_valid"): "M2b part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

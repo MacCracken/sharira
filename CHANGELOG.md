@@ -34,6 +34,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **layout.py** (M2a part 2a): an array helper whose name is already a field helper's takes `_item_at`
   (`_shar_joint_limits_item_at`); no earlier name changes. `scripts/surface_parity.py` drops ported modules from its
   schedule.
+- **gen_f64.py** (M2b part 2): the hex-literal check needs a word boundary before `0x`, so a decimal's tail in a
+  string (`"0.50x"`) is no longer read as a hex literal. Every generated file is unchanged.
 - **gen.py** (M2b part 1): a preset's float in a field Rust declares `f64` gets only its `SHAR64_…` constant, which
   both tiers read; a field-name list too long for one line is a generated `u8[N]` array in the module's data file
   (rasayan's form). `src/joint_data.cyr`'s header gains the sentence; its constants are unchanged.
@@ -48,6 +50,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **allometry, skeletons** (M2b part 2), both tiers: `shar_scale_skeleton` (lengths and positions × factor, masses ×
+  factor³, named `{name}_scaled_{factor:.2}x`) and `shar_allometric_skeleton` (a skeleton from a mass and a body plan,
+  spine, head and three bones per limb, ids equal to indices, named `{plan:?}_{mass:.1}kg`; a plan that is no member
+  is refused).
+  - Rust's `{:.N}` for the names: `_shar_text_fixed` / `_shar64_text_fixed` in `src/logging.cyr`, exact and half to
+    even, with `NaN`, `inf` and a signed −0 as Rust prints them (ledger L17: the stdlib's `fmt_float_buf` differs on
+    those, on `{:.0}`, from 1e20 and past 18 decimals; filed upstream).
+  - 3,260 rows, all ok on the first run; seven mutations fail 1,617. allometry.rs's 14 tests are all ported. The
+    `allometric_skeleton_biped_70kg` twin runs at 8.3 µs (f32), 10.6 µs (f64), against Rust's 804 ns, more than half
+    of it the stdlib `memcpy`'s byte loop in `add_bone`.
 - **preset** (M2b part 1), shared by both tiers: `BodyPlan`'s eight members with `limb_count`, `can_fly`, `can_swim`
   and `typical_joint_count` (−1 or false for a value that is no member), JSON both ways and Debug. preset.rs's 6
   tests are ported.

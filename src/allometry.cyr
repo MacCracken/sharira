@@ -1,4 +1,5 @@
-# allometry.cyr — allometric scaling: sharira 1.2.0's `allometry.rs` (M2b part 1: `AllometricParams`).
+# allometry.cyr — allometric scaling: sharira 1.2.0's `allometry.rs` (M2b part 1: `AllometricParams`; part 2:
+# `scale_skeleton` and `allometric_skeleton`).
 #
 # **An f64 island.** 1.2.0 computes its power laws in f64, so `SharAllometricParams` holds 16 f64 fields in both tiers,
 # a coefficient and an exponent for each of eight predictors (`Y = coeff × mass^exp`), and the predictors return f64.
@@ -179,6 +180,213 @@ fn shar_allometric_params_walking_speed(p: *SharAllometricParams, mass_kg: f64):
     var f: f64 = shar_allometric_params_stride_frequency(p, mass_kg);
     var r: f64 = l * f;
     return r;
+}
+
+# ── skeletons (M2b part 2) ──
+#
+# scale_skeleton and allometric_skeleton build a new skeleton into the caller's storage and add each bone with
+# shar_skeleton_add_bone (an `adding bone` event each, as 1.2.0's add_bone logs). Their names are 1.2.0's `format!`s,
+# with Rust's exact `{:.N}` (src/logging.cyr's `_shar_text_fixed` pair). Every literal is the Rust text's, at the
+# tier's width (D9); the masses and lengths cross from the f64 island with `_shar_narrow` (Rust's `as f32`).
+
+# Builds into out the skeleton s scaled by factor: named `{name}_scaled_{factor:.2}x`; each bone in order with its
+# length × factor, its mass × factor³ (volume: `factor * factor * factor`, left to right) and its local position ×
+# factor, its id, name, parent and rotation kept. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched and nothing kept.
+# out must not be s's storage. Mirrors `scale_skeleton`.
+fn shar_scale_skeleton(out: *SharSkeleton, s: *SharSkeleton, factor: f32): Result {
+    var f2: f32 = factor * factor;
+    var factor3: f32 = f2 * factor;
+    var nh[24];
+    var nb[512];
+    var sb = shar_sb_on(&nh, &nb, 512);
+    var nn = _shar_text_fixed(sb, factor, 2);
+    var r: SharSkeleton;
+    var t, e = _shar_skeleton_new_cat(&r, s.name, s.name_len, "_scaled_", 8, &nb, nn, "x", 1);
+    if (t == Err) { return Err(e); }
+    var n = shar_skeleton_bone_count(s);
+    var i = 0;
+    while (i < n) {
+        var b: *SharBone = shar_skeleton_bone_at(s, i);
+        var len: f32 = b.length;
+        var mass: f32 = b.mass;
+        var len2: f32 = len * factor;
+        var mass2: f32 = mass * factor3;
+        var bone: SharBone;
+        shar_bone_new(&bone, b.id, b.name, b.name_len, len2, mass2, b.parent);
+        shar_vec3_scale(_shar_bone_local_position_at(&bone), _shar_bone_local_position_at(b), factor);
+        shar_bone_with_rotation(&bone, _shar_bone_local_rotation_at(b));
+        var t2, e2 = shar_skeleton_add_bone(&r, &bone);
+        if (t2 == Err) {
+            shar_skeleton_drop(&r);
+            return Err(e2);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &r, sizeof(SharSkeleton));
+    return Ok(0);
+}
+
+# Adds the bone to r: 1, or 0 when r can't grow.
+#must_use
+fn _shar_allometric_push(r: *SharSkeleton, bone: *SharBone): i64 {
+    var t, e = shar_skeleton_add_bone(r, bone);
+    if (t == Err) { return 0; }
+    return 1;
+}
+
+# Writes limb li's bone name, `limb_{li}_{part}`, into the 32-byte buffer buf. Returns its length.
+fn _shar_allometric_limb_name(buf, li, part): i64 {
+    var h[24];
+    var sb = shar_sb_on(&h, buf, 32);
+    var n = _shar_sb_cstr(sb, "limb_");
+    n = n + _shar_jw_u64(sb, li);
+    n = n + _shar_sb_byte(sb, 95);
+    return n + _shar_sb_cstr(sb, part);
+}
+
+# Builds into out a plausible skeleton for a body of mass_kg (kg) and body plan `plan` (a SHAR_BODY_PLAN_* member)
+# under params, from power-law scaling, as 1.2.0 does:
+# - the mass, read as 0 when it is not finite and floored at 0, sets the bone length and the total bone mass
+#   (params' bone_length and bone_mass, then `as f32`), shared over the plan's typical joint count (at least 1);
+# - a spine of 40% of that count (at least 1): `pelvis` (id 0, 0.3 of the spine's length, twice a bone's mass), then
+#   `spine_1` … each one spacing up (+y) from its parent, then `head`;
+# - three bones per limb, `limb_{i}_upper`, `_lower` and `_extremity`, hanging along −y; the first two limbs attach to
+#   the upper spine, the rest to the pelvis, alternate limbs to −x and +x.
+# Bones are stored at the index of their id, parents first. Named `{plan:?}_{mass:.1}kg`. Ok(0);
+# Err(SHAR_ERR_INVALID_SKELETON) for a plan that is no member, Err(SHAR_ERR_OUT_OF_MEMORY); out is then untouched and
+# nothing kept. Mirrors `allometric_skeleton`.
+fn shar_allometric_skeleton(out: *SharSkeleton, mass_kg: f64, plan, params: *SharAllometricParams): Result {
+    var limb_count = shar_body_plan_limb_count(plan);
+    var joint_count = shar_body_plan_typical_joint_count(plan);
+    if (limb_count < 0 || joint_count < 0) { return Err(SHAR_ERR_INVALID_SKELETON); }
+    var zero64: f64 = 0.0;
+    var m64: f64 = zero64;
+    if (_shar64_is_finite(mass_kg) == 1) { m64 = _shar64_max(mass_kg, zero64); }
+    var mass_f: f32 = _shar_narrow(m64);
+    var bl64: f64 = shar_allometric_params_bone_length(params, m64);
+    var bone_len: f32 = _shar_narrow(bl64);
+    var bm64: f64 = shar_allometric_params_bone_mass(params, m64);
+    var total_bone_mass: f32 = _shar_narrow(bm64);
+    var bone_count = joint_count;
+    if (bone_count < 1) { bone_count = 1; }
+    var bc: f32 = _shar_of_int(bone_count);
+    var mass_per_bone: f32 = total_bone_mass / bc;
+    var ph[24];
+    var pb[32];
+    var pn = shar_body_plan_debug(shar_sb_on(&ph, &pb, 32), plan);
+    var mh[24];
+    var mb[512];
+    var mn = _shar64_text_fixed(shar_sb_on(&mh, &mb, 512), m64, 1);
+    var r: SharSkeleton;
+    var t, e = _shar_skeleton_new_cat(&r, &pb, pn, "_", 1, &mb, mn, "kg", 2);
+    if (t == Err) { return Err(e); }
+    # The spine: 40% of the bones, at least one.
+    var bc4: f32 = bc * f32_from(0.4);
+    var one: f32 = f32_from(1.0);
+    var scf: f32 = _shar_max(bc4, one);
+    var spine_count = _shar_to_u16(scf);
+    var spine_len: f32 = bone_len * f32_from(1.2);
+    var sc: f32 = _shar_of_int(spine_count);
+    var spine_spacing: f32 = spine_len / sc;
+    var zero: f32 = f32_from(0.0);
+    var up: SharVec3;
+    shar_vec3_new(&up, zero, spine_spacing, zero);
+    var bone: SharBone;
+    var pl: f32 = spine_len * f32_from(0.3);
+    var pm: f32 = mass_per_bone * f32_from(2.0);
+    shar_bone_new(&bone, 0, "pelvis", 6, pl, pm, SHAR_BONE_NONE);
+    if (_shar_allometric_push(&r, &bone) == 0) {
+        shar_skeleton_drop(&r);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    var nh[24];
+    var nbuf[32];
+    var each: f32 = spine_len / sc;
+    var i = 1;
+    while (i < spine_count) {
+        var nsb = shar_sb_on(&nh, &nbuf, 32);
+        var nl = _shar_sb_cstr(nsb, "spine_");
+        nl = nl + _shar_jw_u64(nsb, i);
+        shar_bone_new(&bone, i, &nbuf, nl, each, mass_per_bone, i - 1);
+        shar_bone_with_position(&bone, &up);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    var head_id = spine_count;
+    var hl: f32 = bone_len * f32_from(0.4);
+    var hm: f32 = mass_per_bone * f32_from(1.5);
+    shar_bone_new(&bone, head_id, "head", 4, hl, hm, spine_count - 1);
+    shar_bone_with_position(&bone, &up);
+    if (_shar_allometric_push(&r, &bone) == 0) {
+        shar_skeleton_drop(&r);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    # The limbs: upper, lower and extremity, hanging along −y.
+    var lateral_spread: f32 = bone_len * f32_from(0.3);
+    var pw: f32 = _shar_cr_powf(mass_f, f32_from(0.33));
+    var drop: f32 = f32_from(-0.05) * pw;
+    var nbl: f32 = -bone_len;
+    var lower_y: f32 = nbl * f32_from(0.45);
+    var ext_y: f32 = nbl * f32_from(0.4);
+    var upper_len: f32 = bone_len * f32_from(0.45);
+    var upper_mass: f32 = mass_per_bone * f32_from(1.2);
+    var lower_len: f32 = bone_len * f32_from(0.4);
+    var ext_len: f32 = bone_len * f32_from(0.15);
+    var ext_mass: f32 = mass_per_bone * f32_from(0.5);
+    var lower_pos: SharVec3;
+    var ext_pos: SharVec3;
+    var down: SharVec3;
+    shar_vec3_new(&lower_pos, zero, lower_y, zero);
+    shar_vec3_new(&ext_pos, zero, ext_y, zero);
+    shar_vec3_new(&down, zero, drop, zero);
+    var next_id = head_id + 1;
+    var li = 0;
+    while (li < limb_count) {
+        var side: f32 = f32_from(1.0);
+        if (li % 2 == 0) { side = f32_from(-1.0); }
+        var attach = 0;
+        if (li < 2) {
+            attach = spine_count - 1;
+            if (spine_count / 2 < attach) { attach = spine_count / 2; }
+        }
+        var lx: f32 = side * lateral_spread;
+        var lateral: SharVec3;
+        shar_vec3_new(&lateral, lx, zero, zero);
+        var upper_pos: SharVec3;
+        shar_vec3_add(&upper_pos, &lateral, &down);
+        var n1 = _shar_allometric_limb_name(&nbuf, li, "upper");
+        shar_bone_new(&bone, next_id, &nbuf, n1, upper_len, upper_mass, attach);
+        shar_bone_with_position(&bone, &upper_pos);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        var upper_id = next_id;
+        next_id = next_id + 1;
+        var n2 = _shar_allometric_limb_name(&nbuf, li, "lower");
+        shar_bone_new(&bone, next_id, &nbuf, n2, lower_len, mass_per_bone, upper_id);
+        shar_bone_with_position(&bone, &lower_pos);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        var lower_id = next_id;
+        next_id = next_id + 1;
+        var n3 = _shar_allometric_limb_name(&nbuf, li, "extremity");
+        shar_bone_new(&bone, next_id, &nbuf, n3, ext_len, ext_mass, lower_id);
+        shar_bone_with_position(&bone, &ext_pos);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        next_id = next_id + 1;
+        li = li + 1;
+    }
+    memcpy(out, &r, sizeof(SharSkeleton));
+    return Ok(0);
 }
 
 # ── text ──

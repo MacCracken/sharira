@@ -1,6 +1,8 @@
-# sharira — src/allometry.cyr's bench (M2b part 1): `allometry_predict_8`, the eight predictors of the mammalian preset
-# at 70 kg, each a correctly rounded pow and a product. It has no twin in rust-old/benches/benchmarks.rs; it records
-# what the f64 island's pow costs. Each result is folded into a sum so nothing is dropped unread.
+# sharira — src/allometry.cyr's benches. `allometric_skeleton_biped_70kg` (M2b part 2) is the twin of sharira 1.2.0's
+# (rust-old/benches/benchmarks.rs): a 70 kg biped under the mammalian preset, built and dropped per call as Rust's
+# returned Skeleton is. `allometry_predict_8` (M2b part 1) has no twin: the eight predictors of the mammalian preset at
+# 70 kg, each a correctly rounded pow and a product, what the f64 island's pow costs. Each result is folded into a sum
+# so nothing is dropped unread.
 # scripts/gen_f64.py transforms this file into tests/f64/; comments here name no precision. Results go to
 # docs/benchmarks-rust-v-cyrius.md.
 
@@ -57,11 +59,32 @@ fn bench_predict(p: *SharAllometricParams, n) {
     return 0;
 }
 
-# Runs the bench.
+# allometric_skeleton_biped_70kg.
+fn bench_biped(p: *SharAllometricParams, n) {
+    var bn = bench_new("allometric_skeleton_biped_70kg (f32)");
+    var o: SharSkeleton;
+    var m: f64 = 70.0;
+    var acc = 0;
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var t, e = shar_allometric_skeleton(&o, m, SHAR_BODY_PLAN_BIPEDAL, p);
+        acc = acc + shar_skeleton_bone_count(&o);
+        shar_skeleton_drop(&o);
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# Runs the benches.
 fn main() {
     alloc_init();
     var p: SharAllometricParams;
     shar_allometric_params_mammalian(&p);
+    bench_biped(&p, 20000);
     bench_predict(&p, 100000);
     return 0;
 }

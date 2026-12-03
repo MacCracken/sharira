@@ -1720,6 +1720,7 @@ def debug_rows():
     joint_debug_rows(both, Rng(0x6A746462))  # "jtdb"
     pose_debug_rows(both, Rng(0x706F6462))  # "podb"
     allometry_debug_rows(both, Rng(0x616C6462))  # "aldb"
+    fixed_rows(m, Rng(0x66697864), pool32, pool64)  # "fixd"
     return m
 
 
@@ -3209,6 +3210,7 @@ def allometry_rows():
             for x in masses:
                 m.row(f"AllometricParams{d}::walking_speed", "A", [g.f(v) for v in q] + [g.f(x)],
                       [g.f(al_scale(q[0], q[1], x) * al_scale(q[2], q[3], x))])
+    allometry_skeleton_rows(m)
     return m
 
 
@@ -3275,6 +3277,148 @@ def allometry_debug_rows(both, rng):
         for vals in al_draws(rng)[:8]:
             both(f"Debug<AllometricParams{d}>", [g.f(x) for x in vals],
                  ("struct", "AllometricParams", [(f, ("f64", x)) for f, x in zip(al_fields(), vals)]))
+
+
+# ── allometry's skeletons (M2b part 2): rust-old/src/allometry.rs, transcribed ──
+
+def rust_fixed(x, prec):
+    """Rust's `format!("{:.prec$}", x)` of an f32 or an f64 (core::fmt's exact mode, flt2dec's format_exact): the
+    exact value rounded to prec decimals, half to even; `-` before every negative value, −0 and one that rounds to
+    zero included; `NaN`, `inf`, `-inf`. Python's `f` format is exact and rounds half to even as well."""
+    if x != x:
+        return "NaN"
+    if x in (INF, -INF):
+        return "inf" if x > 0 else "-inf"
+    out = f"{x:.{prec}f}"
+    if math.copysign(1.0, x) < 0 and not out.startswith("-"):
+        out = "-" + out
+    return out
+
+
+def fixed_rows(m, rng, pool32, pool64):
+    """Rust's `{:.N}` (src/logging.cyr's `_shar_text_fixed` pair, M2b part 2): each tier's specials, exact ties at
+    every scale (k + ½ over a power of ten that binary holds exactly: 0.125, 2.5, 0.375 …), values a hair either side
+    of a tie, the JSON rows' floats, at 0, 1, 2, 3, 9 and 30 decimals."""
+    precs = [0, 1, 2, 3, 9, 30]
+    ties = [0.5, 1.5, 2.5, -0.5, -2.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 1.005, 2.675, 0.045, 0.0625, 1e-7,
+            123456.5, 8388607.5, 4503599627370495.5, 9.5, 99.995]
+    for T, pool, name in ((T32, pool32, "f32::fixed"), (T64, pool64, "f64::fixed")):
+        frm = from_bits32 if T.width == 32 else from_bits
+        vals = T.specials() + [T.rnd(x) for x in ties]
+        vals += [T.next_up(T.rnd(x)) for x in ties[:10]] + [T.next_down(T.rnd(x)) for x in ties[:10]]
+        vals += [frm(pool[rng.int(0, len(pool) - 1)]) for _ in range(120)]
+        for x in vals:
+            for prec in precs:
+                m.row(name, "A", [T.tok(x), g.i(prec)], [g.s(rust_fixed(x, prec))])
+
+
+def scale_skeleton_model(T, name, bones, factor):
+    """`scale_skeleton` (allometry.rs:178): the name `{name}_scaled_{factor:.2}x`; each bone's length × factor, mass ×
+    factor³ (`factor * factor * factor`, left to right), local position × factor (glam's `Vec3 * f32`), the rest
+    kept."""
+    r = T.rnd
+    f3 = r(r(factor * factor) * factor)
+    nm = name + b"_scaled_" + rust_fixed(factor, 2).encode() + b"x"
+    out = [(b[0], b[1], b[2], r(b[3] * factor), r(b[4] * f3), tuple(r(c * factor) for c in b[5]), b[6]) for b in bones]
+    return nm, out
+
+
+def allometric_skeleton_model(T, mass_kg, plan, params):
+    """`allometric_skeleton` (allometry.rs:204), every operation at the tier's width (f32 in the f32 tier, its f64
+    island's `as f32` rounding to binary32; f64 in the f64 tier, where `as f32` is no change), the literals the nearest
+    value of their text at that width, powf correctly rounded. Returns (name, bones)."""
+    r = T.rnd
+    w = T.width
+
+    def L(text):
+        return rs.decimal_to(text, w)
+
+    narrow = f32 if w == 32 else (lambda x: x)
+    mass_kg = rmax(mass_kg, 0.0) if math.isfinite(mass_kg) else 0.0
+    mass_f = narrow(mass_kg)
+    bone_len = narrow(al_scale(params[0], params[1], mass_kg))
+    total_bone_mass = narrow(al_scale(params[4], params[5], mass_kg))
+    limb_count = bp_table("limb_count")[plan]
+    joint_count = bp_table("typical_joint_count")[plan]
+    bone_count = max(joint_count, 1)
+    mass_per_bone = r(total_bone_mass / bone_count)
+    name = f"{bp_names()[plan]}_{rust_fixed(mass_kg, 1)}kg".encode()
+    spine_count = as_u16(rmax(r(bone_count * L("0.4")), 1.0))
+    spine_len = r(bone_len * L("1.2"))
+    spine_spacing = r(spine_len / spine_count)
+    ident = (0.0, 0.0, 0.0, 1.0)
+    bones = [(0, b"pelvis", None, r(spine_len * L("0.3")), r(mass_per_bone * L("2.0")), (0.0, 0.0, 0.0), ident)]
+    for i in range(1, spine_count):
+        bones.append((i, f"spine_{i}".encode(), i - 1, r(spine_len / spine_count), mass_per_bone,
+                      (0.0, spine_spacing, 0.0), ident))
+    head_id = spine_count
+    bones.append((head_id, b"head", spine_count - 1, r(bone_len * L("0.4")), r(mass_per_bone * L("1.5")),
+                  (0.0, spine_spacing, 0.0), ident))
+    lateral_spread = r(bone_len * L("0.3"))
+    pw = mpfr_ref.powf(mass_f, L("0.33")) if w == 32 else mpfr_ref.pow(mass_f, L("0.33"))
+    drop = r(L("-0.05") * pw)
+    next_id = head_id + 1
+    for limb_idx in range(limb_count):
+        side = -1.0 if limb_idx % 2 == 0 else 1.0
+        attach = min(spine_count - 1, spine_count // 2) if limb_idx < 2 else 0
+        lateral = (r(side * lateral_spread), 0.0, 0.0)
+        upper_pos = (r(lateral[0] + 0.0), r(lateral[1] + drop), r(lateral[2] + 0.0))
+        bones.append((next_id, f"limb_{limb_idx}_upper".encode(), attach, r(bone_len * L("0.45")),
+                      r(mass_per_bone * L("1.2")), upper_pos, ident))
+        upper = next_id
+        next_id += 1
+        bones.append((next_id, f"limb_{limb_idx}_lower".encode(), upper, r(bone_len * L("0.4")), mass_per_bone,
+                      (0.0, r(-bone_len * L("0.45")), 0.0), ident))
+        lower = next_id
+        next_id += 1
+        bones.append((next_id, f"limb_{limb_idx}_extremity".encode(), lower, r(bone_len * L("0.15")),
+                      r(mass_per_bone * L("0.5")), (0.0, r(-bone_len * L("0.4")), 0.0), ident))
+        next_id += 1
+    return name, bones
+
+
+def allometry_skeleton_rows(m):
+    """scale_skeleton and allometric_skeleton (M2b part 2), both tiers (`allometry::…` / `allometry64::…`).
+    scale_skeleton: the Rust tests' skeletons and drawn ones, at factors with every kind of `{:.2}` (ties, NaN, ±∞,
+    ±0, the largest finite, a subnormal). allometric_skeleton: every BodyPlan over masses from 10⁻³ to 10⁴ kg with the
+    edges (NaN, ±∞, ±0, negatives, the least subnormal, one past binary32's range) under the mammalian preset, some
+    under the avian one and under drawn parameters, and a value that is no member (refused)."""
+    rng = Rng(0x616C736B)  # "alsk"
+    mam, avi = al_preset("mammalian"), al_preset("avian")
+    odd = list(mam)
+    odd[0], odd[4] = -0.3, 0.061  # a negative length coefficient
+    big = list(mam)
+    big[0] = 1e30  # lengths past binary32's range
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        factors = [2.0, 0.5, 1.0, 0.0, -0.0, -1.0, NAN, INF, -INF, 0.125, 0.375, 1.005, 2.675, 1e-10, T.max, T.sub,
+                   1e30, -3.25]
+        factors = [r(x) for x in factors]
+        skels = [sk_literal(T, s) for s in sk_fixed()]
+        for name, bones in skels:
+            for f in factors:
+                nm, out = scale_skeleton_model(T, name, bones, f)
+                m.row(f"allometry{d}::scale_skeleton", "A", sk_skeleton_tokens(T, name, bones) + [T.tok(f)],
+                      sk_skeleton_tokens(T, nm, out))
+        for k in range(20):
+            name, bones = sk_random(T, rng, k % 5)
+            for f in [factors[rng.int(0, len(factors) - 1)] for _ in range(3)] + [r(rng.uniform(0.1, 4.0))]:
+                nm, out = scale_skeleton_model(T, name, bones, f)
+                m.row(f"allometry{d}::scale_skeleton", "A", sk_skeleton_tokens(T, name, bones) + [T.tok(f)],
+                      sk_skeleton_tokens(T, nm, out))
+        masses = [70.0, 30.0, 25.0, NAN, -5.0, INF, 0.001, 0.025, 1.0, 5000.0, 10000.0, 0.0, -0.0, -INF, 1e300,
+                  3.5e38, 5e-324, 0.05, 0.25] + [rng.log_uniform(-3, 4) for _ in range(4)]
+        sets = [(mam, masses), (avi, [70.0, 0.025, 5000.0, NAN]), (odd, [70.0, 1.0]), (big, [70.0])]
+        for plan in range(len(bp_names())):
+            for params, ms in sets:
+                for x in ms:
+                    nm, bones = allometric_skeleton_model(T, x, plan, params)
+                    m.row(f"allometry{d}::allometric_skeleton", "A", [g.f(x), g.i(plan)] + [g.f(v) for v in params],
+                          sk_skeleton_tokens(T, nm, bones))
+        for plan in (-1, len(bp_names())):
+            m.row(f"allometry{d}::allometric_skeleton", "A", [g.f(70.0), g.i(plan)] + [g.f(v) for v in mam],
+                  [g.err("InvalidSkeleton")], "no member")
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),

@@ -39,9 +39,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2a part 2b: the joint's JSON and Debug | done 2026-12-03 |
 | M2a part 3: poses, `pose_blend_20` | done 2026-12-03: **M2a complete** |
 | M2b part 1: body plans and allometric parameters (the first f64 island) | done 2026-12-03 |
-| M2b part 2: `scale_skeleton`, `allometric_skeleton` (an exact `{:.N}` float printer for their names) | next |
-| M2b part 3: morphology | — |
+| M2b part 2: `scale_skeleton`, `allometric_skeleton` (an exact `{:.N}` float printer for their names) | done 2026-12-03 |
+| M2b part 3: morphology, `apply_morphology_20` | next |
 | M2c–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2b part 2, 2026-12-03** (`port-parity.md` §24):
+- **Skeletons:** `shar_scale_skeleton` and `shar_allometric_skeleton`, both tiers, 1.2.0's text line by line; each bone
+  added with its event; a plan that is no member refused (`Err(InvalidSkeleton)`).
+- **Rust's `{:.N}`:** `_shar_text_fixed` / `_shar64_text_fixed` in `src/logging.cyr`, exact and half to even, for the
+  names (ledger L17; the stdlib's `fmt_float_buf` misprints NaN, `{:.0}`, values from 1e20 and decimals past 18:
+  filed upstream).
+- **Rows:** 3,260, all ok on the first run (the corpus is 218,347); seven mutations fail 1,617. allometry.rs's 14
+  tests are all ported (58 of 244); `tests/allometry.tcyr` 71 assertions per tier.
+- **Bench:** `allometric_skeleton_biped_70kg` 8.3 µs (f32), 10.6 µs (f64) against Rust's 804 ns; more than half of it
+  is `add_bone`'s record copies through the stdlib's byte-at-a-time `memcpy` (sharira's numbers added to cyrius's open
+  issue).
+- **Gates:** every step exits 0 in 467 s (coverage 299 of 299).
 
 **M2b part 1, 2026-12-03** (`port-parity.md` §23):
 - **Body plans:** `src/preset.cyr`, all of preset.rs, shared by both tiers (no float): `BodyPlan`'s members, limb and
@@ -448,8 +461,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2b part 2: `scale_skeleton` and `allometric_skeleton`, both tiers. Their names need Rust's `{:.2}` of an f32 and
-`{:.1}` of an f64, exact decimal digits rounded half to even, which the stdlib's `fmt_float_buf` does not give: a
-local printer, with a ledger row and an upstream request. The part brings allometry.rs's other six tests and the
-`allometric_skeleton_biped_70kg` twin. Part 3 is morphology (`Morphology`, `apply_morphology`, its seeded `u64`
-hash) with the `apply_morphology_20` twin.
+M2b part 3: morphology, both tiers: `BoneScale` (`uniform`, `identity`), `Morphology` (owned: a name and a list of
+bone scales) with its five presets, `with_bone_scale`, `random` (its seeded `u64` hash with Rust's wrapping and
+logical shifts) and `apply_morphology`, their JSON and Debug, morphology.rs's 11 tests and the `apply_morphology_20`
+twin. `tall`'s mass factor is the literal expression `1.15 * 1.15 * 1.15`, which the generator evaluates at each
+tier's width.

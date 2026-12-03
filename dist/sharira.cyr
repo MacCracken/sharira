@@ -6865,6 +6865,167 @@ fn _shar64_text_num(sb, x: f64): i64 {
     return _shar_fmt_f64_display(sb, x);
 }
 
+# ── Rust's `{:.N}` of a float (M2b part 2) ──
+#
+# UPSTREAM(L17): cyrius:docs/development/issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md
+#   the stdlib's fmt_float_buf scales the fraction in binary64 and rounds half away from zero; replace these with the
+#   stdlib's printer once it gives the exact digits; parity: every `fixed` row and every allometry name unchanged.
+#
+# Rust's `{:.N}` (core::fmt's exact mode, flt2dec's format_exact) writes the exact value of the float rounded to N
+# decimals, half to even, with `-` before every negative value (−0 and a value that rounds to zero included), and
+# `NaN`, `inf`, `-inf`. These print it with src/fmtf.cyr's bignum: N = m × 2^e × 10^prec rounded to an integer, then
+# its decimal digits with a point before the last prec of them.
+
+# a := ⌊a / 2^k⌋, for k >= 0.
+fn _shar_bn_shr(a, k): i64 {
+    var n = load64(a);
+    var q = k / 32;
+    var b = k % 32;
+    if (q >= n) {
+        store64(a, 0);
+        return 0;
+    }
+    var i = 0;
+    while (i < n - q) {
+        var v = load64(a + 8 + (i + q) * 8) >> b;
+        if (b != 0 && i + q + 1 < n) { v = v | ((load64(a + 8 + (i + q + 1) * 8) << (32 - b)) & 0xFFFFFFFF); }
+        store64(a + 8 + i * 8, v);
+        i = i + 1;
+    }
+    n = n - q;
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return 0;
+}
+
+# a := a + 1.
+fn _shar_bn_inc(a): i64 {
+    var n = load64(a);
+    var i = 0;
+    while (i < n) {
+        var t = load64(a + 8 + i * 8) + 1;
+        if (t < 0x100000000) {
+            store64(a + 8 + i * 8, t);
+            return 0;
+        }
+        store64(a + 8 + i * 8, 0);
+        i = i + 1;
+    }
+    store64(a + 8 + n * 8, 1);
+    store64(a, n + 1);
+    return 0;
+}
+
+# a := ⌊a / d⌋, for 0 < d < 2^31. Returns the remainder.
+fn _shar_bn_divmod_small(a, d): i64 {
+    var n = load64(a);
+    var r = 0;
+    var i = n - 1;
+    while (i >= 0) {
+        var t = (r << 32) | load64(a + 8 + i * 8);
+        store64(a + 8 + i * 8, t / d);
+        r = t % d;
+        i = i - 1;
+    }
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return r;
+}
+
+# The most decimals the fixed printers write: past it, the scaled value of the largest f64 could outgrow fmtf's
+# 40-limb bignum. A larger prec is read as this one, a negative one as 0.
+const _SHAR_FIXED_PREC_MAX = 30;
+
+# Appends Rust's `{:.prec}` of the finite value (−1)^neg × m × 2^e (0 <= m < 2^53): the exact value rounded to prec
+# decimals, half to even. Returns its length.
+fn _shar_text_fixed_parts(sb, neg, m, e, prec): i64 {
+    var p = prec;
+    if (p < 0) { p = 0; }
+    if (p > _SHAR_FIXED_PREC_MAX) { p = _SHAR_FIXED_PREC_MAX; }
+    var a[328];
+    _shar_bn_set(&a, m);
+    _shar_bn_mul_pow10(&a, p);
+    if (e >= 0) {
+        _shar_bn_shl(&a, e);
+    } else {
+        # a = q × 2^k + rest: q rounds up when rest passes half of 2^k, or equals it with q odd.
+        var k = 0 - e;
+        var q[328];
+        var t[328];
+        var h[328];
+        _shar_bn_copy(&q, &a);
+        _shar_bn_shr(&q, k);
+        _shar_bn_copy(&t, &q);
+        _shar_bn_shl(&t, k);
+        _shar_bn_sub(&a, &t);
+        _shar_bn_set(&h, 1);
+        _shar_bn_shl(&h, k - 1);
+        var c = _shar_bn_cmp(&a, &h);
+        var odd = 0;
+        if (load64(&q) > 0) { odd = load64(&q + 8) & 1; }
+        if (c > 0 || (c == 0 && odd == 1)) { _shar_bn_inc(&q); }
+        _shar_bn_copy(&a, &q);
+    }
+    # The decimal digits, least significant first, nine at a time.
+    var dg[400];
+    var nd = 0;
+    while (load64(&a) > 0) {
+        var r = _shar_bn_divmod_small(&a, 1000000000);
+        var j = 0;
+        while (j < 9) {
+            store8(&dg + nd, 48 + r % 10);
+            r = r / 10;
+            nd = nd + 1;
+            j = j + 1;
+        }
+    }
+    while (nd > 0 && load8(&dg + nd - 1) == 48) { nd = nd - 1; }
+    while (nd < p + 1) {
+        store8(&dg + nd, 48);
+        nd = nd + 1;
+    }
+    var w = 0;
+    if (neg != 0) { w = w + _shar_sb_byte(sb, 45); }
+    var i = nd - 1;
+    while (i >= 0) {
+        if (i == p - 1) { w = w + _shar_sb_byte(sb, 46); }
+        w = w + _shar_sb_byte(sb, load8(&dg + i));
+        i = i - 1;
+    }
+    return w;
+}
+
+# Appends `NaN`, `inf` or `-inf`. Returns its length.
+fn _shar_text_nonfinite(sb, neg, nan): i64 {
+    if (nan != 0) { return _shar_sb_cstr(sb, "NaN"); }
+    if (neg != 0) { return _shar_sb_cstr(sb, "-inf"); }
+    return _shar_sb_cstr(sb, "inf");
+}
+
+# Appends x as Rust's `{:.prec}` writes an f32 (`format!("{:.2}", factor)`): its exact value rounded to prec decimals
+# (0 … 30), half to even; `-0.00` for −0. Returns its length. The f64 tier's twin is _shar64_text_fixed.
+fn _shar_text_fixed(sb, x: f32, prec): i64 {
+    var b = _shar_f32_bits(x);
+    var neg = (b >> 31) & 1;
+    var ex = (b >> 23) & 255;
+    var fr = b & 0x7FFFFF;
+    if (ex == 255) { return _shar_text_nonfinite(sb, neg, fr); }
+    if (ex == 0) { return _shar_text_fixed_parts(sb, neg, fr, 0 - 149, prec); }
+    return _shar_text_fixed_parts(sb, neg, fr | 0x800000, ex - 150, prec);
+}
+
+# The f64 twin of _shar_text_fixed: x as Rust's `{:.prec}` writes an f64 (`format!("{:.1}", mass_kg)`). Returns its
+# length.
+fn _shar64_text_fixed(sb, x: f64, prec): i64 {
+    var b = _shar_f64_bits(x);
+    var neg = (b >> 63) & 1;
+    var ex = (b >> 52) & 2047;
+    var fr = b & 0xFFFFFFFFFFFFF;
+    if (ex == 2047) { return _shar_text_nonfinite(sb, neg, fr); }
+    if (ex == 0) { return _shar_text_fixed_parts(sb, neg, fr, 0 - 1074, prec); }
+    return _shar_text_fixed_parts(sb, neg, fr | 0x10000000000000, ex - 1075, prec);
+}
+
 # Emits the event built in `sb` at TRACE (Rust's `tracing::trace!`).
 fn _shar_trace(sb) {
     sakshi_trace(load64(sb), load64(sb + 8));
@@ -10280,6 +10441,23 @@ fn shar_skeleton_new(out: *SharSkeleton, name, n): Result {
     return Ok(0);
 }
 
+# Builds an empty skeleton into out named by four pieces joined: the an bytes at a, the bn at b, the cn at c and the
+# dn at d (a builder's `format!`: `{name}_scaled_{factor:.2}x`, `{plan:?}_{mass:.1}kg`). Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. The joined name passes through a freelist block freed before the return.
+fn _shar_skeleton_new_cat(out: *SharSkeleton, a, an, b, bn, c, cn, d, dn): Result {
+    var n = an + bn + cn + dn;
+    var tmp = fl_alloc(n + 1);
+    if (tmp == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    memcpy(tmp, a, an);
+    memcpy(tmp + an, b, bn);
+    memcpy(tmp + an + bn, c, cn);
+    memcpy(tmp + an + bn + cn, d, dn);
+    var t, e = shar_skeleton_new(out, tmp, n);
+    fl_free(tmp);
+    if (t == Err) { return Err(e); }
+    return Ok(0);
+}
+
 # Frees everything the skeleton owns (its bones, their names, its name) and leaves it empty and nameless, so it can be
 # dropped again. Every bone pointer taken from it is stale.
 fn shar_skeleton_drop(s: *SharSkeleton) {
@@ -11936,7 +12114,8 @@ var SHAR64_ALLOMETRIC_PARAMS_AVIAN_METABOLIC_RATE_EXP: f64 = 0.72;
 
 # --- allometry.cyr ---
 
-# allometry.cyr — allometric scaling: sharira 1.2.0's `allometry.rs` (M2b part 1: `AllometricParams`).
+# allometry.cyr — allometric scaling: sharira 1.2.0's `allometry.rs` (M2b part 1: `AllometricParams`; part 2:
+# `scale_skeleton` and `allometric_skeleton`).
 #
 # **An f64 island.** 1.2.0 computes its power laws in f64, so `SharAllometricParams` holds 16 f64 fields in both tiers,
 # a coefficient and an exponent for each of eight predictors (`Y = coeff × mass^exp`), and the predictors return f64.
@@ -12117,6 +12296,213 @@ fn shar_allometric_params_walking_speed(p: *SharAllometricParams, mass_kg: f64):
     var f: f64 = shar_allometric_params_stride_frequency(p, mass_kg);
     var r: f64 = l * f;
     return r;
+}
+
+# ── skeletons (M2b part 2) ──
+#
+# scale_skeleton and allometric_skeleton build a new skeleton into the caller's storage and add each bone with
+# shar_skeleton_add_bone (an `adding bone` event each, as 1.2.0's add_bone logs). Their names are 1.2.0's `format!`s,
+# with Rust's exact `{:.N}` (src/logging.cyr's `_shar_text_fixed` pair). Every literal is the Rust text's, at the
+# tier's width (D9); the masses and lengths cross from the f64 island with `_shar_narrow` (Rust's `as f32`).
+
+# Builds into out the skeleton s scaled by factor: named `{name}_scaled_{factor:.2}x`; each bone in order with its
+# length × factor, its mass × factor³ (volume: `factor * factor * factor`, left to right) and its local position ×
+# factor, its id, name, parent and rotation kept. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched and nothing kept.
+# out must not be s's storage. Mirrors `scale_skeleton`.
+fn shar_scale_skeleton(out: *SharSkeleton, s: *SharSkeleton, factor: f32): Result {
+    var f2: f32 = factor * factor;
+    var factor3: f32 = f2 * factor;
+    var nh[24];
+    var nb[512];
+    var sb = shar_sb_on(&nh, &nb, 512);
+    var nn = _shar_text_fixed(sb, factor, 2);
+    var r: SharSkeleton;
+    var t, e = _shar_skeleton_new_cat(&r, s.name, s.name_len, "_scaled_", 8, &nb, nn, "x", 1);
+    if (t == Err) { return Err(e); }
+    var n = shar_skeleton_bone_count(s);
+    var i = 0;
+    while (i < n) {
+        var b: *SharBone = shar_skeleton_bone_at(s, i);
+        var len: f32 = b.length;
+        var mass: f32 = b.mass;
+        var len2: f32 = len * factor;
+        var mass2: f32 = mass * factor3;
+        var bone: SharBone;
+        shar_bone_new(&bone, b.id, b.name, b.name_len, len2, mass2, b.parent);
+        shar_vec3_scale(_shar_bone_local_position_at(&bone), _shar_bone_local_position_at(b), factor);
+        shar_bone_with_rotation(&bone, _shar_bone_local_rotation_at(b));
+        var t2, e2 = shar_skeleton_add_bone(&r, &bone);
+        if (t2 == Err) {
+            shar_skeleton_drop(&r);
+            return Err(e2);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &r, sizeof(SharSkeleton));
+    return Ok(0);
+}
+
+# Adds the bone to r: 1, or 0 when r can't grow.
+#must_use
+fn _shar_allometric_push(r: *SharSkeleton, bone: *SharBone): i64 {
+    var t, e = shar_skeleton_add_bone(r, bone);
+    if (t == Err) { return 0; }
+    return 1;
+}
+
+# Writes limb li's bone name, `limb_{li}_{part}`, into the 32-byte buffer buf. Returns its length.
+fn _shar_allometric_limb_name(buf, li, part): i64 {
+    var h[24];
+    var sb = shar_sb_on(&h, buf, 32);
+    var n = _shar_sb_cstr(sb, "limb_");
+    n = n + _shar_jw_u64(sb, li);
+    n = n + _shar_sb_byte(sb, 95);
+    return n + _shar_sb_cstr(sb, part);
+}
+
+# Builds into out a plausible skeleton for a body of mass_kg (kg) and body plan `plan` (a SHAR_BODY_PLAN_* member)
+# under params, from power-law scaling, as 1.2.0 does:
+# - the mass, read as 0 when it is not finite and floored at 0, sets the bone length and the total bone mass
+#   (params' bone_length and bone_mass, then `as f32`), shared over the plan's typical joint count (at least 1);
+# - a spine of 40% of that count (at least 1): `pelvis` (id 0, 0.3 of the spine's length, twice a bone's mass), then
+#   `spine_1` … each one spacing up (+y) from its parent, then `head`;
+# - three bones per limb, `limb_{i}_upper`, `_lower` and `_extremity`, hanging along −y; the first two limbs attach to
+#   the upper spine, the rest to the pelvis, alternate limbs to −x and +x.
+# Bones are stored at the index of their id, parents first. Named `{plan:?}_{mass:.1}kg`. Ok(0);
+# Err(SHAR_ERR_INVALID_SKELETON) for a plan that is no member, Err(SHAR_ERR_OUT_OF_MEMORY); out is then untouched and
+# nothing kept. Mirrors `allometric_skeleton`.
+fn shar_allometric_skeleton(out: *SharSkeleton, mass_kg: f64, plan, params: *SharAllometricParams): Result {
+    var limb_count = shar_body_plan_limb_count(plan);
+    var joint_count = shar_body_plan_typical_joint_count(plan);
+    if (limb_count < 0 || joint_count < 0) { return Err(SHAR_ERR_INVALID_SKELETON); }
+    var zero64: f64 = 0.0;
+    var m64: f64 = zero64;
+    if (_shar64_is_finite(mass_kg) == 1) { m64 = _shar64_max(mass_kg, zero64); }
+    var mass_f: f32 = _shar_narrow(m64);
+    var bl64: f64 = shar_allometric_params_bone_length(params, m64);
+    var bone_len: f32 = _shar_narrow(bl64);
+    var bm64: f64 = shar_allometric_params_bone_mass(params, m64);
+    var total_bone_mass: f32 = _shar_narrow(bm64);
+    var bone_count = joint_count;
+    if (bone_count < 1) { bone_count = 1; }
+    var bc: f32 = _shar_of_int(bone_count);
+    var mass_per_bone: f32 = total_bone_mass / bc;
+    var ph[24];
+    var pb[32];
+    var pn = shar_body_plan_debug(shar_sb_on(&ph, &pb, 32), plan);
+    var mh[24];
+    var mb[512];
+    var mn = _shar64_text_fixed(shar_sb_on(&mh, &mb, 512), m64, 1);
+    var r: SharSkeleton;
+    var t, e = _shar_skeleton_new_cat(&r, &pb, pn, "_", 1, &mb, mn, "kg", 2);
+    if (t == Err) { return Err(e); }
+    # The spine: 40% of the bones, at least one.
+    var bc4: f32 = bc * f32_from(0.4);
+    var one: f32 = f32_from(1.0);
+    var scf: f32 = _shar_max(bc4, one);
+    var spine_count = _shar_to_u16(scf);
+    var spine_len: f32 = bone_len * f32_from(1.2);
+    var sc: f32 = _shar_of_int(spine_count);
+    var spine_spacing: f32 = spine_len / sc;
+    var zero: f32 = f32_from(0.0);
+    var up: SharVec3;
+    shar_vec3_new(&up, zero, spine_spacing, zero);
+    var bone: SharBone;
+    var pl: f32 = spine_len * f32_from(0.3);
+    var pm: f32 = mass_per_bone * f32_from(2.0);
+    shar_bone_new(&bone, 0, "pelvis", 6, pl, pm, SHAR_BONE_NONE);
+    if (_shar_allometric_push(&r, &bone) == 0) {
+        shar_skeleton_drop(&r);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    var nh[24];
+    var nbuf[32];
+    var each: f32 = spine_len / sc;
+    var i = 1;
+    while (i < spine_count) {
+        var nsb = shar_sb_on(&nh, &nbuf, 32);
+        var nl = _shar_sb_cstr(nsb, "spine_");
+        nl = nl + _shar_jw_u64(nsb, i);
+        shar_bone_new(&bone, i, &nbuf, nl, each, mass_per_bone, i - 1);
+        shar_bone_with_position(&bone, &up);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    var head_id = spine_count;
+    var hl: f32 = bone_len * f32_from(0.4);
+    var hm: f32 = mass_per_bone * f32_from(1.5);
+    shar_bone_new(&bone, head_id, "head", 4, hl, hm, spine_count - 1);
+    shar_bone_with_position(&bone, &up);
+    if (_shar_allometric_push(&r, &bone) == 0) {
+        shar_skeleton_drop(&r);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    # The limbs: upper, lower and extremity, hanging along −y.
+    var lateral_spread: f32 = bone_len * f32_from(0.3);
+    var pw: f32 = _shar_cr_powf(mass_f, f32_from(0.33));
+    var drop: f32 = f32_from(-0.05) * pw;
+    var nbl: f32 = -bone_len;
+    var lower_y: f32 = nbl * f32_from(0.45);
+    var ext_y: f32 = nbl * f32_from(0.4);
+    var upper_len: f32 = bone_len * f32_from(0.45);
+    var upper_mass: f32 = mass_per_bone * f32_from(1.2);
+    var lower_len: f32 = bone_len * f32_from(0.4);
+    var ext_len: f32 = bone_len * f32_from(0.15);
+    var ext_mass: f32 = mass_per_bone * f32_from(0.5);
+    var lower_pos: SharVec3;
+    var ext_pos: SharVec3;
+    var down: SharVec3;
+    shar_vec3_new(&lower_pos, zero, lower_y, zero);
+    shar_vec3_new(&ext_pos, zero, ext_y, zero);
+    shar_vec3_new(&down, zero, drop, zero);
+    var next_id = head_id + 1;
+    var li = 0;
+    while (li < limb_count) {
+        var side: f32 = f32_from(1.0);
+        if (li % 2 == 0) { side = f32_from(-1.0); }
+        var attach = 0;
+        if (li < 2) {
+            attach = spine_count - 1;
+            if (spine_count / 2 < attach) { attach = spine_count / 2; }
+        }
+        var lx: f32 = side * lateral_spread;
+        var lateral: SharVec3;
+        shar_vec3_new(&lateral, lx, zero, zero);
+        var upper_pos: SharVec3;
+        shar_vec3_add(&upper_pos, &lateral, &down);
+        var n1 = _shar_allometric_limb_name(&nbuf, li, "upper");
+        shar_bone_new(&bone, next_id, &nbuf, n1, upper_len, upper_mass, attach);
+        shar_bone_with_position(&bone, &upper_pos);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        var upper_id = next_id;
+        next_id = next_id + 1;
+        var n2 = _shar_allometric_limb_name(&nbuf, li, "lower");
+        shar_bone_new(&bone, next_id, &nbuf, n2, lower_len, mass_per_bone, upper_id);
+        shar_bone_with_position(&bone, &lower_pos);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        var lower_id = next_id;
+        next_id = next_id + 1;
+        var n3 = _shar_allometric_limb_name(&nbuf, li, "extremity");
+        shar_bone_new(&bone, next_id, &nbuf, n3, ext_len, ext_mass, lower_id);
+        shar_bone_with_position(&bone, &ext_pos);
+        if (_shar_allometric_push(&r, &bone) == 0) {
+            shar_skeleton_drop(&r);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        next_id = next_id + 1;
+        li = li + 1;
+    }
+    memcpy(out, &r, sizeof(SharSkeleton));
+    return Ok(0);
 }
 
 # ── text ──

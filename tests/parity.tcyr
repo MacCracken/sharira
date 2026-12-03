@@ -665,6 +665,14 @@ fn _par_debug(fp, fl): i64 {
         var y: f64 = _par_in(0);
         return _par_text(sb, _shar64_dbg_num(sb, y));
     }
+    if (_par_eq(fp, fl, "f32::fixed") == 1) {
+        var xf: f32 = _par_in(0);
+        return _par_text(sb, _shar_text_fixed(sb, xf, _par_in(1)));
+    }
+    if (_par_eq(fp, fl, "f64::fixed") == 1) {
+        var yf: f64 = _par_in(0);
+        return _par_text(sb, _shar64_text_fixed(sb, yf, _par_in(1)));
+    }
     var w = _par_dbg_shape(fp, fl, sb, 0);
     if (w < 0) { return 0; }
     if (_par_text(sb, w) != 1) { return 0 - 1; }
@@ -2787,8 +2795,100 @@ fn _par_altext64(sb, which, alt): i64 {
     return 1;
 }
 
+# One f32-tier allometry skeleton row: which 1 scale_skeleton (a skeleton as _par_skel32 reads it, then the factor), 2
+# allometric_skeleton (the mass, the plan, the 16 parameters). Every skeleton built is dropped.
+fn _par_alsk32(which): i64 {
+    var s: SharSkeleton;
+    var o: SharSkeleton;
+    if (which == 1) {
+        var k = _par_skel32(&s);
+        if (k < 0 || _par_in_n != k + 1) { return 0 - 1; }
+        var f: f32 = _par_in(k);
+        var t, e = shar_scale_skeleton(&o, &s, f);
+        shar_skeleton_drop(&s);
+        if (t == Err) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_skel32_out(&o);
+        shar_skeleton_drop(&o);
+        return 1;
+    }
+    if (_par_in_n != 18) { return 0 - 1; }
+    var p: SharAllometricParams;
+    _par_vin64(&p, 2, 16);
+    var m: f64 = _par_in(0);
+    var t2, e2 = shar_allometric_skeleton(&o, m, _par_in(1), &p);
+    if (t2 == Err) {
+        _par_got_err(e2);
+        return 1;
+    }
+    _par_skel32_out(&o);
+    shar_skeleton_drop(&o);
+    return 1;
+}
+
+# One f64-tier allometry skeleton row: which 1 scale_skeleton (a skeleton as _par_skel64 reads it, then the factor), 2
+# allometric_skeleton (the mass, the plan, the 16 parameters). Every skeleton built is dropped.
+fn _par_alsk64(which): i64 {
+    var s: Shar64Skeleton;
+    var o: Shar64Skeleton;
+    if (which == 1) {
+        var k = _par_skel64(&s);
+        if (k < 0 || _par_in_n != k + 1) { return 0 - 1; }
+        var f: f64 = _par_in(k);
+        var t, e = shar64_scale_skeleton(&o, &s, f);
+        shar64_skeleton_drop(&s);
+        if (t == Err) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_skel64_out(&o);
+        shar64_skeleton_drop(&o);
+        return 1;
+    }
+    if (_par_in_n != 18) { return 0 - 1; }
+    var p: Shar64AllometricParams;
+    _par_vin64(&p, 2, 16);
+    var m: f64 = _par_in(0);
+    var t2, e2 = shar64_allometric_skeleton(&o, m, _par_in(1), &p);
+    if (t2 == Err) {
+        _par_got_err(e2);
+        return 1;
+    }
+    _par_skel64_out(&o);
+    shar64_skeleton_drop(&o);
+    return 1;
+}
+
+# One allometry skeleton row (`allometry::scale_skeleton`, `allometry64::allometric_skeleton`, …), its events
+# silenced as the skeleton rows' are; 0 for another row.
+fn _par_alsk(fp, fl): i64 {
+    var which = 0;
+    var wide = 0;
+    if (_par_eq(fp, fl, "allometry::scale_skeleton") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "allometry::allometric_skeleton") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "allometry64::scale_skeleton") == 1) {
+        which = 1;
+        wide = 1;
+    }
+    if (_par_eq(fp, fl, "allometry64::allometric_skeleton") == 1) {
+        which = 2;
+        wide = 1;
+    }
+    if (which == 0) { return 0; }
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = 0;
+    if (wide == 1) { r = _par_alsk64(which); } else { r = _par_alsk32(which); }
+    sakshi_set_level(level);
+    return r;
+}
+
 # One `allometry` row.
 fn _par_allometry(fp, fl): i64 {
+    var sk = _par_alsk(fp, fl);
+    if (sk != 0) { return sk; }
     var k = _par_al_kind(fp, fl);
     if (k < 0) { return 0; }
     if (k >= 100) { return _par_al64(k - 100); }

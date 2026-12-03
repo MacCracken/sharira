@@ -35,6 +35,16 @@ upstream or a file in a repository.
 |---|---|---|---|
 | section | cyrius `docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md` | serde_json's f32 and f64 text, 25,424 values byte for byte on three targets with `src/fmtf.cyr` (selah's, vendored); the `mpfr_set_str` / `mpfr_subnormalize` pitfall in a reference model; no new ask | L12 |
 
+## Filed at M2b part 2 (2026-12-03)
+
+Checked first against cyrius's open and archived issues and proposals, and every sibling's drafts: no request asks for
+a fixed-precision printer; the shortest-digits issue (L12's) only names `fmt_float_buf` as the printer it is not.
+
+| Request | Filed in | What sharira added | Ledger |
+|---|---|---|---|
+| new issue: `fmt_float_buf` is not Rust's `{:.N}` | cyrius `docs/development/issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md`, with `repros/2026-12-03-fmt-float-buf-fixed-precision.cyr` | the four differences measured (`{:.0}` writes a point, a signed `nan`, exponent form from 1e20, zeros past 18 decimals); asks for an exact printer beside the shortest one | L17 |
+| section | cyrius `docs/development/issues/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md` | `add_bone`'s two 72-byte record copies, 244 ns against 30 ns as words: more than half of `allometric_skeleton_biped_70kg`'s 8.3 µs; no stand-in | — |
+
 ## Still pending elsewhere, on the same files (not sharira's to file)
 
 Other ports drafted sections for these files on 2026-12-02 and have not filed them. sharira's sections went in without

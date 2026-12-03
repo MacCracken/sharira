@@ -1456,3 +1456,69 @@ preset at 70 kg take 1.20 µs in either tier, about 150 ns a correctly rounded p
 **The gates:** every step exits 0 in 430 s, with the same parity line on all four runs (215,087 rows); coverage 295
 of 295.
 
+## 24. M2b part 2: scaled and allometric skeletons, and Rust's `{:.N}` (2026-12-03)
+
+**The port.** `src/allometry.cyr` gains the two builders, both tiers:
+
+- `shar_scale_skeleton(out, s, factor)`: each bone in order, its length × factor, its mass × factor³ (`factor *
+  factor * factor`, left to right), its position × factor (glam's `Vec3 * f32`), the rest kept; named
+  `{name}_scaled_{factor:.2}x`.
+- `shar_allometric_skeleton(out, mass_kg, plan, params)`: 1.2.0's text line by line, every literal its own at the
+  tier's width, the masses and lengths crossing from the f64 island with `_shar_narrow` (Rust's `as f32`), the spine
+  count through `_shar_to_u16` (Rust's saturating `as u16`), the limb offset's `mass_f.powf(0.33)` correctly rounded
+  (`_shar_cr_powf`, `_shar64_cr_pow` in the f64 tier). Named `{plan:?}_{mass:.1}kg`. A plan that is no member is
+  refused with `Err(SHAR_ERR_INVALID_SKELETON)`, out untouched (ADR 002 row 15).
+
+Both add each bone through `shar_skeleton_add_bone`, so each logs `adding bone` as 1.2.0's add_bone does, build into
+fresh storage, and on a refused growth drop what they built and leave out as it was. `src/skeleton.cyr`'s
+`_shar_skeleton_new_cat` joins a name's four pieces through a freelist block freed before it returns.
+
+**Rust's `{:.N}`.** Both names need Rust's fixed-precision text, which is exact: the float's value rounded to N
+decimals, half to even, a `-` before every negative value (−0 and a value that rounds to zero included), `NaN`,
+`inf`, `-inf`, and no point at 0 decimals. The stdlib's `fmt_float_buf` differs at the edges, measured: `2.0` for
+`{:.0}` of 2.5, `-nan`, an exponent form from 1e20 (`3.40e+38` for the largest f32 at 2 decimals, a factor 1.2.0
+prints), and zeros past 18 decimals. `src/logging.cyr`'s `_shar_text_fixed` / `_shar64_text_fixed` (ledger L17,
+filed upstream) compute N = m × 2^e × 10^prec rounded to an integer on src/fmtf.cyr's bignum, plus a shift, an
+increment and a division by 10⁹, then write its digits. The model is Python's `f` format, also exact and half to even.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 218,347):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `f32::fixed` / `f64::fixed` (specials, exact ties such as 0.125, 2.5 and 8388607.5 and their neighbours, 120 drawn; at 0, 1, 2, 3, 9, 30 decimals) | 1,074 | 1,074 |
+| `allometry::scale_skeleton` (the Rust tests' 13 skeletons × 18 factors: ties, ±0, NaN, ±∞, the largest finite, a subnormal; 20 drawn skeletons × 4) | 314 | 314 |
+| `allometry::allometric_skeleton` (8 plans × 23 masses under the mammalian preset, 4 under the avian, 2 under a negative length coefficient, 1 with lengths past binary32; 2 non-members) | 242 | 242 |
+
+A skeleton row gives the whole skeleton: its name and every bone's id, name, parent, length, mass, position and
+rotation. The masses include NaN, ±∞, ±0, −5, the least subnormal, 10³⁰⁰ and 3.5 × 10³⁸ (both past binary32: the
+f32 tier's `as f32` gives ∞ lengths, as 1.2.0's does), 0.05 and 0.25 (their `{:.1}` near a tie).
+
+**It bites.** Seven mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| the fixed printer rounding every tie up | 75 |
+| the fixed printer dropping the sign of −0 | 46 |
+| scale_skeleton scaling mass by factor² | 390 |
+| allometric_skeleton with one more spine bone | 480 |
+| the front limbs attached at a third of the spine, not half | 360 |
+| the mass not floored at 0 | 32 |
+| the limb offset without its `powf(0.33)` | 234 |
+
+**Tests.** `tests/allometry.tcyr` (71 assertions per tier) now ports all 14 of allometry.rs's tests. It also covers the
+names, a NaN and a −0 factor's text, a scaled skeleton outliving its source, a non-member plan refused with out
+untouched, −0 kg floored to +0, and the printer's ties, signs and padding.
+
+**Bench.** `allometric_skeleton_biped_70kg` takes 8.3 µs in the f32 tier and 10.6 µs in the f64 tier, against Rust's
+804 ns (minimum of three). The name's printing takes 220 ns and the three pows 470 ns. Fifteen `add_bone`s take
+5.4 µs, about 360 ns a bone, of which 244 ns is the two 68-byte record copies through the stdlib's byte-at-a-time
+`memcpy` (30 ns as words). The f64 tier's 104-byte records explain its extra 2.3 µs. sharira's numbers went into
+cyrius's open `memcpy` issue; no stand-in is carried.
+
+**The hex-literal check.** `scripts/gen_f64.py` refused `0x` anywhere in a tier file's code, so a test's expected
+name `"test_scaled_0.50x"` read as a hex literal. The check now needs a word boundary before the `0`, as every real
+hex literal has; `--self-test` and every generated file are unchanged.
+
+**The gates:** every step exits 0 in 467 s, with the same parity line on all four runs (218,347 rows); coverage 299
+of 299.
+

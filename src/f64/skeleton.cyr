@@ -85,6 +85,23 @@ fn shar64_skeleton_new(out: *Shar64Skeleton, name, n): Result {
     return Ok(0);
 }
 
+# Builds an empty skeleton into out named by four pieces joined: the an bytes at a, the bn at b, the cn at c and the
+# dn at d (a builder's `format!`: `{name}_scaled_{factor:.2}x`, `{plan:?}_{mass:.1}kg`). Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. The joined name passes through a freelist block freed before the return.
+fn _shar64_skeleton_new_cat(out: *Shar64Skeleton, a, an, b, bn, c, cn, d, dn): Result {
+    var n = an + bn + cn + dn;
+    var tmp = fl_alloc(n + 1);
+    if (tmp == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    memcpy(tmp, a, an);
+    memcpy(tmp + an, b, bn);
+    memcpy(tmp + an + bn, c, cn);
+    memcpy(tmp + an + bn + cn, d, dn);
+    var t, e = shar64_skeleton_new(out, tmp, n);
+    fl_free(tmp);
+    if (t == Err) { return Err(e); }
+    return Ok(0);
+}
+
 # Frees everything the skeleton owns (its bones, their names, its name) and leaves it empty and nameless, so it can be
 # dropped again. Every bone pointer taken from it is stale.
 fn shar64_skeleton_drop(s: *Shar64Skeleton) {
