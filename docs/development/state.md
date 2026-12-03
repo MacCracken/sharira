@@ -38,8 +38,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2a part 2a: joints (`JointType`, `AxisLimit`, `JointLimits`, `Joint`, the generated presets) | done 2026-12-03 |
 | M2a part 2b: the joint's JSON and Debug | done 2026-12-03 |
 | M2a part 3: poses, `pose_blend_20` | done 2026-12-03: **M2a complete** |
-| M2b: builders and scaling (presets, allometry, morphology) | next |
+| M2b part 1: body plans and allometric parameters (the first f64 island) | done 2026-12-03 |
+| M2b part 2: `scale_skeleton`, `allometric_skeleton` (an exact `{:.N}` float printer for their names) | next |
+| M2b part 3: morphology | — |
 | M2c–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2b part 1, 2026-12-03** (`port-parity.md` §23):
+- **Body plans:** `src/preset.cyr`, all of preset.rs, shared by both tiers (no float): `BodyPlan`'s members, limb and
+  joint counts, flight and swimming, JSON and Debug.
+- **Allometric parameters:** `SharAllometricParams`, the first f64 island (f64 in both tiers): the mammalian and avian
+  presets (generated into `src/allometry_data.cyr` with the field names, a `u8` array), `Default`, the eight
+  predictors (`coeff × mass^exp`, pow correctly rounded, 0 for a mass that is not positive and finite),
+  `walking_speed`, JSON and Debug.
+- **Rows:** 5,910, all ok on the first run (the corpus is 215,087); seven mutations fail 868. The 6 preset tests and
+  allometry's 8 parameter tests are ported (52 of 244 Rust tests); `tests/preset.tcyr` 28 assertions,
+  `tests/allometry.tcyr` 33 per tier. `allometry_predict_8` (Cyrius only) runs at 1.20 µs.
+- **Gates:** every step exits 0 in 430 s (coverage 295 of 295).
 
 **M2a part 3, 2026-12-03** (`port-parity.md` §22), **M2a complete**:
 - **Poses:** `SharPose` (an owned array of optional rotations) with `rest`, `set_joint` (growing, saturated),
@@ -434,11 +448,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2b: builders and scaling (the plan's M2b row). It covers:
-
-- the body-plan presets, their bone tables generated from 1.2.0's source text;
-- allometry's f64 island (`allometric_skeleton`, Kleiber, Lindstedt's limb proportions);
-- morphology (`Morphology` and `apply_morphology`, its seeded hash with Rust's `u64` shifts).
-
-Each comes with rows in both tiers, its Rust tests, and the `allometric_skeleton_biped_70kg` and
-`apply_morphology_20` bench twins. It starts with the plan's split into parts.
+M2b part 2: `scale_skeleton` and `allometric_skeleton`, both tiers. Their names need Rust's `{:.2}` of an f32 and
+`{:.1}` of an f64, exact decimal digits rounded half to even, which the stdlib's `fmt_float_buf` does not give: a
+local printer, with a ledger row and an upstream request. The part brings allometry.rs's other six tests and the
+`allometric_skeleton_biped_70kg` twin. Part 3 is morphology (`Morphology`, `apply_morphology`, its seeded `u64`
+hash) with the `apply_morphology_20` twin.

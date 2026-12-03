@@ -67,6 +67,16 @@ each with three correctly rounded sines (`sinf` at 70–160 ns, P9), where 1.2.0
 `m128_sin` polynomial (port-parity.md §16). The f64 tier adds the correctly rounded `acos` that glam's f64 `slerp`
 takes. No speedup is claimed: the cost is the accuracy the port chose (ADR 003).
 
+## Cyrius only: the allometric predictors (M2b)
+
+`tests/allometry.bcyr` and its transformed twin, 2026-12-03 (M2b part 1): `allometry_predict_8`, the eight predictors
+of the mammalian preset at 70 kg, folded into a sum. 1.2.0 has no predictor bench. Each predictor is a correctly
+rounded binary64 pow and a product, an f64 island in both tiers, so the tiers run the same code.
+
+| Benchmark | f32 tier (ns) | f64 tier (ns) |
+|---|---|---|
+| allometry_predict_8 | 1,200 | 1,198 |
+
 ## Cyrius only: the vector layer (M1b)
 
 glam's operations have no bench in sharira 1.2.0; in Rust they inline into their callers, so there is no Rust figure

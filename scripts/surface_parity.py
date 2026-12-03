@@ -37,10 +37,10 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
-PORTED = ["error", "logging", "skeleton", "joint", "pose"]
+PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "preset": "M2b", "allometry": "M2b", "morphology": "M2b",
+    "morphology": "M2b",
     "kinematics": "M2c", "body": "M2c",
     "ik": "M3",
     "muscle": "M4", "fatigue": "M4", "bioenergetics": "M4",
@@ -65,6 +65,8 @@ TYPES = {
     "JointLimits": ("SharJointLimits", "joint_limits"),
     "Joint": ("SharJoint", "joint"),
     "Pose": ("SharPose", "pose"),
+    "BodyPlan": ("SharBodyPlan", "body_plan"),
+    "AllometricParams": ("SharAllometricParams", "allometric_params"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.
@@ -88,6 +90,8 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
+    "allometry::scale_skeleton": "M2b part 2",
+    "allometry::allometric_skeleton": "M2b part 2",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

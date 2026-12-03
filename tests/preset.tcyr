@@ -1,0 +1,146 @@
+# sharira — src/preset.cyr: body plans (M2b part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/preset.tsv pins every property of every member, and tests/golden/json.tsv and debug.tsv their text.
+# This suite ports preset.rs's 6 tests and covers a value that is no member and the text's refusals. src/preset.cyr is
+# shared by both tiers, so this suite has no f64 twin.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# rust src/preset.rs: bipedal_two_legs, snake_no_limbs, hexapod_six_legs
+fn limbs() {
+    test_group("preset: limb counts");
+    assert_eq(shar_body_plan_limb_count(SHAR_BODY_PLAN_BIPEDAL), 2, "a biped has two legs");
+    assert_eq(shar_body_plan_limb_count(SHAR_BODY_PLAN_SERPENTINE), 0, "a snake has no limbs");
+    assert_eq(shar_body_plan_limb_count(SHAR_BODY_PLAN_HEXAPOD), 6, "a hexapod has six legs");
+    assert_eq(shar_body_plan_limb_count(SHAR_BODY_PLAN_CENTIPEDE), 30, "a centipede has thirty");
+    assert_eq(shar_body_plan_limb_count(SHAR_BODY_PLAN_AVIAN), 4, "a bird's wings count");
+    assert_eq(shar_body_plan_limb_count(SHAR_BODY_PLAN_COUNT), 0 - 1, "no member: -1");
+    assert_eq(shar_body_plan_limb_count(0 - 1), 0 - 1, "a negative value is no member");
+    return 0;
+}
+
+# rust src/preset.rs: bird_can_fly, fish_can_swim
+fn movement() {
+    test_group("preset: flight and swimming");
+    assert_eq(shar_body_plan_can_fly(SHAR_BODY_PLAN_AVIAN), 1, "a bird flies");
+    assert_eq(shar_body_plan_can_fly(SHAR_BODY_PLAN_QUADRUPED), 0, "a quadruped does not");
+    assert_eq(shar_body_plan_can_swim(SHAR_BODY_PLAN_AQUATIC), 1, "a fish swims");
+    assert_eq(shar_body_plan_can_swim(SHAR_BODY_PLAN_SERPENTINE), 1, "so does a snake");
+    assert_eq(shar_body_plan_can_swim(SHAR_BODY_PLAN_BIPEDAL), 0, "a biped does not");
+    var k = 0;
+    var fly = 0;
+    var swim = 0;
+    while (k < SHAR_BODY_PLAN_COUNT) {
+        fly = fly + shar_body_plan_can_fly(k);
+        swim = swim + shar_body_plan_can_swim(k);
+        k = k + 1;
+    }
+    assert_eq(fly, 1, "one plan flies");
+    assert_eq(swim, 2, "two swim");
+    assert_eq(shar_body_plan_can_fly(SHAR_BODY_PLAN_COUNT + 5), 0, "no member flies");
+    return 0;
+}
+
+# rust src/preset.rs: snake_many_joints
+fn joint_counts() {
+    test_group("preset: joint counts");
+    var snake = shar_body_plan_typical_joint_count(SHAR_BODY_PLAN_SERPENTINE);
+    assert(snake > shar_body_plan_typical_joint_count(SHAR_BODY_PLAN_BIPEDAL), "a snake has more joints than a biped");
+    assert_eq(snake, 200, "two hundred");
+    var k = 0;
+    var ok = 1;
+    while (k < SHAR_BODY_PLAN_COUNT) {
+        if (shar_body_plan_typical_joint_count(k) < 1) { ok = 0; }
+        k = k + 1;
+    }
+    assert_eq(ok, 1, "every member has a joint");
+    assert_eq(shar_body_plan_typical_joint_count(SHAR_BODY_PLAN_COUNT), 0 - 1, "no member: -1");
+    return 0;
+}
+
+var _t_hdr[24];
+var _t_buf[256];
+
+# A builder over the 256-byte test buffer.
+fn sbuf() {
+    return shar_sb_on(&_t_hdr, &_t_buf, 256);
+}
+
+# 1 when builder sb holds exactly the C string want.
+fn holds(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# serde's text and Debug of every member, both tagged forms read back, and the refusals.
+fn text() {
+    test_group("preset: text");
+    var k = 0;
+    var ok = 1;
+    while (k < SHAR_BODY_PLAN_COUNT) {
+        var sb = sbuf();
+        var n = shar_body_plan_to_json(sb, k);
+        var t, v = shar_body_plan_from_json(load64(sb), n);
+        if (is_ok(t) != 1 || v != k) { ok = 0; }
+        k = k + 1;
+    }
+    assert_eq(ok, 1, "every member round-trips");
+    var sb1 = sbuf();
+    shar_body_plan_to_json(sb1, SHAR_BODY_PLAN_OCTOPOD);
+    assert(holds(sb1, "\"Octopod\"") == 1, "a unit variant is its name");
+    var t1, v1 = shar_body_plan_from_json("{\"Aquatic\":null}", 16);
+    assert(is_ok(t1) == 1 && v1 == SHAR_BODY_PLAN_AQUATIC, "or the one-member object");
+    var t2, v2 = shar_body_plan_from_json("\"avian\"", 7);
+    assert(is_ok(t2) == 0 && v2 == SHAR_ERR_DESERIALIZE, "names are case-sensitive");
+    var t3, v3 = shar_body_plan_from_json("5", 1);
+    assert(is_ok(t3) == 0 && v3 == SHAR_ERR_DESERIALIZE, "a number is no variant");
+    var sb2 = sbuf();
+    assert_eq(shar_body_plan_to_json(sb2, SHAR_BODY_PLAN_COUNT), 0 - 1, "no member: -1");
+    assert_eq(load64(sb2 + 8), 0, "and nothing written");
+    var sb3 = sbuf();
+    shar_body_plan_debug(sb3, SHAR_BODY_PLAN_CENTIPEDE);
+    assert(holds(sb3, "Centipede") == 1, "Debug is the name");
+    var sb4 = sbuf();
+    assert_eq(shar_body_plan_debug(sb4, 0 - 1), 0 - 1, "no member's Debug: -1");
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    limbs();
+    movement();
+    joint_counts();
+    text();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

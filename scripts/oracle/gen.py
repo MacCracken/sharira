@@ -407,6 +407,12 @@ def constants_data():
 # (module, type, constructor) whose struct literal becomes data, as the module is reached.
 MODULE_DATA = {
     "joint": [("Joint", "human_knee"), ("Joint", "human_shoulder")],
+    "allometry": [("AllometricParams", "mammalian"), ("AllometricParams", "avian")],
+}
+# Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
+# too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
+MODULE_FIELDS = {
+    "allometry": ["AllometricParams"],
 }
 FLOAT_LIT = re.compile(r"-?\d[\d_]*\.\d[\d_]*")
 
@@ -488,12 +494,22 @@ def flatten_value(src, path, v):
     raise SystemExit(f"gen: no data form for `{v}`")
 
 
+def field_types(src, ty):
+    """{field: declared type text} of `pub struct <ty>`."""
+    body = rs.block(src, rf"pub struct {ty}\b[^{{;]*\{{")
+    return dict(re.findall(r"^\s*(?:pub(?:\(crate\))? )?(\w+):\s*([^,\n]+),", body[1:-1], re.M))
+
+
 def preset_data(module, ty, ctor):
-    """[(NAME_BASE, kind, value)] of `<ty>::<ctor>`'s literal data: `JOINT_HUMAN_KNEE_LIMITS_MIN_DEG`, …"""
+    """[(NAME_BASE, kind, value)] of `<ty>::<ctor>`'s literal data: `JOINT_HUMAN_KNEE_LIMITS_MIN_DEG`, …; a float a
+    field declared `f64` holds (an f64 island's) has kind "d"."""
     src = rs.module_src(module)
+    types = field_types(src, ty)
     out = []
     for f, v in ctor_literal(src, ty, ctor):
         for path, kind, val in flatten_value(src, [f], v):
+            if kind == "f" and types.get(f, "").strip() == "f64":
+                kind = "d"
             out.append(("_".join([upper_snake(ty), ctor.upper()] + [x.upper() for x in path]), kind, val))
     return out
 
@@ -507,12 +523,28 @@ def module_data(module):
            "# parameter's name). A float: the f32 tier's `SHAR_<TYPE>_<CTOR>_<PATH>` is the nearest binary32 of the",
            "# literal's text (a typed f32 global), the f64 tier's `SHAR64_…` the nearest binary64 of the same text, and",
            "# scripts/gen_f64.py renames the first to the second. An enum variant: its member's value, one `const SHAR_…`.",
-           "# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes.", ""]
+           "# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes. A",
+           "# float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both",
+           "# tiers read under that name.", ""]
+    for ty in MODULE_FIELDS.get(module, []):
+        names = rs.struct_names(rs.module_src(module), ty)
+        out.append(f"# {ty}'s {len(names)} field names, NUL-separated, in declaration order (serde's and Debug's).")
+        out.append(f"var _SHAR_{upper_snake(ty)}_FIELDS: u8[{sum(len(n) + 1 for n in names)}] = {{")
+        for n in names:
+            codes = [str(c) for c in n.encode()] + ["0"]
+            for k in range(0, len(codes), 16):
+                label = f"  # {n}" if k == 0 else ""
+                out.append(f"    {', '.join(codes[k:k + 16])},{label}")
+        out.append("};")
+        out.append(f"const _SHAR_{upper_snake(ty)}_NFIELDS = {len(names)};")
+        out.append("")
     for ty, ctor in MODULE_DATA[module]:
         out.append(f"# Rust: sharira::{module}::{ty}::{ctor}()")
         for base, kind, val in preset_data(module, ty, ctor):
             if kind == "f":
                 out.append(f"var SHAR_{base}: f32 = {f32_literal(f32(rs.decimal_to(val, 32)))};")
+                out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(rs.decimal_to(val, 64))};")
+            elif kind == "d":
                 out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(rs.decimal_to(val, 64))};")
             elif kind == "e":
                 out.append(f"const SHAR_{base} = {val};")
@@ -1498,6 +1530,8 @@ def json_rows():
     skeleton_json_rows(m, Rng(0x736B6A73))  # "skjs"
     joint_json_rows(m, Rng(0x6A746A73))  # "jtjs"
     pose_json_rows(m, Rng(0x706F6A73))  # "pojs"
+    bp_json_rows(m)
+    allometry_json_rows(m, Rng(0x616C6A73))  # "aljs"
     return m
 
 
@@ -1685,6 +1719,7 @@ def debug_rows():
     skeleton_debug_rows(both, Rng(0x736B6462))  # "skdb"
     joint_debug_rows(both, Rng(0x6A746462))  # "jtdb"
     pose_debug_rows(both, Rng(0x706F6462))  # "podb"
+    allometry_debug_rows(both, Rng(0x616C6462))  # "aldb"
     return m
 
 
@@ -3024,9 +3059,227 @@ def pose_debug_rows(both, rng):
             both(f"Debug<Pose{d}>", pose_tokens(T, p), pose_value(p, T.width))
 
 
+# ── preset (M2b part 1): rust-old/src/preset.rs, read as text ──
+# BodyPlan's tables are read from its match arms, so the model shares no typed number with src/preset.cyr.
+
+def bp_names():
+    """BodyPlan's variant names in declaration order, read from preset.rs."""
+    body = rs.block(rs.module_src("preset"), r"pub enum BodyPlan\b[^{]*\{")
+    return re.findall(r"^\s*(\w+)\s*,", body[1:-1], re.M)
+
+
+def bp_fn(name):
+    """The body of `BodyPlan::<name>`."""
+    return rs.fn_body(rs.block(rs.module_src("preset"), r"impl BodyPlan \{"), name)
+
+
+def bp_table(name):
+    """{member index: value} of `BodyPlan::<name>`'s match, from its arms (`Self::Bipedal => 2,`)."""
+    names = bp_names()
+    arms = re.findall(r"Self::(\w+)\s*=>\s*(\d+)\s*,", bp_fn(name))
+    t = {names.index(n): int(v) for n, v in arms}
+    if sorted(t) != list(range(len(names))):
+        raise SystemExit(f"gen: BodyPlan::{name}: arms {arms}")
+    return t
+
+
+def bp_matches(name):
+    """The member indices `BodyPlan::<name>`'s `matches!(self, …)` names."""
+    names = bp_names()
+    m = re.search(r"matches!\(\s*self\s*,([^)]*)\)", bp_fn(name))
+    return {names.index(n) for n in re.findall(r"Self::(\w+)", m.group(1))}
+
+
+def preset_rows():
+    """preset.rs (M2b part 1), one file both tiers share: each BodyPlan property of every member, and of a value that is
+    none (−1, or false). Class A."""
+    m = g.Module("preset")
+    n = len(bp_names())
+    limbs, joints = bp_table("limb_count"), bp_table("typical_joint_count")
+    fly, swim = bp_matches("can_fly"), bp_matches("can_swim")
+    for k in range(-1, n + 2):
+        note = None if 0 <= k < n else "no member"
+        m.row("BodyPlan::limb_count", "A", [g.i(k)], [g.i(limbs.get(k, -1))], note)
+        m.row("BodyPlan::can_fly", "A", [g.i(k)], [g.b(k in fly)], note)
+        m.row("BodyPlan::can_swim", "A", [g.i(k)], [g.b(k in swim)], note)
+        m.row("BodyPlan::typical_joint_count", "A", [g.i(k)], [g.i(joints.get(k, -1))], note)
+    return m
+
+
+def bp_json_rows(m):
+    """BodyPlan's JSON (M2b part 1, shared): each member written, and the reader on both tagged forms and refusals."""
+    names = bp_names()
+    for k, nm in enumerate(names):
+        m.row("json::BodyPlan::to_json", "A", [g.i(k)], [g.s(f'"{nm}"')])
+    docs = [f'"{nm}"'.encode() for nm in names] + [f'{{"{nm}":null}}'.encode() for nm in names]
+    docs += [b'"bipedal"', b'"AVIAN"', b'"Tripod"', b"0", b"null", b'{"Avian":0}', b'{"Avian":null,"Aquatic":null}',
+             b"[]", b' "Hexapod" ', b"{}", b'["Octopod"]', b'""']
+    for doc in docs:
+        v = json_read_node(doc, lambda node, w: serde_unit(node, names), 32)
+        m.row("json::BodyPlan::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.i(v)])
+
+
+# ── allometry (M2b part 1): rust-old/src/allometry.rs, transcribed ──
+# AllometricParams is an f64 island in both tiers: every predictor is `coeff × mass^exp` in binary64, pow correctly
+# rounded (kimiya's, `_shar64_cr_pow`), and the f64 tier's rows (`AllometricParams64::…`) give the same values.
+
+def al_src():
+    return rs.module_src("allometry")
+
+
+def al_fields():
+    """AllometricParams' 16 field names in declaration order (serde's and Debug's)."""
+    return rs.struct_names(al_src(), "AllometricParams")
+
+
+def al_preset(ctor):
+    """`AllometricParams::<ctor>()`'s values in field order, each the nearest binary64 of its literal's text."""
+    vals = dict(ctor_literal(al_src(), "AllometricParams", ctor))
+    return [rs.decimal_to(vals[f].replace("_", ""), 64) for f in al_fields()]
+
+
+def al_default():
+    """`AllometricParams::default()`: the preset its body names (`Self::mammalian()`)."""
+    body = rs.fn_body(rs.block(al_src(), r"impl Default for AllometricParams \{"), "default")
+    return al_preset(re.search(r"Self::(\w+)\(\)", body).group(1))
+
+
+def al_predictors():
+    """[(predictor, coeff field index, exp field index)] for each fn of `impl AllometricParams` that calls `scale`
+    with two of its fields, in source order, read from the bodies."""
+    imp = rs.block(al_src(), r"impl AllometricParams \{")
+    fields = al_fields()
+    out = []
+    for m in re.finditer(r"pub fn (\w+)\(&self, mass_kg: f64\)", imp):
+        body = rs.fn_body(imp[m.start():], m.group(1))
+        s = re.search(r"Self::scale\(\s*self\.(\w+),\s*self\.(\w+),\s*mass_kg,?\s*\)", body)
+        if s:
+            out.append((m.group(1), fields.index(s.group(1)), fields.index(s.group(2))))
+    return out
+
+
+def al_scale(coeff, ex, mass):
+    """`AllometricParams::scale` (allometry.rs:105): 0 for a non-positive, NaN or infinite mass, else coeff × mass^exp,
+    pow correctly rounded and the product rounded to binary64."""
+    if not math.isfinite(mass) or mass <= 0.0:
+        return 0.0
+    return coeff * mpfr_ref.pow(mass, ex)
+
+
+def al_masses(rng):
+    """Masses (kg): the Rust tests' and the bench's, f32 masses widened (bhava passes an f32 to the bridge's Kleiber
+    law, `(mass_kg as f64).powf(0.75)`, M6), 0.001 … 10⁴ kg drawn over the binades, and the edges: ±0, negatives, NaN,
+    ±∞, the least subnormal and normal, the largest finite."""
+    out = [rs.decimal_to(t, 64) for t in ["0.025", "70.0", "5000.0", "10.0", "100.0", "1.0", "1000.0", "25.0", "30.0",
+                                          "0.001", "10000.0", "0.5"]]
+    out += [rs.decimal_to(t, 32) for t in ["0.025", "0.1", "70.3", "0.001", "62.5"]]
+    out += [rng.log_uniform(-3, 4) for _ in range(20)]
+    out += [0.0, -0.0, -1.0, -5.0, NAN, T64.qnan_neg, INF, -INF, 5e-324, sys.float_info.min, sys.float_info.max,
+            1e300, 1e-300]
+    return out
+
+
+def allometry_rows():
+    """allometry.rs's AllometricParams (M2b part 1), both tiers (`AllometricParams::…` / `AllometricParams64::…`, the
+    same binary64 values): the presets and Default, each predictor (coeff, exp, mass) over its two presets' pairs and
+    the full mass grid, over drawn and edge pairs (zero, negative, NaN and infinite coefficients and exponents) at a
+    third of it, and walking_speed. Class A: pow correctly rounded (class C's 0 ulp, through a product)."""
+    m = g.Module("allometry")
+    rng = Rng(0x616C6C6F)  # "allo"
+    masses = al_masses(rng)
+    presets = [al_preset("mammalian"), al_preset("avian")]
+    drawn = [(rng.log_uniform(-3, 3), rng.uniform(-1.5, 1.5)) for _ in range(3)]
+    edges = [(0.0, 0.5), (-2.0, 0.75), (1.0, 0.0), (1.0, NAN), (NAN, 0.5), (INF, -0.5), (1.0, 1000.0), (1.0, -1000.0),
+             (1.0, INF), (1.0, -INF)]
+    for d in ("", "64"):
+        for ctor in ("mammalian", "avian"):
+            m.row(f"AllometricParams{d}::{ctor}", "A", [], [g.f(x) for x in al_preset(ctor)])
+        m.row(f"AllometricParams{d}::default", "A", [], [g.f(x) for x in al_default()])
+        for name, kc, ke in al_predictors():
+            pairs = [(p[kc], p[ke], masses) for p in presets] + [(c, e, masses[::3]) for c, e in drawn + edges]
+            for c, e, ms in pairs:
+                for x in ms:
+                    m.row(f"AllometricParams{d}::{name}", "A", [g.f(c), g.f(e), g.f(x)], [g.f(al_scale(c, e, x))])
+        sl = [k for k in al_predictors() if k[0] == "stride_length"][0]
+        sf = [k for k in al_predictors() if k[0] == "stride_frequency"][0]
+        quads = [(p[sl[1]], p[sl[2]], p[sf[1]], p[sf[2]]) for p in presets]
+        quads += [(rng.log_uniform(-2, 2), rng.uniform(-1, 1), rng.log_uniform(-2, 2), rng.uniform(-1, 1))
+                  for _ in range(2)]
+        for q in quads:
+            for x in masses:
+                m.row(f"AllometricParams{d}::walking_speed", "A", [g.f(v) for v in q] + [g.f(x)],
+                      [g.f(al_scale(q[0], q[1], x) * al_scale(q[2], q[3], x))])
+    return m
+
+
+def al_json_text(vals):
+    return "{" + ",".join(f'"{f}":{rs.json_float(x, 64)}' for f, x in zip(al_fields(), vals)) + "}"
+
+
+def json_node_allometric(v, width):
+    """AllometricParams from a document's node (16 f64 fields by serde derive's rules), or None."""
+    nodes = serde_struct(v, al_fields())
+    if nodes is None:
+        return None
+    out = [json_node_float(x, 64) for x in nodes]
+    return None if any(x is None for x in out) else out
+
+
+def al_draws(rng):
+    """Parameter sets: the two presets, and draws mixing the presets' values with zeros, NaN, ±∞ and binades from
+    10⁻³⁰⁰ to 10³⁰⁰."""
+    pool = al_preset("mammalian") + al_preset("avian") + [0.0, -0.0, NAN, INF, -INF, 5e-324, sys.float_info.max]
+    sets = [al_preset("mammalian"), al_preset("avian")]
+    for k in range(10):
+        vals = []
+        for _ in range(16):
+            r = rng.int(0, 2)
+            if r == 0 or k < 4:
+                x = pool[rng.int(0, len(pool) - 1)]
+                vals.append(x if (k >= 4 or math.isfinite(x)) else 1.5)
+            else:
+                vals.append(rng.log_uniform(-300, 300) * (1 if rng.int(0, 1) else -1))
+        sets.append(vals)
+    return sets
+
+
+def allometry_json_rows(m, rng):
+    """AllometricParams' JSON (M2b part 1), both tiers (`json::AllometricParams::…` / `…64::…`, binary64 text in
+    both): the writer, and the reader on each text written, the reordered and sequence forms, an unknown member, an
+    integer field, and refusals (a missing, null, string or out-of-range field; a short sequence)."""
+    fields = al_fields()
+    for d in ("", "64"):
+        for vals in al_draws(rng):
+            text = al_json_text(vals)
+            m.row(f"json::AllometricParams{d}::to_json", "A", [g.f(x) for x in vals], [g.s(text)])
+            parts = [(f, rs.json_float(x, 64)) for f, x in zip(fields, vals)]
+
+            def obj(ps):
+                return "{" + ",".join(f'"{k}":{v}' for k, v in ps) + "}"
+            docs = [text, obj(parts[::-1]), "[" + ",".join(v for _, v in parts) + "]",
+                    obj(parts[:3] + [("wingspan", "[1,{}]")] + parts[3:]), obj(parts[:5] + [(fields[5], "2")] + parts[6:]),
+                    obj(parts[1:]), obj(parts[:7] + [(fields[7], "null")] + parts[8:]),
+                    obj(parts[:9] + [(fields[9], '"1.0"')] + parts[10:]), obj(parts[:2] + [(fields[2], "1e400")] + parts[3:]),
+                    "[" + ",".join(v for _, v in parts[:15]) + "]"]
+            for doc in docs:
+                r = json_read_node(doc.encode(), json_node_allometric, 64)
+                m.row(f"json::AllometricParams{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if r is None else [g.f(x) for x in r])
+
+
+def allometry_debug_rows(both, rng):
+    """BodyPlan's Debug names (shared), and AllometricParams' derived Debug in both tiers (f64 fields in both)."""
+    for k, nm in enumerate(bp_names()):
+        both("Debug<BodyPlan>", [g.i(k)], ("unit", nm))
+    for d in ("", "64"):
+        for vals in al_draws(rng)[:8]:
+            both(f"Debug<AllometricParams{d}>", [g.f(x) for x in vals],
+                 ("struct", "AllometricParams", [(f, ("f64", x)) for f, x in zip(al_fields(), vals)]))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
-           ("joint", joint_rows), ("pose", pose_rows)]
+           ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows)]
 
 
 def outputs():

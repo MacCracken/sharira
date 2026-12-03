@@ -7,11 +7,11 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 38 ported; 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 52 ported, 6 at a later part of their milestone; 11 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
-| `src/allometry.rs` | 14 | 0 | 0 | 0 | 0 | 14 (M2b) |
+| `src/allometry.rs` | 14 | 0 | 8 | 0 | 6 | — |
 | `src/bioenergetics.rs` | 7 | 0 | 0 | 0 | 0 | 7 (M4) |
 | `src/biomechanics.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M5) |
 | `src/body.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M2c) |
@@ -27,15 +27,34 @@
 | `src/morphology.rs` | 11 | 0 | 0 | 0 | 0 | 11 (M2b) |
 | `src/muscle.rs` | 22 | 0 | 0 | 0 | 0 | 22 (M4) |
 | `src/pose.rs` | 8 | 0 | 8 | 0 | 0 | — |
-| `src/preset.rs` | 6 | 0 | 0 | 0 | 0 | 6 (M2b) |
+| `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **38** | **0** | **0** | |
+| **Total** | **242** | **2** | **52** | **0** | **6** | |
+
+## Due at a later part of their milestone
+
+| Rust test | Ported at |
+|---|---|
+| `src/allometry.rs` `allometric_skeleton_biped` | M2b part 2 |
+| `src/allometry.rs` `allometric_skeleton_quadruped` | M2b part 2 |
+| `src/allometry.rs` `generated_skeletons_are_valid` | M2b part 2 |
+| `src/allometry.rs` `invalid_mass_yields_zero_not_nan` | M2b part 2 |
+| `src/allometry.rs` `scale_skeleton_doubles_size` | M2b part 2 |
+| `src/allometry.rs` `scale_skeleton_preserves_hierarchy` | M2b part 2 |
 
 ## Where each is ported
 
 | Rust test | Cyrius test |
 |---|---|
+| `src/allometry.rs` `avian_params_differ_from_mammalian` | `tests/allometry.tcyr` `kleiber_and_birds` |
+| `src/allometry.rs` `heart_rate_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
+| `src/allometry.rs` `mammalian_bone_length_scales` | `tests/allometry.tcyr` `sizes` |
+| `src/allometry.rs` `metabolic_rate_matches_kleiber` | `tests/allometry.tcyr` `kleiber_and_birds` |
+| `src/allometry.rs` `muscle_force_scales_sublinearly` | `tests/allometry.tcyr` `sizes` |
+| `src/allometry.rs` `stride_frequency_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
+| `src/allometry.rs` `walking_speed_reasonable` | `tests/allometry.tcyr` `rates` |
+| `src/allometry.rs` `zero_mass_returns_zero` | `tests/allometry.tcyr` `invalid_masses` |
 | `src/error.rs` `error_display` | `tests/error.tcyr` `error_display` |
 | `src/joint.rs` `axis_clamp_never_panics` | `tests/joint.tcyr` `axis_limits` |
 | `src/joint.rs` `axis_limit_clamp` | `tests/joint.tcyr` `axis_limits` |
@@ -61,6 +80,12 @@
 | `src/pose.rs` `get_unset_returns_identity` | `tests/pose.tcyr` `rest_poses` |
 | `src/pose.rs` `rest_pose_is_identity` | `tests/pose.tcyr` `rest_poses` |
 | `src/pose.rs` `set_and_get_joint` | `tests/pose.tcyr` `joints` |
+| `src/preset.rs` `bipedal_two_legs` | `tests/preset.tcyr` `limbs` |
+| `src/preset.rs` `bird_can_fly` | `tests/preset.tcyr` `movement` |
+| `src/preset.rs` `fish_can_swim` | `tests/preset.tcyr` `movement` |
+| `src/preset.rs` `hexapod_six_legs` | `tests/preset.tcyr` `limbs` |
+| `src/preset.rs` `snake_many_joints` | `tests/preset.tcyr` `joint_counts` |
+| `src/preset.rs` `snake_no_limbs` | `tests/preset.tcyr` `limbs` |
 | `src/skeleton.rs` `bone_count` | `tests/skeleton.tcyr` `lookups` |
 | `src/skeleton.rs` `bone_direction_follows_geometry` | `tests/skeleton.tcyr` `directions` |
 | `src/skeleton.rs` `chain_to_root` | `tests/skeleton.tcyr` `chains` |

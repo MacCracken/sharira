@@ -10927,7 +10927,9 @@ fn shar_joint_type_debug(sb, k): i64 {
 # parameter's name). A float: the f32 tier's `SHAR_<TYPE>_<CTOR>_<PATH>` is the nearest binary32 of the
 # literal's text (a typed f32 global), the f64 tier's `SHAR64_…` the nearest binary64 of the same text, and
 # scripts/gen_f64.py renames the first to the second. An enum variant: its member's value, one `const SHAR_…`.
-# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes.
+# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes. A
+# float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both
+# tiers read under that name.
 
 # Rust: sharira::joint::Joint::human_knee()
 var _SHAR_JOINT_HUMAN_KNEE_NAME = "knee";
@@ -11748,6 +11750,403 @@ fn shar_pose_debug(sb, p: *SharPose, alt, depth): i64 {
     return w + _shar_dbg_struct_end(sb, alt, depth, 1);
 }
 
+# --- preset.cyr ---
+
+# preset.cyr — body plans: sharira 1.2.0's `preset.rs` (M2b part 1). It has no float, so the whole module is shared by
+# both tiers (scripts/gen_f64.py never transforms it): `BodyPlan`'s members, their properties, and their text.
+
+# Rust's `BodyPlan` (`#[non_exhaustive]`): append-only members, never renumbered (ADR 002 row 15).
+enum SharBodyPlan {
+    SHAR_BODY_PLAN_BIPEDAL = 0;
+    SHAR_BODY_PLAN_QUADRUPED = 1;
+    SHAR_BODY_PLAN_HEXAPOD = 2;
+    SHAR_BODY_PLAN_OCTOPOD = 3;
+    SHAR_BODY_PLAN_SERPENTINE = 4;
+    SHAR_BODY_PLAN_AVIAN = 5;
+    SHAR_BODY_PLAN_AQUATIC = 6;
+    SHAR_BODY_PLAN_CENTIPEDE = 7;
+}
+
+# The number of BodyPlan members: every member is in 0 … SHAR_BODY_PLAN_COUNT − 1.
+const SHAR_BODY_PLAN_COUNT = 8;
+
+# The number of locomotion limbs of body plan k: 2 bipedal, 4 quadruped, 6 hexapod, 8 octopod, 0 serpentine, 4 avian
+# (wings and legs), 0 aquatic, 30 centipede; −1 for a value that is no member. Mirrors `BodyPlan::limb_count`.
+#must_use
+#pure
+fn shar_body_plan_limb_count(k): i64 {
+    match k {
+        SHAR_BODY_PLAN_BIPEDAL => { return 2; }
+        SHAR_BODY_PLAN_QUADRUPED => { return 4; }
+        SHAR_BODY_PLAN_HEXAPOD => { return 6; }
+        SHAR_BODY_PLAN_OCTOPOD => { return 8; }
+        SHAR_BODY_PLAN_SERPENTINE => { return 0; }
+        SHAR_BODY_PLAN_AVIAN => { return 4; }
+        SHAR_BODY_PLAN_AQUATIC => { return 0; }
+        SHAR_BODY_PLAN_CENTIPEDE => { return 30; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# 1 when body plan k can fly (avian only), else 0, a value that is no member included. Mirrors `BodyPlan::can_fly`.
+#must_use
+#pure
+fn shar_body_plan_can_fly(k): i64 {
+    if (k == SHAR_BODY_PLAN_AVIAN) { return 1; }
+    return 0;
+}
+
+# 1 when body plan k can swim (aquatic or serpentine), else 0, a value that is no member included. Mirrors
+# `BodyPlan::can_swim`.
+#must_use
+#pure
+fn shar_body_plan_can_swim(k): i64 {
+    if (k == SHAR_BODY_PLAN_AQUATIC || k == SHAR_BODY_PLAN_SERPENTINE) { return 1; }
+    return 0;
+}
+
+# The typical joint count of body plan k (approximate): 20 bipedal, 30 quadruped, 18 hexapod, 24 octopod, 200
+# serpentine, 25 avian, 50 aquatic, 90 centipede; −1 for a value that is no member. Mirrors
+# `BodyPlan::typical_joint_count`.
+#must_use
+#pure
+fn shar_body_plan_typical_joint_count(k): i64 {
+    match k {
+        SHAR_BODY_PLAN_BIPEDAL => { return 20; }
+        SHAR_BODY_PLAN_QUADRUPED => { return 30; }
+        SHAR_BODY_PLAN_HEXAPOD => { return 18; }
+        SHAR_BODY_PLAN_OCTOPOD => { return 24; }
+        SHAR_BODY_PLAN_SERPENTINE => { return 200; }
+        SHAR_BODY_PLAN_AVIAN => { return 25; }
+        SHAR_BODY_PLAN_AQUATIC => { return 50; }
+        SHAR_BODY_PLAN_CENTIPEDE => { return 90; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# ── text ──
+
+# BodyPlan's variant names in declaration order (serde's and Debug's).
+var _SHAR_BODY_PLAN_NAMES = "Bipedal\0Quadruped\0Hexapod\0Octopod\0Serpentine\0Avian\0Aquatic\0Centipede\0";
+
+# Appends body plan k as serde_json writes a unit variant: its name in quotes (`"Avian"`). Returns its length; -1,
+# writing nothing, for a value that is no member. Rust: `serde_json::to_string(&BodyPlan::Avian)`.
+fn shar_body_plan_to_json(sb, k): i64 {
+    return _shar_jw_variant(sb, _SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT, k);
+}
+
+# Reads a BodyPlan document, the n bytes at text: `"Avian"` or `{"Avian":null}` (serde's external tagging), as Ok(the
+# member); Err(SHAR_ERR_DESERIALIZE) for anything else (an unknown name, a number, a wrong case),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had. Rust: `serde_json::from_slice::<BodyPlan>(text)`.
+fn shar_body_plan_from_json(text, n): Result {
+    return _shar_variant_from_json(text, n, _SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT);
+}
+
+# Appends body plan k's derived Debug: its name (`Avian`), in both forms. Returns its length; -1, writing nothing, for
+# a value that is no member. Rust: `format!("{:?}", BodyPlan::Avian)`.
+fn shar_body_plan_debug(sb, k): i64 {
+    return _shar_dbg_variant(sb, _SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT, k);
+}
+
+# --- allometry_data.cyr ---
+
+# sharira — allometry.rs's preset literals
+#
+# GENERATED by scripts/oracle/gen.py from sharira 1.2.0's source (rust-old/, read as text). Do not edit.
+# Regenerate: python3 -I -B scripts/oracle/gen.py --write .
+#
+# Each literal a preset constructor writes, named by its field's path (a nested constructor's argument by its
+# parameter's name). A float: the f32 tier's `SHAR_<TYPE>_<CTOR>_<PATH>` is the nearest binary32 of the
+# literal's text (a typed f32 global), the f64 tier's `SHAR64_…` the nearest binary64 of the same text, and
+# scripts/gen_f64.py renames the first to the second. An enum variant: its member's value, one `const SHAR_…`.
+# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes. A
+# float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both
+# tiers read under that name.
+
+# AllometricParams's 16 field names, NUL-separated, in declaration order (serde's and Debug's).
+var _SHAR_ALLOMETRIC_PARAMS_FIELDS: u8[292] = {
+    98, 111, 110, 101, 95, 108, 101, 110, 103, 116, 104, 95, 99, 111, 101, 102,  # bone_length_coeff
+    102, 0,
+    98, 111, 110, 101, 95, 108, 101, 110, 103, 116, 104, 95, 101, 120, 112, 0,  # bone_length_exp
+    98, 111, 110, 101, 95, 100, 105, 97, 109, 101, 116, 101, 114, 95, 99, 111,  # bone_diameter_coeff
+    101, 102, 102, 0,
+    98, 111, 110, 101, 95, 100, 105, 97, 109, 101, 116, 101, 114, 95, 101, 120,  # bone_diameter_exp
+    112, 0,
+    98, 111, 110, 101, 95, 109, 97, 115, 115, 95, 99, 111, 101, 102, 102, 0,  # bone_mass_coeff
+    98, 111, 110, 101, 95, 109, 97, 115, 115, 95, 101, 120, 112, 0,  # bone_mass_exp
+    109, 117, 115, 99, 108, 101, 95, 102, 111, 114, 99, 101, 95, 99, 111, 101,  # muscle_force_coeff
+    102, 102, 0,
+    109, 117, 115, 99, 108, 101, 95, 102, 111, 114, 99, 101, 95, 101, 120, 112,  # muscle_force_exp
+    0,
+    115, 116, 114, 105, 100, 101, 95, 108, 101, 110, 103, 116, 104, 95, 99, 111,  # stride_length_coeff
+    101, 102, 102, 0,
+    115, 116, 114, 105, 100, 101, 95, 108, 101, 110, 103, 116, 104, 95, 101, 120,  # stride_length_exp
+    112, 0,
+    115, 116, 114, 105, 100, 101, 95, 102, 114, 101, 113, 117, 101, 110, 99, 121,  # stride_frequency_coeff
+    95, 99, 111, 101, 102, 102, 0,
+    115, 116, 114, 105, 100, 101, 95, 102, 114, 101, 113, 117, 101, 110, 99, 121,  # stride_frequency_exp
+    95, 101, 120, 112, 0,
+    104, 101, 97, 114, 116, 95, 114, 97, 116, 101, 95, 99, 111, 101, 102, 102,  # heart_rate_coeff
+    0,
+    104, 101, 97, 114, 116, 95, 114, 97, 116, 101, 95, 101, 120, 112, 0,  # heart_rate_exp
+    109, 101, 116, 97, 98, 111, 108, 105, 99, 95, 114, 97, 116, 101, 95, 99,  # metabolic_rate_coeff
+    111, 101, 102, 102, 0,
+    109, 101, 116, 97, 98, 111, 108, 105, 99, 95, 114, 97, 116, 101, 95, 101,  # metabolic_rate_exp
+    120, 112, 0,
+};
+const _SHAR_ALLOMETRIC_PARAMS_NFIELDS = 16;
+
+# Rust: sharira::allometry::AllometricParams::mammalian()
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_LENGTH_COEFF: f64 = 0.3;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_LENGTH_EXP: f64 = 0.33;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_DIAMETER_COEFF: f64 = 0.012;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_DIAMETER_EXP: f64 = 0.36;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_MASS_COEFF: f64 = 0.061;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_MASS_EXP: f64 = 1.09;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_MUSCLE_FORCE_COEFF: f64 = 300.0;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_MUSCLE_FORCE_EXP: f64 = 0.67;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_LENGTH_COEFF: f64 = 1.1;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_LENGTH_EXP: f64 = 0.38;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_FREQUENCY_COEFF: f64 = 1.0;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_FREQUENCY_EXP: f64 = -0.17;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_HEART_RATE_COEFF: f64 = 241.0;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_HEART_RATE_EXP: f64 = -0.25;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_METABOLIC_RATE_COEFF: f64 = 3.5;
+var SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_METABOLIC_RATE_EXP: f64 = 0.75;
+
+# Rust: sharira::allometry::AllometricParams::avian()
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_LENGTH_COEFF: f64 = 0.25;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_LENGTH_EXP: f64 = 0.33;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_DIAMETER_COEFF: f64 = 0.01;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_DIAMETER_EXP: f64 = 0.34;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_MASS_COEFF: f64 = 0.05;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_MASS_EXP: f64 = 1.07;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_MUSCLE_FORCE_COEFF: f64 = 250.0;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_MUSCLE_FORCE_EXP: f64 = 0.67;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_LENGTH_COEFF: f64 = 1.5;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_LENGTH_EXP: f64 = 0.35;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_FREQUENCY_COEFF: f64 = 5.0;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_FREQUENCY_EXP: f64 = -0.2;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_HEART_RATE_COEFF: f64 = 480.0;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_HEART_RATE_EXP: f64 = -0.23;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_METABOLIC_RATE_COEFF: f64 = 4.1;
+var SHAR64_ALLOMETRIC_PARAMS_AVIAN_METABOLIC_RATE_EXP: f64 = 0.72;
+
+# --- allometry.cyr ---
+
+# allometry.cyr — allometric scaling: sharira 1.2.0's `allometry.rs` (M2b part 1: `AllometricParams`).
+#
+# **An f64 island.** 1.2.0 computes its power laws in f64, so `SharAllometricParams` holds 16 f64 fields in both tiers,
+# a coefficient and an exponent for each of eight predictors (`Y = coeff × mass^exp`), and the predictors return f64.
+# The island calls the f64 tier's own names (`_shar64_cr_pow`, `_shar64_is_finite`, the `SHAR64_*` data), which
+# scripts/gen_f64.py never renames, so it reads the same in both tiers. pow is correctly rounded (kimiya's), so a
+# predictor's value is the accurate `coeff × mass^exp` rounded twice, as Rust's text computes it: the power, then the
+# product. A mass that is not positive and finite gives 0.
+#
+# The presets' 32 literals and the field names come from src/allometry_data.cyr, generated from allometry.rs's text.
+#
+# The f64 tier (`shar64_allometric_params_*`, `Shar64AllometricParams`) is generated from this file by
+# scripts/gen_f64.py.
+
+struct SharAllometricParams {
+    bone_length_coeff: f64;
+    bone_length_exp: f64;
+    bone_diameter_coeff: f64;
+    bone_diameter_exp: f64;
+    bone_mass_coeff: f64;
+    bone_mass_exp: f64;
+    muscle_force_coeff: f64;
+    muscle_force_exp: f64;
+    stride_length_coeff: f64;
+    stride_length_exp: f64;
+    stride_frequency_coeff: f64;
+    stride_frequency_exp: f64;
+    heart_rate_coeff: f64;
+    heart_rate_exp: f64;
+    metabolic_rate_coeff: f64;
+    metabolic_rate_exp: f64;
+}
+
+# ── presets ──
+
+# Writes the standard mammalian scaling (McMahon 1975, Alexander 2003) into *out: bone length 0.30 × M^0.33, diameter
+# 0.012 × M^0.36, bone mass 0.061 × M^1.09, muscle force 300 × M^0.67, stride length 1.1 × M^0.38, stride frequency
+# 1.0 × M^−0.17, heart rate 241 × M^−0.25, metabolic rate 3.5 × M^0.75 (Kleiber). Mirrors
+# `AllometricParams::mammalian`.
+fn shar_allometric_params_mammalian(out: *SharAllometricParams) {
+    out.bone_length_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_LENGTH_COEFF;
+    out.bone_length_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_LENGTH_EXP;
+    out.bone_diameter_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_DIAMETER_COEFF;
+    out.bone_diameter_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_DIAMETER_EXP;
+    out.bone_mass_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_MASS_COEFF;
+    out.bone_mass_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_MASS_EXP;
+    out.muscle_force_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_MUSCLE_FORCE_COEFF;
+    out.muscle_force_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_MUSCLE_FORCE_EXP;
+    out.stride_length_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_LENGTH_COEFF;
+    out.stride_length_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_LENGTH_EXP;
+    out.stride_frequency_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_FREQUENCY_COEFF;
+    out.stride_frequency_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_STRIDE_FREQUENCY_EXP;
+    out.heart_rate_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_HEART_RATE_COEFF;
+    out.heart_rate_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_HEART_RATE_EXP;
+    out.metabolic_rate_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_METABOLIC_RATE_COEFF;
+    out.metabolic_rate_exp = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_METABOLIC_RATE_EXP;
+    return 0;
+}
+
+# Writes avian scaling (different exponents for flight biomechanics) into *out: bone length 0.25 × M^0.33, diameter
+# 0.010 × M^0.34, bone mass 0.050 × M^1.07, muscle force 250 × M^0.67, stride length 1.5 × M^0.35, stride frequency
+# 5.0 × M^−0.20, heart rate 480 × M^−0.23, metabolic rate 4.1 × M^0.72. Mirrors `AllometricParams::avian`.
+fn shar_allometric_params_avian(out: *SharAllometricParams) {
+    out.bone_length_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_LENGTH_COEFF;
+    out.bone_length_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_LENGTH_EXP;
+    out.bone_diameter_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_DIAMETER_COEFF;
+    out.bone_diameter_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_DIAMETER_EXP;
+    out.bone_mass_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_MASS_COEFF;
+    out.bone_mass_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_BONE_MASS_EXP;
+    out.muscle_force_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_MUSCLE_FORCE_COEFF;
+    out.muscle_force_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_MUSCLE_FORCE_EXP;
+    out.stride_length_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_LENGTH_COEFF;
+    out.stride_length_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_LENGTH_EXP;
+    out.stride_frequency_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_FREQUENCY_COEFF;
+    out.stride_frequency_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_STRIDE_FREQUENCY_EXP;
+    out.heart_rate_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_HEART_RATE_COEFF;
+    out.heart_rate_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_HEART_RATE_EXP;
+    out.metabolic_rate_coeff = SHAR64_ALLOMETRIC_PARAMS_AVIAN_METABOLIC_RATE_COEFF;
+    out.metabolic_rate_exp = SHAR64_ALLOMETRIC_PARAMS_AVIAN_METABOLIC_RATE_EXP;
+    return 0;
+}
+
+# Writes the default parameters, the mammalian ones, into *out. Mirrors `AllometricParams::default`.
+fn shar_allometric_params_default(out: *SharAllometricParams) {
+    return shar_allometric_params_mammalian(out);
+}
+
+# ── predictors ──
+
+# `coeff × mass_kg^ex`, or 0 for a mass that is not positive and finite (NaN, ±∞, ±0, negative). Mirrors 1.2.0's
+# private `AllometricParams::scale`.
+#must_use
+fn _shar_allometric_scale(coeff: f64, ex: f64, mass_kg: f64): f64 {
+    var zero: f64 = 0.0;
+    if (_shar64_is_finite(mass_kg) == 0 || mass_kg <= zero) { return zero; }
+    var pw: f64 = _shar64_cr_pow(mass_kg, ex);
+    var r: f64 = coeff * pw;
+    return r;
+}
+
+# The predicted bone length (m) for a body mass (kg). Mirrors `AllometricParams::bone_length`.
+#must_use
+fn shar_allometric_params_bone_length(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.bone_length_coeff;
+    var e: f64 = p.bone_length_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted bone diameter (m) for a body mass (kg). Mirrors `AllometricParams::bone_diameter`.
+#must_use
+fn shar_allometric_params_bone_diameter(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.bone_diameter_coeff;
+    var e: f64 = p.bone_diameter_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted total bone mass (kg) for a body mass (kg). Mirrors `AllometricParams::bone_mass`.
+#must_use
+fn shar_allometric_params_bone_mass(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.bone_mass_coeff;
+    var e: f64 = p.bone_mass_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted maximum muscle force (N) for a body mass (kg). Mirrors `AllometricParams::muscle_force`.
+#must_use
+fn shar_allometric_params_muscle_force(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.muscle_force_coeff;
+    var e: f64 = p.muscle_force_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted stride length (m) at a walk for a body mass (kg). Mirrors `AllometricParams::stride_length`.
+#must_use
+fn shar_allometric_params_stride_length(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.stride_length_coeff;
+    var e: f64 = p.stride_length_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted stride frequency (Hz) at a walk for a body mass (kg). Mirrors `AllometricParams::stride_frequency`.
+#must_use
+fn shar_allometric_params_stride_frequency(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.stride_frequency_coeff;
+    var e: f64 = p.stride_frequency_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted resting heart rate (beats/min) for a body mass (kg). Mirrors `AllometricParams::heart_rate`.
+#must_use
+fn shar_allometric_params_heart_rate(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.heart_rate_coeff;
+    var e: f64 = p.heart_rate_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted basal metabolic rate (W) for a body mass (kg); the mammalian preset's is Kleiber's law,
+# 3.5 × M^0.75. Mirrors `AllometricParams::metabolic_rate`.
+#must_use
+fn shar_allometric_params_metabolic_rate(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var c: f64 = p.metabolic_rate_coeff;
+    var e: f64 = p.metabolic_rate_exp;
+    var r: f64 = _shar_allometric_scale(c, e, mass_kg);
+    return r;
+}
+
+# The predicted walking speed (m/s) for a body mass (kg): stride length × stride frequency. Mirrors
+# `AllometricParams::walking_speed`.
+#must_use
+fn shar_allometric_params_walking_speed(p: *SharAllometricParams, mass_kg: f64): f64 {
+    var l: f64 = shar_allometric_params_stride_length(p, mass_kg);
+    var f: f64 = shar_allometric_params_stride_frequency(p, mass_kg);
+    var r: f64 = l * f;
+    return r;
+}
+
+# ── text ──
+#
+# JSON as serde_json writes and reads the derive (D6, ADR 004): the 16 fields in declaration order, each an f64 in
+# serde_json's text (`{"bone_length_coeff":0.3,"bone_length_exp":0.33,…}`) in both tiers, a NaN or infinite field
+# `null` (which no reader takes back, as serde's). The reader takes serde's map form (any order, unknown members
+# skipped, a repeated or missing field refused) or its sequence form. Debug is the derive's: `AllometricParams {
+# bone_length_coeff: 0.3, … }`.
+
+# Appends the parameters as serde_json writes AllometricParams. Returns its length. Rust:
+# `serde_json::to_string(&params)`.
+fn shar_allometric_params_to_json(sb, p: *SharAllometricParams): i64 {
+    return _shar64_jw_fields(sb, p, _SHAR_ALLOMETRIC_PARAMS_NFIELDS, &_SHAR_ALLOMETRIC_PARAMS_FIELDS);
+}
+
+# Reads an AllometricParams document, the n bytes at text, into *out: Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document
+# serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY) when its tree can't be had; *out is then untouched. Rust:
+# `serde_json::from_slice::<AllometricParams>(text)`.
+fn shar_allometric_params_from_json(text, n, out: *SharAllometricParams): Result {
+    return _shar64_fields_from_json(text, n, out, _SHAR_ALLOMETRIC_PARAMS_NFIELDS, &_SHAR_ALLOMETRIC_PARAMS_FIELDS);
+}
+
+# Appends the derived Debug of the parameters at depth: `AllometricParams { bone_length_coeff: 0.3, … }`; alternate,
+# each field on its own line. Returns its length. Rust: `format!("{:?}", params)`.
+fn shar_allometric_params_debug(sb, p: *SharAllometricParams, alt, depth): i64 {
+    var names = &_SHAR_ALLOMETRIC_PARAMS_FIELDS;
+    return _shar64_dbg_fields(sb, alt, depth, "AllometricParams", p, _SHAR_ALLOMETRIC_PARAMS_NFIELDS, names);
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -12035,4 +12434,13 @@ fn _shar_pose_at(base, i): *SharPose {
 #pure
 fn _shar_pose_slots_at(p): *SharArray {
     return p + 0;
+}
+
+# SharAllometricParams: 128 bytes.
+
+# The address of record i of a strided SharAllometricParams array at base (D8).
+#must_use
+#pure
+fn _shar_allometric_params_at(base, i): *SharAllometricParams {
+    return base + i * 128;
 }

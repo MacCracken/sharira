@@ -51,7 +51,10 @@ rust for time being".
    benches into `src/f64/` and their f64 twins.
    - It relies on the f32 conventions in `CLAUDE.md`: literals through `f32_from` or typed floats, results as bits
      in an `i64`, transcendentals through `_shar_cr_<fn>f`, widening only in the shims, and the f64 islands written as
-     f64.
+     f64. *(As built, M2b part 1: the first island is allometry's `AllometricParams`. Its struct keeps f64 fields in
+     both tiers and is renamed `Shar64AllometricParams` in the f64 tier like any tier struct; its code calls only
+     names the transform keeps (`_shar64_cr_pow`, `SHAR64_*`), so both tiers compute the same binary64 values; and a
+     preset's f64 literal is generated once, as `SHAR64_…`, for both.)*
    - Anything it cannot express is a hand-written function in its exception list. *(As built, M1b part 1: the one
      such case, glam's `acos_approx`, is a helper pair in `src/mathx.cyr`, which the transform reaches by renaming,
      so the list is empty; ADR 006 decision 4.)*

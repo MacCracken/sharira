@@ -7,7 +7,9 @@
 # parameter's name). A float: the f32 tier's `SHAR_<TYPE>_<CTOR>_<PATH>` is the nearest binary32 of the
 # literal's text (a typed f32 global), the f64 tier's `SHAR64_…` the nearest binary64 of the same text, and
 # scripts/gen_f64.py renames the first to the second. An enum variant: its member's value, one `const SHAR_…`.
-# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes.
+# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes. A
+# float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both
+# tiers read under that name.
 
 # Rust: sharira::joint::Joint::human_knee()
 var _SHAR_JOINT_HUMAN_KNEE_NAME = "knee";

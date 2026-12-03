@@ -31,7 +31,7 @@ root = Path(sys.argv[1]).resolve()
 check = "--check" in sys.argv[2:]
 out_path = root / "docs/development/rust-test-ledger.md"
 
-PORTED = ["error", "logging", "skeleton", "joint", "pose"]
+PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry"]
 MILESTONE = {
     "error": "M1a", "logging": "M1a",
     "skeleton": "M2a", "joint": "M2a", "pose": "M2a",
@@ -45,6 +45,12 @@ MILESTONE = {
 }
 # Due tests a later part of their milestone ports, with that part (a stale entry is an error).
 LATER = {
+    ("src/allometry.rs", "scale_skeleton_doubles_size"): "M2b part 2",
+    ("src/allometry.rs", "scale_skeleton_preserves_hierarchy"): "M2b part 2",
+    ("src/allometry.rs", "allometric_skeleton_biped"): "M2b part 2",
+    ("src/allometry.rs", "allometric_skeleton_quadruped"): "M2b part 2",
+    ("src/allometry.rs", "invalid_mass_yields_zero_not_nan"): "M2b part 2",
+    ("src/allometry.rs", "generated_skeletons_are_valid"): "M2b part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

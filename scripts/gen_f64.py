@@ -59,7 +59,7 @@ BUILD = "--build" in sys.argv
 # src/layout_data.cyr is not one: it holds the f32 tier's address helpers, whose twins are src/f64/layout_data.cyr
 # (layout.py's); src/layout_shared_data.cyr holds the shared structs' helpers.
 SHARED = {"main", "constants", "crmath", "crmath_data", "crf32", "mathx", "str_debug_data", "error", "logging",
-          "json", "fmtf", "debug", "layout_shared_data", "owned"}
+          "json", "fmtf", "debug", "layout_shared_data", "owned", "preset"}
 # Files under src/f64/ and tests/f64/ another generator owns: scripts/oracle/layout.py writes the f64 tier's address
 # helpers and their layout test.
 OWNED_ELSEWHERE = {os.path.join("src", "f64", "layout_data.cyr"), os.path.join("tests", "f64", "layout.tcyr")}

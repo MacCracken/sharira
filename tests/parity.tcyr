@@ -74,12 +74,16 @@ include "src/joint_data.cyr"
 include "src/joint.cyr"
 include "src/pose_shared.cyr"
 include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
 include "src/f64/skeleton.cyr"
 include "src/f64/joint.cyr"
 include "src/f64/pose.cyr"
+include "src/f64/allometry.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -544,6 +548,24 @@ fn _par_json(fp, fl): i64 {
         if (pk % 100 == 2) { return rp; }
         return _par_text(sb, rp);
     }
+    if (_par_eq(fp, fl, "json::BodyPlan::to_json") == 1) {
+        return _par_text(sb, shar_body_plan_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "json::BodyPlan::from_json") == 1) {
+        var lbp[8];
+        var bpp = _par_in_bytes(0, &lbp);
+        if (bpp == 0) { return 0 - 1; }
+        var tb, vb = shar_body_plan_from_json(bpp, load64(&lbp));
+        if (tb == Err) { _par_got_err(vb); } else { _par_got_i(vb); }
+        return 1;
+    }
+    var ak = _par_altext_kind(fp, fl);
+    if (ak > 0) {
+        var ra = 0;
+        if (ak > 100) { ra = _par_altext64(sb, ak - 100, 0); } else { ra = _par_altext32(sb, ak, 0); }
+        if (ak % 100 == 2) { return ra; }
+        return _par_text(sb, ra);
+    }
     return _par_json_read(fp, fl);
 }
 
@@ -602,6 +624,10 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var pk = _par_ptext_kind(fp, fl);
     if (pk > 100) { return _par_ptext64(sb, pk - 100, alt); }
     if (pk > 0) { return _par_ptext32(sb, pk, alt); }
+    if (_par_eq(fp, fl, "Debug<BodyPlan>") == 1) { return shar_body_plan_debug(sb, _par_in(0)); }
+    var ak = _par_altext_kind(fp, fl);
+    if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
+    if (ak > 0) { return _par_altext32(sb, ak, alt); }
     if (_par_eq(fp, fl, "Debug<[f32; 3]>") == 1 || _par_eq(fp, fl, "Debug<Vec<f32>>") == 1) {
         return _shar_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 0), _par_in_n);
     }
@@ -2544,6 +2570,243 @@ fn _par_pose(fp, fl): i64 {
     return r;
 }
 
+# ── preset and allometry rows (M2b part 1: src/preset.cyr, src/allometry.cyr and its generated twin) ──────────
+
+# Stores x into the n binary64 fields at p.
+fn _par_fill64(p, n, x) {
+    var j = 0;
+    while (j < n) {
+        store64(p + j * 8, x);
+        j = j + 1;
+    }
+    return 0;
+}
+
+# One `preset` row: a BodyPlan property of a member (or of a value that is none).
+fn _par_preset(fp, fl): i64 {
+    if (_par_in_n != 1) { return 0 - 1; }
+    var k = _par_in(0);
+    if (_par_eq(fp, fl, "BodyPlan::limb_count") == 1) { _par_got_i(shar_body_plan_limb_count(k)); return 1; }
+    if (_par_eq(fp, fl, "BodyPlan::can_fly") == 1) { _par_got_i(shar_body_plan_can_fly(k)); return 1; }
+    if (_par_eq(fp, fl, "BodyPlan::can_swim") == 1) { _par_got_i(shar_body_plan_can_swim(k)); return 1; }
+    if (_par_eq(fp, fl, "BodyPlan::typical_joint_count") == 1) {
+        _par_got_i(shar_body_plan_typical_joint_count(k));
+        return 1;
+    }
+    return 0;
+}
+
+# The AllometricParams row fp names, after its type (`AllometricParams::` or `AllometricParams64::`, the latter adding
+# 100): 0 … 7 a predictor in declaration order, 8 walking_speed, 9 / 10 / 11 mammalian / avian / default; -1 for
+# another row.
+fn _par_al_kind(fp, fl): i64 {
+    if (fl < 18 || memeq(fp, "AllometricParams", 16) != 1) { return 0 - 1; }
+    var p = fp + 16;
+    var n = fl - 16;
+    var t = 0;
+    if (n >= 2 && memeq(p, "64", 2) == 1) {
+        t = 100;
+        p = p + 2;
+        n = n - 2;
+    }
+    if (n < 3 || memeq(p, "::", 2) != 1) { return 0 - 1; }
+    p = p + 2;
+    n = n - 2;
+    if (_par_eq(p, n, "bone_length") == 1) { return t; }
+    if (_par_eq(p, n, "bone_diameter") == 1) { return t + 1; }
+    if (_par_eq(p, n, "bone_mass") == 1) { return t + 2; }
+    if (_par_eq(p, n, "muscle_force") == 1) { return t + 3; }
+    if (_par_eq(p, n, "stride_length") == 1) { return t + 4; }
+    if (_par_eq(p, n, "stride_frequency") == 1) { return t + 5; }
+    if (_par_eq(p, n, "heart_rate") == 1) { return t + 6; }
+    if (_par_eq(p, n, "metabolic_rate") == 1) { return t + 7; }
+    if (_par_eq(p, n, "walking_speed") == 1) { return t + 8; }
+    if (_par_eq(p, n, "mammalian") == 1) { return t + 9; }
+    if (_par_eq(p, n, "avian") == 1) { return t + 10; }
+    if (_par_eq(p, n, "default") == 1) { return t + 11; }
+    return 0 - 1;
+}
+
+# Sets predictor k's coefficient and exponent fields (0 … 7, AllometricParams' declaration order) of the parameters
+# at p, by name, so a predictor reading another field reads the NaN the row put there.
+fn _par_al32_pair(p: *SharAllometricParams, k, c: f64, e: f64) {
+    match k {
+        0 => { p.bone_length_coeff = c; p.bone_length_exp = e; }
+        1 => { p.bone_diameter_coeff = c; p.bone_diameter_exp = e; }
+        2 => { p.bone_mass_coeff = c; p.bone_mass_exp = e; }
+        3 => { p.muscle_force_coeff = c; p.muscle_force_exp = e; }
+        4 => { p.stride_length_coeff = c; p.stride_length_exp = e; }
+        5 => { p.stride_frequency_coeff = c; p.stride_frequency_exp = e; }
+        6 => { p.heart_rate_coeff = c; p.heart_rate_exp = e; }
+        _ => { p.metabolic_rate_coeff = c; p.metabolic_rate_exp = e; }
+    }
+    return 0;
+}
+
+# Predictor k (0 … 7, then 8 walking_speed) of the parameters at p for mass m.
+fn _par_al32_pred(p: *SharAllometricParams, k, m: f64): f64 {
+    var r: f64 = 0.0;
+    match k {
+        0 => { r = shar_allometric_params_bone_length(p, m); }
+        1 => { r = shar_allometric_params_bone_diameter(p, m); }
+        2 => { r = shar_allometric_params_bone_mass(p, m); }
+        3 => { r = shar_allometric_params_muscle_force(p, m); }
+        4 => { r = shar_allometric_params_stride_length(p, m); }
+        5 => { r = shar_allometric_params_stride_frequency(p, m); }
+        6 => { r = shar_allometric_params_heart_rate(p, m); }
+        7 => { r = shar_allometric_params_metabolic_rate(p, m); }
+        _ => { r = shar_allometric_params_walking_speed(p, m); }
+    }
+    return r;
+}
+
+# One f32-tier AllometricParams row, k from _par_al_kind (below 100).
+fn _par_al32(k): i64 {
+    var p: SharAllometricParams;
+    if (k >= 9) {
+        if (_par_in_n != 0) { return 0 - 1; }
+        if (k == 9) { shar_allometric_params_mammalian(&p); }
+        if (k == 10) { shar_allometric_params_avian(&p); }
+        if (k == 11) { shar_allometric_params_default(&p); }
+        _par_vout64(&p, 16);
+        return 1;
+    }
+    var z: f64 = 0.0;
+    var nan: f64 = z / z;
+    _par_fill64(&p, 16, nan);
+    var m: f64 = 0.0;
+    if (k == 8) {
+        if (_par_in_n != 5) { return 0 - 1; }
+        _par_al32_pair(&p, 4, _par_in(0), _par_in(1));
+        _par_al32_pair(&p, 5, _par_in(2), _par_in(3));
+        m = _par_in(4);
+    } else {
+        if (_par_in_n != 3) { return 0 - 1; }
+        _par_al32_pair(&p, k, _par_in(0), _par_in(1));
+        m = _par_in(2);
+    }
+    var r: f64 = _par_al32_pred(&p, k, m);
+    _par_got_f(r);
+    return 1;
+}
+
+# One f32-tier AllometricParams text row: 1 the writer, 2 the reader, 3 Debug.
+fn _par_altext32(sb, which, alt): i64 {
+    var p: SharAllometricParams;
+    if (which != 2) {
+        if (_par_in_n != 16) { return 0 - 1; }
+        _par_vin64(&p, 0, 16);
+        if (which == 1) { return shar_allometric_params_to_json(sb, &p); }
+        return shar_allometric_params_debug(sb, &p, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var t, e = shar_allometric_params_from_json(dp, load64(&lw), &p);
+    if (t == Err) { _par_got_err(e); } else { _par_vout64(&p, 16); }
+    return 1;
+}
+
+# Sets predictor k's coefficient and exponent fields (0 … 7, AllometricParams' declaration order) of the parameters
+# at p, by name, so a predictor reading another field reads the NaN the row put there.
+fn _par_al64_pair(p: *Shar64AllometricParams, k, c: f64, e: f64) {
+    match k {
+        0 => { p.bone_length_coeff = c; p.bone_length_exp = e; }
+        1 => { p.bone_diameter_coeff = c; p.bone_diameter_exp = e; }
+        2 => { p.bone_mass_coeff = c; p.bone_mass_exp = e; }
+        3 => { p.muscle_force_coeff = c; p.muscle_force_exp = e; }
+        4 => { p.stride_length_coeff = c; p.stride_length_exp = e; }
+        5 => { p.stride_frequency_coeff = c; p.stride_frequency_exp = e; }
+        6 => { p.heart_rate_coeff = c; p.heart_rate_exp = e; }
+        _ => { p.metabolic_rate_coeff = c; p.metabolic_rate_exp = e; }
+    }
+    return 0;
+}
+
+# Predictor k (0 … 7, then 8 walking_speed) of the parameters at p for mass m.
+fn _par_al64_pred(p: *Shar64AllometricParams, k, m: f64): f64 {
+    var r: f64 = 0.0;
+    match k {
+        0 => { r = shar64_allometric_params_bone_length(p, m); }
+        1 => { r = shar64_allometric_params_bone_diameter(p, m); }
+        2 => { r = shar64_allometric_params_bone_mass(p, m); }
+        3 => { r = shar64_allometric_params_muscle_force(p, m); }
+        4 => { r = shar64_allometric_params_stride_length(p, m); }
+        5 => { r = shar64_allometric_params_stride_frequency(p, m); }
+        6 => { r = shar64_allometric_params_heart_rate(p, m); }
+        7 => { r = shar64_allometric_params_metabolic_rate(p, m); }
+        _ => { r = shar64_allometric_params_walking_speed(p, m); }
+    }
+    return r;
+}
+
+# One f64-tier AllometricParams row, k from _par_al_kind (the f64 tier's, less 100).
+fn _par_al64(k): i64 {
+    var p: Shar64AllometricParams;
+    if (k >= 9) {
+        if (_par_in_n != 0) { return 0 - 1; }
+        if (k == 9) { shar64_allometric_params_mammalian(&p); }
+        if (k == 10) { shar64_allometric_params_avian(&p); }
+        if (k == 11) { shar64_allometric_params_default(&p); }
+        _par_vout64(&p, 16);
+        return 1;
+    }
+    var z: f64 = 0.0;
+    var nan: f64 = z / z;
+    _par_fill64(&p, 16, nan);
+    var m: f64 = 0.0;
+    if (k == 8) {
+        if (_par_in_n != 5) { return 0 - 1; }
+        _par_al64_pair(&p, 4, _par_in(0), _par_in(1));
+        _par_al64_pair(&p, 5, _par_in(2), _par_in(3));
+        m = _par_in(4);
+    } else {
+        if (_par_in_n != 3) { return 0 - 1; }
+        _par_al64_pair(&p, k, _par_in(0), _par_in(1));
+        m = _par_in(2);
+    }
+    var r: f64 = _par_al64_pred(&p, k, m);
+    _par_got_f(r);
+    return 1;
+}
+
+# One f64-tier AllometricParams text row: 1 the writer, 2 the reader, 3 Debug.
+fn _par_altext64(sb, which, alt): i64 {
+    var p: Shar64AllometricParams;
+    if (which != 2) {
+        if (_par_in_n != 16) { return 0 - 1; }
+        _par_vin64(&p, 0, 16);
+        if (which == 1) { return shar64_allometric_params_to_json(sb, &p); }
+        return shar64_allometric_params_debug(sb, &p, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var t, e = shar64_allometric_params_from_json(dp, load64(&lw), &p);
+    if (t == Err) { _par_got_err(e); } else { _par_vout64(&p, 16); }
+    return 1;
+}
+
+# One `allometry` row.
+fn _par_allometry(fp, fl): i64 {
+    var k = _par_al_kind(fp, fl);
+    if (k < 0) { return 0; }
+    if (k >= 100) { return _par_al64(k - 100); }
+    return _par_al32(k);
+}
+
+# The AllometricParams text row fp names: 1 / 2 the writer / reader, 3 Debug, plus 100 for the f64 tier's; 0 for
+# another row.
+fn _par_altext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::AllometricParams::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::AllometricParams::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "Debug<AllometricParams>") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::AllometricParams64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::AllometricParams64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "Debug<AllometricParams64>") == 1) { return 103; }
+    return 0;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -2564,6 +2827,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "skeleton") == 1) { return _par_skeleton(fp, fl); }
     if (_par_eq(mp, ml, "joint") == 1) { return _par_joint(fp, fl); }
     if (_par_eq(mp, ml, "pose") == 1) { return _par_pose(fp, fl); }
+    if (_par_eq(mp, ml, "preset") == 1) { return _par_preset(fp, fl); }
+    if (_par_eq(mp, ml, "allometry") == 1) { return _par_allometry(fp, fl); }
     return 0;
 }
 

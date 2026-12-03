@@ -1384,3 +1384,75 @@ is twenty `slerp`s, each with three correctly rounded sines (`docs/benchmarks-ru
 
 **The gates:** every step exits 0 in 411 s, with the same parity line on all four runs (209,177 rows); coverage 258
 of 258. The PE step lost its output's tail once and passed on the rerun.
+
+## 23. M2b part 1: body plans and allometric parameters (2026-12-03)
+
+**The port.** Two modules, three files:
+
+- `src/preset.cyr`, all of preset.rs. `BodyPlan` has no float, so the module is shared by both tiers (gen_f64.py's
+  `SHARED`): its eight append-only members, `limb_count`, `can_fly`, `can_swim` and `typical_joint_count`, and its
+  text (`"Avian"` or `{"Avian":null}`, Debug `Avian`). A value that is no member gives −1 or false, and its writers
+  return −1, writing nothing. preset.rs has no bone tables, despite the plan's M2b row: allometric_skeleton builds
+  its bones in code (part 2).
+- `src/allometry.cyr`, allometry.rs's `AllometricParams`: the mammalian and avian presets, `Default` (the mammalian
+  one), the eight predictors, `walking_speed`, and the text. `scale_skeleton` and `allometric_skeleton` are part 2.
+- `src/allometry_data.cyr`, generated: the presets' 32 literals and the 16 field names.
+
+**The first f64 island.** 1.2.0 declares `AllometricParams`' fields and its predictors f64, so the f32 tier keeps them
+f64 (ADR 005 decision 1). The island calls the f64 tier's own names (`_shar64_cr_pow`, `_shar64_is_finite`, the
+`SHAR64_*` data), which the transform never renames, so `src/f64/allometry.cyr` differs from its source only in the
+`shar64_` / `Shar64` renaming: both tiers compute the same binary64 values, and the f64 tier's rows
+(`AllometricParams64::…`) give the same outputs as the f32 tier's. Two generator changes support it:
+
+- `gen.py`'s preset data gives a float in a field Rust declares `f64` only its `SHAR64_…` constant, the nearest
+  binary64 of the literal, which both tiers read under that name;
+- a field-name list too long for one source line (lint's 120 columns; Cyrius joins no adjacent string literals and
+  has no line splice) is a generated `u8[N]` array in the data file, as rasayan's `name_blob` writes it
+  (`MODULE_FIELDS`). `src/json.cyr`'s and `src/debug.cyr`'s f64 struct helpers take it as is.
+
+**The predictors.** `scale` gives 0 for a mass that is not positive and finite, and otherwise `coeff × mass^exp`:
+`_shar64_cr_pow` (correctly rounded) and then the product, each rounded once, the order of Rust's text. The model
+(`al_scale`) is MPFR's pow at 53 bits and a binary64 product, and reads from allometry.rs both each predictor's two
+fields and `Default`'s choice of preset, so a predictor that read the wrong field would fail its rows.
+
+**Rows**, class A, all ok on the first run (the corpus is 215,087):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `BodyPlan::limb_count` / `can_fly` / `can_swim` / `typical_joint_count` (shared; −1 … 9) | 11 each | — |
+| `AllometricParams::mammalian` / `avian` / `default` | 1 each | 1 each |
+| each of the eight predictors: both presets' pairs over 50 masses, and 3 drawn and 10 edge pairs over 17 | 321 each | 321 each |
+| `walking_speed` (two presets, two draws, 50 masses) | 200 | 200 |
+| `json::BodyPlan::to_json` / `from_json` (shared) | 8 / 28 | — |
+| `json::AllometricParams::to_json` / `from_json` | 12 / 120 | 12 / 120 |
+| `Debug<BodyPlan>` (shared), `Debug<AllometricParams>` | 8, 8 | 8 |
+
+The masses are the Rust tests' and the bench's, five f32 masses widened (bhava hands the bridge's Kleiber law an f32,
+M6), 20 drawn over 10⁻³ … 10⁴ kg, and the edges ±0, −1, −5, ±NaN, ±∞, the least subnormal and normal, the largest
+finite, 10³⁰⁰ and 10⁻³⁰⁰. The edge pairs take a zero, negative, NaN or infinite coefficient and a zero, NaN, ±1000
+or ±∞ exponent. A predictor row sets only its own two fields and leaves the other fourteen NaN.
+
+**It bites.** Seven mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| a centipede's limb count 3 | 1 |
+| `can_swim` without the serpentine | 1 |
+| `scale`'s guard `mass <= 0` as `< 0` (a zero mass reaches pow) | 32 |
+| `heart_rate` reading the metabolic exponent | 494 |
+| `walking_speed` squaring the stride length | 336 |
+| `Default` returning the avian preset | 2 |
+| the avian preset taking the mammalian bone-mass exponent | 2 |
+
+**Tests.** `tests/preset.tcyr` (28 assertions; shared, so it has no f64 twin) ports preset.rs's 6 tests and covers a
+value that is no member and the text's refusals. `tests/allometry.tcyr` (33 per tier) ports allometry.rs's 8
+parameter tests. It also covers `Default`, each predictor reading only its own fields, every invalid mass giving 0
+(never NaN), the exact JSON and Debug texts, and a refused document leaving its target untouched. The other six
+allometry tests need part 2's skeletons; both ledgers list them under part 2.
+
+**Bench.** `allometry_predict_8`, Cyrius only (1.2.0 has no predictor bench): the eight predictors of the mammalian
+preset at 70 kg take 1.20 µs in either tier, about 150 ns a correctly rounded pow.
+
+**The gates:** every step exits 0 in 430 s, with the same parity line on all four runs (215,087 rows); coverage 295
+of 295.
+

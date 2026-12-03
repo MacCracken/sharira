@@ -1,13 +1,15 @@
 # sha256 of each generated golden file (D2: the corpus is not committed; gen.py --check requires these).
 # MPFR 4.2.2; regenerate after a reviewed change: python3 -I -B scripts/oracle/gen.py --digests .
+a32c103e67cb61abb1e2e34179034f114fb58dfb5ac1fb22c685f6bfbcac447c  tests/golden/allometry.tsv
 99150c3e0837d7ad80bb8bee3edafef75bd5b62575d3822d6431a5c2d784dc5b  tests/golden/constants.tsv
-9c4ae29b8f3927f01c6983e2f004ed4a20ad08145e9d82f2c50936aba75e7c17  tests/golden/debug.tsv
+06e51f2d5e7e05f53668e0d47ec76350579db953dc42c66c3c869ffaad161c90  tests/golden/debug.tsv
 8a87498fa71650de79d65bf4879abc75ff180ed536c65e0dc457c9f49a48d8f7  tests/golden/error.tsv
 117a43bafa457d91478561984b88d4d826b4c3f5cf564109b2cc689052024337  tests/golden/joint.tsv
-aa794bb9c4c034381c564c3c6ac7d3794905122888e9c15147a07e46d4bfadc8  tests/golden/json.tsv
+9cf94b76b0450f4bfcdd3987043ab0ef58ead1f751e004710993faeba36e50ba  tests/golden/json.tsv
 ea70adb47cb3235add4302164676ade3a554e3b1457607e11e96b7e23808b515  tests/golden/logging.tsv
 bc973d5dc7378a62c47987836bcadad6133ccfe5135f444cb97a5323976468e1  tests/golden/math.tsv
-e0f4c8d2ae1bbf8705f7ba915cca3ed4786dfd9cddae3ba64f7c800609be5ee4  tests/golden/modules.txt
+e04dc5572ecc8532e3b3d5cd0d17312294c82a180c540debd1b9f8c6e1e8c2e6  tests/golden/modules.txt
 9ac730eaaf09af44bccc2aed05b1cb2ea7a715811a698387665a534f7ec1fa29  tests/golden/pose.tsv
+ea3d51c2483b5188bb5ef84e2c1f5bcc6b0f6dfdfdb3caf1bf30cf814b288662  tests/golden/preset.tsv
 006c4bd89a36a3ba714cb53ea59ef38f909bf08a65fac7f127bf39b1a6d3a001  tests/golden/skeleton.tsv
 5b44970668441d234b9406b4bbe53d98140ffd4c4eeea9be0c4f2670eddbc7eb  tests/golden/vecmath.tsv

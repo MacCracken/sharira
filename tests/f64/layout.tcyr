@@ -22,6 +22,9 @@ include "src/joint_data.cyr"
 include "src/f64/joint.cyr"
 include "src/pose_shared.cyr"
 include "src/f64/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/f64/allometry.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -425,6 +428,91 @@ fn main() {
     assert_eq(load64(m_Shar64Pose + 24), 94, "Shar64Pose.slots.stride at 24");
     assert_eq(_shar64_pose_slots_at(m_Shar64Pose), m_Shar64Pose + 0, "_shar64_pose_slots_at");
     assert_eq(_shar64_pose_at(m_Shar64Pose, 3), m_Shar64Pose + 96, "_shar64_pose_at(base, 3)");
+    assert_eq(sizeof(Shar64AllometricParams), 128, "sizeof(Shar64AllometricParams)");
+    var m_Shar64AllometricParams = alloc(136);
+    var p_Shar64AllometricParams: *Shar64AllometricParams = _shar64_allometric_params_at(m_Shar64AllometricParams, 0);
+    var vShar64AllometricParams1: f64 = 1.5;
+    p_Shar64AllometricParams.bone_length_coeff = vShar64AllometricParams1;
+    var wShar64AllometricParams1: f64 = 1.5;
+    assert_eq(load64(m_Shar64AllometricParams + 0), load64(&wShar64AllometricParams1),
+      "Shar64AllometricParams.bone_length_coeff at 0");
+    var vShar64AllometricParams2: f64 = 2.5;
+    p_Shar64AllometricParams.bone_length_exp = vShar64AllometricParams2;
+    var wShar64AllometricParams2: f64 = 2.5;
+    assert_eq(load64(m_Shar64AllometricParams + 8), load64(&wShar64AllometricParams2),
+      "Shar64AllometricParams.bone_length_exp at 8");
+    var vShar64AllometricParams3: f64 = 3.5;
+    p_Shar64AllometricParams.bone_diameter_coeff = vShar64AllometricParams3;
+    var wShar64AllometricParams3: f64 = 3.5;
+    assert_eq(load64(m_Shar64AllometricParams + 16), load64(&wShar64AllometricParams3),
+      "Shar64AllometricParams.bone_diameter_coeff at 16");
+    var vShar64AllometricParams4: f64 = 4.5;
+    p_Shar64AllometricParams.bone_diameter_exp = vShar64AllometricParams4;
+    var wShar64AllometricParams4: f64 = 4.5;
+    assert_eq(load64(m_Shar64AllometricParams + 24), load64(&wShar64AllometricParams4),
+      "Shar64AllometricParams.bone_diameter_exp at 24");
+    var vShar64AllometricParams5: f64 = 5.5;
+    p_Shar64AllometricParams.bone_mass_coeff = vShar64AllometricParams5;
+    var wShar64AllometricParams5: f64 = 5.5;
+    assert_eq(load64(m_Shar64AllometricParams + 32), load64(&wShar64AllometricParams5),
+      "Shar64AllometricParams.bone_mass_coeff at 32");
+    var vShar64AllometricParams6: f64 = 6.5;
+    p_Shar64AllometricParams.bone_mass_exp = vShar64AllometricParams6;
+    var wShar64AllometricParams6: f64 = 6.5;
+    assert_eq(load64(m_Shar64AllometricParams + 40), load64(&wShar64AllometricParams6),
+      "Shar64AllometricParams.bone_mass_exp at 40");
+    var vShar64AllometricParams7: f64 = 7.5;
+    p_Shar64AllometricParams.muscle_force_coeff = vShar64AllometricParams7;
+    var wShar64AllometricParams7: f64 = 7.5;
+    assert_eq(load64(m_Shar64AllometricParams + 48), load64(&wShar64AllometricParams7),
+      "Shar64AllometricParams.muscle_force_coeff at 48");
+    var vShar64AllometricParams8: f64 = 8.5;
+    p_Shar64AllometricParams.muscle_force_exp = vShar64AllometricParams8;
+    var wShar64AllometricParams8: f64 = 8.5;
+    assert_eq(load64(m_Shar64AllometricParams + 56), load64(&wShar64AllometricParams8),
+      "Shar64AllometricParams.muscle_force_exp at 56");
+    var vShar64AllometricParams9: f64 = 9.5;
+    p_Shar64AllometricParams.stride_length_coeff = vShar64AllometricParams9;
+    var wShar64AllometricParams9: f64 = 9.5;
+    assert_eq(load64(m_Shar64AllometricParams + 64), load64(&wShar64AllometricParams9),
+      "Shar64AllometricParams.stride_length_coeff at 64");
+    var vShar64AllometricParams10: f64 = 10.5;
+    p_Shar64AllometricParams.stride_length_exp = vShar64AllometricParams10;
+    var wShar64AllometricParams10: f64 = 10.5;
+    assert_eq(load64(m_Shar64AllometricParams + 72), load64(&wShar64AllometricParams10),
+      "Shar64AllometricParams.stride_length_exp at 72");
+    var vShar64AllometricParams11: f64 = 11.5;
+    p_Shar64AllometricParams.stride_frequency_coeff = vShar64AllometricParams11;
+    var wShar64AllometricParams11: f64 = 11.5;
+    assert_eq(load64(m_Shar64AllometricParams + 80), load64(&wShar64AllometricParams11),
+      "Shar64AllometricParams.stride_frequency_coeff at 80");
+    var vShar64AllometricParams12: f64 = 12.5;
+    p_Shar64AllometricParams.stride_frequency_exp = vShar64AllometricParams12;
+    var wShar64AllometricParams12: f64 = 12.5;
+    assert_eq(load64(m_Shar64AllometricParams + 88), load64(&wShar64AllometricParams12),
+      "Shar64AllometricParams.stride_frequency_exp at 88");
+    var vShar64AllometricParams13: f64 = 13.5;
+    p_Shar64AllometricParams.heart_rate_coeff = vShar64AllometricParams13;
+    var wShar64AllometricParams13: f64 = 13.5;
+    assert_eq(load64(m_Shar64AllometricParams + 96), load64(&wShar64AllometricParams13),
+      "Shar64AllometricParams.heart_rate_coeff at 96");
+    var vShar64AllometricParams14: f64 = 14.5;
+    p_Shar64AllometricParams.heart_rate_exp = vShar64AllometricParams14;
+    var wShar64AllometricParams14: f64 = 14.5;
+    assert_eq(load64(m_Shar64AllometricParams + 104), load64(&wShar64AllometricParams14),
+      "Shar64AllometricParams.heart_rate_exp at 104");
+    var vShar64AllometricParams15: f64 = 15.5;
+    p_Shar64AllometricParams.metabolic_rate_coeff = vShar64AllometricParams15;
+    var wShar64AllometricParams15: f64 = 15.5;
+    assert_eq(load64(m_Shar64AllometricParams + 112), load64(&wShar64AllometricParams15),
+      "Shar64AllometricParams.metabolic_rate_coeff at 112");
+    var vShar64AllometricParams16: f64 = 16.5;
+    p_Shar64AllometricParams.metabolic_rate_exp = vShar64AllometricParams16;
+    var wShar64AllometricParams16: f64 = 16.5;
+    assert_eq(load64(m_Shar64AllometricParams + 120), load64(&wShar64AllometricParams16),
+      "Shar64AllometricParams.metabolic_rate_exp at 120");
+    assert_eq(_shar64_allometric_params_at(m_Shar64AllometricParams, 3), m_Shar64AllometricParams + 384,
+      "_shar64_allometric_params_at(base, 3)");
     return assert_summary();
 }
 

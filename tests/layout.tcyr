@@ -22,6 +22,9 @@ include "src/joint_data.cyr"
 include "src/joint.cyr"
 include "src/pose_shared.cyr"
 include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -390,6 +393,91 @@ fn main() {
     assert_eq(load64(m_SharPose + 24), 94, "SharPose.slots.stride at 24");
     assert_eq(_shar_pose_slots_at(m_SharPose), m_SharPose + 0, "_shar_pose_slots_at");
     assert_eq(_shar_pose_at(m_SharPose, 3), m_SharPose + 96, "_shar_pose_at(base, 3)");
+    assert_eq(sizeof(SharAllometricParams), 128, "sizeof(SharAllometricParams)");
+    var m_SharAllometricParams = alloc(136);
+    var p_SharAllometricParams: *SharAllometricParams = _shar_allometric_params_at(m_SharAllometricParams, 0);
+    var vSharAllometricParams1: f64 = 1.5;
+    p_SharAllometricParams.bone_length_coeff = vSharAllometricParams1;
+    var wSharAllometricParams1: f64 = 1.5;
+    assert_eq(load64(m_SharAllometricParams + 0), load64(&wSharAllometricParams1),
+      "SharAllometricParams.bone_length_coeff at 0");
+    var vSharAllometricParams2: f64 = 2.5;
+    p_SharAllometricParams.bone_length_exp = vSharAllometricParams2;
+    var wSharAllometricParams2: f64 = 2.5;
+    assert_eq(load64(m_SharAllometricParams + 8), load64(&wSharAllometricParams2),
+      "SharAllometricParams.bone_length_exp at 8");
+    var vSharAllometricParams3: f64 = 3.5;
+    p_SharAllometricParams.bone_diameter_coeff = vSharAllometricParams3;
+    var wSharAllometricParams3: f64 = 3.5;
+    assert_eq(load64(m_SharAllometricParams + 16), load64(&wSharAllometricParams3),
+      "SharAllometricParams.bone_diameter_coeff at 16");
+    var vSharAllometricParams4: f64 = 4.5;
+    p_SharAllometricParams.bone_diameter_exp = vSharAllometricParams4;
+    var wSharAllometricParams4: f64 = 4.5;
+    assert_eq(load64(m_SharAllometricParams + 24), load64(&wSharAllometricParams4),
+      "SharAllometricParams.bone_diameter_exp at 24");
+    var vSharAllometricParams5: f64 = 5.5;
+    p_SharAllometricParams.bone_mass_coeff = vSharAllometricParams5;
+    var wSharAllometricParams5: f64 = 5.5;
+    assert_eq(load64(m_SharAllometricParams + 32), load64(&wSharAllometricParams5),
+      "SharAllometricParams.bone_mass_coeff at 32");
+    var vSharAllometricParams6: f64 = 6.5;
+    p_SharAllometricParams.bone_mass_exp = vSharAllometricParams6;
+    var wSharAllometricParams6: f64 = 6.5;
+    assert_eq(load64(m_SharAllometricParams + 40), load64(&wSharAllometricParams6),
+      "SharAllometricParams.bone_mass_exp at 40");
+    var vSharAllometricParams7: f64 = 7.5;
+    p_SharAllometricParams.muscle_force_coeff = vSharAllometricParams7;
+    var wSharAllometricParams7: f64 = 7.5;
+    assert_eq(load64(m_SharAllometricParams + 48), load64(&wSharAllometricParams7),
+      "SharAllometricParams.muscle_force_coeff at 48");
+    var vSharAllometricParams8: f64 = 8.5;
+    p_SharAllometricParams.muscle_force_exp = vSharAllometricParams8;
+    var wSharAllometricParams8: f64 = 8.5;
+    assert_eq(load64(m_SharAllometricParams + 56), load64(&wSharAllometricParams8),
+      "SharAllometricParams.muscle_force_exp at 56");
+    var vSharAllometricParams9: f64 = 9.5;
+    p_SharAllometricParams.stride_length_coeff = vSharAllometricParams9;
+    var wSharAllometricParams9: f64 = 9.5;
+    assert_eq(load64(m_SharAllometricParams + 64), load64(&wSharAllometricParams9),
+      "SharAllometricParams.stride_length_coeff at 64");
+    var vSharAllometricParams10: f64 = 10.5;
+    p_SharAllometricParams.stride_length_exp = vSharAllometricParams10;
+    var wSharAllometricParams10: f64 = 10.5;
+    assert_eq(load64(m_SharAllometricParams + 72), load64(&wSharAllometricParams10),
+      "SharAllometricParams.stride_length_exp at 72");
+    var vSharAllometricParams11: f64 = 11.5;
+    p_SharAllometricParams.stride_frequency_coeff = vSharAllometricParams11;
+    var wSharAllometricParams11: f64 = 11.5;
+    assert_eq(load64(m_SharAllometricParams + 80), load64(&wSharAllometricParams11),
+      "SharAllometricParams.stride_frequency_coeff at 80");
+    var vSharAllometricParams12: f64 = 12.5;
+    p_SharAllometricParams.stride_frequency_exp = vSharAllometricParams12;
+    var wSharAllometricParams12: f64 = 12.5;
+    assert_eq(load64(m_SharAllometricParams + 88), load64(&wSharAllometricParams12),
+      "SharAllometricParams.stride_frequency_exp at 88");
+    var vSharAllometricParams13: f64 = 13.5;
+    p_SharAllometricParams.heart_rate_coeff = vSharAllometricParams13;
+    var wSharAllometricParams13: f64 = 13.5;
+    assert_eq(load64(m_SharAllometricParams + 96), load64(&wSharAllometricParams13),
+      "SharAllometricParams.heart_rate_coeff at 96");
+    var vSharAllometricParams14: f64 = 14.5;
+    p_SharAllometricParams.heart_rate_exp = vSharAllometricParams14;
+    var wSharAllometricParams14: f64 = 14.5;
+    assert_eq(load64(m_SharAllometricParams + 104), load64(&wSharAllometricParams14),
+      "SharAllometricParams.heart_rate_exp at 104");
+    var vSharAllometricParams15: f64 = 15.5;
+    p_SharAllometricParams.metabolic_rate_coeff = vSharAllometricParams15;
+    var wSharAllometricParams15: f64 = 15.5;
+    assert_eq(load64(m_SharAllometricParams + 112), load64(&wSharAllometricParams15),
+      "SharAllometricParams.metabolic_rate_coeff at 112");
+    var vSharAllometricParams16: f64 = 16.5;
+    p_SharAllometricParams.metabolic_rate_exp = vSharAllometricParams16;
+    var wSharAllometricParams16: f64 = 16.5;
+    assert_eq(load64(m_SharAllometricParams + 120), load64(&wSharAllometricParams16),
+      "SharAllometricParams.metabolic_rate_exp at 120");
+    assert_eq(_shar_allometric_params_at(m_SharAllometricParams, 3), m_SharAllometricParams + 384,
+      "_shar_allometric_params_at(base, 3)");
     return assert_summary();
 }
 

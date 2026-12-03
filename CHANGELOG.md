@@ -34,6 +34,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **layout.py** (M2a part 2a): an array helper whose name is already a field helper's takes `_item_at`
   (`_shar_joint_limits_item_at`); no earlier name changes. `scripts/surface_parity.py` drops ported modules from its
   schedule.
+- **gen.py** (M2b part 1): a preset's float in a field Rust declares `f64` gets only its `SHAR64_…` constant, which
+  both tiers read; a field-name list too long for one line is a generated `u8[N]` array in the module's data file
+  (rasayan's form). `src/joint_data.cyr`'s header gains the sentence; its constants are unchanged.
 - **Parity harness** (M2a part 1b): `Debug<Bone>` and `Debug<BoneId>` go through `src/skeleton.cyr`'s writers instead
   of the harness's model; the text buffer grows to 16 KiB for a skeleton's alternate Debug.
 - **layout.py** reads `src/` in `[lib]`'s order, so a struct follows the structs it embeds. Its f64 renaming keeps a
@@ -45,6 +48,17 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **preset** (M2b part 1), shared by both tiers: `BodyPlan`'s eight members with `limb_count`, `can_fly`, `can_swim`
+  and `typical_joint_count` (−1 or false for a value that is no member), JSON both ways and Debug. preset.rs's 6
+  tests are ported.
+- **allometry, parameters** (M2b part 1), the first f64 island: `SharAllometricParams` is f64 in both tiers, as 1.2.0
+  declares it.
+  - The mammalian and avian presets (generated into `src/allometry_data.cyr`), `Default`, the eight predictors
+    (`coeff × mass^exp` with a correctly rounded pow; 0 for a mass that is not positive and finite), `walking_speed`,
+    JSON both ways and Debug.
+  - 5,910 rows with the preset's, all ok on the first run; seven mutations fail 868. allometry.rs's 8 parameter tests
+    are ported. `allometry_predict_8` (Cyrius only) runs the eight predictors in 1.20 µs.
+  - `scale_skeleton` and `allometric_skeleton` follow in part 2.
 - **pose** (M2a part 3), both tiers.
   - `SharPose`, an owned array of slots (a presence flag and a quaternion each). Its functions are `rest`,
     `set_joint` (growing the pose, the id saturated), `get_joint` (the identity when unset), `clear_joint`, `len`,

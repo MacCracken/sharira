@@ -1,0 +1,97 @@
+# preset.cyr — body plans: sharira 1.2.0's `preset.rs` (M2b part 1). It has no float, so the whole module is shared by
+# both tiers (scripts/gen_f64.py never transforms it): `BodyPlan`'s members, their properties, and their text.
+
+# Rust's `BodyPlan` (`#[non_exhaustive]`): append-only members, never renumbered (ADR 002 row 15).
+enum SharBodyPlan {
+    SHAR_BODY_PLAN_BIPEDAL = 0;
+    SHAR_BODY_PLAN_QUADRUPED = 1;
+    SHAR_BODY_PLAN_HEXAPOD = 2;
+    SHAR_BODY_PLAN_OCTOPOD = 3;
+    SHAR_BODY_PLAN_SERPENTINE = 4;
+    SHAR_BODY_PLAN_AVIAN = 5;
+    SHAR_BODY_PLAN_AQUATIC = 6;
+    SHAR_BODY_PLAN_CENTIPEDE = 7;
+}
+
+# The number of BodyPlan members: every member is in 0 … SHAR_BODY_PLAN_COUNT − 1.
+const SHAR_BODY_PLAN_COUNT = 8;
+
+# The number of locomotion limbs of body plan k: 2 bipedal, 4 quadruped, 6 hexapod, 8 octopod, 0 serpentine, 4 avian
+# (wings and legs), 0 aquatic, 30 centipede; −1 for a value that is no member. Mirrors `BodyPlan::limb_count`.
+#must_use
+#pure
+fn shar_body_plan_limb_count(k): i64 {
+    match k {
+        SHAR_BODY_PLAN_BIPEDAL => { return 2; }
+        SHAR_BODY_PLAN_QUADRUPED => { return 4; }
+        SHAR_BODY_PLAN_HEXAPOD => { return 6; }
+        SHAR_BODY_PLAN_OCTOPOD => { return 8; }
+        SHAR_BODY_PLAN_SERPENTINE => { return 0; }
+        SHAR_BODY_PLAN_AVIAN => { return 4; }
+        SHAR_BODY_PLAN_AQUATIC => { return 0; }
+        SHAR_BODY_PLAN_CENTIPEDE => { return 30; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# 1 when body plan k can fly (avian only), else 0, a value that is no member included. Mirrors `BodyPlan::can_fly`.
+#must_use
+#pure
+fn shar_body_plan_can_fly(k): i64 {
+    if (k == SHAR_BODY_PLAN_AVIAN) { return 1; }
+    return 0;
+}
+
+# 1 when body plan k can swim (aquatic or serpentine), else 0, a value that is no member included. Mirrors
+# `BodyPlan::can_swim`.
+#must_use
+#pure
+fn shar_body_plan_can_swim(k): i64 {
+    if (k == SHAR_BODY_PLAN_AQUATIC || k == SHAR_BODY_PLAN_SERPENTINE) { return 1; }
+    return 0;
+}
+
+# The typical joint count of body plan k (approximate): 20 bipedal, 30 quadruped, 18 hexapod, 24 octopod, 200
+# serpentine, 25 avian, 50 aquatic, 90 centipede; −1 for a value that is no member. Mirrors
+# `BodyPlan::typical_joint_count`.
+#must_use
+#pure
+fn shar_body_plan_typical_joint_count(k): i64 {
+    match k {
+        SHAR_BODY_PLAN_BIPEDAL => { return 20; }
+        SHAR_BODY_PLAN_QUADRUPED => { return 30; }
+        SHAR_BODY_PLAN_HEXAPOD => { return 18; }
+        SHAR_BODY_PLAN_OCTOPOD => { return 24; }
+        SHAR_BODY_PLAN_SERPENTINE => { return 200; }
+        SHAR_BODY_PLAN_AVIAN => { return 25; }
+        SHAR_BODY_PLAN_AQUATIC => { return 50; }
+        SHAR_BODY_PLAN_CENTIPEDE => { return 90; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# ── text ──
+
+# BodyPlan's variant names in declaration order (serde's and Debug's).
+var _SHAR_BODY_PLAN_NAMES = "Bipedal\0Quadruped\0Hexapod\0Octopod\0Serpentine\0Avian\0Aquatic\0Centipede\0";
+
+# Appends body plan k as serde_json writes a unit variant: its name in quotes (`"Avian"`). Returns its length; -1,
+# writing nothing, for a value that is no member. Rust: `serde_json::to_string(&BodyPlan::Avian)`.
+fn shar_body_plan_to_json(sb, k): i64 {
+    return _shar_jw_variant(sb, _SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT, k);
+}
+
+# Reads a BodyPlan document, the n bytes at text: `"Avian"` or `{"Avian":null}` (serde's external tagging), as Ok(the
+# member); Err(SHAR_ERR_DESERIALIZE) for anything else (an unknown name, a number, a wrong case),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had. Rust: `serde_json::from_slice::<BodyPlan>(text)`.
+fn shar_body_plan_from_json(text, n): Result {
+    return _shar_variant_from_json(text, n, _SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT);
+}
+
+# Appends body plan k's derived Debug: its name (`Avian`), in both forms. Returns its length; -1, writing nothing, for
+# a value that is no member. Rust: `format!("{:?}", BodyPlan::Avian)`.
+fn shar_body_plan_debug(sb, k): i64 {
+    return _shar_dbg_variant(sb, _SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT, k);
+}

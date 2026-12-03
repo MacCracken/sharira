@@ -244,3 +244,12 @@ fn _shar64_pose_at(base, i): *Shar64Pose {
 fn _shar64_pose_slots_at(p): *SharArray {
     return p + 0;
 }
+
+# Shar64AllometricParams: 128 bytes.
+
+# The address of record i of a strided Shar64AllometricParams array at base (D8).
+#must_use
+#pure
+fn _shar64_allometric_params_at(base, i): *Shar64AllometricParams {
+    return base + i * 128;
+}
