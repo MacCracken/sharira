@@ -299,6 +299,18 @@ fn _shar_ev_s(sb, key, p, n) {
     return 0;
 }
 
+# Appends x as Rust's `{}` writes an f32 (the `{}` of a length or a mass in a failure text): its own shortest digits,
+# positional, no `.0` (src/fmtf.cyr). Returns its length. The f64 tier's twin is _shar64_text_num, so a module's
+# failure text writes each tier's own Display form.
+fn _shar_text_num(sb, x: f32): i64 {
+    return _shar_fmt_f32_display(sb, x);
+}
+
+# The f64 twin of _shar_text_num: x as Rust's `{}` writes an f64. Returns its length.
+fn _shar64_text_num(sb, x: f64): i64 {
+    return _shar_fmt_f64_display(sb, x);
+}
+
 # Emits the event built in `sb` at TRACE (Rust's `tracing::trace!`).
 fn _shar_trace(sb) {
     sakshi_trace(load64(sb), load64(sb + 8));

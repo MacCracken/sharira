@@ -1,0 +1,444 @@
+# skeleton.cyr — bones and skeletons: sharira 1.2.0's `skeleton.rs` (M2a part 1a), on the owned storage of
+# src/owned.cyr (D8, ADR 007).
+#
+# **Records.** A `SharBone` holds Rust's fields in Rust's order: `id` (a BoneId, 0 … 65535), the name (`name`, a
+# pointer, and `name_len`), `parent` (SHAR_BONE_NONE for `None`), `length` (m), `mass` (kg), `local_position` and
+# `local_rotation`. A bone made by shar_bone_new borrows its caller's name bytes; a skeleton copies them into its own
+# arena when the bone is added, so a stored bone reads the same way and its name stays put. A `SharSkeleton` is
+# built into the caller's storage and owns its name, its bone records and their names until shar_skeleton_drop.
+#
+# **Borrows.** `&Bone` is a pointer to a record inside the skeleton (0 for `None`), valid until the next call that adds
+# to or drops it. `Skeleton.bones` is public in Rust, and so are the records here: shar_skeleton_bones /
+# shar_skeleton_bone_at give them, to read or edit in place. A `Vec<&Bone>` or `Vec<BoneId>` result goes into the
+# caller's array of `cap` entries; the function writes as many as fit and returns the whole count.
+#
+# **Events** (D12): `adding bone` and `skeleton validated` at TRACE and the parent-cycle guard at WARN, under the
+# target `sharira::skeleton`, as 1.2.0's `tracing` calls; a failing validate writes its error's Display text at DEBUG
+# (src/logging.cyr). chain_to_root's `#[instrument]` span is not carried (D12).
+#
+# The f64 tier (`shar64_skeleton_*`, `Shar64Bone`) is generated from this file by scripts/gen_f64.py.
+
+struct SharBone {
+    id;
+    name;
+    name_len;
+    parent;
+    length: f32;
+    mass: f32;
+    local_position: SharVec3;
+    local_rotation: SharQuat;
+}
+
+struct SharSkeleton { name; name_len; bones: SharArray; names: SharArena; }
+
+# ── Bone ──
+
+# Writes a bone to out: `id` (saturated into 0 … 65535), the name (the `name_len` bytes at `name`, borrowed: the
+# caller keeps them alive while the record is in use), `length`, `mass`, `parent` (SHAR_BONE_NONE, or any negative
+# value, for none; else saturated into the range), at the origin with no rotation. Mirrors `Bone::new`.
+fn shar_bone_new(out: *SharBone, id, name, name_len, length: f32, mass: f32, parent) {
+    out.id = _shar_bone_id_sat(id);
+    out.name = name;
+    out.name_len = name_len;
+    out.parent = _shar_bone_parent_sat(parent);
+    out.length = length;
+    out.mass = mass;
+    shar_vec3_zero(_shar_bone_local_position_at(out));
+    shar_quat_identity(_shar_bone_local_rotation_at(out));
+    return 0;
+}
+
+# Sets the bone's local position to *position. Mirrors `Bone::with_position` (which takes the bone and returns it).
+fn shar_bone_with_position(b: *SharBone, position: *SharVec3) {
+    var x: f32 = position.x;
+    var y: f32 = position.y;
+    var z: f32 = position.z;
+    shar_vec3_new(_shar_bone_local_position_at(b), x, y, z);
+    return 0;
+}
+
+# Sets the bone's local rotation to *rotation. Mirrors `Bone::with_rotation`.
+fn shar_bone_with_rotation(b: *SharBone, rotation: *SharQuat) {
+    var x: f32 = rotation.x;
+    var y: f32 = rotation.y;
+    var z: f32 = rotation.z;
+    var w: f32 = rotation.w;
+    shar_quat_new(_shar_bone_local_rotation_at(b), x, y, z, w);
+    return 0;
+}
+
+# ── Skeleton: building, dropping, copying ──
+
+# Builds an empty skeleton named by the n bytes at name into out: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when the name
+# can't be copied, out then untouched. Mirrors `Skeleton::new`.
+fn shar_skeleton_new(out: *SharSkeleton, name, n): Result {
+    var s: SharSkeleton;
+    _shar_arr_init(_shar_skeleton_bones_at(&s), sizeof(SharBone));
+    _shar_arena_init(_shar_skeleton_names_at(&s));
+    var p = _shar_arena_copy(_shar_skeleton_names_at(&s), name, n);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    s.name = p;
+    s.name_len = n;
+    memcpy(out, &s, sizeof(SharSkeleton));
+    return Ok(0);
+}
+
+# Frees everything the skeleton owns (its bones, their names, its name) and leaves it empty and nameless, so it can be
+# dropped again. Every bone pointer taken from it is stale.
+fn shar_skeleton_drop(s: *SharSkeleton) {
+    _shar_arr_drop(_shar_skeleton_bones_at(s));
+    _shar_arena_drop(_shar_skeleton_names_at(s));
+    s.name = &_shar_empty_text;
+    s.name_len = 0;
+    return 0;
+}
+
+# Appends a copy of the bone, its name copied into the skeleton's arena: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the
+# skeleton unchanged. Every bone pointer taken before is stale (the records may move). Emits `adding bone` at TRACE.
+# Mirrors `Skeleton::add_bone`.
+fn shar_skeleton_add_bone(s: *SharSkeleton, bone: *SharBone): Result {
+    var rec: SharBone;
+    memcpy(&rec, bone, sizeof(SharBone));
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (_shar_arr_reserve(bones, bones.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var p = _shar_arena_copy(_shar_skeleton_names_at(s), rec.name, rec.name_len);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    rec.name = p;
+    if (_shar_trace_on() == 1) {
+        var h[24];
+        var b[_SHAR_EV_CAP];
+        var e = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "adding bone");
+        _shar_ev_i(e, "bone_id", rec.id);
+        _shar_ev_s(e, "name", rec.name, rec.name_len);
+        _shar_trace(e);
+    }
+    if (_shar_arr_push(bones, &rec) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# Builds a copy of the skeleton into out (its own name, bones and names): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out
+# untouched and nothing kept. Mirrors the derived `Clone`.
+fn shar_skeleton_clone(out: *SharSkeleton, s: *SharSkeleton): Result {
+    var c: SharSkeleton;
+    var t, e = shar_skeleton_new(&c, s.name, s.name_len);
+    if (t == Err) { return Err(e); }
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (_shar_arr_reserve(_shar_skeleton_bones_at(&c), bones.len) != SHAR_ERR_NONE) {
+        shar_skeleton_drop(&c);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    var i = 0;
+    while (i < bones.len) {
+        var rec: SharBone;
+        memcpy(&rec, _shar_bone_at(bones.data, i), sizeof(SharBone));
+        var p = _shar_arena_copy(_shar_skeleton_names_at(&c), rec.name, rec.name_len);
+        if (p == 0) {
+            shar_skeleton_drop(&c);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        rec.name = p;
+        if (_shar_arr_push(_shar_skeleton_bones_at(&c), &rec) != SHAR_ERR_NONE) {
+            shar_skeleton_drop(&c);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &c, sizeof(SharSkeleton));
+    return Ok(0);
+}
+
+# ── Skeleton: queries (none allocates) ──
+
+# The first of the skeleton's bone records (shar_skeleton_bone_count of them, consecutive), to read or edit in place;
+# 0 when it has none. Mirrors `Skeleton::bones` and the public `bones` field.
+#must_use
+fn shar_skeleton_bones(s: *SharSkeleton): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (bones.len == 0) { return 0; }
+    return bones.data;
+}
+
+# Bone record i (0 ≤ i < shar_skeleton_bone_count), or 0 for any other i. Rust's `skeleton.bones[i]`.
+#must_use
+fn shar_skeleton_bone_at(s: *SharSkeleton, i): *SharBone {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (i < 0 || i >= bones.len) { return 0; }
+    return _shar_bone_at(bones.data, i);
+}
+
+# The number of bones. Mirrors `Skeleton::bone_count`.
+#must_use
+fn shar_skeleton_bone_count(s: *SharSkeleton): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    return bones.len;
+}
+
+# The first bone whose name is the n bytes at name, or 0. Mirrors `Skeleton::find_bone`.
+#must_use
+fn shar_skeleton_find_bone(s: *SharSkeleton, name, n): *SharBone {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        if (b.name_len == n && memeq(b.name, name, n) == 1) { return b; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The bone with this id, or 0: the record at index id when its id matches (every constructor's layout), else the first
+# match of a scan. Mirrors `Skeleton::get_bone`.
+#must_use
+fn shar_skeleton_get_bone(s: *SharSkeleton, id): *SharBone {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (id >= 0 && id < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, id);
+        if (b.id == id) { return b; }
+    }
+    var i = 0;
+    while (i < bones.len) {
+        var c: *SharBone = _shar_bone_at(bones.data, i);
+        if (c.id == id) { return c; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The sum of the bones' masses, in storage order from −0.0 (Rust's `f32: Sum` folds from −0.0, so an empty skeleton
+# weighs −0.0). Mirrors `Skeleton::total_mass`.
+#must_use
+fn shar_skeleton_total_mass(s: *SharSkeleton): i64 {  # f32
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var zero: f32 = f32_from(0.0);
+    var sum: f32 = -zero;
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        var m: f32 = b.mass;
+        sum = sum + m;
+        i = i + 1;
+    }
+    return sum;
+}
+
+# The root bones (no parent), in storage order: as many pointers as fit into out's cap entries. Returns their number.
+# Mirrors `Skeleton::roots`.
+fn shar_skeleton_roots(s: *SharSkeleton, out, cap): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var n = 0;
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        if (b.parent < 0) {
+            if (n < cap) { store64(out + 8 * n, b); }
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+# The bones whose parent is parent_id, in storage order: as many pointers as fit into out's cap entries. Returns their
+# number. Mirrors `Skeleton::children`.
+fn shar_skeleton_children(s: *SharSkeleton, parent_id, out, cap): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var n = 0;
+    if (parent_id < 0) { return 0; }
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        if (b.parent == parent_id) {
+            if (n < cap) { store64(out + 8 * n, b); }
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+# The chain from bone_id to its root, both included (bone_id first, whether or not a bone has it): as many ids as fit
+# into out's cap entries. Returns the chain's length, at most bone_count + 1: a parent cycle stops the walk once the
+# chain is longer than the skeleton, with a WARN event (1.2.0's guard). Mirrors `Skeleton::chain_to_root`.
+fn shar_skeleton_chain_to_root(s: *SharSkeleton, bone_id, out, cap): i64 {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    if (cap > 0) { store64(out, bone_id); }
+    var n = 1;
+    var current = bone_id;
+    while (1 == 1) {
+        var b: *SharBone = shar_skeleton_get_bone(s, current);
+        if (b == 0 || b.parent < 0) { break; }
+        var parent = b.parent;
+        if (n > bones.len) {
+            if (_shar_warn_on() == 1) {
+                var h[24];
+                var buf[_SHAR_EV_CAP];
+                var e = _shar_ev(&h, &buf, _SHAR_EV_CAP, "sharira::skeleton", "parent cycle detected; chain truncated");
+                _shar_ev_i(e, "bone_id", bone_id);
+                _shar_warn(e);
+            }
+            break;
+        }
+        if (n < cap) { store64(out + 8 * n, parent); }
+        n = n + 1;
+        current = parent;
+    }
+    return n;
+}
+
+# The unit direction, in the bone's own frame, that the bone extends along, into out; 1, or 0 with out untouched when
+# no bone has this id. In order: the normalized sum of its children's normalized `local_position`s (glam's `Sum`
+# folds from +0); for a bone with a parent, its own offset rotated by the inverse of its `local_rotation`, normalized;
+# else +Y. Mirrors `Skeleton::bone_direction`.
+#must_use
+fn shar_skeleton_bone_direction(s: *SharSkeleton, id, out: *SharVec3): i64 {
+    var bone: *SharBone = shar_skeleton_get_bone(s, id);
+    if (bone == 0) { return 0; }
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var sum: SharVec3;
+    shar_vec3_zero(&sum);
+    var n: SharVec3;
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        if (b.parent >= 0 && b.parent == id) {
+            shar_vec3_normalize_or_zero(&n, _shar_bone_local_position_at(b));
+            shar_vec3_add(&sum, &sum, &n);
+        }
+        i = i + 1;
+    }
+    if (shar_vec3_try_normalize(out, &sum) == 1) { return 1; }
+    if (bone.parent >= 0) {
+        var inv: SharQuat;
+        var v: SharVec3;
+        shar_quat_inverse(&inv, _shar_bone_local_rotation_at(bone));
+        shar_quat_rotate(&v, &inv, _shar_bone_local_position_at(bone));
+        if (shar_vec3_try_normalize(out, &v) == 1) { return 1; }
+    }
+    shar_vec3_new(out, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    return 1;
+}
+
+# ── validate ──
+
+# The refusal `code` for bone b, violation k: 1 a duplicate id, 2 stored before its parent, 3 a parent no bone has,
+# 4 an invalid length, 5 an invalid mass, 6 a non-finite local transform. With DEBUG on it first writes the error's
+# Display text, 1.2.0's `format!` (`invalid skeleton: bone 1 ('spine') has invalid mass NaN`), as one event built on
+# the stack (src/logging.cyr's _shar_fail_text). Returns code.
+fn _shar_skeleton_refuse(code, k, b: *SharBone): i64 {
+    if (_shar_debug_on() == 0) { return code; }
+    var hdr[24];
+    var buf[_SHAR_EV_CAP];
+    var sb = shar_sb_on(&hdr, &buf, _SHAR_EV_CAP);
+    if (k == 1) {
+        _shar_sb_cstr(sb, "duplicate bone id ");
+        _shar_dbg_u64(sb, b.id);
+    } elif (k == 3) {
+        _shar_sb_cstr(sb, "parent ");
+        _shar_dbg_u64(sb, b.parent);
+        _shar_sb_cstr(sb, " of bone ");
+        _shar_dbg_u64(sb, b.id);
+    } else {
+        _shar_sb_cstr(sb, "bone ");
+        _shar_dbg_u64(sb, b.id);
+    }
+    _shar_sb_cstr(sb, " ('");
+    _shar_text_display(sb, b.name, b.name_len);
+    _shar_sb_byte(sb, 39);
+    if (k == 1 || k == 3) {
+        _shar_sb_byte(sb, 41);
+    } elif (k == 2) {
+        _shar_sb_cstr(sb, ") is stored before its parent ");
+        _shar_dbg_u64(sb, b.parent);
+    } elif (k == 4) {
+        _shar_sb_cstr(sb, ") has invalid length ");
+        var len: f32 = b.length;
+        _shar_text_num(sb, len);
+    } elif (k == 5) {
+        _shar_sb_cstr(sb, ") has invalid mass ");
+        var mass: f32 = b.mass;
+        _shar_text_num(sb, mass);
+    } else {
+        _shar_sb_cstr(sb, ") has a non-finite local transform");
+    }
+    return _shar_fail_text(code, load64(sb), load64(sb + 8));
+}
+
+# 1 when x is finite and not below zero (−0 passes), as Rust's `x.is_finite() && x >= 0.0`.
+#must_use
+fn _shar_skeleton_nonneg(x: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    if (_shar_is_finite(x) == 1 && x >= zero) { return 1; }
+    return 0;
+}
+
+# Checks the invariants kinematics, IK and the bridges rely on: ids unique; every parent stored before its children
+# (which rules out cycles); lengths and masses finite and not negative; local positions and rotations finite. Ok(0),
+# with `skeleton validated` at TRACE; or the first violation in storage order: Err(SHAR_ERR_INVALID_SKELETON), or
+# Err(SHAR_ERR_BONE_NOT_FOUND) for a parent no bone has. The set of seen ids is a bit set on the stack over the 65,536
+# BoneIds, cleared up to the largest id present (Rust sizes its `Vec<bool>` so); nothing allocates. An id or parent
+# a caller wrote outside the BoneId range is read saturated into it. Mirrors `Skeleton::validate`.
+fn shar_skeleton_validate(s: *SharSkeleton): Result {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var seen[8192];
+    var max_id = 0 - 1;
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        var id = _shar_bone_id_sat(b.id);
+        if (id > max_id) { max_id = id; }
+        i = i + 1;
+    }
+    var w = 0;
+    while (w <= max_id / 64) {
+        store64(&seen + 8 * w, 0);
+        w = w + 1;
+    }
+    i = 0;
+    while (i < bones.len) {
+        var bone: *SharBone = _shar_bone_at(bones.data, i);
+        var idx = _shar_bone_id_sat(bone.id);
+        if (((load64(&seen + 8 * (idx / 64)) >> (idx % 64)) & 1) == 1) {
+            return Err(_shar_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 1, bone));
+        }
+        if (bone.parent >= 0) {
+            var pidx = _shar_bone_id_sat(bone.parent);
+            var known = 0;
+            if (pidx <= max_id) { known = (load64(&seen + 8 * (pidx / 64)) >> (pidx % 64)) & 1; }
+            if (known == 0) {
+                var j = 0;
+                while (j < bones.len) {
+                    var other: *SharBone = _shar_bone_at(bones.data, j);
+                    if (other.id == bone.parent) {
+                        return Err(_shar_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 2, bone));
+                    }
+                    j = j + 1;
+                }
+                return Err(_shar_skeleton_refuse(SHAR_ERR_BONE_NOT_FOUND, 3, bone));
+            }
+        }
+        var len: f32 = bone.length;
+        if (_shar_skeleton_nonneg(len) == 0) {
+            return Err(_shar_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 4, bone));
+        }
+        var mass: f32 = bone.mass;
+        if (_shar_skeleton_nonneg(mass) == 0) {
+            return Err(_shar_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 5, bone));
+        }
+        if (shar_vec3_is_finite(_shar_bone_local_position_at(bone)) == 0
+            || shar_quat_is_finite(_shar_bone_local_rotation_at(bone)) == 0) {
+            return Err(_shar_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 6, bone));
+        }
+        var at = &seen + 8 * (idx / 64);
+        store64(at, load64(at) | (1 << (idx % 64)));
+        i = i + 1;
+    }
+    if (_shar_trace_on() == 1) {
+        var h[24];
+        var buf[_SHAR_EV_CAP];
+        var e = _shar_ev(&h, &buf, _SHAR_EV_CAP, "sharira::skeleton", "skeleton validated");
+        _shar_ev_s(e, "skeleton", s.name, s.name_len);
+        _shar_ev_i(e, "bones", bones.len);
+        _shar_trace(e);
+    }
+    return Ok(0);
+}

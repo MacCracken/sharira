@@ -31,12 +31,31 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **glam.py** adds `Vec3 * Vec3`, `Vec3 / f32`, `is_finite`, `Sum` (seeded with +0) and Vec2's `+` and `*`; an IEEE
   division helper replaces the zero-divisor special case.
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
+- **layout.py** reads `src/` in `[lib]`'s order, so a struct follows the structs it embeds. Its f64 renaming keeps a
+  shared struct's name (`SharArray` inside `Shar64Skeleton`), as gen_f64.py does. `src/logging.cyr` gains the
+  `_shar_text_num` pair, Rust's `{}` of a float at each tier's width, for failure texts.
 - **Parity harness** (M1b part 4): the glam Debug rows M1a modelled in the harness (`Debug<Vec3>`, `Debug<Quat>`,
   `Debug<DVec3>`, and the Vec3 and Quat inside `Debug<Bone>` and `Debug<Vec<Vec3>>`) now go through
   `src/vecmath.cyr`'s writers. A glam reader row also checks that a refused document leaves `*out` byte for byte as it
   was.
 
 ### Added
+- **skeleton** (M2a part 1a): `SharBone` and `SharSkeleton` in both tiers, ported from skeleton.rs. The functions are
+  `shar_bone_new`, `_with_position` and `_with_rotation`; `shar_skeleton_new`, `_add_bone`, `_clone` and `_drop`; the
+  record accessors `_bones`, `_bone_at` and `_bone_count`; and the queries `_find_bone`, `_get_bone` (its fast path
+  first), `_total_mass` (folded from −0.0), `_roots`, `_children`, `_chain_to_root` (with the parent-cycle guard),
+  `_bone_direction` and `_validate`.
+  - `validate` checks in 1.2.0's order with a stack bit set and allocates nothing. Its failure writes thiserror's
+    Display text at DEBUG.
+  - The `adding bone`, `skeleton validated` and parent-cycle events port with their text.
+  - Queries never allocate; a `Vec` result goes into a caller buffer whose return is the whole count.
+  - Rows: 25,977, all ok on the first run, both tiers; four mutations fail 1,437 of them.
+  - Tests: the 12 Rust tests and `chain_to_root_traversal` ported, 86 assertions per tier.
+  - Benches: the seven skeleton benches twinned (`tests/skeleton.bcyr`).
+- **owned storage** (M2a part 1a, ADR 007): `src/owned.cyr`, shared by both tiers. `SharArray` is a growable
+  freelist-owned record array; a refused growth leaves it unchanged. `SharArena` stores names in freelist chunks
+  whose bytes never move. `src/skeleton_shared.cyr` holds `SHAR_BONE_ID_MAX`, `SHAR_BONE_NONE` and the ID
+  saturation (ADR 002 rows 6 and 8).
 - **vecmath, text forms** (M1b part 4): `shar_<type>_to_json(sb, p)`, `shar_<type>_from_json(text, n, out)` and
   `shar_<type>_debug(sb, p, alt, depth)` for `Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat3` and `Mat4` in both tiers. They use
   glam's serde shape (an array of the floats, matrices column by column; read only from an array of exactly that

@@ -13,7 +13,10 @@ include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/owned.cyr"
 include "src/f64/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/f64/skeleton.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -204,6 +207,80 @@ fn main() {
     assert_eq(_shar64_mat4_z_axis_at(m_Shar64Mat4), m_Shar64Mat4 + 64, "_shar64_mat4_z_axis_at");
     assert_eq(_shar64_mat4_w_axis_at(m_Shar64Mat4), m_Shar64Mat4 + 96, "_shar64_mat4_w_axis_at");
     assert_eq(_shar64_mat4_at(m_Shar64Mat4, 3), m_Shar64Mat4 + 384, "_shar64_mat4_at(base, 3)");
+    assert_eq(sizeof(Shar64Bone), 104, "sizeof(Shar64Bone)");
+    var m_Shar64Bone = alloc(112);
+    var p_Shar64Bone: *Shar64Bone = _shar64_bone_at(m_Shar64Bone, 0);
+    p_Shar64Bone.id = 91;
+    assert_eq(load64(m_Shar64Bone + 0), 91, "Shar64Bone.id at 0");
+    p_Shar64Bone.name = 92;
+    assert_eq(load64(m_Shar64Bone + 8), 92, "Shar64Bone.name at 8");
+    p_Shar64Bone.name_len = 93;
+    assert_eq(load64(m_Shar64Bone + 16), 93, "Shar64Bone.name_len at 16");
+    p_Shar64Bone.parent = 94;
+    assert_eq(load64(m_Shar64Bone + 24), 94, "Shar64Bone.parent at 24");
+    var vShar64Bone5: f64 = 5.5;
+    p_Shar64Bone.length = vShar64Bone5;
+    var wShar64Bone5: f64 = 5.5;
+    assert_eq(load64(m_Shar64Bone + 32), load64(&wShar64Bone5), "Shar64Bone.length at 32");
+    var vShar64Bone6: f64 = 6.5;
+    p_Shar64Bone.mass = vShar64Bone6;
+    var wShar64Bone6: f64 = 6.5;
+    assert_eq(load64(m_Shar64Bone + 40), load64(&wShar64Bone6), "Shar64Bone.mass at 40");
+    var vShar64Bone7: f64 = 7.5;
+    p_Shar64Bone.local_position.x = vShar64Bone7;
+    var wShar64Bone7: f64 = 7.5;
+    assert_eq(load64(m_Shar64Bone + 48), load64(&wShar64Bone7), "Shar64Bone.local_position.x at 48");
+    var vShar64Bone8: f64 = 8.5;
+    p_Shar64Bone.local_position.y = vShar64Bone8;
+    var wShar64Bone8: f64 = 8.5;
+    assert_eq(load64(m_Shar64Bone + 56), load64(&wShar64Bone8), "Shar64Bone.local_position.y at 56");
+    var vShar64Bone9: f64 = 9.5;
+    p_Shar64Bone.local_position.z = vShar64Bone9;
+    var wShar64Bone9: f64 = 9.5;
+    assert_eq(load64(m_Shar64Bone + 64), load64(&wShar64Bone9), "Shar64Bone.local_position.z at 64");
+    var vShar64Bone10: f64 = 10.5;
+    p_Shar64Bone.local_rotation.x = vShar64Bone10;
+    var wShar64Bone10: f64 = 10.5;
+    assert_eq(load64(m_Shar64Bone + 72), load64(&wShar64Bone10), "Shar64Bone.local_rotation.x at 72");
+    var vShar64Bone11: f64 = 11.5;
+    p_Shar64Bone.local_rotation.y = vShar64Bone11;
+    var wShar64Bone11: f64 = 11.5;
+    assert_eq(load64(m_Shar64Bone + 80), load64(&wShar64Bone11), "Shar64Bone.local_rotation.y at 80");
+    var vShar64Bone12: f64 = 12.5;
+    p_Shar64Bone.local_rotation.z = vShar64Bone12;
+    var wShar64Bone12: f64 = 12.5;
+    assert_eq(load64(m_Shar64Bone + 88), load64(&wShar64Bone12), "Shar64Bone.local_rotation.z at 88");
+    var vShar64Bone13: f64 = 13.5;
+    p_Shar64Bone.local_rotation.w = vShar64Bone13;
+    var wShar64Bone13: f64 = 13.5;
+    assert_eq(load64(m_Shar64Bone + 96), load64(&wShar64Bone13), "Shar64Bone.local_rotation.w at 96");
+    assert_eq(_shar64_bone_local_position_at(m_Shar64Bone), m_Shar64Bone + 48, "_shar64_bone_local_position_at");
+    assert_eq(_shar64_bone_local_rotation_at(m_Shar64Bone), m_Shar64Bone + 72, "_shar64_bone_local_rotation_at");
+    assert_eq(_shar64_bone_at(m_Shar64Bone, 3), m_Shar64Bone + 312, "_shar64_bone_at(base, 3)");
+    assert_eq(sizeof(Shar64Skeleton), 72, "sizeof(Shar64Skeleton)");
+    var m_Shar64Skeleton = alloc(80);
+    var p_Shar64Skeleton: *Shar64Skeleton = _shar64_skeleton_at(m_Shar64Skeleton, 0);
+    p_Shar64Skeleton.name = 91;
+    assert_eq(load64(m_Shar64Skeleton + 0), 91, "Shar64Skeleton.name at 0");
+    p_Shar64Skeleton.name_len = 92;
+    assert_eq(load64(m_Shar64Skeleton + 8), 92, "Shar64Skeleton.name_len at 8");
+    p_Shar64Skeleton.bones.data = 93;
+    assert_eq(load64(m_Shar64Skeleton + 16), 93, "Shar64Skeleton.bones.data at 16");
+    p_Shar64Skeleton.bones.len = 94;
+    assert_eq(load64(m_Shar64Skeleton + 24), 94, "Shar64Skeleton.bones.len at 24");
+    p_Shar64Skeleton.bones.cap = 95;
+    assert_eq(load64(m_Shar64Skeleton + 32), 95, "Shar64Skeleton.bones.cap at 32");
+    p_Shar64Skeleton.bones.stride = 96;
+    assert_eq(load64(m_Shar64Skeleton + 40), 96, "Shar64Skeleton.bones.stride at 40");
+    p_Shar64Skeleton.names.head = 97;
+    assert_eq(load64(m_Shar64Skeleton + 48), 97, "Shar64Skeleton.names.head at 48");
+    p_Shar64Skeleton.names.used = 98;
+    assert_eq(load64(m_Shar64Skeleton + 56), 98, "Shar64Skeleton.names.used at 56");
+    p_Shar64Skeleton.names.size = 99;
+    assert_eq(load64(m_Shar64Skeleton + 64), 99, "Shar64Skeleton.names.size at 64");
+    assert_eq(_shar64_skeleton_bones_at(m_Shar64Skeleton), m_Shar64Skeleton + 16, "_shar64_skeleton_bones_at");
+    assert_eq(_shar64_skeleton_names_at(m_Shar64Skeleton), m_Shar64Skeleton + 48, "_shar64_skeleton_names_at");
+    assert_eq(_shar64_skeleton_at(m_Shar64Skeleton, 3), m_Shar64Skeleton + 216, "_shar64_skeleton_at(base, 3)");
     return assert_summary();
 }
 

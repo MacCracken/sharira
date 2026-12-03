@@ -17,3 +17,21 @@
 fn _shar_error_at(base, i): *SharError {
     return base + i * 24;
 }
+
+# SharArray: 32 bytes.
+
+# The address of record i of a strided SharArray array at base (D8).
+#must_use
+#pure
+fn _shar_array_at(base, i): *SharArray {
+    return base + i * 32;
+}
+
+# SharArena: 24 bytes.
+
+# The address of record i of a strided SharArena array at base (D8).
+#must_use
+#pure
+fn _shar_arena_at(base, i): *SharArena {
+    return base + i * 24;
+}

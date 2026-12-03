@@ -1,0 +1,26 @@
+# skeleton_shared.cyr — the skeleton's precision-free part, shared by both tiers (scripts/gen_f64.py never transforms
+# it): BoneId's range and Option<BoneId>'s None (ADR 002 rows 6 and 8, ADR 007).
+
+# The largest BoneId: Rust's `BoneId(pub u16)`.
+const SHAR_BONE_ID_MAX = 65535;
+
+# `Option<BoneId>::None`: a bone's parent when it has none.
+const SHAR_BONE_NONE = -1;
+
+# A BoneId from any integer: x saturated into 0 … 65535, the u16's range (ADR 002 row 8).
+#must_use
+#pure
+fn _shar_bone_id_sat(x): i64 {
+    if (x < 0) { return 0; }
+    if (x > SHAR_BONE_ID_MAX) { return SHAR_BONE_ID_MAX; }
+    return x;
+}
+
+# An `Option<BoneId>` from any integer: SHAR_BONE_NONE for a negative x, else x saturated into the BoneId range.
+#must_use
+#pure
+fn _shar_bone_parent_sat(x): i64 {
+    if (x < 0) { return SHAR_BONE_NONE; }
+    if (x > SHAR_BONE_ID_MAX) { return SHAR_BONE_ID_MAX; }
+    return x;
+}

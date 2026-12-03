@@ -111,3 +111,49 @@ fn _shar64_mat4_z_axis_at(p): *Shar64Vec4 {
 fn _shar64_mat4_w_axis_at(p): *Shar64Vec4 {
     return p + 96;
 }
+
+# Shar64Bone: 104 bytes.
+
+# The address of record i of a strided Shar64Bone array at base (D8).
+#must_use
+#pure
+fn _shar64_bone_at(base, i): *Shar64Bone {
+    return base + i * 104;
+}
+
+# The address of `local_position` (Shar64Vec3) in the Shar64Bone at p: p + 48.
+#must_use
+#pure
+fn _shar64_bone_local_position_at(p): *Shar64Vec3 {
+    return p + 48;
+}
+
+# The address of `local_rotation` (Shar64Quat) in the Shar64Bone at p: p + 72.
+#must_use
+#pure
+fn _shar64_bone_local_rotation_at(p): *Shar64Quat {
+    return p + 72;
+}
+
+# Shar64Skeleton: 72 bytes.
+
+# The address of record i of a strided Shar64Skeleton array at base (D8).
+#must_use
+#pure
+fn _shar64_skeleton_at(base, i): *Shar64Skeleton {
+    return base + i * 72;
+}
+
+# The address of `bones` (SharArray) in the Shar64Skeleton at p: p + 16.
+#must_use
+#pure
+fn _shar64_skeleton_bones_at(p): *SharArray {
+    return p + 16;
+}
+
+# The address of `names` (SharArena) in the Shar64Skeleton at p: p + 48.
+#must_use
+#pure
+fn _shar64_skeleton_names_at(p): *SharArena {
+    return p + 48;
+}

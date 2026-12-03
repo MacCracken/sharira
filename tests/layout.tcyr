@@ -13,7 +13,10 @@ include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/owned.cyr"
 include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -31,6 +34,28 @@ fn main() {
     p_SharError.len = 93;
     assert_eq(load64(m_SharError + 16), 93, "SharError.len at 16");
     assert_eq(_shar_error_at(m_SharError, 3), m_SharError + 72, "_shar_error_at(base, 3)");
+    assert_eq(sizeof(SharArray), 32, "sizeof(SharArray)");
+    var m_SharArray = alloc(40);
+    var p_SharArray: *SharArray = _shar_array_at(m_SharArray, 0);
+    p_SharArray.data = 91;
+    assert_eq(load64(m_SharArray + 0), 91, "SharArray.data at 0");
+    p_SharArray.len = 92;
+    assert_eq(load64(m_SharArray + 8), 92, "SharArray.len at 8");
+    p_SharArray.cap = 93;
+    assert_eq(load64(m_SharArray + 16), 93, "SharArray.cap at 16");
+    p_SharArray.stride = 94;
+    assert_eq(load64(m_SharArray + 24), 94, "SharArray.stride at 24");
+    assert_eq(_shar_array_at(m_SharArray, 3), m_SharArray + 96, "_shar_array_at(base, 3)");
+    assert_eq(sizeof(SharArena), 24, "sizeof(SharArena)");
+    var m_SharArena = alloc(32);
+    var p_SharArena: *SharArena = _shar_arena_at(m_SharArena, 0);
+    p_SharArena.head = 91;
+    assert_eq(load64(m_SharArena + 0), 91, "SharArena.head at 0");
+    p_SharArena.used = 92;
+    assert_eq(load64(m_SharArena + 8), 92, "SharArena.used at 8");
+    p_SharArena.size = 93;
+    assert_eq(load64(m_SharArena + 16), 93, "SharArena.size at 16");
+    assert_eq(_shar_arena_at(m_SharArena, 3), m_SharArena + 72, "_shar_arena_at(base, 3)");
     assert_eq(sizeof(SharVec2), 8, "sizeof(SharVec2)");
     var m_SharVec2 = alloc(16);
     var p_SharVec2: *SharVec2 = _shar_vec2_at(m_SharVec2, 0);
@@ -176,6 +201,71 @@ fn main() {
     assert_eq(_shar_mat4_z_axis_at(m_SharMat4), m_SharMat4 + 32, "_shar_mat4_z_axis_at");
     assert_eq(_shar_mat4_w_axis_at(m_SharMat4), m_SharMat4 + 48, "_shar_mat4_w_axis_at");
     assert_eq(_shar_mat4_at(m_SharMat4, 3), m_SharMat4 + 192, "_shar_mat4_at(base, 3)");
+    assert_eq(sizeof(SharBone), 68, "sizeof(SharBone)");
+    var m_SharBone = alloc(76);
+    var p_SharBone: *SharBone = _shar_bone_at(m_SharBone, 0);
+    p_SharBone.id = 91;
+    assert_eq(load64(m_SharBone + 0), 91, "SharBone.id at 0");
+    p_SharBone.name = 92;
+    assert_eq(load64(m_SharBone + 8), 92, "SharBone.name at 8");
+    p_SharBone.name_len = 93;
+    assert_eq(load64(m_SharBone + 16), 93, "SharBone.name_len at 16");
+    p_SharBone.parent = 94;
+    assert_eq(load64(m_SharBone + 24), 94, "SharBone.parent at 24");
+    var vSharBone5: f32 = f32_from(5.5);
+    p_SharBone.length = vSharBone5;
+    assert_eq(load32(m_SharBone + 32), f32_from(5.5), "SharBone.length at 32");
+    var vSharBone6: f32 = f32_from(6.5);
+    p_SharBone.mass = vSharBone6;
+    assert_eq(load32(m_SharBone + 36), f32_from(6.5), "SharBone.mass at 36");
+    var vSharBone7: f32 = f32_from(7.5);
+    p_SharBone.local_position.x = vSharBone7;
+    assert_eq(load32(m_SharBone + 40), f32_from(7.5), "SharBone.local_position.x at 40");
+    var vSharBone8: f32 = f32_from(8.5);
+    p_SharBone.local_position.y = vSharBone8;
+    assert_eq(load32(m_SharBone + 44), f32_from(8.5), "SharBone.local_position.y at 44");
+    var vSharBone9: f32 = f32_from(9.5);
+    p_SharBone.local_position.z = vSharBone9;
+    assert_eq(load32(m_SharBone + 48), f32_from(9.5), "SharBone.local_position.z at 48");
+    var vSharBone10: f32 = f32_from(10.5);
+    p_SharBone.local_rotation.x = vSharBone10;
+    assert_eq(load32(m_SharBone + 52), f32_from(10.5), "SharBone.local_rotation.x at 52");
+    var vSharBone11: f32 = f32_from(11.5);
+    p_SharBone.local_rotation.y = vSharBone11;
+    assert_eq(load32(m_SharBone + 56), f32_from(11.5), "SharBone.local_rotation.y at 56");
+    var vSharBone12: f32 = f32_from(12.5);
+    p_SharBone.local_rotation.z = vSharBone12;
+    assert_eq(load32(m_SharBone + 60), f32_from(12.5), "SharBone.local_rotation.z at 60");
+    var vSharBone13: f32 = f32_from(13.5);
+    p_SharBone.local_rotation.w = vSharBone13;
+    assert_eq(load32(m_SharBone + 64), f32_from(13.5), "SharBone.local_rotation.w at 64");
+    assert_eq(_shar_bone_local_position_at(m_SharBone), m_SharBone + 40, "_shar_bone_local_position_at");
+    assert_eq(_shar_bone_local_rotation_at(m_SharBone), m_SharBone + 52, "_shar_bone_local_rotation_at");
+    assert_eq(_shar_bone_at(m_SharBone, 3), m_SharBone + 204, "_shar_bone_at(base, 3)");
+    assert_eq(sizeof(SharSkeleton), 72, "sizeof(SharSkeleton)");
+    var m_SharSkeleton = alloc(80);
+    var p_SharSkeleton: *SharSkeleton = _shar_skeleton_at(m_SharSkeleton, 0);
+    p_SharSkeleton.name = 91;
+    assert_eq(load64(m_SharSkeleton + 0), 91, "SharSkeleton.name at 0");
+    p_SharSkeleton.name_len = 92;
+    assert_eq(load64(m_SharSkeleton + 8), 92, "SharSkeleton.name_len at 8");
+    p_SharSkeleton.bones.data = 93;
+    assert_eq(load64(m_SharSkeleton + 16), 93, "SharSkeleton.bones.data at 16");
+    p_SharSkeleton.bones.len = 94;
+    assert_eq(load64(m_SharSkeleton + 24), 94, "SharSkeleton.bones.len at 24");
+    p_SharSkeleton.bones.cap = 95;
+    assert_eq(load64(m_SharSkeleton + 32), 95, "SharSkeleton.bones.cap at 32");
+    p_SharSkeleton.bones.stride = 96;
+    assert_eq(load64(m_SharSkeleton + 40), 96, "SharSkeleton.bones.stride at 40");
+    p_SharSkeleton.names.head = 97;
+    assert_eq(load64(m_SharSkeleton + 48), 97, "SharSkeleton.names.head at 48");
+    p_SharSkeleton.names.used = 98;
+    assert_eq(load64(m_SharSkeleton + 56), 98, "SharSkeleton.names.used at 56");
+    p_SharSkeleton.names.size = 99;
+    assert_eq(load64(m_SharSkeleton + 64), 99, "SharSkeleton.names.size at 64");
+    assert_eq(_shar_skeleton_bones_at(m_SharSkeleton), m_SharSkeleton + 16, "_shar_skeleton_bones_at");
+    assert_eq(_shar_skeleton_names_at(m_SharSkeleton), m_SharSkeleton + 48, "_shar_skeleton_names_at");
+    assert_eq(_shar_skeleton_at(m_SharSkeleton, 3), m_SharSkeleton + 216, "_shar_skeleton_at(base, 3)");
     return assert_summary();
 }
 

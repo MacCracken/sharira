@@ -39,6 +39,10 @@
 #   its generated twin src/f64/vecmath.cyr (`Vec3::dot` / `DVec3::dot`), class A against scripts/oracle/glam.py. Every
 #   operation that writes a vector also runs with its out pointer aliasing each input, and must give the same bytes.
 #   From part 2 the Quat, Mat3 and Mat4 operations too (`DQuat::slerp`, `DMat4::mul`).
+# Added at M2a part 1a:
+# - `skeleton` rows, both tiers: skeleton.rs's queries (`total_mass`, `get_bone`, `find_bone`, `roots`, `children`,
+#   `chain_to_root`, `bone_direction`, `validate`) through src/skeleton.cyr and its twin (`Skeleton::…` /
+#   `Skeleton64::…`) on skeletons built from the inputs and dropped after, class A; a bone found is its storage index.
 # Added at M1a part 2:
 # - `logging` rows: the level src/logging.cyr's shar_log_level_of gives sharira's events from SHARIRA_LOG (unset, or
 #   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
@@ -55,10 +59,14 @@ include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/owned.cyr"
 include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
+include "src/f64/skeleton.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -1454,6 +1462,261 @@ fn _par_vecmath(fp, fl): i64 {
     return r;
 }
 
+# ── skeleton rows (M2a part 1a: src/skeleton.cyr and its generated twin) ───────────────────────────
+
+# Builds the skeleton a row's inputs give into s: its name, its bone count, then for each bone its id, name, parent
+# (-1 for none), length, mass, local position (3) and local rotation (4), through shar_bone_new, the two `with_`
+# setters and shar_skeleton_add_bone. Returns the index of the first input after it, or -1.
+fn _par_skel32(s: *SharSkeleton): i64 {
+    var lw[8];
+    var np = _par_in_bytes(0, &lw);
+    if (np == 0) { return 0 - 1; }
+    var t, e = shar_skeleton_new(s, np, load64(&lw));
+    if (t == Err) { return 0 - 1; }
+    var n = _par_in(1);
+    var k = 2;
+    var i = 0;
+    while (i < n) {
+        var bl[8];
+        var bn = _par_in_bytes(k + 1, &bl);
+        if (bn == 0) { return 0 - 1; }
+        var b: SharBone;
+        var len: f32 = _par_in(k + 3);
+        var mass: f32 = _par_in(k + 4);
+        shar_bone_new(&b, _par_in(k), bn, load64(&bl), len, mass, _par_in(k + 2));
+        var pos: SharVec3;
+        var rot: SharQuat;
+        _par_vin(&pos, k + 5, 3);
+        _par_vin(&rot, k + 8, 4);
+        shar_bone_with_position(&b, &pos);
+        shar_bone_with_rotation(&b, &rot);
+        var t2, e2 = shar_skeleton_add_bone(s, &b);
+        if (t2 == Err) { return 0 - 1; }
+        k = k + 12;
+        i = i + 1;
+    }
+    return k;
+}
+
+# Appends a bone pointer as its storage index in s, or None for 0; -1 for a pointer that is no record of s.
+fn _par_skel32_bone(s: *SharSkeleton, b): i64 {
+    if (b == 0) {
+        _par_got_none();
+        return 1;
+    }
+    var off = b - shar_skeleton_bones(s);
+    if (off < 0 || off % sizeof(SharBone) != 0 || off / sizeof(SharBone) >= shar_skeleton_bone_count(s)) {
+        return 0 - 1;
+    }
+    _par_got_i(off / sizeof(SharBone));
+    return 1;
+}
+
+# Appends a list of n bone pointers at out as its length and each bone's storage index.
+fn _par_skel32_bones(s: *SharSkeleton, out, n): i64 {
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        if (_par_skel32_bone(s, load64(out + 8 * i)) != 1) { return 0 - 1; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# One query on the skeleton s, whose inputs end before input k.
+fn _par_skel32_query(fp, fl, s: *SharSkeleton, k): i64 {
+    var count = shar_skeleton_bone_count(s);
+    var out = alloc(8 * count + 16);
+    if (_par_eq(fp, fl, "Skeleton::total_mass") == 1) {
+        _par_got_g(shar_skeleton_total_mass(s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Skeleton::roots") == 1) {
+        var nr = shar_skeleton_roots(s, out, count);
+        if (nr > count) { return 0 - 1; }
+        return _par_skel32_bones(s, out, nr);
+    }
+    if (_par_eq(fp, fl, "Skeleton::validate") == 1) {
+        var t, e = shar_skeleton_validate(s);
+        if (t == Err) { _par_got_err(e); } else { _par_got_i(0); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Skeleton::find_bone") == 1) {
+        var lw[8];
+        var np = _par_in_bytes(k, &lw);
+        if (np == 0) { return 0 - 1; }
+        return _par_skel32_bone(s, shar_skeleton_find_bone(s, np, load64(&lw)));
+    }
+    var id = _par_in(k);
+    if (_par_eq(fp, fl, "Skeleton::get_bone") == 1) { return _par_skel32_bone(s, shar_skeleton_get_bone(s, id)); }
+    if (_par_eq(fp, fl, "Skeleton::children") == 1) {
+        var nc = shar_skeleton_children(s, id, out, count);
+        if (nc > count) { return 0 - 1; }
+        return _par_skel32_bones(s, out, nc);
+    }
+    if (_par_eq(fp, fl, "Skeleton::chain_to_root") == 1) {
+        var nl = shar_skeleton_chain_to_root(s, id, out, count + 1);
+        if (nl > count + 1) { return 0 - 1; }
+        _par_got_seq(nl);
+        var j = 0;
+        while (j < nl) {
+            _par_got_i(load64(out + 8 * j));
+            j = j + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Skeleton::bone_direction") == 1) {
+        var d: SharVec3;
+        if (shar_skeleton_bone_direction(s, id, &d) == 1) { _par_vout(&d, 3); } else { _par_got_none(); }
+        return 1;
+    }
+    return 0;
+}
+
+# One f32-tier `skeleton` row: the skeleton built from the inputs, the query, then the skeleton dropped.
+fn _par_skeleton32(fp, fl): i64 {
+    var s: SharSkeleton;
+    var k = _par_skel32(&s);
+    if (k < 0) { return 0 - 1; }
+    var r = _par_skel32_query(fp, fl, &s, k);
+    shar_skeleton_drop(&s);
+    return r;
+}
+
+# Builds the skeleton a row's inputs give into s: its name, its bone count, then for each bone its id, name, parent
+# (-1 for none), length, mass, local position (3) and local rotation (4), through shar64_bone_new, the two `with_`
+# setters and shar64_skeleton_add_bone. Returns the index of the first input after it, or -1.
+fn _par_skel64(s: *Shar64Skeleton): i64 {
+    var lw[8];
+    var np = _par_in_bytes(0, &lw);
+    if (np == 0) { return 0 - 1; }
+    var t, e = shar64_skeleton_new(s, np, load64(&lw));
+    if (t == Err) { return 0 - 1; }
+    var n = _par_in(1);
+    var k = 2;
+    var i = 0;
+    while (i < n) {
+        var bl[8];
+        var bn = _par_in_bytes(k + 1, &bl);
+        if (bn == 0) { return 0 - 1; }
+        var b: Shar64Bone;
+        var len: f64 = _par_in(k + 3);
+        var mass: f64 = _par_in(k + 4);
+        shar64_bone_new(&b, _par_in(k), bn, load64(&bl), len, mass, _par_in(k + 2));
+        var pos: Shar64Vec3;
+        var rot: Shar64Quat;
+        _par_vin64(&pos, k + 5, 3);
+        _par_vin64(&rot, k + 8, 4);
+        shar64_bone_with_position(&b, &pos);
+        shar64_bone_with_rotation(&b, &rot);
+        var t2, e2 = shar64_skeleton_add_bone(s, &b);
+        if (t2 == Err) { return 0 - 1; }
+        k = k + 12;
+        i = i + 1;
+    }
+    return k;
+}
+
+# Appends a bone pointer as its storage index in s, or None for 0; -1 for a pointer that is no record of s.
+fn _par_skel64_bone(s: *Shar64Skeleton, b): i64 {
+    if (b == 0) {
+        _par_got_none();
+        return 1;
+    }
+    var off = b - shar64_skeleton_bones(s);
+    if (off < 0 || off % sizeof(Shar64Bone) != 0 || off / sizeof(Shar64Bone) >= shar64_skeleton_bone_count(s)) {
+        return 0 - 1;
+    }
+    _par_got_i(off / sizeof(Shar64Bone));
+    return 1;
+}
+
+# Appends a list of n bone pointers at out as its length and each bone's storage index.
+fn _par_skel64_bones(s: *Shar64Skeleton, out, n): i64 {
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        if (_par_skel64_bone(s, load64(out + 8 * i)) != 1) { return 0 - 1; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# One query on the skeleton s, whose inputs end before input k.
+fn _par_skel64_query(fp, fl, s: *Shar64Skeleton, k): i64 {
+    var count = shar64_skeleton_bone_count(s);
+    var out = alloc(8 * count + 16);
+    if (_par_eq(fp, fl, "Skeleton64::total_mass") == 1) {
+        _par_got_f(shar64_skeleton_total_mass(s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Skeleton64::roots") == 1) {
+        var nr = shar64_skeleton_roots(s, out, count);
+        if (nr > count) { return 0 - 1; }
+        return _par_skel64_bones(s, out, nr);
+    }
+    if (_par_eq(fp, fl, "Skeleton64::validate") == 1) {
+        var t, e = shar64_skeleton_validate(s);
+        if (t == Err) { _par_got_err(e); } else { _par_got_i(0); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Skeleton64::find_bone") == 1) {
+        var lw[8];
+        var np = _par_in_bytes(k, &lw);
+        if (np == 0) { return 0 - 1; }
+        return _par_skel64_bone(s, shar64_skeleton_find_bone(s, np, load64(&lw)));
+    }
+    var id = _par_in(k);
+    if (_par_eq(fp, fl, "Skeleton64::get_bone") == 1) { return _par_skel64_bone(s, shar64_skeleton_get_bone(s, id)); }
+    if (_par_eq(fp, fl, "Skeleton64::children") == 1) {
+        var nc = shar64_skeleton_children(s, id, out, count);
+        if (nc > count) { return 0 - 1; }
+        return _par_skel64_bones(s, out, nc);
+    }
+    if (_par_eq(fp, fl, "Skeleton64::chain_to_root") == 1) {
+        var nl = shar64_skeleton_chain_to_root(s, id, out, count + 1);
+        if (nl > count + 1) { return 0 - 1; }
+        _par_got_seq(nl);
+        var j = 0;
+        while (j < nl) {
+            _par_got_i(load64(out + 8 * j));
+            j = j + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Skeleton64::bone_direction") == 1) {
+        var d: Shar64Vec3;
+        if (shar64_skeleton_bone_direction(s, id, &d) == 1) { _par_vout64(&d, 3); } else { _par_got_none(); }
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier `skeleton` row: the skeleton built from the inputs, the query, then the skeleton dropped.
+fn _par_skeleton64(fp, fl): i64 {
+    var s: Shar64Skeleton;
+    var k = _par_skel64(&s);
+    if (k < 0) { return 0 - 1; }
+    var r = _par_skel64_query(fp, fl, &s, k);
+    shar64_skeleton_drop(&s);
+    return r;
+}
+
+# One `skeleton` row, by its tier's name (`Skeleton::…` / `Skeleton64::…`). sakshi is silenced for the row: the
+# parent-cycle guard's WARN event carries a timestamp, so it would differ between targets (its text is the suite's).
+fn _par_skeleton(fp, fl): i64 {
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = 0;
+    if (fl > 12 && memeq(fp, "Skeleton64::", 12) == 1) {
+        r = _par_skeleton64(fp, fl);
+    } else {
+        r = _par_skeleton32(fp, fl);
+    }
+    sakshi_set_level(level);
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -1471,6 +1734,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "debug") == 1) { return _par_debug(fp, fl); }
     if (_par_eq(mp, ml, "vecmath") == 1) { return _par_vecmath(fp, fl); }
+    if (_par_eq(mp, ml, "skeleton") == 1) { return _par_skeleton(fp, fl); }
     return 0;
 }
 

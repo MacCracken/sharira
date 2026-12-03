@@ -1049,3 +1049,66 @@ does, so packed lanes give the same bits. Four forms over the bench's 1,024 tran
 identical on ELF, aarch64 and PE, and execution coverage at 137 of 137 functions. The golden digests were rewritten
 after a check that every earlier json and debug row is unchanged: HEAD's generator and this one agree on all 42,571
 and 25,482 of them, and the new rows only append.
+
+## 18. M2a part 1a: the skeleton, on the owned storage (2026-12-03)
+
+**The storage** (ADR 007): `src/owned.cyr`, shared by both tiers, gives the record array `SharArray` (freelist-owned,
+capacity from 8 doubling, a refused growth leaving it unchanged) and the name arena `SharArena` (freelist chunks of
+1,024 bytes, or one name's size, whose bytes never move). `src/skeleton.cyr` builds `SharSkeleton` on them: it owns
+its name, its bone records and their names until `shar_skeleton_drop`, and `shar_skeleton_clone` deep-copies.
+
+**The model.** gen.py transcribes skeleton.rs line for line (`sk_get_bone` … `sk_validate`), the vector steps through
+glam.py. It runs on the Rust tests' skeletons (their literals read at each tier's width, D9) and 300 seeded ones per
+tier, in five modes: well formed, sparse ids, structural faults, bad values, anything. Coverage floors keep every
+validation failure, the cycle guard and `get_bone`'s scan exercised.
+
+**Rows**, class A, both tiers, all ok on the first run:
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `total_mass`, `roots`, `validate` | 313 each | 313 each |
+| `get_bone`, `children`, `chain_to_root`, `bone_direction` | 2,537 each | 2,565 each |
+| `find_bone` | 1,837 | 1,854 |
+
+`validate` passes 342 skeletons and refuses 190 as `InvalidSkeleton` and 94 as `BoneNotFound`. Each row builds its
+skeleton through the public API (`shar_bone_new`, both setters, `add_bone`), runs one query and drops it, so the
+corpus also exercises every drop; a pointer result is checked to be a record of that skeleton. The corpus is 171,862
+rows.
+
+**It bites.** Four mutations at once, one per row family, both tiers:
+
+| Mutation | Rows failing (f32 / f64) |
+|---|---|
+| `total_mass` seeded with +0 | 32 / 24 (`zero-sign`) |
+| `get_bone` without its fast path | 8 / 2 (duplicate ids) |
+| the cycle guard at `>=` | 130 / 126 |
+| `bone_direction` without its parent fallback | 559 / 556 |
+
+**Tests.** `tests/skeleton.tcyr` (86 assertions per tier) ports skeleton.rs's 12 tests and the integration test
+`chain_to_root_traversal`. It also covers what the rows can't:
+
+- a name copied out of the caller's buffer;
+- 300 bones (five doublings) and a 3,000-byte name;
+- a clone outliving its source;
+- drop, drop again, rebuild;
+- an empty skeleton weighing −0.0;
+- buffers smaller than the result;
+- saturated ids;
+- the exact text of the three events and of all six failures, at their levels.
+
+**Benches** (minimum of three runs, ns per call, f32 / f64; Rust 1.2.0 in brackets): `total_mass` 488 / 493 (45),
+`find_bone` 782 / 787 (28), `chain_to_root` 1,497 / 1,514 (372), `children` 460 / 462 (66), `get_bone` 12 / 12 (0),
+`validate` 6,249 / 6,338 (513), `bone_direction` 627 / 626 (55).
+
+**Tooling.** layout.py now reads `src/` in `[lib]`'s order, so a struct follows the structs it embeds. Its f64
+renaming keeps a shared struct's name (`SharArray` inside `Shar64Skeleton`), as gen_f64.py does.
+
+**What the gates taught.** The generated layout helpers name every module's structs, so every hand-written file that
+includes them (the vecmath suite and bench, P4's Cyrius half, the `f32v4` probe) had to take the new modules too; the
+rule is now in CLAUDE.md. The parent-cycle guard's WARN event carries sakshi's timestamp, so the harness silences
+sakshi around skeleton rows and the suite starts with sharira's level OFF: the gates compare each suite's output
+across targets. One run's PE output was cut short by wine with no timeout (17 s; the harness passes whole under wine
+alone), the truncation the gates' line counts exist to catch.
+
+**The gates:** every step exits 0 in 392 s, with the same parity line on all four runs (171,862 rows), P4's prefix
+identical on ELF, aarch64 and PE, and execution coverage at 173 of 173 functions.

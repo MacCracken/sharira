@@ -1,0 +1,514 @@
+# sharira — src/skeleton.cyr: bones and skeletons (M2a part 1a)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/skeleton.tsv pins every query's results on the Rust tests' skeletons and on seeded ones, in both tiers.
+# This suite ports skeleton.rs's 12 tests and covers what the rows can't: the owned storage (a name copied out of the
+# caller's buffer, growth past many doublings, a name longer than an arena chunk, clone, drop and reuse), a caller
+# buffer smaller than the result, the saturation of ids, and the text of the events and of every failure. Comments here
+# name no precision: the f64 transform rewrites the word in comments too, and every test holds in both tiers (each
+# value written into a text prints the same at either precision).
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# ── helpers ──
+
+# A bone named by the C string name, at the origin with no rotation.
+fn bone(out: *SharBone, id, name, length: f32, mass: f32, parent) {
+    shar_bone_new(out, id, name, strlen(name), length, mass, parent);
+    return 0;
+}
+
+# Adds a bone to s, positioned at (x, y, z); 1 when the skeleton took it.
+fn add(s: *SharSkeleton, id, name, length: f32, mass: f32, parent, x: f32, y: f32, z: f32) {
+    var b: SharBone;
+    var p: SharVec3;
+    bone(&b, id, name, length, mass, parent);
+    shar_vec3_new(&p, x, y, z);
+    shar_bone_with_position(&b, &p);
+    var t, e = shar_skeleton_add_bone(s, &b);
+    return is_ok(t);
+}
+
+# A skeleton named by the C string name; 1 when it was built.
+fn skel(s: *SharSkeleton, name) {
+    var t, e = shar_skeleton_new(s, name, strlen(name));
+    return is_ok(t);
+}
+
+# skeleton.rs's `test_skeleton`: root, spine, head and two arms.
+fn test_skeleton(s: *SharSkeleton) {
+    var z: f32 = f32_from(0.0);
+    skel(s, "test");
+    add(s, 0, "root", f32_from(0.5), f32_from(10.0), SHAR_BONE_NONE, z, z, z);
+    add(s, 1, "spine", f32_from(0.4), f32_from(8.0), 0, z, f32_from(0.5), z);
+    add(s, 2, "head", f32_from(0.2), f32_from(5.0), 1, z, f32_from(0.4), z);
+    add(s, 3, "left_arm", f32_from(0.6), f32_from(4.0), 1, f32_from(-0.2), f32_from(0.3), z);
+    add(s, 4, "right_arm", f32_from(0.6), f32_from(4.0), 1, f32_from(0.2), f32_from(0.3), z);
+    return 0;
+}
+
+# 1 when the bone's name is the C string want.
+fn named(b: *SharBone, want) {
+    if (b == 0) { return 0; }
+    var n = strlen(want);
+    if (b.name_len != n) { return 0; }
+    return memeq(b.name, want, n);
+}
+
+# The chain from id to its root into a buffer, compared with the n ids at want (a C array of i64): 1 when equal.
+fn chain_is(s: *SharSkeleton, id, want, n) {
+    var out[128];
+    var got = shar_skeleton_chain_to_root(s, id, &out, 16);
+    if (got != n) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (load64(&out + 8 * k) != load64(want + 8 * k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The error code validate gives s, or 0 when it passes.
+fn validate_code(s: *SharSkeleton) {
+    var t, e = shar_skeleton_validate(s);
+    if (is_ok(t) == 1) { return 0; }
+    return e;
+}
+
+# |a − b| < tol, component-wise length.
+fn near_dir(a: *SharVec3, x: f32, y: f32, z: f32, tol: f32) {
+    var w: SharVec3;
+    var d: SharVec3;
+    shar_vec3_new(&w, x, y, z);
+    shar_vec3_sub(&d, a, &w);
+    var len: f32 = shar_vec3_length(&d);
+    if (len < tol) { return 1; }
+    return 0;
+}
+
+# ── skeleton.rs's tests ──
+
+# rust src/skeleton.rs: find_bone_by_name, total_mass, bone_count, single_root, spine_has_children
+fn lookups() {
+    test_group("skeleton: lookups (skeleton.rs)");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    assert(shar_skeleton_find_bone(&s, "spine", 5) != 0, "find_bone(spine)");
+    assert(shar_skeleton_find_bone(&s, "tail", 4) == 0, "find_bone(tail) is None");
+    var m: f32 = shar_skeleton_total_mass(&s);
+    var d: f32 = m - f32_from(31.0);
+    assert(d < f32_from(0.01) && d > f32_from(-0.01), "total_mass 31");
+    assert_eq(shar_skeleton_bone_count(&s), 5, "bone_count");
+    var out[64];
+    assert_eq(shar_skeleton_roots(&s, &out, 8), 1, "one root");
+    assert(named(load64(&out), "root") == 1, "the root is root");
+    assert_eq(shar_skeleton_children(&s, 1, &out, 8), 3, "spine has head and two arms");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/skeleton.rs: chain_to_root, root_chain_is_self, get_bone_with_sparse_ids_falls_back_to_scan
+fn chains() {
+    test_group("skeleton: chains and sparse ids (skeleton.rs)");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    var w[24];
+    store64(&w, 2);
+    store64(&w + 8, 1);
+    store64(&w + 16, 0);
+    assert(chain_is(&s, 2, &w, 3) == 1, "head -> spine -> root");
+    assert(chain_is(&s, 0, &w + 16, 1) == 1, "the root's chain is itself");
+    shar_skeleton_drop(&s);
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    skel(&s, "sparse");
+    add(&s, 10, "a", one, one, SHAR_BONE_NONE, z, z, z);
+    add(&s, 3, "b", one, one, 10, z, z, z);
+    assert(named(shar_skeleton_get_bone(&s, 3), "b") == 1, "get_bone(3) scans to b");
+    assert(named(shar_skeleton_get_bone(&s, 10), "a") == 1, "get_bone(10) scans to a");
+    assert(shar_skeleton_get_bone(&s, 0) == 0, "get_bone(0) is None");
+    store64(&w, 3);
+    store64(&w + 8, 10);
+    assert(chain_is(&s, 3, &w, 2) == 1, "3 -> 10");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust tests/integration.rs: chain_to_root_traversal
+fn integration_chain() {
+    test_group("skeleton: chain_to_root (tests/integration.rs)");
+    var s: SharSkeleton;
+    var z: f32 = f32_from(0.0);
+    var l: f32 = f32_from(0.1);
+    var one: f32 = f32_from(1.0);
+    skel(&s, "chain_test");
+    add(&s, 0, "root", l, one, SHAR_BONE_NONE, z, z, z);
+    add(&s, 1, "child", l, one, 0, z, f32_from(0.1), z);
+    add(&s, 2, "grandchild", l, one, 1, z, f32_from(0.2), z);
+    var out[64];
+    assert_eq(shar_skeleton_chain_to_root(&s, 2, &out, 8), 3, "three links");
+    assert_eq(load64(&out), 2, "from the grandchild");
+    assert_eq(load64(&out + 16), 0, "to the root");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/skeleton.rs: chain_to_root_terminates_on_cycle
+fn cycles() {
+    test_group("skeleton: a parent cycle stops the chain (skeleton.rs)");
+    var s: SharSkeleton;
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    skel(&s, "cycle");
+    add(&s, 0, "a", one, one, 1, z, z, z);
+    add(&s, 1, "b", one, one, 0, z, z, z);
+    var out[64];
+    assert(shar_skeleton_chain_to_root(&s, 0, &out, 8) <= shar_skeleton_bone_count(&s) + 1, "at most count + 1");
+    shar_skeleton_drop(&s);
+    skel(&s, "self");
+    add(&s, 0, "a", one, one, 0, z, z, z);
+    assert(shar_skeleton_chain_to_root(&s, 0, &out, 8) <= 2, "a self-parent stops at 2");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/skeleton.rs: validate_accepts_well_formed, validate_rejects_malformed
+fn validation() {
+    test_group("skeleton: validate (skeleton.rs)");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    assert_eq(validate_code(&s), 0, "the test skeleton is well formed");
+    shar_skeleton_drop(&s);
+    skel(&s, "empty");
+    assert_eq(validate_code(&s), 0, "so is an empty one");
+    shar_skeleton_drop(&s);
+    # dup.bones[2].id = BoneId(1)
+    test_skeleton(&s);
+    var b: *SharBone = shar_skeleton_bone_at(&s, 2);
+    b.id = 1;
+    assert_eq(validate_code(&s), SHAR_ERR_INVALID_SKELETON, "a duplicate id");
+    shar_skeleton_drop(&s);
+    # missing.bones[2].parent = Some(BoneId(42))
+    test_skeleton(&s);
+    b = shar_skeleton_bone_at(&s, 2);
+    b.parent = 42;
+    assert_eq(validate_code(&s), SHAR_ERR_BONE_NOT_FOUND, "a parent no bone has");
+    shar_skeleton_drop(&s);
+    # order.bones.swap(0, 1)
+    test_skeleton(&s);
+    var tmp: SharBone;
+    memcpy(&tmp, shar_skeleton_bone_at(&s, 0), sizeof(SharBone));
+    memcpy(shar_skeleton_bone_at(&s, 0), shar_skeleton_bone_at(&s, 1), sizeof(SharBone));
+    memcpy(shar_skeleton_bone_at(&s, 1), &tmp, sizeof(SharBone));
+    assert_eq(validate_code(&s), SHAR_ERR_INVALID_SKELETON, "spine stored before its parent");
+    shar_skeleton_drop(&s);
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    skel(&s, "cycle");
+    add(&s, 0, "a", one, one, 1, z, z, z);
+    add(&s, 1, "b", one, one, 0, z, z, z);
+    assert(validate_code(&s) != 0, "a cycle");
+    shar_skeleton_drop(&s);
+    var nan: f32 = z / z;
+    var inf: f32 = one / z;
+    test_skeleton(&s);
+    b = shar_skeleton_bone_at(&s, 1);
+    b.mass = nan;
+    assert(validate_code(&s) != 0, "a NaN mass");
+    shar_skeleton_drop(&s);
+    test_skeleton(&s);
+    b = shar_skeleton_bone_at(&s, 1);
+    b.length = f32_from(-1.0);
+    assert(validate_code(&s) != 0, "a negative length");
+    shar_skeleton_drop(&s);
+    test_skeleton(&s);
+    b = shar_skeleton_bone_at(&s, 1);
+    b.local_position.x = inf;
+    assert(validate_code(&s) != 0, "an infinite position");
+    shar_skeleton_drop(&s);
+    # -0 is not negative: Rust's `length >= 0.0` passes it.
+    test_skeleton(&s);
+    b = shar_skeleton_bone_at(&s, 1);
+    b.length = -z;
+    assert_eq(validate_code(&s), 0, "a -0 length passes");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/skeleton.rs: bone_direction_follows_geometry
+fn directions() {
+    test_group("skeleton: bone_direction (skeleton.rs)");
+    var tol: f32 = f32_from(0.00001);
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    var d: SharVec3;
+    assert_eq(shar_skeleton_bone_direction(&s, 0, &d), 1, "the root has a direction");
+    assert(near_dir(&d, z, one, z, tol) == 1, "root -> its one child, straight up");
+    assert_eq(shar_skeleton_bone_direction(&s, 3, &d), 1, "the left arm has a direction");
+    var arm: SharVec3;
+    shar_vec3_new(&arm, f32_from(-0.2), f32_from(0.3), z);
+    shar_vec3_normalize(&arm, &arm);
+    var ax: f32 = arm.x;
+    var ay: f32 = arm.y;
+    var az: f32 = arm.z;
+    assert(near_dir(&d, ax, ay, az, tol) == 1, "a leaf continues along its own offset");
+    assert_eq(shar_skeleton_bone_direction(&s, 99, &d), 0, "no bone 99");
+    shar_skeleton_drop(&s);
+    skel(&s, "leg");
+    add(&s, 0, "hip", f32_from(0.1), one, SHAR_BONE_NONE, z, z, z);
+    add(&s, 1, "thigh", f32_from(0.45), one, 0, z, f32_from(-0.1), z);
+    add(&s, 2, "shin", f32_from(0.4), one, 1, z, f32_from(-0.45), z);
+    assert_eq(shar_skeleton_bone_direction(&s, 1, &d), 1, "the thigh has a direction");
+    assert(near_dir(&d, z, -one, z, tol) == 1, "the thigh points at the shin");
+    assert_eq(shar_skeleton_bone_direction(&s, 2, &d), 1, "the shin has a direction");
+    assert(near_dir(&d, z, -one, z, tol) == 1, "the shin keeps going down");
+    shar_skeleton_drop(&s);
+    skel(&s, "lone");
+    add(&s, 0, "a", one, one, SHAR_BONE_NONE, z, z, z);
+    assert_eq(shar_skeleton_bone_direction(&s, 0, &d), 1, "the lone root has a direction");
+    var dx: f32 = d.x;
+    var dy: f32 = d.y;
+    var dz: f32 = d.z;
+    assert(dx == z && dy == one && dz == z, "a lone root falls back to +Y exactly");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# ── the owned storage ──
+
+# A name is copied out of the caller's buffer; the skeleton grows past many doublings; a name longer than an arena
+# chunk gets one of its own; clone is independent of its source; drop leaves a value that can be dropped again.
+fn storage() {
+    test_group("skeleton: the owned storage");
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var s: SharSkeleton;
+    skel(&s, "grow");
+    var nm[16];
+    memcpy(&nm, "temp", 5);
+    add(&s, 0, &nm, one, one, SHAR_BONE_NONE, z, z, z);
+    memcpy(&nm, "XXXX", 5);
+    var b0: *SharBone = shar_skeleton_find_bone(&s, "temp", 4);
+    assert(b0 != 0, "the stored name is the skeleton's copy");
+    assert(b0.name != &nm, "not the caller's buffer");
+    var k = 1;
+    var ok = 1;
+    while (k < 300) {
+        ok = ok & add(&s, k, "bone", one, one, k - 1, z, z, z);
+        k = k + 1;
+    }
+    assert_eq(ok, 1, "300 bones added");
+    assert_eq(shar_skeleton_bone_count(&s), 300, "300 bones");
+    assert(named(shar_skeleton_get_bone(&s, 257), "bone") == 1, "the fast path after growth");
+    assert(named(shar_skeleton_get_bone(&s, 0), "temp") == 1, "the first name survived every growth");
+    var out[2408];
+    assert_eq(shar_skeleton_chain_to_root(&s, 299, &out, 301), 300, "a 300-bone chain");
+    assert_eq(validate_code(&s), 0, "and it validates");
+    var long = alloc(3001);
+    var j = 0;
+    while (j < 3000) {
+        store8(long + j, 97 + j % 26);
+        j = j + 1;
+    }
+    store8(long + 3000, 0);
+    assert_eq(add(&s, 300, long, one, one, 0, z, z, z), 1, "a 3,000-byte name");
+    var lb: *SharBone = shar_skeleton_get_bone(&s, 300);
+    assert(lb != 0 && lb.name_len == 3000 && memeq(lb.name, long, 3000) == 1, "copied whole");
+    var c: SharSkeleton;
+    var t, e = shar_skeleton_clone(&c, &s);
+    assert(is_ok(t) == 1, "clone");
+    assert_eq(shar_skeleton_bone_count(&c), 301, "the clone has every bone");
+    var cb: *SharBone = shar_skeleton_get_bone(&c, 300);
+    assert(cb != lb && cb.name != lb.name && memeq(cb.name, long, 3000) == 1, "in its own storage");
+    shar_skeleton_drop(&s);
+    assert(named(shar_skeleton_get_bone(&c, 0), "temp") == 1, "the clone outlives its source");
+    var m: f32 = shar_skeleton_total_mass(&c);
+    assert(m == f32_from(301.0), "and weighs the same");
+    shar_skeleton_drop(&c);
+    assert_eq(shar_skeleton_bone_count(&c), 0, "dropped: no bones");
+    shar_skeleton_drop(&c);
+    assert_eq(c.name_len, 0, "dropped twice: still empty");
+    assert_eq(skel(&c, "again"), 1, "and built again");
+    shar_skeleton_drop(&c);
+    # An empty skeleton weighs -0.0: Rust's f32 Sum folds from -0.0.
+    skel(&s, "");
+    var em: f32 = shar_skeleton_total_mass(&s);
+    var neg: f32 = -z;
+    assert(em == z && _shar_is_finite(em) == 1, "an empty skeleton weighs zero");
+    var one_over: f32 = one / em;
+    var neg_inf: f32 = one / neg;
+    assert(one_over == neg_inf, "... -0.0, the sign kept");
+    assert_eq(s.name_len, 0, "an empty name");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# A caller buffer smaller than the result: the whole count comes back and nothing is written past cap.
+fn buffers() {
+    test_group("skeleton: caller buffers");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    var out[64];
+    var k = 0;
+    while (k < 8) {
+        store64(&out + 8 * k, 0 - 1);
+        k = k + 1;
+    }
+    assert_eq(shar_skeleton_children(&s, 1, &out, 2), 3, "three children, room for two");
+    assert(load64(&out + 16) == 0 - 1, "the third slot untouched");
+    assert_eq(shar_skeleton_roots(&s, &out, 0), 1, "a count with no room");
+    assert_eq(shar_skeleton_chain_to_root(&s, 2, &out, 1), 3, "a chain of three, room for one");
+    assert(load64(&out) == 2 && load64(&out + 8) != 0 && load64(&out + 16) == 0 - 1, "only the first written");
+    assert_eq(shar_skeleton_children(&s, SHAR_BONE_NONE, &out, 8), 0, "no bone has None as its id");
+    assert(shar_skeleton_bone_at(&s, 5) == 0 && shar_skeleton_bone_at(&s, 0 - 1) == 0, "bone_at past the ends");
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# Ids saturate into 0 … 65535; any negative parent is None.
+fn saturation() {
+    test_group("skeleton: BoneId's range");
+    var b: SharBone;
+    var one: f32 = f32_from(1.0);
+    bone(&b, 70000, "x", one, one, 70000);
+    assert_eq(b.id, SHAR_BONE_ID_MAX, "an id past 65535 is 65535");
+    assert_eq(b.parent, SHAR_BONE_ID_MAX, "a parent past 65535 is 65535");
+    bone(&b, 0 - 5, "x", one, one, 0 - 7);
+    assert_eq(b.id, 0, "a negative id is 0");
+    assert_eq(b.parent, SHAR_BONE_NONE, "a negative parent is None");
+    var q: SharQuat;
+    shar_quat_new(&q, f32_from(0.0), f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    shar_bone_with_rotation(&b, &q);
+    var w: f32 = b.local_rotation.w;
+    assert(w == one, "with_rotation");
+    return 0;
+}
+
+# ── events ──
+
+var _ev_buf[512];
+var _ev_len = 0;
+var _ev_level = 0;
+var _ev_count = 0;
+
+# sakshi's emit hook: keeps the last event's message and level.
+fn _ev_hook(ts, level, category, msg, msg_len, extra) {
+    var n = msg_len;
+    if (n > 512) { n = 512; }
+    memcpy(&_ev_buf, msg, n);
+    _ev_len = msg_len;
+    _ev_level = level;
+    _ev_count = _ev_count + 1;
+    return 0;
+}
+
+# 1 if the last captured event's message is the C string want.
+fn _ev_is(want) {
+    var n = strlen(want);
+    if (_ev_len != n) { return 0; }
+    return memeq(&_ev_buf, want, n);
+}
+
+# _shar_log_install of a C string.
+fn inst(s) {
+    return _shar_log_install(s, strlen(s));
+}
+
+# The three events 1.2.0's skeleton emits, and every failure's Display text (thiserror's `invalid skeleton: …` and
+# `bone not found: …`, with Rust's `{}` of a float), each as an event at its level.
+fn events() {
+    test_group("skeleton: events and failure texts");
+    sakshi_set_emit_hook(&_ev_hook);
+    inst("trace");
+    var s: SharSkeleton;
+    test_skeleton(&s);
+    assert(_ev_is("sharira::skeleton: adding bone bone_id=4 name=right_arm") == 1, "adding bone");
+    assert_eq(_ev_level, SK_TRACE, "at TRACE");
+    assert_eq(validate_code(&s), 0, "valid");
+    assert(_ev_is("sharira::skeleton: skeleton validated skeleton=test bones=5") == 1, "skeleton validated");
+    var b: *SharBone = shar_skeleton_bone_at(&s, 1);
+    var z: f32 = f32_from(0.0);
+    var nan: f32 = z / z;
+    b.mass = nan;
+    validate_code(&s);
+    assert(_ev_is("invalid skeleton: bone 1 ('spine') has invalid mass NaN") == 1, "an invalid mass");
+    assert_eq(_ev_level, SK_DEBUG, "a failure at DEBUG");
+    b.mass = f32_from(8.0);
+    b.length = f32_from(-1.0);
+    validate_code(&s);
+    assert(_ev_is("invalid skeleton: bone 1 ('spine') has invalid length -1") == 1, "a length in Display form");
+    b.length = f32_from(0.4);
+    b.local_rotation.w = nan;
+    validate_code(&s);
+    assert(_ev_is("invalid skeleton: bone 1 ('spine') has a non-finite local transform") == 1, "a rotation");
+    b.local_rotation.w = f32_from(1.0);
+    var h: *SharBone = shar_skeleton_bone_at(&s, 2);
+    h.id = 1;
+    validate_code(&s);
+    assert(_ev_is("invalid skeleton: duplicate bone id 1 ('head')") == 1, "a duplicate id");
+    h.id = 2;
+    h.parent = 42;
+    validate_code(&s);
+    assert(_ev_is("bone not found: parent 42 of bone 2 ('head')") == 1, "a missing parent");
+    h.parent = 3;
+    validate_code(&s);
+    assert(_ev_is("invalid skeleton: bone 2 ('head') is stored before its parent 3") == 1, "a parent stored later");
+    shar_skeleton_drop(&s);
+    var one: f32 = f32_from(1.0);
+    skel(&s, "cycle");
+    add(&s, 0, "a", one, one, 1, z, z, z);
+    add(&s, 1, "b", one, one, 0, z, z, z);
+    var out[64];
+    shar_skeleton_chain_to_root(&s, 0, &out, 8);
+    assert(_ev_is("sharira::skeleton: parent cycle detected; chain truncated bone_id=0") == 1, "the cycle guard");
+    assert_eq(_ev_level, SK_WARN, "at WARN");
+    inst("warn");
+    var before = _ev_count;
+    validate_code(&s);
+    shar_skeleton_chain_to_root(&s, 1, &out, 8);
+    assert_eq(_ev_count, before + 1, "at warn: only the cycle guard");
+    shar_skeleton_drop(&s);
+    sakshi_clear_emit_hook();
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    # sharira's events off until the events group installs the levels it tests: the cycle guard's WARN line carries a
+    # timestamp, and the gates compare the suites' output across targets.
+    inst("off");
+    lookups();
+    chains();
+    integration_chain();
+    cycles();
+    validation();
+    directions();
+    storage();
+    buffers();
+    saturation();
+    events();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

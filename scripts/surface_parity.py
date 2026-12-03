@@ -37,7 +37,7 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
-PORTED = ["error", "logging"]
+PORTED = ["error", "logging", "skeleton"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
     "skeleton": "M2a", "joint": "M2a", "pose": "M2a",
@@ -57,6 +57,8 @@ PREFIX = {"logging": "shar_log_"}
 # Rust type -> (Cyrius type, the `shar_<t>_` prefix of its functions). Each module adds its types at its milestone.
 TYPES = {
     "ShariraError": ("SharError", "error"),
+    "Bone": ("SharBone", "bone"),
+    "Skeleton": ("SharSkeleton", "skeleton"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.
@@ -71,10 +73,25 @@ MAPPED = {
     "error::type Result": ["enum SharErrorCode", "fn shar_error_name"],
     # `InitError`, try_init's error once a global subscriber is set: the code shar_log_try_init's Err carries.
     "logging::type InitError": ["member SHAR_ERR_ALREADY_INITIALIZED", "fn shar_log_try_init"],
+    # `BoneId(pub u16)`: an integer in 0 … SHAR_BONE_ID_MAX, and `Option<BoneId>` SHAR_BONE_NONE for None; a
+    # constructor saturates a value outside the range into it (ADR 002 rows 6 and 8, ADR 007).
+    "skeleton::struct BoneId": ["const SHAR_BONE_ID_MAX", "const SHAR_BONE_NONE", "fn shar_bone_new"],
+    # Its derived PartialEq / Eq / Hash: an integer compares with `==`.
+    "skeleton::BoneId: PartialEq": ["const SHAR_BONE_ID_MAX"],
 }
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
+    # M2a part 1b: the skeleton's text forms, on M1b part 4's glam codecs.
+    "skeleton::BoneId: Serialize": "M2a part 1b (a bare number, ADR 004)",
+    "skeleton::BoneId: Deserialize": "M2a part 1b",
+    "skeleton::BoneId: Debug": "M2a part 1b (`BoneId(3)`)",
+    "skeleton::Bone: Serialize": "M2a part 1b",
+    "skeleton::Bone: Deserialize": "M2a part 1b",
+    "skeleton::Bone: Debug": "M2a part 1b",
+    "skeleton::Skeleton: Serialize": "M2a part 1b",
+    "skeleton::Skeleton: Deserialize": "M2a part 1b",
+    "skeleton::Skeleton: Debug": "M2a part 1b",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

@@ -58,7 +58,10 @@ modules = [
     "src/logging.cyr",
     "src/json.cyr",
     "src/debug.cyr",
+    "src/owned.cyr",
     "src/vecmath.cyr",
+    "src/skeleton_shared.cyr",
+    "src/skeleton.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

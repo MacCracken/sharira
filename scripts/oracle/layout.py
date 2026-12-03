@@ -78,8 +78,14 @@ def parse(text):
 
 
 def to64(structs):
-    """The f64 tier's twins of the f32 tier's structs (scripts/gen_f64.py's mapping)."""
-    ren = lambda t: re.sub(r"\bShar([A-Z])", r"Shar64\1", re.sub(r"\bf32\b", "f64", t))  # noqa: E731
+    """The f64 tier's twins of the f32 tier's structs (scripts/gen_f64.py's mapping): a tier struct and every field type
+    that is one become `Shar64…`; a shared struct embedded in one (`SharArray` in `SharSkeleton`) keeps its name, as
+    gen_f64.py keeps every name a shared file defines."""
+    tier = {n for n, _ in structs if n.startswith("Shar")}
+
+    def ren(t):
+        t = re.sub(r"\bf32\b", "f64", t)
+        return re.sub(r"\b(Shar[A-Z]\w*)", lambda m: "Shar64" + m.group(1)[4:] if m.group(1) in tier else m.group(1), t)
     return [(ren(n), [(f, ren(t)) for f, t in fl]) for n, fl in structs if n.startswith("Shar")]
 
 
@@ -197,13 +203,17 @@ def lib_modules(root):
 
 
 def project_structs(root):
-    """(the f32 tier's structs, the shared structs), from src/*.cyr (generated files excepted): a struct is the f32
-    tier's when its file is one scripts/gen_f64.py transforms."""
+    """(the f32 tier's structs, the shared structs), from src/*.cyr (generated files excepted) in [lib]'s order: a struct
+    is the f32 tier's when its file is one scripts/gen_f64.py transforms."""
     tier, shared = [], []
     tiers = set(gen_f64.tier_modules(root))
     src = os.path.join(root, "src")
-    for f in sorted(os.listdir(src)):
-        if f.endswith(".cyr") and f[:-4] not in GENERATED:
+    # [lib]'s order is the dependency order, so a struct is read after the structs it embeds (SharBone after SharVec3);
+    # a file outside [lib] follows, by name.
+    listed = [os.path.basename(m) for m in lib_modules(root) if m.startswith("src/") and m.count("/") == 1]
+    rest = sorted(f for f in os.listdir(src) if f not in listed)
+    for f in listed + rest:
+        if f.endswith(".cyr") and f[:-4] not in GENERATED and os.path.exists(os.path.join(src, f)):
             with open(os.path.join(src, f), encoding="utf-8") as h:
                 found = [s for s in parse(h.read()) if s[0].startswith("Shar")]
             (tier if f[:-4] in tiers else shared).extend(found)

@@ -11,5 +11,6 @@ Proposed to Accepted, or to Superseded or Deprecated. Accepted records are amend
 | [004](004-serde-compatible-json-and-debug.md) | JSON byte-identical to serde_json, and Rust's Debug text | Accepted |
 | [005](005-two-precision-tiers-f32-first.md) | Two precision tiers, f32 first | Accepted (P6's table appended at M0 part 3) |
 | [006](006-glam-scalar-path-and-the-vector-layer.md) | glam's scalar path, and owning the vector layer | Accepted |
+| [007](007-owned-collections.md) | Owned collections: record arrays and name arenas | Accepted |
 
 The plan of record is the [port plan](../development/sharira-port-plan.md); ADR 001 records its accepted decisions.

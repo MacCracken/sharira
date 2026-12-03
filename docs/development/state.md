@@ -33,8 +33,28 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1b part 3a: probe P4 (10⁶ inputs per operation on three targets; `acos_approx` over every f32 in [−1, 1]) | done 2026-12-02 |
 | M1b part 3b: glam's SSE2 order and its disagreement rate (class F's model) | done 2026-12-03 |
 | M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | done 2026-12-03: **M1b complete** |
-| M2a: skeleton, joints, poses | next |
+| M2a part 1a: the skeleton's storage and queries (ADR 007's owned storage), its tests and benches | done 2026-12-03 |
+| M2a part 1b: the skeleton's JSON and Debug (`BoneId`, `Bone`, `Skeleton`) | next |
+| M2a part 2: joints | — |
+| M2a part 3: poses, `pose_blend_20` | — |
 | M2b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2a part 1a, 2026-12-03** (`port-parity.md` §18, ADR 007):
+- **Owned storage:** `src/owned.cyr` (shared): `SharArray`, a growable freelist-owned record array that a refused
+  growth leaves unchanged, and `SharArena`, name chunks whose bytes never move. Every later owning type builds on
+  them.
+- **The skeleton:** `SharBone` / `SharSkeleton` in both tiers, from skeleton.rs:
+  - building, `add_bone`, `clone`, `drop`, and direct access to the bone records;
+  - the queries `find_bone`, `get_bone`, `total_mass`, `roots`, `children`, `chain_to_root`, `bone_direction` and
+    `validate`. None allocates: a `Vec` result goes into the caller's buffer, and `validate` uses a stack bit set.
+  - The events port with their text; a failure's Display text goes out at DEBUG.
+- **Rows:** 25,977, all ok on the first run (the corpus is 171,862). Four mutations fail 1,437 rows across the four
+  row families they touch.
+- **Tests and benches:** the 12 skeleton.rs tests and `chain_to_root_traversal` ported (86 assertions per tier). The
+  seven skeleton benches are 4–28× Rust's (`get_bone` 12 ns, `validate` 6.2 µs). Surface parity: 19 of 28 items,
+  with the 9 text forms listed for part 1b.
+- **Gates:** every step exits 0 in 392 s (coverage 173 of 173). A file that includes the generated layout helpers now
+  takes `[lib]`'s whole list (CLAUDE.md); the cycle guard's timestamped WARN line is kept out of the compared output.
 
 **M1b part 4, 2026-12-03** (`port-parity.md` §17), **M1b complete**:
 - **Text forms:** each glam type's JSON both ways (an array of its floats, matrices column by column, read only from
@@ -369,9 +389,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2a: skeleton, joints and poses (the plan's M2a row), the first modules on the vector layer. Owned bone arrays and
-names (D8); `get_bone`'s fast path, `find_bone`, `children`, the cycle-guarded `chain_to_root`, `bone_direction`,
-`validate`; joint limits with 1.2.0's NaN rules, `clamp_rotation` through Euler angles, violations; pose storage and
-`blend` (`slerp`). Their JSON and Debug build on part 4's glam codecs, and the Rust tests port. Rows cover lookups over
-sparse and duplicate IDs, every validation failure, Euler round trips over the joint ranges, and `blend` over
-`t` ∈ [0, 1] and antipodal quaternions.
+M2a part 1b: the skeleton's text forms, on M1b part 4's glam codecs. `BoneId` is a bare number in JSON and
+`BoneId(3)` in Debug; `Bone` and `Skeleton` follow serde's derive. Their readers build owned storage and leave the
+target untouched on an error. Each type gets golden rows in both tiers and round-trip tests, and the 9 items surface
+parity lists for part 1b. Then part 2 (joints) and part 3 (poses, `pose_blend_20`).

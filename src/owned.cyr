@@ -1,0 +1,127 @@
+# owned.cyr — the storage under sharira's owned collections (D8, ADR 007): growable record arrays and name arenas,
+# owned through the freelist. Shared by both precision tiers (scripts/gen_f64.py never transforms it): nothing here
+# touches a float.
+#
+# An owning type (`SharSkeleton` first, later the body, poses, transforms, chains, gaits) embeds one SharArray per
+# Rust `Vec` field and one SharArena for its names, is built into the caller's storage, and frees everything in its
+# `shar_<type>_drop`. Nothing here aborts: a growth the freelist refuses returns SHAR_ERR_OUT_OF_MEMORY (or 0 for an
+# arena copy) and leaves the array or arena exactly as it was. Nothing touches the global heap, which never frees.
+
+# A growable array of `len` records of `stride` bytes at `data`, with room for `cap`. `data` is 0 until the first
+# growth. A record's address (_shar_arr_at) is valid until the next call that grows or drops the array.
+struct SharArray { data; len; cap; stride; }
+
+# The most bytes one array may hold: a request past it is refused as out of memory before any multiplication can
+# overflow.
+const _SHAR_ARR_MAX_BYTES = 1099511627776;
+
+# Sets *a to an empty array of `stride`-byte records. Allocates nothing.
+fn _shar_arr_init(a: *SharArray, stride) {
+    a.data = 0;
+    a.len = 0;
+    a.cap = 0;
+    a.stride = stride;
+    return 0;
+}
+
+# Makes room for at least n records: SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with *a unchanged. The capacity starts
+# at 8 and doubles; the records move to the new block, so every record address taken before is stale.
+#must_use
+fn _shar_arr_reserve(a: *SharArray, n): i64 {
+    if (n <= a.cap) { return SHAR_ERR_NONE; }
+    var stride = a.stride;
+    if (stride <= 0 || n > _SHAR_ARR_MAX_BYTES / stride) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var cap = a.cap;
+    if (cap < 8) { cap = 8; }
+    while (cap < n) { cap = cap * 2; }
+    if (cap > _SHAR_ARR_MAX_BYTES / stride) { cap = n; }
+    var p = fl_alloc(cap * stride);
+    if (p == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
+    if (a.len > 0) { memcpy(p, a.data, a.len * stride); }
+    if (a.data != 0) { fl_free(a.data); }
+    a.data = p;
+    a.cap = cap;
+    return SHAR_ERR_NONE;
+}
+
+# Appends a copy of the `stride` bytes at rec (which may not lie inside the array): SHAR_ERR_NONE, or
+# SHAR_ERR_OUT_OF_MEMORY with *a unchanged.
+#must_use
+fn _shar_arr_push(a: *SharArray, rec): i64 {
+    var e = _shar_arr_reserve(a, a.len + 1);
+    if (e != SHAR_ERR_NONE) { return e; }
+    memcpy(a.data + a.len * a.stride, rec, a.stride);
+    a.len = a.len + 1;
+    return SHAR_ERR_NONE;
+}
+
+# The address of record i (0 ≤ i < len; not checked).
+#must_use
+fn _shar_arr_at(a: *SharArray, i): i64 {
+    return a.data + i * a.stride;
+}
+
+# Frees the records and leaves *a empty, its stride kept: it can be grown or dropped again.
+fn _shar_arr_drop(a: *SharArray) {
+    if (a.data != 0) { fl_free(a.data); }
+    a.data = 0;
+    a.len = 0;
+    a.cap = 0;
+    return 0;
+}
+
+# An owner's name storage: chunks from the freelist, linked through their first word (the newest at `head`), each
+# filled from the front; `used` of the head chunk's `size` bytes are taken. A name's bytes never move once copied, so a
+# record holds a plain pointer to them.
+struct SharArena { head; used; size; }
+
+# The bytes of a chunk, its 8-byte link included; a longer name gets a chunk of its own size.
+const _SHAR_ARENA_CHUNK = 1024;
+
+# Where every empty name points: a name of no bytes takes no room, and its pointer is never 0 (0 is the copy's
+# refusal).
+var _shar_empty_text = 0;
+
+# Sets *ar to an empty arena. Allocates nothing.
+fn _shar_arena_init(ar: *SharArena) {
+    ar.head = 0;
+    ar.used = 0;
+    ar.size = 0;
+    return 0;
+}
+
+# Copies the n bytes at p into the arena: the copy's address, stable until the arena is dropped; or 0 when a new
+# chunk can't be had, *ar unchanged. n = 0 needs no room.
+#must_use
+fn _shar_arena_copy(ar: *SharArena, p, n): i64 {
+    if (n <= 0) { return &_shar_empty_text; }
+    if (n > _SHAR_ARR_MAX_BYTES) { return 0; }
+    if (ar.head == 0 || ar.used + n > ar.size) {
+        var size = _SHAR_ARENA_CHUNK;
+        if (n + 8 > size) { size = n + 8; }
+        var c = fl_alloc(size);
+        if (c == 0) { return 0; }
+        store64(c, ar.head);
+        ar.head = c;
+        ar.used = 8;
+        ar.size = size;
+    }
+    var q = ar.head + ar.used;
+    memcpy(q, p, n);
+    ar.used = ar.used + n;
+    return q;
+}
+
+# Frees every chunk and leaves *ar empty: it can be used or dropped again.
+fn _shar_arena_drop(ar: *SharArena) {
+    var c = ar.head;
+    while (c != 0) {
+        var next = load64(c);
+        fl_free(c);
+        c = next;
+    }
+    ar.head = 0;
+    ar.used = 0;
+    ar.size = 0;
+    return 0;
+}

@@ -275,6 +275,9 @@ time, with logs in `build/gates/`.
   a typed pointer by hand.
 - The layout test checks every generated offset in every gate run, by writing through the field and reading at the
   offset.
+- A file that includes `src/layout_data.cyr` or `src/layout_shared_data.cyr` (a suite, a bench, a probe) includes
+  `[lib]`'s whole list before them, in `[lib]`'s order: the helpers name every module's structs, so each new module
+  joins every such include list (layout.py's generated tests take the list itself).
 
 ### Toolchain workarounds (open issues at the pin; port plan §1.2)
 

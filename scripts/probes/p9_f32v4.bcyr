@@ -24,9 +24,13 @@ include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
 include "src/fmtf.cyr"
+include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/owned.cyr"
 include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -242,6 +246,7 @@ fn pv_window(b, f, n) {
     return 0;
 }
 
+# Checks the four forms identical, then times them in alternating windows.
 fn main() {
     alloc_init();
     pv_fill();

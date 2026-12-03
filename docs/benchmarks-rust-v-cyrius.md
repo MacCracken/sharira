@@ -16,13 +16,13 @@ and IK skeletons before their modules existed.
 
 | Benchmark | Rust 1.2.0 (ns) | Cyrius f32 tier | Cyrius f64 tier | Module (milestone) |
 |---|---|---|---|---|
-| skeleton_total_mass_100 | 45 | — | — | skeleton (M2a) |
-| skeleton_find_bone_100 | 28 | — | — | skeleton (M2a) |
-| skeleton_chain_to_root_100 | 372 | — | — | skeleton (M2a) |
-| skeleton_children_100 | 66 | — | — | skeleton (M2a) |
-| skeleton_get_bone_100 | 0 | — | — | skeleton (M2a) |
-| skeleton_validate_100 | 513 | — | — | skeleton (M2a) |
-| skeleton_bone_direction_100 | 55 | — | — | skeleton (M2a) |
+| skeleton_total_mass_100 | 45 | 488 | 493 | skeleton (M2a) |
+| skeleton_find_bone_100 | 28 | 782 | 787 | skeleton (M2a) |
+| skeleton_chain_to_root_100 | 372 | 1,497 | 1,514 | skeleton (M2a) |
+| skeleton_children_100 | 66 | 460 | 462 | skeleton (M2a) |
+| skeleton_get_bone_100 | 0 | 12 | 12 | skeleton (M2a) |
+| skeleton_validate_100 | 513 | 6,249 | 6,338 | skeleton (M2a) |
+| skeleton_bone_direction_100 | 55 | 627 | 626 | skeleton (M2a) |
 | muscle_current_force | 8 | — | — | muscle (M4) |
 | muscle_force_at_with_velocity | 6 | — | — | muscle (M4) |
 | muscle_activation_update | 12 | — | — | muscle (M4) |
@@ -51,6 +51,15 @@ and IK skeletons before their modules existed.
 | apply_morphology_20 | 764 | — | — | morphology (M2b) |
 | soorat_skeleton_viz_20 | 840 | — | — | soorat (M6) |
 | soorat_muscle_overlay_19 | 671 | — | — | soorat (M6) |
+
+**The skeleton (M2a part 1a, 2026-12-03).** `tests/skeleton.bcyr` and its transformed twin build `build_skeleton(100)`
+as 1.2.0's benches do (a root, then `bone_1` … `bone_99`, each the child of the one before) and time the same calls;
+each figure is the minimum of three runs, in ns per call. They sit 4–28× above Rust's, in the band the port plan
+expected for scalar Cyrius (§9): every field read and float operation goes through memory, and each call costs about
+3 ns. `validate` (12×) makes about a dozen calls per bone (the id saturation, the two non-negativity tests, seven
+finiteness tests), and `find_bone` (28×) compares names byte by byte through `memeq`. Rust's `chain_to_root` and
+`children` allocate their `Vec`, where the port writes into a caller's buffer. No speedup is claimed; the numbers
+are the baseline later parts measure against.
 
 ## Cyrius only: the vector layer (M1b)
 

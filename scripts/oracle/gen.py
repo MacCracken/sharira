@@ -1787,8 +1787,312 @@ def vecmath_rows():
     return m
 
 
+# ── skeleton (M2a part 1a): rust-old/src/skeleton.rs, transcribed ──
+# A bone is (id, name bytes, parent or None, length, mass, local_position, local_rotation); a skeleton is its name and
+# its list of bones in storage order. Each function below transcribes the Rust method it names, line for line; the
+# vector steps go through glam.py at the tier's precision (D15).
+
+def sk_get_bone(bones, bid):
+    """`Skeleton::get_bone` (skeleton.rs:108): the bone stored at index id when its id matches, else the first bone
+    with that id; its index, or None."""
+    if 0 <= bid < len(bones) and bones[bid][0] == bid:
+        return bid
+    for k, b in enumerate(bones):
+        if b[0] == bid:
+            return k
+    return None
+
+
+def sk_find_bone(bones, name):
+    """`Skeleton::find_bone` (skeleton.rs:97): the first bone with this name, by index, or None."""
+    for k, b in enumerate(bones):
+        if b[1] == name:
+            return k
+    return None
+
+
+def sk_total_mass(T, bones):
+    """`Skeleton::total_mass` (skeleton.rs:117): `f32: Sum`, a fold from −0.0 in storage order."""
+    s = -0.0
+    for b in bones:
+        s = T.rnd(s + b[4])
+    return s
+
+
+def sk_roots(bones):
+    """`Skeleton::roots` (skeleton.rs:130), by index."""
+    return [k for k, b in enumerate(bones) if b[2] is None]
+
+
+def sk_children(bones, pid):
+    """`Skeleton::children` (skeleton.rs:136), by index."""
+    return [k for k, b in enumerate(bones) if b[2] == pid]
+
+
+def sk_chain_to_root(bones, bid):
+    """`Skeleton::chain_to_root` (skeleton.rs:151): bone_id, then each parent while the bone has one; once the chain
+    is longer than the skeleton (a cycle) the walk stops (1.2.0's `warn!`). Returns (chain, cycle guard fired)."""
+    chain, cur = [bid], bid
+    while True:
+        k = sk_get_bone(bones, cur)
+        if k is None or bones[k][2] is None:
+            return chain, False
+        parent = bones[k][2]
+        if len(chain) > len(bones):
+            return chain, True
+        chain.append(parent)
+        cur = parent
+
+
+def sk_bone_direction(P, bones, bid):
+    """`Skeleton::bone_direction` (skeleton.rs:180): the children's normalized offsets summed (glam's Vec3 `Sum`
+    folds from ZERO) and normalized; else, with a parent, the inverse local rotation applied to the bone's offset,
+    normalized; else +Y. None when no bone has this id."""
+    k = sk_get_bone(bones, bid)
+    if k is None:
+        return None
+    s = (0.0, 0.0, 0.0)
+    for b in bones:
+        if b[2] == bid:
+            s = gl.vec3_add(P, s, gl.vec3_normalize_or_zero(P, b[5]))
+    d = gl.vec3_try_normalize(P, s)
+    if d is not None:
+        return d
+    bone = bones[k]
+    if bone[2] is not None:
+        d = gl.vec3_try_normalize(P, gl.quat_mul_vec3(P, gl.quat_inverse(bone[6]), bone[5]))
+        if d is not None:
+            return d
+    return (0.0, 1.0, 0.0)
+
+
+SK_KINDS = ("duplicate id", "stored before its parent", "parent not found", "invalid length", "invalid mass",
+            "non-finite local transform")
+
+
+def sk_validate(bones):
+    """`Skeleton::validate` (skeleton.rs:211): None, or (the variant, the violation's index in SK_KINDS) for the first
+    violation in storage order, checked in Rust's order."""
+    max_id = max((b[0] for b in bones), default=None)
+    seen = [False] * (0 if max_id is None else max_id + 1)
+    for b in bones:
+        bid = b[0]
+        if seen[bid]:
+            return ("InvalidSkeleton", 0)
+        if b[2] is not None:
+            p = b[2]
+            if not (p < len(seen) and seen[p]):
+                if any(o[0] == p for o in bones):
+                    return ("InvalidSkeleton", 1)
+                return ("BoneNotFound", 2)
+        if not (math.isfinite(b[3]) and b[3] >= 0.0):
+            return ("InvalidSkeleton", 3)
+        if not (math.isfinite(b[4]) and b[4] >= 0.0):
+            return ("InvalidSkeleton", 4)
+        if not all(math.isfinite(x) for x in b[5] + b[6]):
+            return ("InvalidSkeleton", 5)
+        seen[bid] = True
+    return None
+
+
+SK_NAMES = [b"root", b"spine", b"head", b"left_arm", b"right_arm", b"hip", b"thigh", b"shin", b"", "café".encode(),
+            "\U0001f9b4 bone".encode(), b"tail", b"spine"]
+
+
+def sk_fixed():
+    """The Rust tests' skeletons (skeleton.rs:267-464), each as (name, bones)."""
+    I = (0.0, 0.0, 0.0, 1.0)
+    Z = (0.0, 0.0, 0.0)
+
+    def bone(bid, name, parent, length, mass, pos=Z, rot=I):
+        return (bid, name, parent, length, mass, pos, rot)
+
+    def test_skeleton():
+        return [bone(0, b"root", None, 0.5, 10.0), bone(1, b"spine", 0, 0.4, 8.0, (0.0, 0.5, 0.0)),
+                bone(2, b"head", 1, 0.2, 5.0, (0.0, 0.4, 0.0)), bone(3, b"left_arm", 1, 0.6, 4.0, (-0.2, 0.3, 0.0)),
+                bone(4, b"right_arm", 1, 0.6, 4.0, (0.2, 0.3, 0.0))]
+    out = [(b"test", test_skeleton()), (b"empty", []),
+           (b"sparse", [bone(10, b"a", None, 1.0, 1.0), bone(3, b"b", 10, 1.0, 1.0)]),
+           (b"cycle", [bone(0, b"a", 1, 1.0, 1.0), bone(1, b"b", 0, 1.0, 1.0)]),
+           (b"self", [bone(0, b"a", 0, 1.0, 1.0)]),
+           (b"leg", [bone(0, b"hip", None, 0.1, 1.0), bone(1, b"thigh", 0, 0.45, 1.0, (0.0, -0.1, 0.0)),
+                     bone(2, b"shin", 1, 0.4, 1.0, (0.0, -0.45, 0.0))]),
+           (b"lone", [bone(0, b"a", None, 1.0, 1.0)])]
+    dup = test_skeleton()
+    dup[2] = (1,) + dup[2][1:]
+    missing = test_skeleton()
+    missing[2] = missing[2][:2] + (42,) + missing[2][3:]
+    order = test_skeleton()
+    order[0], order[1] = order[1], order[0]
+    nan = test_skeleton()
+    nan[1] = nan[1][:4] + (NAN,) + nan[1][5:]
+    neg = test_skeleton()
+    neg[1] = neg[1][:3] + (-1.0,) + neg[1][4:]
+    inf = test_skeleton()
+    inf[1] = inf[1][:5] + ((INF, 0.0, 0.0),) + inf[1][6:]
+    out += [(b"test", dup), (b"test", missing), (b"test", order), (b"test", nan), (b"test", neg), (b"test", inf)]
+    return out
+
+
+def sk_literal(T, skel):
+    """A fixed skeleton at tier T: each finite float is the Rust test's literal text read as rustc reads it at the tier's
+    width (D9; Python's repr of the literal is its text), the specials as they are."""
+    def lit(x):
+        return rs.decimal_to(repr(x), T.width) if math.isfinite(x) else x
+    name, bones = skel
+    return (name, [(b[0], b[1], b[2], lit(b[3]), lit(b[4]), tuple(lit(x) for x in b[5]), tuple(lit(x) for x in b[6]))
+                   for b in bones])
+
+
+def sk_random(T, rng, mode):
+    """A seeded skeleton, by mode: 0 well formed (ids 0 … n − 1 in order, each parent an earlier bone or none); 1
+    sparse ids anywhere in 0 … 65535; 2 one structural fault (a duplicate id, a missing parent, a parent stored later,
+    a self-parent, a cycle); 3 one bad value (a NaN, infinite, negative or −0 length or mass, a non-finite position or
+    rotation component); 4 anything."""
+    P = gl.Prec(T.width)
+    r = T.rnd
+
+    def val(lo, hi):
+        return r(rng.uniform(lo, hi))
+
+    def vec3():
+        c = rng.int(0, 9)
+        if c == 0:
+            return (0.0, 0.0, 0.0)
+        if c == 1:
+            return (-0.0, 0.0, -0.0)
+        if c == 2:
+            big = T.max if rng.int(0, 1) else T.sub
+            return (r(big), r(big), r(-big))
+        return (val(-1, 1), val(-1, 1), val(-1, 1))
+
+    def quat():
+        c = rng.int(0, 5)
+        if c == 0:
+            return (0.0, 0.0, 0.0, 1.0)
+        q = (val(-1, 1), val(-1, 1), val(-1, 1), val(-1, 1))
+        if c == 5:
+            return q
+        n = gl.quat_normalize(P, q)
+        return n if all(math.isfinite(x) for x in n) else (0.0, 0.0, 0.0, 1.0)
+
+    n = rng.int(0, 10)
+    if mode == 1:
+        ids = []
+        while len(ids) < n:
+            x = rng.int(0, 65535) if rng.int(0, 3) else rng.int(0, 12)
+            if x not in ids:
+                ids.append(x)
+    else:
+        ids = list(range(n))
+    bones = []
+    for k in range(n):
+        parent = None if k == 0 or rng.int(0, 4) == 0 else ids[rng.int(0, k - 1)]
+        name = SK_NAMES[rng.int(0, len(SK_NAMES) - 1)]
+        bones.append((ids[k], name, parent, val(0, 1), val(0, 20), vec3(), quat()))
+    if n and mode == 2:
+        k = rng.int(0, n - 1)
+        b = list(bones[k])
+        fault = rng.int(0, 4)
+        if fault == 0 and n > 1:
+            b[0] = bones[rng.int(0, n - 1)][0]
+        elif fault == 1:
+            b[2] = 65535 if rng.int(0, 1) else 4000
+        elif fault == 2 and k + 1 < n:
+            b[2] = bones[rng.int(k + 1, n - 1)][0]
+        elif fault == 3:
+            b[2] = b[0]
+        elif n > 1:
+            j = rng.int(0, n - 1)
+            b[2] = bones[j][0]
+            o = list(bones[j])
+            o[2] = b[0]
+            bones[j] = tuple(o)
+        bones[k] = tuple(b)
+    if n and mode == 3:
+        k = rng.int(0, n - 1)
+        b = list(bones[k])
+        bad = [NAN, INF, -INF, r(-1.0), -0.0, r(-T.sub), T.max][rng.int(0, 6)]
+        which = rng.int(0, 3)
+        if which == 0:
+            b[3] = bad
+        elif which == 1:
+            b[4] = bad
+        elif which == 2:
+            v = list(b[5])
+            v[rng.int(0, 2)] = bad
+            b[5] = tuple(v)
+        else:
+            q = list(b[6])
+            q[rng.int(0, 3)] = bad
+            b[6] = tuple(q)
+        bones[k] = tuple(b)
+    if mode == 4:
+        bones = [(rng.int(0, 12), SK_NAMES[rng.int(0, len(SK_NAMES) - 1)],
+                  None if rng.int(0, 3) == 0 else rng.int(0, 12),
+                  T.specials()[rng.int(0, 17)] if rng.int(0, 3) == 0 else val(0, 2),
+                  T.specials()[rng.int(0, 17)] if rng.int(0, 3) == 0 else val(0, 20), vec3(), quat())
+                 for _ in range(n)]
+    return (SK_NAMES[rng.int(0, len(SK_NAMES) - 1)], bones)
+
+
+def skeleton_rows():
+    """skeleton.rs's queries (M2a part 1a), in both tiers (`Skeleton::…` at binary32, `Skeleton64::…` at binary64):
+    `total_mass`, `get_bone`, `find_bone`, `roots`, `children`, `chain_to_root`, `bone_direction` and `validate`, over
+    the Rust tests' skeletons and seeded ones (well formed, sparse ids, structural faults, bad values, anything). A
+    skeleton is given as its name, its bone count and each bone's id, name, parent (−1 for none), length, mass, local
+    position and local rotation; a bone found is its storage index. Class A: the code of `validate` (its Display text
+    is a DEBUG event, D7), the bits of the sums and directions, the indices and ids."""
+    m = g.Module("skeleton")
+    kinds = [0] * len(SK_KINDS)
+    cycles = sparse_fallbacks = 0
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "Skeleton" if T.width == 32 else "Skeleton64"
+        rng = Rng(0x736B656C + T.width)  # "skel"
+        skels = [sk_literal(T, s) for s in sk_fixed()] + [sk_random(T, rng, k % 5) for k in range(300)]
+        for name, bones in skels:
+            ins = [g.sb(name), g.v(len(bones))]
+            for b in bones:
+                ins += [g.i(b[0]), g.sb(b[1]), g.i(-1 if b[2] is None else b[2]), T.tok(b[3]), T.tok(b[4])]
+                ins += [T.tok(x) for x in b[5] + b[6]]
+            m.row(f"{d}::total_mass", "A", ins, [T.tok(sk_total_mass(T, bones))])
+            roots = sk_roots(bones)
+            m.row(f"{d}::roots", "A", ins, [g.v(len(roots))] + [g.i(k) for k in roots])
+            res = sk_validate(bones)
+            if res is not None:
+                kinds[res[1]] += 1
+            m.row(f"{d}::validate", "A", ins, [g.i(0) if res is None else g.err(res[0])],
+                  None if res is None else SK_KINDS[res[1]])
+            ids = sorted({b[0] for b in bones} | {b[2] for b in bones if b[2] is not None}) + [0, 7, 65535]
+            for bid in ids:
+                k = sk_get_bone(bones, bid)
+                if k is not None and not (bid < len(bones) and bones[bid][0] == bid):
+                    sparse_fallbacks += 1
+                m.row(f"{d}::get_bone", "A", ins + [g.i(bid)], [g.NONE if k is None else g.i(k)])
+                kids = sk_children(bones, bid)
+                m.row(f"{d}::children", "A", ins + [g.i(bid)], [g.v(len(kids))] + [g.i(x) for x in kids])
+                chain, cyc = sk_chain_to_root(bones, bid)
+                cycles += cyc
+                m.row(f"{d}::chain_to_root", "A", ins + [g.i(bid)], [g.v(len(chain))] + [g.i(x) for x in chain],
+                      "the parent-cycle guard" if cyc else None)
+                dirn = sk_bone_direction(P, bones, bid)
+                m.row(f"{d}::bone_direction", "A", ins + [g.i(bid)],
+                      [g.NONE] if dirn is None else [T.tok(x) for x in dirn])
+            for nm in sorted({b[1] for b in bones}) + [b"missing", b""]:
+                k = sk_find_bone(bones, nm)
+                m.row(f"{d}::find_bone", "A", ins + [g.sb(nm)], [g.NONE if k is None else g.i(k)])
+    # Coverage floors: each violation, the cycle guard and get_bone's scan stay exercised as the seeds change.
+    for kind, count in zip(SK_KINDS, kinds):
+        if count < 10:
+            raise SystemExit(f"gen: skeleton rows reach `{kind}` only {count} times")
+    if cycles < 20 or sparse_fallbacks < 100:
+        raise SystemExit(f"gen: skeleton rows reach the cycle guard {cycles} times, get_bone's scan {sparse_fallbacks}")
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
-           ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows)]
+           ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows)]
 
 
 def outputs():
