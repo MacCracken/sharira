@@ -33,6 +33,11 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **Benches**: each module's benches live in `tests/<module>.bcyr`; `tests/sharira.bcyr` keeps the baseline.
 
 ### Added
+- **Probe P4** (M1b part 3a): `scripts/probes/p4_glam.py` and `p4_glam.cyr` draw the same seeded inputs and digest the
+  outputs of 88 vector operations (both tiers) × 10⁶ inputs: identical to the Python model on x86_64 ELF, aarch64 and
+  PE (`p4_glam.expected`), with a 2·10⁴-input prefix in every gate. `p4_acos.cyr` sweeps glam's f32 `acos_approx`
+  over every binary32 in [−1, 1]: within 3 ulp of the correctly rounded `acosf` (D15's evidence), its sample
+  reproduced by `p4_acos.py`.
 - **vecmath, quaternions and matrices** (M1b part 2): `Quat::from_axis_angle`, `from_rotation_x/y/z`,
   `from_euler` / `to_euler` in `EulerRot::XYZ` (through `Mat3::from_quat`, glam's gimbal-lock branch included),
   `from_mat3` (all four of DirectXMath's branches), `inverse`, `normalize`, `is_finite`, `Quat * Quat`, `Quat * Vec3`,

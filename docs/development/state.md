@@ -30,9 +30,19 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1a part 4: Debug's primitives | done 2026-12-02: **M1a complete** |
 | M1b part 1: the vector types, Vec2/Vec3/Vec4, `acos_approx`, the first generated module (P11's path) | done 2026-12-02 |
 | M1b part 2: Quat, Mat3, Mat4 (`from_euler` / `to_euler`, `from_mat3`, `slerp`, the products); core constants | done 2026-12-02 |
-| M1b part 3: probe P4 (10⁶ inputs per operation on three targets, `acos_approx` over [−1, 1], SSE2's rate) | next |
+| M1b part 3a: probe P4 (10⁶ inputs per operation on three targets; `acos_approx` over every f32 in [−1, 1]) | done 2026-12-02 |
+| M1b part 3b: glam's SSE2 order and its disagreement rate (class F's model) | next |
 | M1b part 4: the vector types' JSON and Debug; the `f32v4` column product | — |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1b part 3a, 2026-12-02** (`port-parity.md` §15):
+- **Probe P4:** `scripts/probes/p4_glam.py` and `p4_glam.cyr` draw the same seeded inputs (xorshift64*, blocks of 10⁴
+  seeded by operation and block) and fold every output into FNV-1a digests: 88 operations (44 per tier) × 10⁶ inputs,
+  all 264 digest lines identical to the Python model's on x86_64 ELF, aarch64 and PE. The gates run the 2·10⁴-input
+  prefix on the three targets (`run.sh`); a reassociated sum changes exactly its operation's digests.
+- **`acos_approx`** over all 2,130,706,434 binary32 in [−1, 1]: never more than 3 ulp from the correctly rounded
+  `acosf` (1 ulp on 91.5%), absolute error at most 2⁻²¹ rad. D15 stands: the f32 tier keeps glam's polynomial.
+- **Gates:** every step exits 0 in 349 s; P4's prefix identical on the three targets in the probe step.
 
 **M1b part 2, 2026-12-02** (`port-parity.md` §14):
 - **`src/vecmath.cyr`:** the quaternion and matrix operations 1.2.0 calls: `from_axis_angle`, `from_rotation_x/y/z`,
@@ -331,8 +341,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1b part 3, probe P4: 10⁶ seeded inputs per operation, in both tiers, on three targets, compared by digest with
-`glam.py` (the corpus keeps its smaller row set); `acos_approx` against the correctly rounded `acosf` over every f32
-in [−1, 1] (D15's evidence for keeping the polynomial); and the SSE2 order's disagreement rate per operation (class
-F's x86_64 model). Then part 4: the vector types' JSON shapes (glam's arrays) and Debug, and the `f32v4` column
-product for `Mat4 * Mat4`, measured as an A/B.
+M1b part 3b: glam 0.29.3's SSE2 paths for the operations 1.2.0 runs through `Quat`, `Vec4` and `Mat4` on x86_64
+(`Quat * Quat`, `Quat * Vec3` through `Vec3A`, `dot`, `normalize`, `slerp`, `Mat4 * Mat4`, `transform_point3`, …),
+transcribed in Python from glam's source, and how often each order changes a result against the scalar path over P4's
+inputs: class F's x86_64 model, measured and never gated. Then part 4: the vector types' JSON shapes (glam's arrays)
+and Debug, and the `f32v4` column product for `Mat4 * Mat4`, measured as an A/B.

@@ -1,0 +1,126 @@
+# Probe 4, part two (port plan §5 step 9; D15): glam's f32 `acos_approx` (src/mathx.cyr's `_shar_acos_approx`, the
+# polynomial `Quat::slerp` takes its angle from) against the correctly rounded `acosf` (src/crf32.cyr), over every
+# binary32 in [−1, 1]: 2,130,706,434 arguments. It prints the distance in binary32 ulps (the two results' places in
+# value order), as a histogram, with the largest and its argument, and the largest absolute error in radians (the
+# difference of the two binary32 values, exact in binary64) with its argument. D15 kept the polynomial in the f32
+# tier because it is glam's definition of `slerp`; this is the measurement of what that costs in accuracy.
+#
+# The `sample` lines repeat the histogram and the maxima over every 4,096th argument (the patterns ≡ 0 mod 4096), which
+# scripts/probes/p4_acos.py reproduces in Python (glam.py's polynomial, MPFR's acosf) line for line.
+#
+#   cyrius build scripts/probes/p4_acos.cyr build/probes/p4-acos && ./build/probes/p4-acos    # about 4 minutes
+#
+# Not run by scripts/probes/run.sh: its output is recorded in port-parity.md §15.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+# Histogram buckets: 0, 1, 2, 3, 4–7, 8–15, 16–31, 32–63, 64 and more ulps; for the full scan and the sample.
+var pa_hist[72];
+var pa_shist[72];
+var pa_max_ulp = 0;
+var pa_max_ulp_at = 0;
+var pa_max_abs: f64 = 0.0;
+var pa_max_abs_at = 0;
+var pa_smax_ulp = 0;
+var pa_smax_ulp_at = 0;
+var pa_smax_abs: f64 = 0.0;
+var pa_smax_abs_at = 0;
+
+# The histogram bucket of a distance in ulps.
+#must_use
+#pure
+fn pa_bucket(d): i64 {
+    if (d < 4) { return d; }
+    if (d < 8) { return 4; }
+    if (d < 16) { return 5; }
+    if (d < 32) { return 6; }
+    if (d < 64) { return 7; }
+    return 8;
+}
+
+# Compares the two functions at the binary32 pattern b.
+fn pa_one(b) {
+    var x: f32 = b;
+    var ab = _shar_acos_approx(x);
+    var cb = _shar_cr_acosf(x);
+    var d = _shar_f32_ord(ab) - _shar_f32_ord(cb);
+    if (d < 0) { d = 0 - d; }
+    var av: f64 = f32_to(ab);
+    var cv: f64 = f32_to(cb);
+    var e: f64 = av - cv;
+    var ae: f64 = f64_abs(e);
+    var k = pa_bucket(d);
+    store64(&pa_hist + k * 8, load64(&pa_hist + k * 8) + 1);
+    if (d > pa_max_ulp) {
+        pa_max_ulp = d;
+        pa_max_ulp_at = b;
+    }
+    if (ae > pa_max_abs) {
+        pa_max_abs = ae;
+        pa_max_abs_at = b;
+    }
+    if ((b & 4095) == 0) {
+        store64(&pa_shist + k * 8, load64(&pa_shist + k * 8) + 1);
+        if (d > pa_smax_ulp) {
+            pa_smax_ulp = d;
+            pa_smax_ulp_at = b;
+        }
+        if (ae > pa_smax_abs) {
+            pa_smax_abs = ae;
+            pa_smax_abs_at = b;
+        }
+    }
+    return 0;
+}
+
+# Prints one histogram line.
+fn pa_print_hist(label, h) {
+    print(label, strlen(label));
+    var k = 0;
+    while (k < 9) {
+        print(" ", 1);
+        fmt_int(load64(h + k * 8));
+        k = k + 1;
+    }
+    println("");
+    return 0;
+}
+
+# Prints `<label> <ulps> at <bits>` and `<label> <error bits> at <bits>`.
+fn pa_print_max(label, ulp, ulp_at, abs: f64, abs_at) {
+    print(label, strlen(label));
+    print(" max ulp ", 9);
+    fmt_int(ulp);
+    print(" at ", 4);
+    fmt_hex0x(ulp_at);
+    print(" | max abs error bits ", 22);
+    fmt_hex0x(load64(&abs));
+    print(" at ", 4);
+    fmt_hex0x(abs_at);
+    println("");
+    return 0;
+}
+
+# Scans [+0, 1] and [−0, −1] (their bit patterns), then prints the histograms and the maxima.
+fn main() {
+    alloc_init();
+    var b = 0;
+    while (b <= 0x3F800000) {
+        pa_one(b);
+        pa_one(b | 0x80000000);
+        b = b + 1;
+    }
+    println("buckets: 0 1 2 3 4-7 8-15 16-31 32-63 64+");
+    pa_print_hist("all", &pa_hist);
+    pa_print_max("all", pa_max_ulp, pa_max_ulp_at, pa_max_abs, pa_max_abs_at);
+    pa_print_hist("sample", &pa_shist);
+    pa_print_max("sample", pa_smax_ulp, pa_smax_ulp_at, pa_smax_abs, pa_smax_abs_at);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

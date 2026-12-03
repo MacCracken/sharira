@@ -21,14 +21,18 @@
 # - p12 (rasayan 2.0.1) needs lib/rasayan.cyr (`cyrius deps --features bioenergetics`; gates.sh runs it first), must
 #   reproduce scripts/probes/p12_rasayan.expected on the three targets, and scripts/probes/p12_names.py must find no
 #   top-level name shared by rasayan's bundle and sharira's src/.
+# - p4 (glam, M1b part 3) must print the b0 and b1 lines of scripts/probes/p4_glam.expected (the digests of the first
+#   2·10⁴ seeded inputs of each of 88 vector operations, from scripts/probes/p4_glam.py) on the three targets. Its
+#   -D P4_FULL variant (10⁶ inputs each) and the acos_approx sweep (p4_acos.cyr, every f32 in [−1, 1]) must build
+#   warning-free; they are milestone runs (port-parity.md §15), not run here.
 # - p9 (cost) is a measurement, never a gate: it must build warning-free and report every bench (`cyrius bench`), and
 #   its numbers are recorded by hand (port-parity.md §6). p3 (midpoints) and p6 (drift) are not run here: p3 scans all
 #   2^32 arguments (its list is pinned in the golden corpus, scripts/oracle/midpoints32.tsv), and p6 is a Python report.
 # - Targets run one at a time, and each run's line count must match its reference: wine can truncate output under load
 #   and still exit 0.
-# The probes that need ported modules join at their milestones: P4 (glam against src/vecmath.cyr) at M1b, P5 (memory)
-# at M2c/M3, P7 (JSON) at M1a, P11 (the f64 transform on a real module) at M1, P12's tick rows at M4. Everything is
-# written under build/probes/ (gitignored), never /tmp.
+# The probes that need ported modules join at their milestones: P5 (memory) at M2c/M3, P12's tick rows at M4. P4
+# (glam against src/vecmath.cyr) joined at M1b, P7 (JSON) at M1a and P11 (the f64 transform) with src/vecmath.cyr.
+# Everything is written under build/probes/ (gitignored), never /tmp.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT" || exit 2
@@ -42,13 +46,14 @@ cp scripts/probes/p1_math.expected "$OUT/p1.ref"
 cp scripts/probes/p8_hygiene.expected "$OUT/p8.ref"
 cp scripts/probes/p10_platform.expected "$OUT/p10.ref"
 cp scripts/probes/p12_rasayan.expected "$OUT/p12.ref"
+grep -v ' all ' scripts/probes/p4_glam.expected > "$OUT/p4.ref"
 if [ ! -f lib/rasayan.cyr ]; then
     echo "probe p12: no lib/rasayan.cyr (run: cyrius deps --features bioenergetics)"
     FAILED+=("p12: lib/rasayan.cyr missing")
 fi
 
 # Every probe builds warning-free, for each target.
-PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p8:p8_hygiene p10:p10_platform p12:p12_rasayan"
+PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p4:p4_glam p8:p8_hygiene p10:p10_platform p12:p12_rasayan"
 for e in $PROBES; do
     id=${e%%:*}
     src=scripts/probes/${e##*:}.cyr
@@ -81,6 +86,19 @@ p10_extra() { # <label> <flags...>
 }
 p10_extra p10-agnos --agnos
 p10_extra p10-bare --target=x86_64-bare-metal-elf -D P10_BARE
+
+# P4's milestone runs: each must build, warning-free (nothing runs).
+for e in "p4-full:-D P4_FULL scripts/probes/p4_glam.cyr" "p4-acos:scripts/probes/p4_acos.cyr"; do
+    label=${e%%:*}
+    if cyrius build ${e#*:} "$OUT/$label" > "$OUT/$label.build" 2>&1; then
+        w=$(grep -c 'warning' "$OUT/$label.build")
+        echo "probe $label: builds ($w warning lines)"
+        [ "$w" -eq 0 ] || FAILED+=("build $label: $w warning lines")
+    else
+        FAILED+=("build $label")
+        grep -vE '^note' "$OUT/$label.build" | head -3
+    fi
+done
 
 # P12's name check.
 if python3 -I -B scripts/probes/p12_names.py > "$OUT/p12-names.out" 2>&1; then

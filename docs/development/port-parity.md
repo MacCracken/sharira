@@ -863,3 +863,67 @@ as P9 measured at M0), `transform_point3` 50, `from_euler` 643 (three `sin_cos`)
 
 **The gates:** every step exits 0 in 289 s. The parity summary is the same line on ELF, ELF `--bounds`, PE and
 aarch64 (145,300 rows), with 10 test files on each and no warning line. Coverage is 101 of 101 functions executed.
+
+## 15. M1b part 3a: probe P4, glam.py against the vector layer at volume (2026-12-02)
+
+**What P4 checks.** `scripts/oracle/glam.py` and `src/vecmath.cyr` (with its generated twin) agree bit for bit over 10⁶
+seeded inputs for each of 88 operations: 44 per tier, `Vec2::add` through `Mat4::transform_point3`, `glam::f32::
+acos_approx` and `glam::f64::acos_approx` among them. The golden rows pin about a thousand chosen inputs per operation;
+P4 adds volume.
+
+**How** (`scripts/probes/p4_glam.py` and `p4_glam.cyr`, two implementations of one generator):
+- the stream is rasayan's xorshift64*, seeded per operation and per block of 10⁴ inputs, from the FNV-1a of the
+  operation's name and the block number. Blocks are independent, so Python runs them on 16 cores;
+- a component is:
+  - 1 in 16, one of the tier's 18 specials;
+  - 7 in 16, uniform in [−2, 2);
+  - 4 in 16, uniform in [−100, 100);
+  - 4 in 16, a random sign, exponent and mantissa over 2^±80 (f32 tier) or 2^±600 (f64 tier), so squares overflow,
+    underflow and go subnormal.
+
+  The uniform draws are exact binary64 arithmetic, rounded once for the f32 tier;
+- unit axes and quaternions are drawn components normalized. Matrices are `Mat3::from_quat` or
+  `Mat4::from_rotation_translation` of one, three times in four, and raw components otherwise;
+- the digest is FNV-1a over each output's bits, every NaN as the default quiet NaN (class A matches any NaN), Rust's
+  None as a fixed word. There is one per block, and one over all 100 blocks.
+
+`scripts/probes/p4_glam.expected` (264 lines, committed) holds the Python half's digests: blocks 0 and 1 and the
+all-blocks fold, for each operation.
+
+**Result:** all 264 lines identical on x86_64 ELF (53 s), aarch64 under qemu (4 min 50 s) and PE under wine (24 s).
+That is 88 × 10⁶ = 8.8·10⁷ evaluations per target, bit for bit with the Python model, and the same on every target.
+The Python half takes 4 min 10 s on 16 cores.
+
+**It bites.** Reassociating one sum in `Mat4 * Mat4` changes exactly that operation's two prefix digests, and no other
+operation's.
+
+**In every gate:** `scripts/probes/run.sh` runs the 2·10⁴-input prefix of each operation on all three targets against
+the expected file's b0 and b1 lines (0.4 s on ELF). The full variant (`-D P4_FULL`) and the sweep below only have to
+build there, warning-free.
+
+**`acos_approx` against `acosf`, every binary32 in [−1, 1]** (`scripts/probes/p4_acos.cyr`, 2,130,706,434 arguments,
+6 min 40 s on x86_64). This is D15's evidence for keeping glam's polynomial in the f32 tier's `slerp`:
+
+| Distance from the correctly rounded acosf | Arguments | Share |
+|---|---|---|
+| 0 ulp | 88,574,556 | 4.2% |
+| 1 ulp | 1,949,533,095 | 91.5% |
+| 2 ulp | 92,365,176 | 4.3% |
+| 3 ulp | 233,607 | 0.01% |
+| 4 ulp or more | 0 | — |
+
+- The largest distance is 3 ulp (first at −0.000488…, `0xb9fffc00`). The largest absolute error is 2⁻²¹ rad
+  (4.8·10⁻⁷), first at −0.4165… (`0xbed51136`).
+- The polynomial is within 3 ulp and half a microradian of the true arc cosine everywhere, which is f32 noise for a
+  blend angle. D15 stands: the f32 tier keeps glam's definition, and only the f64 tier, where glam itself uses the true
+  `acos`, takes the correctly rounded one.
+- The `sample` lines (every 4,096th argument, 520,194 of them) are reproduced line for line by
+  `scripts/probes/p4_acos.py` from glam.py's polynomial and MPFR's `acosf`.
+
+**Still to come (part 3b):** the SSE2 order's disagreement rate per operation. glam's x86_64 build, which 1.2.0 runs,
+uses SSE2 for `Quat`, `Vec4` and `Mat4`. The plan of record counts how often its order changes a result (class F's
+model, measured and never gated), so glam's SSE2 paths need transcribing first.
+
+**The gates:** every step exits 0 in 349 s, with the same parity line on all four runs (145,300 rows). The probe step
+now includes P4's prefix, identical to its 176 reference lines on ELF, aarch64 and PE, and the two milestone variants
+building warning-free.

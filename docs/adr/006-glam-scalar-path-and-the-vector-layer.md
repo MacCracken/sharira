@@ -69,7 +69,9 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
      `_shar_acos_approx` / `_shar64_acos_approx` in `src/mathx.cyr`, hand-written for both tiers like every other
      helper there. `slerp` in `src/vecmath.cyr` calls `_shar_acos_approx`, which the transform renames, so the f64
      tier's `slerp` is generated like every other function and `gen_f64.py` keeps no exception table.)*
-   - Probe P4 measures `acos_approx` against the correctly rounded `acosf` over every f32 in [−1, 1].
+   - Probe P4 measures `acos_approx` against the correctly rounded `acosf` over every f32 in [−1, 1]. *(Measured, M1b
+     part 3a: at most 3 ulp apart, 1 ulp on 91.5% of the 2,130,706,434 arguments, absolute error at most 2⁻²¹ rad;
+     port-parity.md §15. The f32 tier keeps the polynomial.)*
 5. **`convex_hull_2d` is transcribed** from hisab 1.4 into `src/biomechanics.cyr`, on finite points only (ADR 002
    row 11). On finite points any correct sort gives the same hull, so its unstable sort is no longer a hazard.
 6. **Class F models the SSE2 order.** `scripts/oracle/libm_model.py` transcribes glam's SSE2 order for the operations

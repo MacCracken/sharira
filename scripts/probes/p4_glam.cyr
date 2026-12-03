@@ -1,0 +1,1154 @@
+# Probe 4 (port plan §5 step 9; P4): src/vecmath.cyr and its generated f64 twin against scripts/oracle/glam.py, bit for
+# bit, over seeded inputs: the Cyrius half. scripts/probes/p4_glam.py is the Python half and documents the generator
+# and the digest; this file reproduces both exactly (rasayan's xorshift64*, the same draws in the same order, FNV-1a
+# over the outputs with every NaN as the default quiet NaN) and prints, for each of the 44 operations of each tier,
+# the digest of blocks 0 and 1 (2·10⁴ inputs); built with -D P4_FULL it also folds all 100 blocks (10⁶ inputs) into
+# an `all` line. scripts/probes/p4_glam.expected holds the Python half's lines.
+#
+#   cyrius build scripts/probes/p4_glam.cyr build/probes/p4 && ./build/probes/p4               # the gate's prefix
+#   cyrius build -D P4_FULL scripts/probes/p4_glam.cyr build/probes/p4-full && ./build/probes/p4-full
+#
+# scripts/probes/run.sh runs the prefix on x86_64 ELF, aarch64 and PE in every gate, against the expected file's b0
+# and b1 lines; the full run is a milestone measurement on the three targets (port-parity.md §15). The operation
+# bodies were emitted once from p4_glam.py's OPS table and are maintained by hand with it.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/vecmath.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+include "src/f64/vecmath.cyr"
+include "src/f64/layout_data.cyr"
+
+const P4_BLOCK = 10000;
+const P4_BLOCKS = 100;
+const P4_NONE = 1313820229;
+const P4_M52 = 4503599627370495;
+
+var p4_s = 1;
+var p4_h = 0;
+# The tiers' 18 special values, as bits (p4_glam.py's SPEC32 and SPEC64), one 8-byte word each.
+var p4_spec32[144];
+var p4_spec64[144];
+
+# Fills the special-value tables.
+fn p4_init() {
+    store64(&p4_spec32 + 0, 0x00000000);
+    store64(&p4_spec64 + 0, 0x0000000000000000);
+    store64(&p4_spec32 + 8, 0x80000000);
+    store64(&p4_spec64 + 8, 0x8000000000000000);
+    store64(&p4_spec32 + 16, 0x3F800000);
+    store64(&p4_spec64 + 16, 0x3FF0000000000000);
+    store64(&p4_spec32 + 24, 0xBF800000);
+    store64(&p4_spec64 + 24, 0xBFF0000000000000);
+    store64(&p4_spec32 + 32, 0x3F000000);
+    store64(&p4_spec64 + 32, 0x3FE0000000000000);
+    store64(&p4_spec32 + 40, 0xBF000000);
+    store64(&p4_spec64 + 40, 0xBFE0000000000000);
+    store64(&p4_spec32 + 48, 0x40000000);
+    store64(&p4_spec64 + 48, 0x4000000000000000);
+    store64(&p4_spec32 + 56, 0x00800000);
+    store64(&p4_spec64 + 56, 0x0010000000000000);
+    store64(&p4_spec32 + 64, 0x80800000);
+    store64(&p4_spec64 + 64, 0x8010000000000000);
+    store64(&p4_spec32 + 72, 0x00000001);
+    store64(&p4_spec64 + 72, 0x0000000000000001);
+    store64(&p4_spec32 + 80, 0x80000001);
+    store64(&p4_spec64 + 80, 0x8000000000000001);
+    store64(&p4_spec32 + 88, 0x7F7FFFFF);
+    store64(&p4_spec64 + 88, 0x7FEFFFFFFFFFFFFF);
+    store64(&p4_spec32 + 96, 0xFF7FFFFF);
+    store64(&p4_spec64 + 96, 0xFFEFFFFFFFFFFFFF);
+    store64(&p4_spec32 + 104, 0x7F800000);
+    store64(&p4_spec64 + 104, 0x7FF0000000000000);
+    store64(&p4_spec32 + 112, 0xFF800000);
+    store64(&p4_spec64 + 112, 0xFFF0000000000000);
+    store64(&p4_spec32 + 120, 0x7FC00000);
+    store64(&p4_spec64 + 120, 0x7FF8000000000000);
+    store64(&p4_spec32 + 128, 0xFFC00000);
+    store64(&p4_spec64 + 128, 0xFFF8000000000000);
+    store64(&p4_spec32 + 136, 0x7F800001);
+    store64(&p4_spec64 + 136, 0x7FF0000000000001);
+    return 0;
+}
+
+# The FNV-1a 64 of a C string's bytes.
+#must_use
+fn p4_fnv(p): i64 {
+    var h = 0xCBF29CE484222325;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        h = (h ^ load8(p + i)) * 0x100000001B3;
+        i = i + 1;
+    }
+    return h;
+}
+
+# A block's seed: the label's FNV-1a, xor (block + 1) times the golden-ratio word; never 0.
+#must_use
+fn p4_seed(label, block): i64 {
+    var s = p4_fnv(label) ^ ((block + 1) * 0x9E3779B97F4A7C15);
+    if (s == 0) { return 1; }
+    return s;
+}
+
+# xorshift64*: the next word (gen.py's Rng.next).
+fn p4_next(): i64 {
+    var x = p4_s;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    p4_s = x;
+    return x * 0x2545F4914F6CDD1D;
+}
+
+# A binary64 from its bits.
+#must_use
+#pure
+fn p4_f64(b): f64 {
+    var v: f64 = b;
+    return v;
+}
+
+# One drawn component as a binary64 value (Gen.comp before the tier's rounding); a special is returned by index.
+fn p4_draw(u): f64 {
+    var k = u >> 60;
+    var x: f64 = p4_f64(0x3FF0000000000000 | (u & P4_M52));
+    var h: f64 = x - 1.5;
+    if (k <= 7) {
+        var a: f64 = h * 4.0;
+        return a;
+    }
+    if (k <= 11) {
+        var c: f64 = h * 200.0;
+        return c;
+    }
+    return 0.0;
+}
+
+# One f32-tier component (Gen.comp at width 32), as binary32 bits.
+fn p4_comp32(): i64 {
+    var u = p4_next();
+    var k = u >> 60;
+    if (k == 0) { return load64(&p4_spec32 + ((u >> 32) % 18) * 8); }
+    if (k <= 11) {
+        var v: f64 = p4_draw(u);
+        return f32_from(v);
+    }
+    var e = ((u >> 32) & 0xFFFF) % 160 - 80;
+    var w: f64 = p4_f64((((u >> 59) & 1) << 63) | ((e + 1023) << 52) | (u & P4_M52));
+    return f32_from(w);
+}
+
+# One f64-tier component (Gen.comp at width 64), as binary64 bits.
+fn p4_comp64(): i64 {
+    var u = p4_next();
+    var k = u >> 60;
+    if (k == 0) { return load64(&p4_spec64 + ((u >> 32) % 18) * 8); }
+    if (k <= 11) {
+        var v: f64 = p4_draw(u);
+        return load64(&v);
+    }
+    var e = ((u >> 32) & 0xFFFF) % 1200 - 600;
+    return (((u >> 59) & 1) << 63) | ((e + 1023) << 52) | (u & P4_M52);
+}
+
+# A value in [-1, 1), seven draws in eight, else a component (Gen.unit_interval), at each tier.
+fn p4_unit_interval32(): i64 {
+    var u = p4_next();
+    if ((u >> 61) != 0) {
+        var x: f64 = p4_f64(0x3FF0000000000000 | (u & P4_M52));
+        var h: f64 = x - 1.5;
+        var v: f64 = h * 2.0;
+        return f32_from(v);
+    }
+    return p4_comp32();
+}
+
+# The f64 tier's Gen.unit_interval, as bits.
+fn p4_unit_interval64(): i64 {
+    var u = p4_next();
+    if ((u >> 61) != 0) {
+        var x: f64 = p4_f64(0x3FF0000000000000 | (u & P4_M52));
+        var h: f64 = x - 1.5;
+        var v: f64 = h * 2.0;
+        return load64(&v);
+    }
+    return p4_comp64();
+}
+
+# A column index in -1 … 4 (Gen.index).
+fn p4_index(): i64 {
+    var u = p4_next();
+    return ((u >> 1) % 6) - 1;
+}
+
+# n drawn f32-tier components into the n binary32 fields at p.
+fn p4_fill32(p, n) {
+    var j = 0;
+    while (j < n) {
+        store32(p + j * 4, p4_comp32());
+        j = j + 1;
+    }
+    return 0;
+}
+
+# n drawn f64-tier components into the n binary64 fields at p.
+fn p4_fill64(p, n) {
+    var j = 0;
+    while (j < n) {
+        store64(p + j * 8, p4_comp64());
+        j = j + 1;
+    }
+    return 0;
+}
+
+# Folds one word into the running digest.
+fn p4_mix(w) {
+    p4_h = (p4_h ^ w) * 0x100000001B3;
+    return 0;
+}
+
+# Folds a binary32 output (every NaN as 0x7FC00000).
+fn p4_mix32(b) {
+    var x = b & 0xFFFFFFFF;
+    if ((x & 0x7F800000) == 0x7F800000 && (x & 0x7FFFFF) != 0) { x = 0x7FC00000; }
+    p4_mix(x);
+    return 0;
+}
+
+# Folds a binary64 output (every NaN as 0x7FF8000000000000).
+fn p4_mix64(b) {
+    var x = b;
+    if (((x >> 52) & 0x7FF) == 0x7FF && (x & P4_M52) != 0) { x = 0x7FF8000000000000; }
+    p4_mix(x);
+    return 0;
+}
+
+# Folds the n binary32 fields at p.
+fn p4_out32(p, n) {
+    var j = 0;
+    while (j < n) {
+        p4_mix32(load32(p + j * 4));
+        j = j + 1;
+    }
+    return 0;
+}
+
+# Folds the n binary64 fields at p.
+fn p4_out64(p, n) {
+    var j = 0;
+    while (j < n) {
+        p4_mix64(load64(p + j * 8));
+        j = j + 1;
+    }
+    return 0;
+}
+
+# A unit axis: three drawn components, normalized (p4_glam.py's Gen.axis).
+fn p4_axis32(a: *SharVec3) {
+    p4_fill32(a, 3);
+    shar_vec3_normalize(a, a);
+    return 0;
+}
+
+# A unit quaternion: four drawn components, normalized (Gen.uq).
+fn p4_uq32(q: *SharQuat) {
+    p4_fill32(q, 4);
+    shar_quat_normalize(q, q);
+    return 0;
+}
+
+# A unit quaternion or four raw components, on one draw's low bit (Gen.q).
+fn p4_q32(q: *SharQuat) {
+    var u = p4_next();
+    if ((u & 1) != 0) {
+        p4_uq32(q);
+    } else {
+        p4_fill32(q, 4);
+    }
+    return 0;
+}
+
+# Mat3::from_quat of a Gen.q quaternion, three times in four, else nine raw components (Gen.m3).
+fn p4_m3_32(m: *SharMat3) {
+    var u = p4_next();
+    if ((u & 3) != 0) {
+        var q: SharQuat;
+        p4_q32(&q);
+        shar_mat3_from_quat(m, &q);
+    } else {
+        p4_fill32(m, 9);
+    }
+    return 0;
+}
+
+# Mat4::from_rotation_translation of a unit quaternion and a drawn translation, three times in four, else sixteen raw
+# components (Gen.m4).
+fn p4_m4_32(m: *SharMat4) {
+    var u = p4_next();
+    if ((u & 3) != 0) {
+        var q: SharQuat;
+        var t: SharVec3;
+        p4_uq32(&q);
+        p4_fill32(&t, 3);
+        shar_mat4_from_rotation_translation(m, &q, &t);
+    } else {
+        p4_fill32(m, 16);
+    }
+    return 0;
+}
+
+# A unit axis: three drawn components, normalized (p4_glam.py's Gen.axis).
+fn p4_axis64(a: *Shar64Vec3) {
+    p4_fill64(a, 3);
+    shar64_vec3_normalize(a, a);
+    return 0;
+}
+
+# A unit quaternion: four drawn components, normalized (Gen.uq).
+fn p4_uq64(q: *Shar64Quat) {
+    p4_fill64(q, 4);
+    shar64_quat_normalize(q, q);
+    return 0;
+}
+
+# A unit quaternion or four raw components, on one draw's low bit (Gen.q).
+fn p4_q64(q: *Shar64Quat) {
+    var u = p4_next();
+    if ((u & 1) != 0) {
+        p4_uq64(q);
+    } else {
+        p4_fill64(q, 4);
+    }
+    return 0;
+}
+
+# Mat3::from_quat of a Gen.q quaternion, three times in four, else nine raw components (Gen.m3).
+fn p4_m3_64(m: *Shar64Mat3) {
+    var u = p4_next();
+    if ((u & 3) != 0) {
+        var q: Shar64Quat;
+        p4_q64(&q);
+        shar64_mat3_from_quat(m, &q);
+    } else {
+        p4_fill64(m, 9);
+    }
+    return 0;
+}
+
+# Mat4::from_rotation_translation of a unit quaternion and a drawn translation, three times in four, else sixteen raw
+# components (Gen.m4).
+fn p4_m4_64(m: *Shar64Mat4) {
+    var u = p4_next();
+    if ((u & 3) != 0) {
+        var q: Shar64Quat;
+        var t: Shar64Vec3;
+        p4_uq64(&q);
+        p4_fill64(&t, 3);
+        shar64_mat4_from_rotation_translation(m, &q, &t);
+    } else {
+        p4_fill64(m, 16);
+    }
+    return 0;
+}
+
+# One input of operation k of the f32 tier: its draws, the call, its outputs folded into p4_h.
+fn p4_one32(k) {
+    var a2: SharVec2;
+    var b2: SharVec2;
+    var o2: SharVec2;
+    var a3: SharVec3;
+    var b3: SharVec3;
+    var c3: SharVec3;
+    var o3: SharVec3;
+    var a4: SharVec4;
+    var b4: SharVec4;
+    var o4: SharVec4;
+    var qa: SharQuat;
+    var qb: SharQuat;
+    var qo: SharQuat;
+    var m3a: SharMat3;
+    var m3o: SharMat3;
+    var m4a: SharMat4;
+    var m4b: SharMat4;
+    var m4o: SharMat4;
+    if (k == 0) {
+        p4_fill32(&a2, 2);
+        p4_fill32(&b2, 2);
+        shar_vec2_add(&o2, &a2, &b2);
+        p4_out32(&o2, 2);
+        return 0;
+    }
+    if (k == 1) {
+        p4_fill32(&a2, 2);
+        p4_fill32(&b2, 2);
+        shar_vec2_sub(&o2, &a2, &b2);
+        p4_out32(&o2, 2);
+        return 0;
+    }
+    if (k == 2) {
+        p4_fill32(&a2, 2);
+        var s1: f32 = p4_comp32();
+        shar_vec2_scale(&o2, &a2, s1);
+        p4_out32(&o2, 2);
+        return 0;
+    }
+    if (k == 3) {
+        p4_fill32(&a2, 2);
+        p4_fill32(&b2, 2);
+        p4_mix32(shar_vec2_dot(&a2, &b2));
+        return 0;
+    }
+    if (k == 4) {
+        p4_fill32(&a2, 2);
+        p4_mix32(shar_vec2_length(&a2));
+        return 0;
+    }
+    if (k == 5) {
+        p4_fill32(&a3, 3);
+        p4_fill32(&b3, 3);
+        shar_vec3_add(&o3, &a3, &b3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 6) {
+        p4_fill32(&a3, 3);
+        p4_fill32(&b3, 3);
+        shar_vec3_sub(&o3, &a3, &b3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 7) {
+        p4_fill32(&a3, 3);
+        p4_fill32(&b3, 3);
+        shar_vec3_mul(&o3, &a3, &b3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 8) {
+        p4_fill32(&a3, 3);
+        p4_fill32(&b3, 3);
+        shar_vec3_cross(&o3, &a3, &b3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 9) {
+        p4_fill32(&a3, 3);
+        p4_fill32(&b3, 3);
+        p4_mix32(shar_vec3_dot(&a3, &b3));
+        return 0;
+    }
+    if (k == 10) {
+        p4_fill32(&a3, 3);
+        var s2: f32 = p4_comp32();
+        shar_vec3_scale(&o3, &a3, s2);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 11) {
+        p4_fill32(&a3, 3);
+        var s3: f32 = p4_comp32();
+        shar_vec3_div(&o3, &a3, s3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 12) {
+        p4_fill32(&a3, 3);
+        shar_vec3_neg(&o3, &a3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 13) {
+        p4_fill32(&a3, 3);
+        p4_mix32(shar_vec3_length(&a3));
+        return 0;
+    }
+    if (k == 14) {
+        p4_fill32(&a3, 3);
+        p4_mix32(_shar_vec3_length_recip(&a3));
+        return 0;
+    }
+    if (k == 15) {
+        p4_fill32(&a3, 3);
+        shar_vec3_normalize(&o3, &a3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 16) {
+        p4_fill32(&a3, 3);
+        var r1 = shar_vec3_try_normalize(&o3, &a3);
+        if (r1 == 0) {
+            p4_mix(P4_NONE);
+        } else {
+            p4_out32(&o3, 3);
+        }
+        return 0;
+    }
+    if (k == 17) {
+        p4_fill32(&a3, 3);
+        shar_vec3_normalize_or_zero(&o3, &a3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 18) {
+        p4_fill32(&a3, 3);
+        p4_mix(shar_vec3_is_finite(&a3));
+        return 0;
+    }
+    if (k == 19) {
+        p4_fill32(&a4, 4);
+        p4_fill32(&b4, 4);
+        _shar_vec4_add(&o4, &a4, &b4);
+        p4_out32(&o4, 4);
+        return 0;
+    }
+    if (k == 20) {
+        p4_fill32(&a4, 4);
+        var s4: f32 = p4_comp32();
+        _shar_vec4_scale(&o4, &a4, s4);
+        p4_out32(&o4, 4);
+        return 0;
+    }
+    if (k == 21) {
+        p4_fill32(&a4, 4);
+        p4_mix(shar_vec4_is_finite(&a4));
+        return 0;
+    }
+    if (k == 22) {
+        p4_fill32(&a4, 4);
+        shar_vec4_truncate(&o3, &a4);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 23) {
+        var x1: f32 = p4_unit_interval32();
+        p4_mix32(_shar_acos_approx(x1));
+        return 0;
+    }
+    if (k == 24) {
+        var t1: f32 = p4_comp32();
+        shar_quat_from_rotation_x(&qo, t1);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 25) {
+        var t2: f32 = p4_comp32();
+        shar_quat_from_rotation_y(&qo, t2);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 26) {
+        var t3: f32 = p4_comp32();
+        shar_quat_from_rotation_z(&qo, t3);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 27) {
+        p4_axis32(&a3);
+        var t4: f32 = p4_comp32();
+        shar_quat_from_axis_angle(&qo, &a3, t4);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 28) {
+        var e0: f32 = p4_comp32();
+        var e1: f32 = p4_comp32();
+        var e2: f32 = p4_comp32();
+        shar_quat_from_euler_xyz(&qo, e0, e1, e2);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 29) {
+        p4_q32(&qa);
+        shar_quat_to_euler_xyz(&o3, &qa);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 30) {
+        p4_q32(&qa);
+        shar_mat3_from_quat(&m3o, &qa);
+        p4_out32(&m3o, 9);
+        return 0;
+    }
+    if (k == 31) {
+        p4_m3_32(&m3a);
+        shar_quat_from_mat3(&qo, &m3a);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 32) {
+        p4_fill32(&a3, 3);
+        p4_fill32(&b3, 3);
+        p4_fill32(&c3, 3);
+        shar_mat3_from_cols(&m3o, &a3, &b3, &c3);
+        p4_out32(&m3o, 9);
+        return 0;
+    }
+    if (k == 33) {
+        p4_q32(&qa);
+        shar_quat_inverse(&qo, &qa);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 34) {
+        p4_q32(&qa);
+        shar_quat_normalize(&qo, &qa);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 35) {
+        p4_q32(&qa);
+        p4_mix(shar_quat_is_finite(&qa));
+        return 0;
+    }
+    if (k == 36) {
+        p4_q32(&qa);
+        p4_q32(&qb);
+        shar_quat_mul(&qo, &qa, &qb);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 37) {
+        p4_q32(&qa);
+        p4_q32(&qb);
+        p4_mix32(_shar_quat_dot(&qa, &qb));
+        return 0;
+    }
+    if (k == 38) {
+        p4_q32(&qa);
+        p4_fill32(&a3, 3);
+        shar_quat_rotate(&o3, &qa, &a3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    if (k == 39) {
+        p4_uq32(&qa);
+        p4_q32(&qb);
+        var s5: f32 = p4_comp32();
+        shar_quat_slerp(&qo, &qa, &qb, s5);
+        p4_out32(&qo, 4);
+        return 0;
+    }
+    if (k == 40) {
+        p4_q32(&qa);
+        p4_fill32(&a3, 3);
+        shar_mat4_from_rotation_translation(&m4o, &qa, &a3);
+        p4_out32(&m4o, 16);
+        return 0;
+    }
+    if (k == 41) {
+        p4_m4_32(&m4a);
+        var ci = p4_index();
+        var r2 = shar_mat4_col(&o4, &m4a, ci);
+        if (r2 == 0) {
+            p4_mix(P4_NONE);
+        } else {
+            p4_out32(&o4, 4);
+        }
+        return 0;
+    }
+    if (k == 42) {
+        p4_m4_32(&m4a);
+        p4_m4_32(&m4b);
+        shar_mat4_mul(&m4o, &m4a, &m4b);
+        p4_out32(&m4o, 16);
+        return 0;
+    }
+    if (k == 43) {
+        p4_m4_32(&m4a);
+        p4_fill32(&a3, 3);
+        shar_mat4_transform_point3(&o3, &m4a, &a3);
+        p4_out32(&o3, 3);
+        return 0;
+    }
+    return 0;
+}
+
+# One input of operation k of the f64 tier: its draws, the call, its outputs folded into p4_h.
+fn p4_one64(k) {
+    var a2: Shar64Vec2;
+    var b2: Shar64Vec2;
+    var o2: Shar64Vec2;
+    var a3: Shar64Vec3;
+    var b3: Shar64Vec3;
+    var c3: Shar64Vec3;
+    var o3: Shar64Vec3;
+    var a4: Shar64Vec4;
+    var b4: Shar64Vec4;
+    var o4: Shar64Vec4;
+    var qa: Shar64Quat;
+    var qb: Shar64Quat;
+    var qo: Shar64Quat;
+    var m3a: Shar64Mat3;
+    var m3o: Shar64Mat3;
+    var m4a: Shar64Mat4;
+    var m4b: Shar64Mat4;
+    var m4o: Shar64Mat4;
+    if (k == 0) {
+        p4_fill64(&a2, 2);
+        p4_fill64(&b2, 2);
+        shar64_vec2_add(&o2, &a2, &b2);
+        p4_out64(&o2, 2);
+        return 0;
+    }
+    if (k == 1) {
+        p4_fill64(&a2, 2);
+        p4_fill64(&b2, 2);
+        shar64_vec2_sub(&o2, &a2, &b2);
+        p4_out64(&o2, 2);
+        return 0;
+    }
+    if (k == 2) {
+        p4_fill64(&a2, 2);
+        var s1: f64 = p4_comp64();
+        shar64_vec2_scale(&o2, &a2, s1);
+        p4_out64(&o2, 2);
+        return 0;
+    }
+    if (k == 3) {
+        p4_fill64(&a2, 2);
+        p4_fill64(&b2, 2);
+        var v1: f64 = shar64_vec2_dot(&a2, &b2);
+        p4_mix64(load64(&v1));
+        return 0;
+    }
+    if (k == 4) {
+        p4_fill64(&a2, 2);
+        var v2: f64 = shar64_vec2_length(&a2);
+        p4_mix64(load64(&v2));
+        return 0;
+    }
+    if (k == 5) {
+        p4_fill64(&a3, 3);
+        p4_fill64(&b3, 3);
+        shar64_vec3_add(&o3, &a3, &b3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 6) {
+        p4_fill64(&a3, 3);
+        p4_fill64(&b3, 3);
+        shar64_vec3_sub(&o3, &a3, &b3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 7) {
+        p4_fill64(&a3, 3);
+        p4_fill64(&b3, 3);
+        shar64_vec3_mul(&o3, &a3, &b3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 8) {
+        p4_fill64(&a3, 3);
+        p4_fill64(&b3, 3);
+        shar64_vec3_cross(&o3, &a3, &b3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 9) {
+        p4_fill64(&a3, 3);
+        p4_fill64(&b3, 3);
+        var v3: f64 = shar64_vec3_dot(&a3, &b3);
+        p4_mix64(load64(&v3));
+        return 0;
+    }
+    if (k == 10) {
+        p4_fill64(&a3, 3);
+        var s2: f64 = p4_comp64();
+        shar64_vec3_scale(&o3, &a3, s2);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 11) {
+        p4_fill64(&a3, 3);
+        var s3: f64 = p4_comp64();
+        shar64_vec3_div(&o3, &a3, s3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 12) {
+        p4_fill64(&a3, 3);
+        shar64_vec3_neg(&o3, &a3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 13) {
+        p4_fill64(&a3, 3);
+        var v4: f64 = shar64_vec3_length(&a3);
+        p4_mix64(load64(&v4));
+        return 0;
+    }
+    if (k == 14) {
+        p4_fill64(&a3, 3);
+        var v5: f64 = _shar64_vec3_length_recip(&a3);
+        p4_mix64(load64(&v5));
+        return 0;
+    }
+    if (k == 15) {
+        p4_fill64(&a3, 3);
+        shar64_vec3_normalize(&o3, &a3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 16) {
+        p4_fill64(&a3, 3);
+        var r1 = shar64_vec3_try_normalize(&o3, &a3);
+        if (r1 == 0) {
+            p4_mix(P4_NONE);
+        } else {
+            p4_out64(&o3, 3);
+        }
+        return 0;
+    }
+    if (k == 17) {
+        p4_fill64(&a3, 3);
+        shar64_vec3_normalize_or_zero(&o3, &a3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 18) {
+        p4_fill64(&a3, 3);
+        p4_mix(shar64_vec3_is_finite(&a3));
+        return 0;
+    }
+    if (k == 19) {
+        p4_fill64(&a4, 4);
+        p4_fill64(&b4, 4);
+        _shar64_vec4_add(&o4, &a4, &b4);
+        p4_out64(&o4, 4);
+        return 0;
+    }
+    if (k == 20) {
+        p4_fill64(&a4, 4);
+        var s4: f64 = p4_comp64();
+        _shar64_vec4_scale(&o4, &a4, s4);
+        p4_out64(&o4, 4);
+        return 0;
+    }
+    if (k == 21) {
+        p4_fill64(&a4, 4);
+        p4_mix(shar64_vec4_is_finite(&a4));
+        return 0;
+    }
+    if (k == 22) {
+        p4_fill64(&a4, 4);
+        shar64_vec4_truncate(&o3, &a4);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 23) {
+        var x1: f64 = p4_unit_interval64();
+        var v6: f64 = _shar64_acos_approx(x1);
+        p4_mix64(load64(&v6));
+        return 0;
+    }
+    if (k == 24) {
+        var t1: f64 = p4_comp64();
+        shar64_quat_from_rotation_x(&qo, t1);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 25) {
+        var t2: f64 = p4_comp64();
+        shar64_quat_from_rotation_y(&qo, t2);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 26) {
+        var t3: f64 = p4_comp64();
+        shar64_quat_from_rotation_z(&qo, t3);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 27) {
+        p4_axis64(&a3);
+        var t4: f64 = p4_comp64();
+        shar64_quat_from_axis_angle(&qo, &a3, t4);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 28) {
+        var e0: f64 = p4_comp64();
+        var e1: f64 = p4_comp64();
+        var e2: f64 = p4_comp64();
+        shar64_quat_from_euler_xyz(&qo, e0, e1, e2);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 29) {
+        p4_q64(&qa);
+        shar64_quat_to_euler_xyz(&o3, &qa);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 30) {
+        p4_q64(&qa);
+        shar64_mat3_from_quat(&m3o, &qa);
+        p4_out64(&m3o, 9);
+        return 0;
+    }
+    if (k == 31) {
+        p4_m3_64(&m3a);
+        shar64_quat_from_mat3(&qo, &m3a);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 32) {
+        p4_fill64(&a3, 3);
+        p4_fill64(&b3, 3);
+        p4_fill64(&c3, 3);
+        shar64_mat3_from_cols(&m3o, &a3, &b3, &c3);
+        p4_out64(&m3o, 9);
+        return 0;
+    }
+    if (k == 33) {
+        p4_q64(&qa);
+        shar64_quat_inverse(&qo, &qa);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 34) {
+        p4_q64(&qa);
+        shar64_quat_normalize(&qo, &qa);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 35) {
+        p4_q64(&qa);
+        p4_mix(shar64_quat_is_finite(&qa));
+        return 0;
+    }
+    if (k == 36) {
+        p4_q64(&qa);
+        p4_q64(&qb);
+        shar64_quat_mul(&qo, &qa, &qb);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 37) {
+        p4_q64(&qa);
+        p4_q64(&qb);
+        var v7: f64 = _shar64_quat_dot(&qa, &qb);
+        p4_mix64(load64(&v7));
+        return 0;
+    }
+    if (k == 38) {
+        p4_q64(&qa);
+        p4_fill64(&a3, 3);
+        shar64_quat_rotate(&o3, &qa, &a3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    if (k == 39) {
+        p4_uq64(&qa);
+        p4_q64(&qb);
+        var s5: f64 = p4_comp64();
+        shar64_quat_slerp(&qo, &qa, &qb, s5);
+        p4_out64(&qo, 4);
+        return 0;
+    }
+    if (k == 40) {
+        p4_q64(&qa);
+        p4_fill64(&a3, 3);
+        shar64_mat4_from_rotation_translation(&m4o, &qa, &a3);
+        p4_out64(&m4o, 16);
+        return 0;
+    }
+    if (k == 41) {
+        p4_m4_64(&m4a);
+        var ci = p4_index();
+        var r2 = shar64_mat4_col(&o4, &m4a, ci);
+        if (r2 == 0) {
+            p4_mix(P4_NONE);
+        } else {
+            p4_out64(&o4, 4);
+        }
+        return 0;
+    }
+    if (k == 42) {
+        p4_m4_64(&m4a);
+        p4_m4_64(&m4b);
+        shar64_mat4_mul(&m4o, &m4a, &m4b);
+        p4_out64(&m4o, 16);
+        return 0;
+    }
+    if (k == 43) {
+        p4_m4_64(&m4a);
+        p4_fill64(&a3, 3);
+        shar64_mat4_transform_point3(&o3, &m4a, &a3);
+        p4_out64(&o3, 3);
+        return 0;
+    }
+    return 0;
+}
+
+# The digest of one block of operation k at tier (32 or 64).
+fn p4_block(tier, k, label, block): i64 {
+    p4_s = p4_seed(label, block);
+    p4_h = 0xCBF29CE484222325;
+    var i = 0;
+    while (i < P4_BLOCK) {
+        if (tier == 32) {
+            p4_one32(k);
+        } else {
+            p4_one64(k);
+        }
+        i = i + 1;
+    }
+    return p4_h;
+}
+
+var p4_hb[16];
+
+# Prints a word as 16 lowercase hex digits.
+fn p4_hex16(v) {
+    var i = 0;
+    while (i < 16) {
+        var d = (v >> ((15 - i) * 4)) & 15;
+        if (d < 10) {
+            store8(&p4_hb + i, 48 + d);
+        } else {
+            store8(&p4_hb + i, 87 + d);
+        }
+        i = i + 1;
+    }
+    print(&p4_hb, 16);
+    return 0;
+}
+
+# Prints `<label> <tag> <digest>`.
+fn p4_line(label, tag, d) {
+    print(label, strlen(label));
+    print(" ", 1);
+    print(tag, strlen(tag));
+    print(" ", 1);
+    p4_hex16(d);
+    println("");
+    return 0;
+}
+
+# One operation: blocks 0 and 1, and with P4_FULL all 100 folded.
+fn p4_op(tier, k, label) {
+    var d0 = p4_block(tier, k, label, 0);
+    p4_line(label, "b0", d0);
+    var d1 = p4_block(tier, k, label, 1);
+    p4_line(label, "b1", d1);
+    #ifdef P4_FULL
+    var h = 0xCBF29CE484222325;
+    h = (h ^ d0) * 0x100000001B3;
+    h = (h ^ d1) * 0x100000001B3;
+    var b = 2;
+    while (b < P4_BLOCKS) {
+        var d = p4_block(tier, k, label, b);
+        h = (h ^ d) * 0x100000001B3;
+        b = b + 1;
+    }
+    p4_line(label, "all", h);
+    #endif
+    return 0;
+}
+
+# Runs every operation of both tiers, in p4_glam.py's order.
+fn main() {
+    alloc_init();
+    p4_init();
+    p4_op(32, 0, "Vec2::add");
+    p4_op(32, 1, "Vec2::sub");
+    p4_op(32, 2, "Vec2::mul_scalar");
+    p4_op(32, 3, "Vec2::dot");
+    p4_op(32, 4, "Vec2::length");
+    p4_op(32, 5, "Vec3::add");
+    p4_op(32, 6, "Vec3::sub");
+    p4_op(32, 7, "Vec3::mul");
+    p4_op(32, 8, "Vec3::cross");
+    p4_op(32, 9, "Vec3::dot");
+    p4_op(32, 10, "Vec3::mul_scalar");
+    p4_op(32, 11, "Vec3::div_scalar");
+    p4_op(32, 12, "Vec3::neg");
+    p4_op(32, 13, "Vec3::length");
+    p4_op(32, 14, "Vec3::length_recip");
+    p4_op(32, 15, "Vec3::normalize");
+    p4_op(32, 16, "Vec3::try_normalize");
+    p4_op(32, 17, "Vec3::normalize_or_zero");
+    p4_op(32, 18, "Vec3::is_finite");
+    p4_op(32, 19, "Vec4::add");
+    p4_op(32, 20, "Vec4::mul_scalar");
+    p4_op(32, 21, "Vec4::is_finite");
+    p4_op(32, 22, "Vec4::truncate");
+    p4_op(32, 23, "glam::f32::acos_approx");
+    p4_op(32, 24, "Quat::from_rotation_x");
+    p4_op(32, 25, "Quat::from_rotation_y");
+    p4_op(32, 26, "Quat::from_rotation_z");
+    p4_op(32, 27, "Quat::from_axis_angle");
+    p4_op(32, 28, "Quat::from_euler");
+    p4_op(32, 29, "Quat::to_euler");
+    p4_op(32, 30, "Mat3::from_quat");
+    p4_op(32, 31, "Quat::from_mat3");
+    p4_op(32, 32, "Mat3::from_cols");
+    p4_op(32, 33, "Quat::inverse");
+    p4_op(32, 34, "Quat::normalize");
+    p4_op(32, 35, "Quat::is_finite");
+    p4_op(32, 36, "Quat::mul");
+    p4_op(32, 37, "Quat::dot");
+    p4_op(32, 38, "Quat::rotate");
+    p4_op(32, 39, "Quat::slerp");
+    p4_op(32, 40, "Mat4::from_rotation_translation");
+    p4_op(32, 41, "Mat4::col");
+    p4_op(32, 42, "Mat4::mul");
+    p4_op(32, 43, "Mat4::transform_point3");
+    p4_op(64, 0, "DVec2::add");
+    p4_op(64, 1, "DVec2::sub");
+    p4_op(64, 2, "DVec2::mul_scalar");
+    p4_op(64, 3, "DVec2::dot");
+    p4_op(64, 4, "DVec2::length");
+    p4_op(64, 5, "DVec3::add");
+    p4_op(64, 6, "DVec3::sub");
+    p4_op(64, 7, "DVec3::mul");
+    p4_op(64, 8, "DVec3::cross");
+    p4_op(64, 9, "DVec3::dot");
+    p4_op(64, 10, "DVec3::mul_scalar");
+    p4_op(64, 11, "DVec3::div_scalar");
+    p4_op(64, 12, "DVec3::neg");
+    p4_op(64, 13, "DVec3::length");
+    p4_op(64, 14, "DVec3::length_recip");
+    p4_op(64, 15, "DVec3::normalize");
+    p4_op(64, 16, "DVec3::try_normalize");
+    p4_op(64, 17, "DVec3::normalize_or_zero");
+    p4_op(64, 18, "DVec3::is_finite");
+    p4_op(64, 19, "DVec4::add");
+    p4_op(64, 20, "DVec4::mul_scalar");
+    p4_op(64, 21, "DVec4::is_finite");
+    p4_op(64, 22, "DVec4::truncate");
+    p4_op(64, 23, "glam::f64::acos_approx");
+    p4_op(64, 24, "DQuat::from_rotation_x");
+    p4_op(64, 25, "DQuat::from_rotation_y");
+    p4_op(64, 26, "DQuat::from_rotation_z");
+    p4_op(64, 27, "DQuat::from_axis_angle");
+    p4_op(64, 28, "DQuat::from_euler");
+    p4_op(64, 29, "DQuat::to_euler");
+    p4_op(64, 30, "DMat3::from_quat");
+    p4_op(64, 31, "DQuat::from_mat3");
+    p4_op(64, 32, "DMat3::from_cols");
+    p4_op(64, 33, "DQuat::inverse");
+    p4_op(64, 34, "DQuat::normalize");
+    p4_op(64, 35, "DQuat::is_finite");
+    p4_op(64, 36, "DQuat::mul");
+    p4_op(64, 37, "DQuat::dot");
+    p4_op(64, 38, "DQuat::rotate");
+    p4_op(64, 39, "DQuat::slerp");
+    p4_op(64, 40, "DMat4::from_rotation_translation");
+    p4_op(64, 41, "DMat4::col");
+    p4_op(64, 42, "DMat4::mul");
+    p4_op(64, 43, "DMat4::transform_point3");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);
