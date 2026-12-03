@@ -212,3 +212,35 @@ fn _shar64_joint_at(base, i): *Shar64Joint {
 fn _shar64_joint_limits_at(p): *Shar64JointLimits {
     return p + 40;
 }
+
+# Shar64PoseSlot: 40 bytes.
+
+# The address of record i of a strided Shar64PoseSlot array at base (D8).
+#must_use
+#pure
+fn _shar64_pose_slot_at(base, i): *Shar64PoseSlot {
+    return base + i * 40;
+}
+
+# The address of `rotation` (Shar64Quat) in the Shar64PoseSlot at p: p + 8.
+#must_use
+#pure
+fn _shar64_pose_slot_rotation_at(p): *Shar64Quat {
+    return p + 8;
+}
+
+# Shar64Pose: 32 bytes.
+
+# The address of record i of a strided Shar64Pose array at base (D8).
+#must_use
+#pure
+fn _shar64_pose_at(base, i): *Shar64Pose {
+    return base + i * 32;
+}
+
+# The address of `slots` (SharArray) in the Shar64Pose at p: p + 0.
+#must_use
+#pure
+fn _shar64_pose_slots_at(p): *SharArray {
+    return p + 0;
+}

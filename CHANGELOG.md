@@ -45,6 +45,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **pose** (M2a part 3), both tiers.
+  - `SharPose`, an owned array of slots (a presence flag and a quaternion each). Its functions are `rest`,
+    `set_joint` (growing the pose, the id saturated), `get_joint` (the identity when unset), `clear_joint`, `len`,
+    `is_empty`, `clone`, `drop`, and `blend` (glam's `slerp` per slot; a slot within 1e-6 of the identity stored as
+    `None`, as 1.2.0 does).
+  - JSON both ways (`{"joint_rotations":[null,[x,y,z,w],…]}`, the derive's shape) and Debug.
+  - 7,874 rows, all ok on the first run; four mutations fail 1,244. The 8 Rust tests are ported, 30 assertions per
+    tier. The `pose_blend_20` twin runs at 10.6 µs (f32), 12.5 µs (f64), against Rust's 422 ns: the correctly rounded
+    sines in `slerp`.
+  - **M2a is complete.**
 - **joint, text forms** (M2a part 2b): JSON both ways and Debug for `JointType` (shared: `"Hinge"` or
   `{"Hinge":null}`), `AxisLimit`, `JointLimits` (an axis `null` or left out is `None`) and `Joint` (its name decoded
   into the caller's buffer), as serde_json and the derives write them, both tiers. A joint whose type is no member

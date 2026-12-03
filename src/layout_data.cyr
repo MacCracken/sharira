@@ -212,3 +212,35 @@ fn _shar_joint_at(base, i): *SharJoint {
 fn _shar_joint_limits_at(p): *SharJointLimits {
     return p + 40;
 }
+
+# SharPoseSlot: 24 bytes.
+
+# The address of record i of a strided SharPoseSlot array at base (D8).
+#must_use
+#pure
+fn _shar_pose_slot_at(base, i): *SharPoseSlot {
+    return base + i * 24;
+}
+
+# The address of `rotation` (SharQuat) in the SharPoseSlot at p: p + 8.
+#must_use
+#pure
+fn _shar_pose_slot_rotation_at(p): *SharQuat {
+    return p + 8;
+}
+
+# SharPose: 32 bytes.
+
+# The address of record i of a strided SharPose array at base (D8).
+#must_use
+#pure
+fn _shar_pose_at(base, i): *SharPose {
+    return base + i * 32;
+}
+
+# The address of `slots` (SharArray) in the SharPose at p: p + 0.
+#must_use
+#pure
+fn _shar_pose_slots_at(p): *SharArray {
+    return p + 0;
+}

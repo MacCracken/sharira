@@ -39,7 +39,7 @@ and IK skeletons before their modules existed.
 | foot_placements_4_limbs | 48 | — | — | gait (M5) |
 | fk_biped_20 | 317 | — | — | kinematics (M2c) |
 | fk_chain_100 | 1,431 | — | — | kinematics (M2c) |
-| pose_blend_20 | 422 | — | — | pose (M2a) |
+| pose_blend_20 | 422 | 10,590 | 12,517 | pose (M2a) |
 | body_update_20 | 354 | — | — | body (M2c) |
 | world_center_of_mass_100 | 80 | — | — | kinematics (M2c) |
 | ik_two_bone | 444 | — | — | ik (M3) |
@@ -60,6 +60,12 @@ expected for scalar Cyrius (§9): every field read and float operation goes thro
 finiteness tests), and `find_bone` (28×) compares names byte by byte through `memeq`. Rust's `chain_to_root` and
 `children` allocate their `Vec`, where the port writes into a caller's buffer. No speedup is claimed; the numbers
 are the baseline later parts measure against.
+
+**The pose (M2a part 3, 2026-12-03).** `tests/pose.bcyr` builds 1.2.0's two 20-joint poses and blends them at t = ½,
+dropping each result as Rust's blend drops its new `Pose` (minimum of three runs). The 25× is `slerp`: twenty calls,
+each with three correctly rounded sines (`sinf` at 70–160 ns, P9), where 1.2.0's x86_64 `slerp` evaluates glam's
+`m128_sin` polynomial (port-parity.md §16). The f64 tier adds the correctly rounded `acos` that glam's f64 `slerp`
+takes. No speedup is claimed: the cost is the accuracy the port chose (ADR 003).
 
 ## Cyrius only: the vector layer (M1b)
 

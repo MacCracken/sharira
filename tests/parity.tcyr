@@ -39,6 +39,9 @@
 #   its generated twin src/f64/vecmath.cyr (`Vec3::dot` / `DVec3::dot`), class A against scripts/oracle/glam.py. Every
 #   operation that writes a vector also runs with its out pointer aliasing each input, and must give the same bytes.
 #   From part 2 the Quat, Mat3 and Mat4 operations too (`DQuat::slerp`, `DMat4::mul`).
+# Added at M2a part 3:
+# - `pose` rows, both tiers: pose.rs through src/pose.cyr and its twin (`Pose::…` / `Pose64::…`): rest, set/clear
+#   scripts, get_joint and blend, class A; every pose built is dropped.
 # Added at M2a part 2a:
 # - `joint` rows, both tiers: joint.rs through src/joint.cyr and its twin (`AxisLimit::…` / `AxisLimit64::…`,
 #   `JointLimits…`, `Joint…`), class A; every clamp_rotation also runs with its out pointer aliasing the rotation.
@@ -69,11 +72,14 @@ include "src/skeleton.cyr"
 include "src/joint_shared.cyr"
 include "src/joint_data.cyr"
 include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
 include "src/f64/skeleton.cyr"
 include "src/f64/joint.cyr"
+include "src/f64/pose.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -531,6 +537,13 @@ fn _par_json(fp, fl): i64 {
         if ((jk % 100) % 2 == 0) { return rj; }
         return _par_text(sb, rj);
     }
+    var pk = _par_ptext_kind(fp, fl);
+    if (pk > 0) {
+        var rp = 0;
+        if (pk > 100) { rp = _par_ptext64(sb, pk - 100, 0); } else { rp = _par_ptext32(sb, pk, 0); }
+        if (pk % 100 == 2) { return rp; }
+        return _par_text(sb, rp);
+    }
     return _par_json_read(fp, fl);
 }
 
@@ -586,6 +599,9 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var jk = _par_jtext_kind(fp, fl);
     if (jk > 100) { return _par_jtext64(sb, jk - 100, alt); }
     if (jk > 0) { return _par_jtext32(sb, jk, alt); }
+    var pk = _par_ptext_kind(fp, fl);
+    if (pk > 100) { return _par_ptext64(sb, pk - 100, alt); }
+    if (pk > 0) { return _par_ptext32(sb, pk, alt); }
     if (_par_eq(fp, fl, "Debug<[f32; 3]>") == 1 || _par_eq(fp, fl, "Debug<Vec<f32>>") == 1) {
         return _shar_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 0), _par_in_n);
     }
@@ -2278,6 +2294,256 @@ fn _par_joint(fp, fl): i64 {
     return r;
 }
 
+# ── pose rows (M2a part 3: src/pose.cyr and its generated twin) ────────────────────────────────────
+
+# Builds the pose whose inputs start at k (its slot count, then per slot its presence and four floats) into p: a rest
+# pose, then set_joint for each present slot. Returns the index after it, or -1.
+fn _par_pose32(p: *SharPose, k): i64 {
+    var n = _par_in(k);
+    var t, e = shar_pose_rest(p, n);
+    if (t == Err) { return 0 - 1; }
+    var q: SharQuat;
+    var i = 0;
+    while (i < n) {
+        var at = k + 1 + 5 * i;
+        if (_par_in(at) != 0) {
+            _par_vin(&q, at + 1, 4);
+            var t2, e2 = shar_pose_set_joint(p, i, &q);
+            if (t2 == Err) { return 0 - 1; }
+        }
+        i = i + 1;
+    }
+    return k + 1 + 5 * n;
+}
+
+# Appends a pose: its slot count, then per slot None or its four floats.
+fn _par_pose32_out(p: *SharPose) {
+    var n = shar_pose_len(p);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var slot: *SharPoseSlot = shar_pose_slot_at(p, i);
+        if (slot.has != 0) { _par_vout(_shar_pose_slot_rotation_at(slot), 4); } else { _par_got_none(); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One f32-tier `pose` row (`Pose::…`); every pose built is dropped.
+fn _par_pose32_row(fp, fl): i64 {
+    var p: SharPose;
+    var q: SharQuat;
+    if (_par_eq(fp, fl, "Pose::rest") == 1) {
+        var t, e = shar_pose_rest(&p, _par_in(0));
+        if (t == Err) { return 0 - 1; }
+        _par_pose32_out(&p);
+        shar_pose_drop(&p);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pose::ops") == 1) {
+        var t2, e2 = shar_pose_rest(&p, _par_in(0));
+        if (t2 == Err) { return 0 - 1; }
+        var nops = _par_in(1);
+        var j = 0;
+        while (j < nops) {
+            var at = 2 + 6 * j;
+            if (_par_in(at) == 1) {
+                _par_vin(&q, at + 2, 4);
+                var t3, e3 = shar_pose_set_joint(&p, _par_in(at + 1), &q);
+                if (t3 == Err) { return 0 - 1; }
+            } else {
+                shar_pose_clear_joint(&p, _par_in(at + 1));
+            }
+            j = j + 1;
+        }
+        _par_pose32_out(&p);
+        shar_pose_drop(&p);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pose::get_joint") == 1) {
+        var k = _par_pose32(&p, 0);
+        if (k < 0) { return 0 - 1; }
+        shar_pose_get_joint(&q, &p, _par_in(k));
+        _par_vout(&q, 4);
+        shar_pose_drop(&p);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pose::blend") == 1) {
+        var b: SharPose;
+        var o: SharPose;
+        var ka = _par_pose32(&p, 0);
+        if (ka < 0) { return 0 - 1; }
+        var kb = _par_pose32(&b, ka);
+        if (kb < 0) { return 0 - 1; }
+        var tt: f32 = _par_in(kb);
+        var t4, e4 = shar_pose_blend(&o, &p, &b, tt);
+        if (t4 == Err) { return 0 - 1; }
+        _par_pose32_out(&o);
+        shar_pose_drop(&o);
+        shar_pose_drop(&b);
+        shar_pose_drop(&p);
+        return 1;
+    }
+    return 0;
+}
+
+# One f32-tier pose text row: which 1 the writer, 2 the reader, 3 Debug in the form alt. A writer's length, -1 for an
+# unusable row; the reader's 1.
+fn _par_ptext32(sb, which, alt): i64 {
+    var p: SharPose;
+    if (which == 1 || which == 3) {
+        if (_par_pose32(&p, 0) < 0) { return 0 - 1; }
+        var w = 0;
+        if (which == 1) { w = shar_pose_to_json(sb, &p); } else { w = shar_pose_debug(sb, &p, alt, 0); }
+        shar_pose_drop(&p);
+        return w;
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var t, e = shar_pose_from_json(dp, load64(&lw), &p);
+    if (t == Err) {
+        _par_got_err(e);
+    } else {
+        _par_pose32_out(&p);
+        shar_pose_drop(&p);
+    }
+    return 1;
+}
+
+# Builds the pose whose inputs start at k (its slot count, then per slot its presence and four floats) into p: a rest
+# pose, then set_joint for each present slot. Returns the index after it, or -1.
+fn _par_pose64(p: *Shar64Pose, k): i64 {
+    var n = _par_in(k);
+    var t, e = shar64_pose_rest(p, n);
+    if (t == Err) { return 0 - 1; }
+    var q: Shar64Quat;
+    var i = 0;
+    while (i < n) {
+        var at = k + 1 + 5 * i;
+        if (_par_in(at) != 0) {
+            _par_vin64(&q, at + 1, 4);
+            var t2, e2 = shar64_pose_set_joint(p, i, &q);
+            if (t2 == Err) { return 0 - 1; }
+        }
+        i = i + 1;
+    }
+    return k + 1 + 5 * n;
+}
+
+# Appends a pose: its slot count, then per slot None or its four floats.
+fn _par_pose64_out(p: *Shar64Pose) {
+    var n = shar64_pose_len(p);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var slot: *Shar64PoseSlot = shar64_pose_slot_at(p, i);
+        if (slot.has != 0) { _par_vout64(_shar64_pose_slot_rotation_at(slot), 4); } else { _par_got_none(); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One f64-tier `pose` row (`Pose::…`); every pose built is dropped.
+fn _par_pose64_row(fp, fl): i64 {
+    var p: Shar64Pose;
+    var q: Shar64Quat;
+    if (_par_eq(fp, fl, "Pose64::rest") == 1) {
+        var t, e = shar64_pose_rest(&p, _par_in(0));
+        if (t == Err) { return 0 - 1; }
+        _par_pose64_out(&p);
+        shar64_pose_drop(&p);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pose64::ops") == 1) {
+        var t2, e2 = shar64_pose_rest(&p, _par_in(0));
+        if (t2 == Err) { return 0 - 1; }
+        var nops = _par_in(1);
+        var j = 0;
+        while (j < nops) {
+            var at = 2 + 6 * j;
+            if (_par_in(at) == 1) {
+                _par_vin64(&q, at + 2, 4);
+                var t3, e3 = shar64_pose_set_joint(&p, _par_in(at + 1), &q);
+                if (t3 == Err) { return 0 - 1; }
+            } else {
+                shar64_pose_clear_joint(&p, _par_in(at + 1));
+            }
+            j = j + 1;
+        }
+        _par_pose64_out(&p);
+        shar64_pose_drop(&p);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pose64::get_joint") == 1) {
+        var k = _par_pose64(&p, 0);
+        if (k < 0) { return 0 - 1; }
+        shar64_pose_get_joint(&q, &p, _par_in(k));
+        _par_vout64(&q, 4);
+        shar64_pose_drop(&p);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pose64::blend") == 1) {
+        var b: Shar64Pose;
+        var o: Shar64Pose;
+        var ka = _par_pose64(&p, 0);
+        if (ka < 0) { return 0 - 1; }
+        var kb = _par_pose64(&b, ka);
+        if (kb < 0) { return 0 - 1; }
+        var tt: f64 = _par_in(kb);
+        var t4, e4 = shar64_pose_blend(&o, &p, &b, tt);
+        if (t4 == Err) { return 0 - 1; }
+        _par_pose64_out(&o);
+        shar64_pose_drop(&o);
+        shar64_pose_drop(&b);
+        shar64_pose_drop(&p);
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier pose text row: which 1 the writer, 2 the reader, 3 Debug in the form alt. A writer's length, -1 for an
+# unusable row; the reader's 1.
+fn _par_ptext64(sb, which, alt): i64 {
+    var p: Shar64Pose;
+    if (which == 1 || which == 3) {
+        if (_par_pose64(&p, 0) < 0) { return 0 - 1; }
+        var w = 0;
+        if (which == 1) { w = shar64_pose_to_json(sb, &p); } else { w = shar64_pose_debug(sb, &p, alt, 0); }
+        shar64_pose_drop(&p);
+        return w;
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var t, e = shar64_pose_from_json(dp, load64(&lw), &p);
+    if (t == Err) {
+        _par_got_err(e);
+    } else {
+        _par_pose64_out(&p);
+        shar64_pose_drop(&p);
+    }
+    return 1;
+}
+
+# The pose text row fp names: 1 the writer, 2 the reader, 3 Debug, plus 100 for the f64 tier's (`…Pose64…`); 0 else.
+fn _par_ptext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::Pose::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::Pose::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "Debug<Pose>") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::Pose64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::Pose64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "Debug<Pose64>") == 1) { return 103; }
+    return 0;
+}
+
+# One `pose` row, by its tier's name (`Pose::…` / `Pose64::…`).
+fn _par_pose(fp, fl): i64 {
+    var r = _par_pose32_row(fp, fl);
+    if (r == 0) { r = _par_pose64_row(fp, fl); }
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -2297,6 +2563,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "vecmath") == 1) { return _par_vecmath(fp, fl); }
     if (_par_eq(mp, ml, "skeleton") == 1) { return _par_skeleton(fp, fl); }
     if (_par_eq(mp, ml, "joint") == 1) { return _par_joint(fp, fl); }
+    if (_par_eq(mp, ml, "pose") == 1) { return _par_pose(fp, fl); }
     return 0;
 }
 

@@ -14,7 +14,9 @@ The serialized shapes include glam's, through its `serde` feature: `Vec3` is `[x
 - `BoneId` is a bare number;
 - an `Option` is `null`;
 - `Gait::speed_range` is a two-element array;
-- `Pose` is its `Vec<Option<Quat>>`;
+- `Pose` is its `Vec<Option<Quat>>`; *(As built, M2a part 3: under its field's name. pose.rs derives `Serialize`
+  on a struct of one named field without `#[serde(transparent)]`, so serde_json writes
+  `{"joint_rotations":[null,[x,y,z,w],…]}`, and the port follows the source.)*
 - `GaitController`'s gaits are `[[speed, {…}], …]`;
 - `MetabolicCoupling.energy` is rasayan's `BioenergyState`.
 

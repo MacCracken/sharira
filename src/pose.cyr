@@ -1,0 +1,299 @@
+# pose.cyr — joint rotations apart from the skeleton: sharira 1.2.0's `pose.rs` (M2a part 3), on the owned storage
+# of src/owned.cyr (D8, ADR 007).
+#
+# **Records.** Rust's `Vec<Option<Quat>>` is an owned array of `SharPoseSlot`s, each a presence flag (`has`: 0 for
+# `None`, the rest pose) and a rotation; slot i belongs to the bone whose id is i. A `SharPose` is built into the
+# caller's storage (shar_pose_rest, shar_pose_blend, shar_pose_clone, shar_pose_from_json) and owns its
+# slots until shar_pose_drop. `set_joint` grows the array to reach its bone, so it can fail for want of memory; every
+# other query allocates nothing.
+#
+# **Blend** slerps slot by slot (glam's `slerp`, D15; an unset slot reads as the identity) and keeps a result only when
+# it is not the identity within 1e-6, as 1.2.0 does: `(|x| + |y| + |z|) > 1e-6 || |w − 1| > 1e-6`, else `None` (a NaN
+# result fails both tests, so it is stored as `None`).
+#
+# The f64 tier (`shar64_pose_*`, `Shar64Pose`) is generated from this file by scripts/gen_f64.py.
+
+struct SharPoseSlot { has; rotation: SharQuat; }
+
+struct SharPose { slots: SharArray; }
+
+# ── building, dropping, copying ──
+
+# Builds the rest pose for bone_count bones into out: that many slots, every one None (a negative count is 0): Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors `Pose::rest`.
+fn shar_pose_rest(out: *SharPose, bone_count): Result {
+    var p: SharPose;
+    var slots: *SharArray = _shar_pose_slots_at(&p);
+    _shar_arr_init(slots, sizeof(SharPoseSlot));
+    var n = bone_count;
+    if (n < 0) { n = 0; }
+    if (_shar_arr_reserve(slots, n) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var s: SharPoseSlot;
+    s.has = 0;
+    shar_quat_identity(_shar_pose_slot_rotation_at(&s));
+    var i = 0;
+    while (i < n) {
+        memcpy(_shar_arr_at(slots, i), &s, sizeof(SharPoseSlot));
+        i = i + 1;
+    }
+    slots.len = n;
+    memcpy(out, &p, sizeof(SharPose));
+    return Ok(0);
+}
+
+# Frees the pose's slots and leaves it empty, so it can be dropped again.
+fn shar_pose_drop(p: *SharPose) {
+    _shar_arr_drop(_shar_pose_slots_at(p));
+    return 0;
+}
+
+# Builds a copy of the pose into out: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors the derived `Clone`.
+fn shar_pose_clone(out: *SharPose, p: *SharPose): Result {
+    var src: *SharArray = _shar_pose_slots_at(p);
+    var c: SharPose;
+    var slots: *SharArray = _shar_pose_slots_at(&c);
+    _shar_arr_init(slots, sizeof(SharPoseSlot));
+    if (_shar_arr_reserve(slots, src.len) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    if (src.len > 0) { memcpy(slots.data, src.data, src.len * sizeof(SharPoseSlot)); }
+    slots.len = src.len;
+    memcpy(out, &c, sizeof(SharPose));
+    return Ok(0);
+}
+
+# ── joints ──
+
+# Sets bone_id's slot (the id saturated into the BoneId range) to the rotation, growing the pose with None slots to
+# reach it: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the pose unchanged. The rotation is read before anything moves, so it
+# may lie in the pose itself. Mirrors `Pose::set_joint`.
+fn shar_pose_set_joint(p: *SharPose, bone_id, rotation: *SharQuat): Result {
+    var q: SharQuat;
+    memcpy(&q, rotation, sizeof(SharQuat));
+    var idx = _shar_bone_id_sat(bone_id);
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    if (idx >= slots.len) {
+        if (_shar_arr_reserve(slots, idx + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+        var s: SharPoseSlot;
+        s.has = 0;
+        shar_quat_identity(_shar_pose_slot_rotation_at(&s));
+        var i = slots.len;
+        while (i <= idx) {
+            memcpy(_shar_arr_at(slots, i), &s, sizeof(SharPoseSlot));
+            i = i + 1;
+        }
+        slots.len = idx + 1;
+    }
+    var slot: *SharPoseSlot = _shar_pose_slot_at(slots.data, idx);
+    slot.has = 1;
+    memcpy(_shar_pose_slot_rotation_at(slot), &q, sizeof(SharQuat));
+    return Ok(0);
+}
+
+# out = slot i's rotation, or the identity when the slot is None or past the end (any i, a negative one included).
+fn _shar_pose_get(out: *SharQuat, p: *SharPose, i) {
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    if (i >= 0 && i < slots.len) {
+        var slot: *SharPoseSlot = _shar_pose_slot_at(slots.data, i);
+        if (slot.has != 0) {
+            memcpy(out, _shar_pose_slot_rotation_at(slot), sizeof(SharQuat));
+            return 0;
+        }
+    }
+    shar_quat_identity(out);
+    return 0;
+}
+
+# out = bone_id's rotation, or the identity when it is unset (the rest pose) or past the pose's slots. Mirrors
+# `Pose::get_joint`.
+fn shar_pose_get_joint(out: *SharQuat, p: *SharPose, bone_id) {
+    _shar_pose_get(out, p, bone_id);
+    return 0;
+}
+
+# Sets bone_id's slot back to None (the rest pose); an id past the slots changes nothing. Mirrors `Pose::clear_joint`.
+fn shar_pose_clear_joint(p: *SharPose, bone_id) {
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    if (bone_id < 0 || bone_id >= slots.len) { return 0; }
+    var slot: *SharPoseSlot = _shar_pose_slot_at(slots.data, bone_id);
+    slot.has = 0;
+    shar_quat_identity(_shar_pose_slot_rotation_at(slot));
+    return 0;
+}
+
+# The number of joint slots. Mirrors `Pose::len`.
+#must_use
+fn shar_pose_len(p: *SharPose): i64 {
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    return slots.len;
+}
+
+# 1 when the pose has no slots. Mirrors `Pose::is_empty`.
+#must_use
+fn shar_pose_is_empty(p: *SharPose): i64 {
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    if (slots.len == 0) { return 1; }
+    return 0;
+}
+
+# Slot i of the pose, or 0 past its end: its presence flag and rotation, to read in place (Rust's private field,
+# reached by the codecs and the tests).
+#must_use
+fn shar_pose_slot_at(p: *SharPose, i): *SharPoseSlot {
+    var slots: *SharArray = _shar_pose_slots_at(p);
+    if (i < 0 || i >= slots.len) { return 0; }
+    return _shar_pose_slot_at(slots.data, i);
+}
+
+# ── blend ──
+
+# Builds into out the blend of a and b at t: as many slots as the longer pose, each glam's `slerp` of a's and b's
+# rotations there (the identity where unset), kept only when it is not the identity within 1e-6, else None: Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. out is fresh storage, not a pose in use (its slots would be lost). Mirrors
+# `Pose::blend`.
+fn shar_pose_blend(out: *SharPose, a: *SharPose, b: *SharPose, t: f32): Result {
+    var na = shar_pose_len(a);
+    var nb = shar_pose_len(b);
+    var n = na;
+    if (nb > n) { n = nb; }
+    var r: SharPose;
+    var slots: *SharArray = _shar_pose_slots_at(&r);
+    _shar_arr_init(slots, sizeof(SharPoseSlot));
+    if (_shar_arr_reserve(slots, n) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var eps: f32 = f32_from(0.000001);
+    var one: f32 = f32_from(1.0);
+    var qa: SharQuat;
+    var qb: SharQuat;
+    var i = 0;
+    while (i < n) {
+        _shar_pose_get(&qa, a, i);
+        _shar_pose_get(&qb, b, i);
+        var slot: *SharPoseSlot = _shar_pose_slot_at(slots.data, i);
+        var q: *SharQuat = _shar_pose_slot_rotation_at(slot);
+        shar_quat_slerp(q, &qa, &qb, t);
+        var x: f32 = q.x;
+        var y: f32 = q.y;
+        var z: f32 = q.z;
+        var w: f32 = q.w;
+        var ax: f32 = _shar_abs(x);
+        var ay: f32 = _shar_abs(y);
+        var az: f32 = _shar_abs(z);
+        var s1: f32 = ax + ay;
+        var s: f32 = s1 + az;
+        var dw: f32 = w - one;
+        var adw: f32 = _shar_abs(dw);
+        if (s > eps || adw > eps) {
+            slot.has = 1;
+        } else {
+            slot.has = 0;
+            shar_quat_identity(q);
+        }
+        i = i + 1;
+    }
+    slots.len = n;
+    memcpy(out, &r, sizeof(SharPose));
+    return Ok(0);
+}
+
+# ── text (serde's derive and Rust's derived Debug) ──
+# JSON as serde_json writes 1.2.0's derive: a struct of its one field, `{"joint_rotations":[null,[x,y,z,w],…]}` (each
+# slot `null` or glam's Quat array). The reader takes serde's map form (unknown members skipped) or the one-element
+# sequence form, and builds a new pose. Debug: `Pose { joint_rotations: [None, Some(Quat(0.0, 0.0, 0.38268343,
+# 0.9238795))] }`.
+
+# Appends the pose as serde_json writes a Pose. Returns its length. Rust: `serde_json::to_string(&pose)`.
+fn shar_pose_to_json(sb, p: *SharPose): i64 {
+    var n = shar_pose_len(p);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "joint_rotations", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < n) {
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        var slot: *SharPoseSlot = shar_pose_slot_at(p, i);
+        if (slot.has != 0) {
+            w = w + shar_quat_to_json(sb, _shar_pose_slot_rotation_at(slot));
+        } else {
+            w = w + _shar_sb_fit(sb, "null", 4);
+        }
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a Pose document, the n bytes at text, into out as a new pose that owns its slots (each `null`, or an array of
+# exactly four numbers): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses, Err(SHAR_ERR_OUT_OF_MEMORY)
+# when the tree or the slots can't be had; out is then untouched and nothing is kept. Rust:
+# `serde_json::from_slice::<Pose>(text)`.
+fn shar_pose_from_json(text, n, out: *SharPose): Result {
+    var doc[_SHAR_JSON_DOC];
+    var r: SharPose;
+    var slots: *SharArray = _shar_pose_slots_at(&r);
+    _shar_arr_init(slots, sizeof(SharPoseSlot));
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) {
+        var fields[8];
+        var list = 0;
+        var count = 0;
+        if (_shar_jr_struct(_shar_json_root(&doc), _SHAR_POSE_FIELDS, 1, &fields) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            list = load64(&fields);
+            count = _shar_jr_len(list);
+            if (count < 0) { e = SHAR_ERR_DESERIALIZE; }
+        }
+        if (e == SHAR_ERR_NONE && _shar_arr_reserve(slots, count) != SHAR_ERR_NONE) { e = SHAR_ERR_OUT_OF_MEMORY; }
+        var i = 0;
+        while (e == SHAR_ERR_NONE && i < count) {
+            var node = bayan_json_v_arr_get(list, i);
+            var slot: *SharPoseSlot = _shar_pose_slot_at(slots.data, i);
+            if (node != 0 && bayan_json_v_tag(node) == JTAG_NULL) {
+                slot.has = 0;
+                shar_quat_identity(_shar_pose_slot_rotation_at(slot));
+            } elif (_shar_jr_nums(&doc, node, _shar_pose_slot_rotation_at(slot), 4) == 1) {
+                slot.has = 1;
+            } else {
+                e = SHAR_ERR_DESERIALIZE;
+            }
+            i = i + 1;
+        }
+        if (e == SHAR_ERR_NONE) { slots.len = count; }
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) {
+        _shar_arr_drop(slots);
+        return Err(e);
+    }
+    memcpy(out, &r, sizeof(SharPose));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the pose at depth: `Pose { joint_rotations: [None, Some(Quat(…))] }`; alternate, the
+# list's entries on their own lines, each Some's Quat nested inside it. Returns its length. Rust:
+# `format!("{:?}", pose)`.
+fn shar_pose_debug(sb, p: *SharPose, alt, depth): i64 {
+    var n = shar_pose_len(p);
+    var w = _shar_dbg_text(sb, "Pose");
+    w = w + _shar_dbg_field(sb, alt, depth, "joint_rotations", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < n) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        var slot: *SharPoseSlot = shar_pose_slot_at(p, i);
+        if (slot.has != 0) {
+            w = w + _shar_dbg_text(sb, "Some");
+            w = w + _shar_dbg_tfield(sb, alt, depth + 2, 1);
+            w = w + shar_quat_debug(sb, _shar_pose_slot_rotation_at(slot), alt, depth + 3);
+            w = w + _shar_dbg_next(sb, alt);
+            w = w + _shar_dbg_tuple_end(sb, alt, depth + 2, 1);
+        } else {
+            w = w + _shar_dbg_text(sb, "None");
+        }
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, n);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 1);
+}

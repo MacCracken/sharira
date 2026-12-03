@@ -20,6 +20,8 @@ include "src/skeleton.cyr"
 include "src/joint_shared.cyr"
 include "src/joint_data.cyr"
 include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -356,6 +358,38 @@ fn main() {
     assert_eq(load32(m_SharJoint + 92), f32_from(16.5), "SharJoint.damping at 92");
     assert_eq(_shar_joint_limits_at(m_SharJoint), m_SharJoint + 40, "_shar_joint_limits_at");
     assert_eq(_shar_joint_at(m_SharJoint, 3), m_SharJoint + 288, "_shar_joint_at(base, 3)");
+    assert_eq(sizeof(SharPoseSlot), 24, "sizeof(SharPoseSlot)");
+    var m_SharPoseSlot = alloc(32);
+    var p_SharPoseSlot: *SharPoseSlot = _shar_pose_slot_at(m_SharPoseSlot, 0);
+    p_SharPoseSlot.has = 91;
+    assert_eq(load64(m_SharPoseSlot + 0), 91, "SharPoseSlot.has at 0");
+    var vSharPoseSlot2: f32 = f32_from(2.5);
+    p_SharPoseSlot.rotation.x = vSharPoseSlot2;
+    assert_eq(load32(m_SharPoseSlot + 8), f32_from(2.5), "SharPoseSlot.rotation.x at 8");
+    var vSharPoseSlot3: f32 = f32_from(3.5);
+    p_SharPoseSlot.rotation.y = vSharPoseSlot3;
+    assert_eq(load32(m_SharPoseSlot + 12), f32_from(3.5), "SharPoseSlot.rotation.y at 12");
+    var vSharPoseSlot4: f32 = f32_from(4.5);
+    p_SharPoseSlot.rotation.z = vSharPoseSlot4;
+    assert_eq(load32(m_SharPoseSlot + 16), f32_from(4.5), "SharPoseSlot.rotation.z at 16");
+    var vSharPoseSlot5: f32 = f32_from(5.5);
+    p_SharPoseSlot.rotation.w = vSharPoseSlot5;
+    assert_eq(load32(m_SharPoseSlot + 20), f32_from(5.5), "SharPoseSlot.rotation.w at 20");
+    assert_eq(_shar_pose_slot_rotation_at(m_SharPoseSlot), m_SharPoseSlot + 8, "_shar_pose_slot_rotation_at");
+    assert_eq(_shar_pose_slot_at(m_SharPoseSlot, 3), m_SharPoseSlot + 72, "_shar_pose_slot_at(base, 3)");
+    assert_eq(sizeof(SharPose), 32, "sizeof(SharPose)");
+    var m_SharPose = alloc(40);
+    var p_SharPose: *SharPose = _shar_pose_at(m_SharPose, 0);
+    p_SharPose.slots.data = 91;
+    assert_eq(load64(m_SharPose + 0), 91, "SharPose.slots.data at 0");
+    p_SharPose.slots.len = 92;
+    assert_eq(load64(m_SharPose + 8), 92, "SharPose.slots.len at 8");
+    p_SharPose.slots.cap = 93;
+    assert_eq(load64(m_SharPose + 16), 93, "SharPose.slots.cap at 16");
+    p_SharPose.slots.stride = 94;
+    assert_eq(load64(m_SharPose + 24), 94, "SharPose.slots.stride at 24");
+    assert_eq(_shar_pose_slots_at(m_SharPose), m_SharPose + 0, "_shar_pose_slots_at");
+    assert_eq(_shar_pose_at(m_SharPose, 3), m_SharPose + 96, "_shar_pose_at(base, 3)");
     return assert_summary();
 }
 

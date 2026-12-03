@@ -1,0 +1,84 @@
+# sharira — src/pose.cyr's bench: the twin of sharira 1.2.0's `pose_blend_20` (rust-old/benches/benchmarks.rs): two
+# 20-joint poses, a's joint i rotated 0.1·i about z and b's 0.2·i about x, blended at t = 0.5. Rust's blend returns a
+# new Pose, allocated and dropped per call; the twin builds into the same storage and drops it each time. Each result
+# is folded into a sum so nothing is dropped unread. scripts/gen_f64.py transforms this file into tests/f64/; comments
+# here name no precision. Results go to docs/benchmarks-rust-v-cyrius.md.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+var bench_sink = 0;
+
+# benchmarks.rs's two poses into a and b.
+fn bench_poses(a: *SharPose, b: *SharPose) {
+    var t, e = shar_pose_rest(a, 20);
+    var t1, e1 = shar_pose_rest(b, 20);
+    var q: SharQuat;
+    var i = 0;
+    while (i < 20) {
+        var fi: f32 = _shar_of_int(i);
+        var za: f32 = f32_from(0.1) * fi;
+        var xb: f32 = f32_from(0.2) * fi;
+        shar_quat_from_rotation_z(&q, za);
+        var t2, e2 = shar_pose_set_joint(a, i, &q);
+        shar_quat_from_rotation_x(&q, xb);
+        var t3, e3 = shar_pose_set_joint(b, i, &q);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# pose_blend_20.
+fn bench_blend(a: *SharPose, b: *SharPose, n) {
+    var bn = bench_new("pose_blend_20 (f32)");
+    var o: SharPose;
+    var acc = 0;
+    var half: f32 = f32_from(0.5);
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var t, e = shar_pose_blend(&o, a, b, half);
+        acc = acc + shar_pose_len(&o);
+        shar_pose_drop(&o);
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# Builds the two poses and runs the bench.
+fn main() {
+    alloc_init();
+    var a: SharPose;
+    var b: SharPose;
+    bench_poses(&a, &b);
+    bench_blend(&a, &b, 100000);
+    shar_pose_drop(&a);
+    shar_pose_drop(&b);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

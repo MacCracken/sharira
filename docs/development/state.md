@@ -37,8 +37,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2a part 1b: the skeleton's JSON and Debug (`BoneId`, `Bone`, `Skeleton`) | done 2026-12-03 |
 | M2a part 2a: joints (`JointType`, `AxisLimit`, `JointLimits`, `Joint`, the generated presets) | done 2026-12-03 |
 | M2a part 2b: the joint's JSON and Debug | done 2026-12-03 |
-| M2a part 3: poses, `pose_blend_20` | next |
-| M2b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M2a part 3: poses, `pose_blend_20` | done 2026-12-03: **M2a complete** |
+| M2b: builders and scaling (presets, allometry, morphology) | next |
+| M2c–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2a part 3, 2026-12-03** (`port-parity.md` §22), **M2a complete**:
+- **Poses:** `SharPose` (an owned array of optional rotations) with `rest`, `set_joint` (growing, saturated),
+  `get_joint`, `clear_joint`, `len`, `is_empty`, `clone`, `drop` and `blend` (1.2.0's 1e-6 identity test), both
+  tiers. JSON follows the derive's real shape, `{"joint_rotations":[…]}` (ADR 004's as-built note corrects its
+  wording), and there is Debug.
+- **Rows:** 7,874, all ok on the first run (the corpus is 209,177); four mutations fail 1,244. The 8 Rust tests are
+  ported (30 assertions per tier). `pose_blend_20` runs at 10.6 µs against Rust's 422 ns, the correctly rounded sines
+  of `slerp`.
+- **M2a:** skeleton, joint and pose done; surface parity complete for all three; 38 of 244 Rust tests ported; all
+  eight M2a bench twins.
+- **Gates:** every step exits 0 in 411 s (coverage 258 of 258); the PE step reran once after a cut output.
 
 **M2a part 2b, 2026-12-03** (`port-parity.md` §21):
 - **JSON and Debug** for `JointType` (shared), `AxisLimit`, `JointLimits` and `Joint`, as serde_json and the
@@ -421,8 +434,11 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2a part 3, the last of M2a: poses (`pose.rs`). `Pose` owns a `Vec<Option<Quat>>` (an owned array per ADR 007,
-each entry a presence flag and a quaternion). Its functions are `rest`, `set_joint` / `get_joint` / `clear_joint`,
-`len` / `is_empty` and `blend` through `slerp`. Then its JSON (the array of `null` or `[x,y,z,w]`) and Debug, golden
-rows in both tiers (`blend` over `t` ∈ [0, 1] and antipodal quaternions), the 8 Rust tests, and the `pose_blend_20`
-bench twin. That completes M2a; M2b (presets, allometry, morphology) follows.
+M2b: builders and scaling (the plan's M2b row). It covers:
+
+- the body-plan presets, their bone tables generated from 1.2.0's source text;
+- allometry's f64 island (`allometric_skeleton`, Kleiber, Lindstedt's limb proportions);
+- morphology (`Morphology` and `apply_morphology`, its seeded hash with Rust's `u64` shifts).
+
+Each comes with rows in both tiers, its Rust tests, and the `allometric_skeleton_biped_70kg` and
+`apply_morphology_20` bench twins. It starts with the plan's split into parts.

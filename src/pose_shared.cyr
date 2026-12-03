@@ -1,0 +1,4 @@
+# pose_shared.cyr — the pose's precision-free part, shared by both tiers (scripts/gen_f64.py never transforms it).
+
+# Pose's one field (serde's name), as a NUL-separated list for src/json.cyr's struct reader.
+var _SHAR_POSE_FIELDS = "joint_rotations\0";

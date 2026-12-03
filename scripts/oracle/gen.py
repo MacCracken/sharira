@@ -1497,6 +1497,7 @@ def json_rows():
     glam_json_rows(m, Rng(0x676C6A73), s32 + r32, s64 + r64)  # "gljs"
     skeleton_json_rows(m, Rng(0x736B6A73))  # "skjs"
     joint_json_rows(m, Rng(0x6A746A73))  # "jtjs"
+    pose_json_rows(m, Rng(0x706F6A73))  # "pojs"
     return m
 
 
@@ -1683,6 +1684,7 @@ def debug_rows():
                 both(f"Debug<{glam_name(name, width)}>", [enc(b) for b in bs], glam_value(name, width, bs))
     skeleton_debug_rows(both, Rng(0x736B6462))  # "skdb"
     joint_debug_rows(both, Rng(0x6A746462))  # "jtdb"
+    pose_debug_rows(both, Rng(0x706F6462))  # "podb"
     return m
 
 
@@ -2830,9 +2832,201 @@ def joint_debug_rows(both, rng):
             both(f"Debug<Joint{d}>", jt_joint_tokens(T, j), jt_joint_value(j, T.width))
 
 
+
+# ── pose (M2a part 3): rust-old/src/pose.rs, transcribed ──
+# A pose is a list of slots, each None or a quaternion.
+
+def pose_get(p, i):
+    """`Pose::get_joint` (pose.rs:42): slot i's rotation, or the identity when unset or past the end."""
+    return p[i] if 0 <= i < len(p) and p[i] is not None else gl.IDENTITY
+
+
+def pose_set(p, bid, q):
+    """`Pose::set_joint` (pose.rs:31): the slot grown to with None slots, then set (the id a u16)."""
+    idx = max(0, min(65535, bid))
+    if idx >= len(p):
+        p.extend([None] * (idx + 1 - len(p)))
+    p[idx] = q
+
+
+def pose_clear(p, bid):
+    """`Pose::clear_joint` (pose.rs:52): None, when the slot exists."""
+    if 0 <= bid < len(p):
+        p[bid] = None
+
+
+def pose_blend(T, P, a, b, t):
+    """`Pose::blend` (pose.rs:76): slerp slot by slot over the longer pose, kept when `|x| + |y| + |z| > 1e-6` or
+    `|w − 1| > 1e-6` (the sum left to right, the literal at the tier's width), else None."""
+    eps = rs.decimal_to("1e-6", T.width)
+    out = []
+    for i in range(max(len(a), len(b))):
+        q = gl.quat_slerp(P, pose_get(a, i), pose_get(b, i), t)
+        s = T.rnd(T.rnd(abs(q[0]) + abs(q[1])) + abs(q[2]))
+        dw = abs(T.rnd(q[3] - 1.0))
+        out.append(q if (s > eps or dw > eps) else None)
+    return out
+
+
+def pose_tokens(T, p):
+    """A pose as row inputs: its slot count, then per slot its presence and four floats (the identity when None)."""
+    out = [g.v(len(p))]
+    for q in p:
+        out += [g.i(0)] + [T.tok(x) for x in gl.IDENTITY] if q is None else [g.i(1)] + [T.tok(x) for x in q]
+    return out
+
+
+def pose_out(T, p):
+    """A pose as row outputs: its slot count, then per slot None or four floats."""
+    out = [g.v(len(p))]
+    for q in p:
+        out += [g.NONE] if q is None else [T.tok(x) for x in q]
+    return out
+
+
+def pose_draw_quat(T, P, rng):
+    """A slot's rotation: unit, ±identity, near the identity on either side of 1e-6, unnormalized, or with a NaN."""
+    r = T.rnd
+    k = rng.int(0, 9)
+    if k <= 3:
+        return gl.quat_normalize(P, tuple(r(rng.uniform(-1, 1)) for _ in range(4)))
+    if k == 4:
+        return [gl.IDENTITY, (0.0, 0.0, 0.0, -1.0), (-0.0, 0.0, -0.0, 1.0)][rng.int(0, 2)]
+    if k <= 6:
+        return gl.quat_from_rotation_z(P, r([1e-6, 2e-6, 3e-6, 4e-6, 8e-6, 1e-5][rng.int(0, 5)]))
+    if k == 7:
+        return tuple(r(rng.uniform(-2, 2)) for _ in range(4))
+    if k == 8:
+        return (NAN, 0.0, 0.0, 1.0)
+    return gl.quat_from_rotation_x(P, r(rng.uniform(-3.2, 3.2)))
+
+
+def pose_draw(T, P, rng, nmax=8):
+    return [None if rng.int(0, 2) == 0 else pose_draw_quat(T, P, rng) for _ in range(rng.int(0, nmax))]
+
+
+def pose_rows():
+    """pose.rs (M2a part 3), both tiers (`Pose::…` / `Pose64::…`): `rest` of every small count; scripts of `set_joint`
+    and `clear_joint` from a rest pose (ids past the end, saturated and negative), with the pose they leave; `get_joint`
+    of every slot and past them; `blend` of drawn poses of unequal length at t = 0, 1, ½, ±0, past [0, 1] and NaN,
+    antipodal pairs included, and results on both sides of the 1e-6 identity test. Class A: glam's `slerp` (D15)."""
+    m = g.Module("pose")
+    kept = dropped = antipodal = 0
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        rng = Rng(0x706F7365 + T.width)  # "pose"
+        r = T.rnd
+        for n in (0, 1, 2, 5, 20):
+            m.row(f"Pose{d}::rest", "A", [g.i(n)], pose_out(T, [None] * n))
+        for _ in range(250):
+            n = rng.int(0, 6)
+            p = [None] * n
+            ops = []
+            for _ in range(rng.int(1, 6)):
+                kind = 1 if rng.int(0, 2) else 2
+                bid = [rng.int(0, 9), rng.int(0, 3), 65535, 70000, -1, rng.int(0, 20)][rng.int(0, 5)]
+                q = pose_draw_quat(T, P, rng)
+                ops.append((kind, bid, q))
+                if kind == 1:
+                    if bid > 1000:
+                        continue
+                    pose_set(p, bid, q)
+                else:
+                    pose_clear(p, bid)
+            ops = [op for op in ops if not (op[0] == 1 and op[1] > 1000)]
+            p = [None] * n
+            for kind, bid, q in ops:
+                pose_set(p, bid, q) if kind == 1 else pose_clear(p, bid)
+            ins = [g.i(n), g.v(len(ops))]
+            for kind, bid, q in ops:
+                ins += [g.i(kind), g.i(bid)] + [T.tok(x) for x in q]
+            m.row(f"Pose{d}::ops", "A", ins, pose_out(T, p))
+            for i in list(range(len(p))) + [len(p), 99, -1]:
+                m.row(f"Pose{d}::get_joint", "A", pose_tokens(T, p) + [g.i(i)], [T.tok(x) for x in pose_get(p, i)])
+        ts = [0.0, 1.0, 0.5, -0.0, r(0.25), r(-0.5), r(1.5), NAN]
+        for k in range(700):
+            a = pose_draw(T, P, rng)
+            if k % 4 == 0:   # antipodal: b holds −a's rotations
+                b = [None if q is None else tuple(-x for x in q) for q in a]
+                antipodal += 1
+            else:
+                b = pose_draw(T, P, rng)
+            t = ts[rng.int(0, len(ts) - 1)] if rng.int(0, 2) == 0 else r(rng.uniform(0.0, 1.0))
+            out = pose_blend(T, P, a, b, t)
+            kept += sum(q is not None for q in out)
+            dropped += sum(q is None for q in out)
+            m.row(f"Pose{d}::blend", "A", pose_tokens(T, a) + pose_tokens(T, b) + [T.tok(t)], pose_out(T, out))
+    if kept < 1000 or dropped < 300 or antipodal < 300:
+        raise SystemExit(f"gen: pose rows: kept {kept}, dropped {dropped}, antipodal {antipodal}")
+    return m
+
+
+# ── the pose's text (M2a part 3) ──
+
+def json_pose_text(p, width):
+    """serde_json's text of a Pose: its one field, `{"joint_rotations":[null,[x,y,z,w],…]}`."""
+    f = rs.json_float
+    return ('{"joint_rotations":[' + ",".join("null" if q is None else "[" + ",".join(f(x, width) for x in q) + "]"
+                                              for q in p) + "]}")
+
+
+def json_node_pose(v, width):
+    """A Pose from a node, as serde's derive reads one, or None: each slot `null` or glam's Quat array."""
+    f = serde_struct(v, ["joint_rotations"])
+    if f is None or not isinstance(f[0], list):
+        return None
+    out = []
+    for node in f[0]:
+        if node is None:
+            out.append(None)
+        else:
+            q = json_node_floats(node, 4, width)
+            if q is None:
+                return None
+            out.append(q)
+    return out
+
+
+def pose_value(p, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "Pose", [("joint_rotations", ("list", [
+        ("unit", "None") if q is None else
+        ("tuple", "Some", [("tuple", glam_name("Quat", width), [(kind, x) for x in q])]) for q in p]))])
+
+
+def pose_json_rows(m, rng):
+    """The pose's JSON (M2a part 3), both tiers (`json::Pose::…` / `json::Pose64::…`): the writer, and the reader on
+    each text written, the sequence form, an unknown member, and its refusals."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        for _ in range(60):
+            p = pose_draw(T, P, rng)
+            text = json_pose_text(p, T.width)
+            m.row(f"json::Pose{d}::to_json", "A", pose_tokens(T, p), [g.s(text)])
+            inner = text[len('{"joint_rotations":'):-1]
+            docs = [text, "[" + inner + "]", '{"x":1,"joint_rotations":' + inner + "}", '{"joint_rotations":[[1,2,3]]}',
+                    '{"joint_rotations":null}', "{}", '{"joint_rotations":[null,7]}', '{"joint_rotations":[]}']
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_pose, T.width)
+                m.row(f"json::Pose{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else pose_out(T, rr))
+
+
+def pose_debug_rows(both, rng):
+    """The pose's Debug (M2a part 3), both tiers: `Pose { joint_rotations: [None, Some(Quat(…))] }`."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        for _ in range(12):
+            p = pose_draw(T, P, rng, 4)
+            both(f"Debug<Pose{d}>", pose_tokens(T, p), pose_value(p, T.width))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
-           ("joint", joint_rows)]
+           ("joint", joint_rows), ("pose", pose_rows)]
 
 
 def outputs():

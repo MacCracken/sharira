@@ -25,6 +25,8 @@ include "src/skeleton.cyr"
 include "src/joint_shared.cyr"
 include "src/joint_data.cyr"
 include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 

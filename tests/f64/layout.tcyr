@@ -20,6 +20,8 @@ include "src/f64/skeleton.cyr"
 include "src/joint_shared.cyr"
 include "src/joint_data.cyr"
 include "src/f64/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/f64/pose.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -387,6 +389,42 @@ fn main() {
     assert_eq(load64(m_Shar64Joint + 120), load64(&wShar64Joint16), "Shar64Joint.damping at 120");
     assert_eq(_shar64_joint_limits_at(m_Shar64Joint), m_Shar64Joint + 40, "_shar64_joint_limits_at");
     assert_eq(_shar64_joint_at(m_Shar64Joint, 3), m_Shar64Joint + 384, "_shar64_joint_at(base, 3)");
+    assert_eq(sizeof(Shar64PoseSlot), 40, "sizeof(Shar64PoseSlot)");
+    var m_Shar64PoseSlot = alloc(48);
+    var p_Shar64PoseSlot: *Shar64PoseSlot = _shar64_pose_slot_at(m_Shar64PoseSlot, 0);
+    p_Shar64PoseSlot.has = 91;
+    assert_eq(load64(m_Shar64PoseSlot + 0), 91, "Shar64PoseSlot.has at 0");
+    var vShar64PoseSlot2: f64 = 2.5;
+    p_Shar64PoseSlot.rotation.x = vShar64PoseSlot2;
+    var wShar64PoseSlot2: f64 = 2.5;
+    assert_eq(load64(m_Shar64PoseSlot + 8), load64(&wShar64PoseSlot2), "Shar64PoseSlot.rotation.x at 8");
+    var vShar64PoseSlot3: f64 = 3.5;
+    p_Shar64PoseSlot.rotation.y = vShar64PoseSlot3;
+    var wShar64PoseSlot3: f64 = 3.5;
+    assert_eq(load64(m_Shar64PoseSlot + 16), load64(&wShar64PoseSlot3), "Shar64PoseSlot.rotation.y at 16");
+    var vShar64PoseSlot4: f64 = 4.5;
+    p_Shar64PoseSlot.rotation.z = vShar64PoseSlot4;
+    var wShar64PoseSlot4: f64 = 4.5;
+    assert_eq(load64(m_Shar64PoseSlot + 24), load64(&wShar64PoseSlot4), "Shar64PoseSlot.rotation.z at 24");
+    var vShar64PoseSlot5: f64 = 5.5;
+    p_Shar64PoseSlot.rotation.w = vShar64PoseSlot5;
+    var wShar64PoseSlot5: f64 = 5.5;
+    assert_eq(load64(m_Shar64PoseSlot + 32), load64(&wShar64PoseSlot5), "Shar64PoseSlot.rotation.w at 32");
+    assert_eq(_shar64_pose_slot_rotation_at(m_Shar64PoseSlot), m_Shar64PoseSlot + 8, "_shar64_pose_slot_rotation_at");
+    assert_eq(_shar64_pose_slot_at(m_Shar64PoseSlot, 3), m_Shar64PoseSlot + 120, "_shar64_pose_slot_at(base, 3)");
+    assert_eq(sizeof(Shar64Pose), 32, "sizeof(Shar64Pose)");
+    var m_Shar64Pose = alloc(40);
+    var p_Shar64Pose: *Shar64Pose = _shar64_pose_at(m_Shar64Pose, 0);
+    p_Shar64Pose.slots.data = 91;
+    assert_eq(load64(m_Shar64Pose + 0), 91, "Shar64Pose.slots.data at 0");
+    p_Shar64Pose.slots.len = 92;
+    assert_eq(load64(m_Shar64Pose + 8), 92, "Shar64Pose.slots.len at 8");
+    p_Shar64Pose.slots.cap = 93;
+    assert_eq(load64(m_Shar64Pose + 16), 93, "Shar64Pose.slots.cap at 16");
+    p_Shar64Pose.slots.stride = 94;
+    assert_eq(load64(m_Shar64Pose + 24), 94, "Shar64Pose.slots.stride at 24");
+    assert_eq(_shar64_pose_slots_at(m_Shar64Pose), m_Shar64Pose + 0, "_shar64_pose_slots_at");
+    assert_eq(_shar64_pose_at(m_Shar64Pose, 3), m_Shar64Pose + 96, "_shar64_pose_at(base, 3)");
     return assert_summary();
 }
 

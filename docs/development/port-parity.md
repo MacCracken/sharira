@@ -1320,3 +1320,67 @@ Every earlier json and debug row is byte-identical.
 Surface parity: joint 34 of 34.
 
 **The gates:** every step exits 0 in 420 s, with the same parity line on all four runs (201,303 rows).
+
+## 22. M2a part 3: poses, and M2a complete (2026-12-03)
+
+**The port.** `src/pose.cyr` holds `SharPose`, an owned array (ADR 007) of `SharPoseSlot`s, each a presence flag and
+a quaternion, Rust's `Vec<Option<Quat>>`:
+
+- `rest` (a negative count is no slots);
+- `set_joint`, which grows the pose to reach its bone, the id saturated into `u16`, and reads its rotation before
+  anything moves, so the rotation may lie in the pose itself;
+- `get_joint` (the identity when unset, past the end or negative);
+- `clear_joint`, `len`, `is_empty`, `clone` and `drop`;
+- `blend` into fresh storage.
+
+`blend` keeps a slot only when `(|x| + |y| + |z|) > 1e-6 || |w − 1| > 1e-6`, the sum left to right as 1.2.0 writes
+it. So −identity is kept, and a NaN result fails both tests and is stored as `None`.
+
+**Text.** pose.rs derives `Serialize` on a struct with one named field and no `#[serde(transparent)]`. So serde_json
+writes `{"joint_rotations":[null,[x,y,z,w],…]}`, and reads that or the one-element sequence form; a bare array is no
+`Pose`. ADR 004 had written "Pose is its `Vec<Option<Quat>>`", and its as-built note now gives the source's shape.
+Debug: `Pose { joint_rotations: [None, Some(Quat(…))] }`.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 209,177):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `Pose::rest` | 5 | 5 |
+| `Pose::ops` (scripts of `set_joint` / `clear_joint` from a rest pose; ids past the end, saturated, negative) | 250 | 250 |
+| `Pose::get_joint` (every slot, one past, 99, −1) | 2,517 | 2,343 |
+| `Pose::blend` (t at 0, 1, ½, ±0, past [0, 1], NaN; a quarter antipodal; results either side of 1e-6) | 700 | 700 |
+| `json::Pose::to_json` / `from_json` | 60 / 480 | 60 / 480 |
+| `Debug<Pose>` | 12 | 12 |
+
+Coverage floors keep kept and dropped slots and antipodal pairs in the draw. Every pose a row builds is dropped.
+
+**It bites.** Four mutations at once fail 1,244 rows:
+
+| Mutation | Rows that fail |
+|---|---|
+| `blend` keeping only the |x| + |y| + |z| test (−identity lost) | blend |
+| `blend` over the shorter pose | blend |
+| `get_joint` saturating a negative id to slot 0 | get_joint |
+| the writer writing every slot `null` | to_json |
+
+**Tests.** `tests/pose.tcyr` (30 assertions per tier) ports pose.rs's 8 tests. It also covers:
+
+- a saturated id growing the pose to 65,536 slots;
+- a rotation read from the pose's own slot;
+- a clone outliving its source, and a double drop;
+- −identity kept by `blend`;
+- the exact JSON and Debug texts;
+- a refused document keeping nothing.
+
+**Bench.** `pose_blend_20` takes 10.6 µs in the f32 tier and 12.5 µs in the f64 tier, against Rust's 422 ns. The cost
+is twenty `slerp`s, each with three correctly rounded sines (`docs/benchmarks-rust-v-cyrius.md`).
+
+**M2a complete:**
+- skeleton, joint and pose ported in both tiers;
+- surface parity 28, 34 and 11 of 11 items;
+- the 34 module tests and `chain_to_root_traversal` ported, 38 of 244 Rust tests in all;
+- all eight bench twins;
+- ADR 007's owned storage in place for every later owner.
+
+**The gates:** every step exits 0 in 411 s, with the same parity line on all four runs (209,177 rows); coverage 258
+of 258. The PE step lost its output's tail once and passed on the rerun.

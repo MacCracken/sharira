@@ -65,6 +65,8 @@ modules = [
     "src/joint_shared.cyr",
     "src/joint_data.cyr",
     "src/joint.cyr",
+    "src/pose_shared.cyr",
+    "src/pose.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

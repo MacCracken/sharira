@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 30 ported; 8 at M2a, 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 38 ported; 31 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -26,11 +26,11 @@
 | `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
 | `src/morphology.rs` | 11 | 0 | 0 | 0 | 0 | 11 (M2b) |
 | `src/muscle.rs` | 22 | 0 | 0 | 0 | 0 | 22 (M4) |
-| `src/pose.rs` | 8 | 0 | 0 | 0 | 0 | 8 (M2a) |
+| `src/pose.rs` | 8 | 0 | 8 | 0 | 0 | — |
 | `src/preset.rs` | 6 | 0 | 0 | 0 | 0 | 6 (M2b) |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **30** | **0** | **0** | |
+| **Total** | **242** | **2** | **38** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -53,6 +53,14 @@
 | `src/joint.rs` `violation_zero_within_limits` | `tests/joint.tcyr` `violations` |
 | `src/logging.rs` `doc try_init` | `tests/logging.tcyr` `doc_try_init` |
 | `src/logging.rs` `repeated_init_does_not_panic` | `tests/logging.tcyr` `repeated_init_does_not_panic` |
+| `src/pose.rs` `auto_resize_on_set` | `tests/pose.tcyr` `joints` |
+| `src/pose.rs` `blend_endpoints` | `tests/pose.tcyr` `blending` |
+| `src/pose.rs` `blend_midpoint` | `tests/pose.tcyr` `blending` |
+| `src/pose.rs` `clear_joint` | `tests/pose.tcyr` `joints` |
+| `src/pose.rs` `get_out_of_bounds_returns_identity` | `tests/pose.tcyr` `rest_poses` |
+| `src/pose.rs` `get_unset_returns_identity` | `tests/pose.tcyr` `rest_poses` |
+| `src/pose.rs` `rest_pose_is_identity` | `tests/pose.tcyr` `rest_poses` |
+| `src/pose.rs` `set_and_get_joint` | `tests/pose.tcyr` `joints` |
 | `src/skeleton.rs` `bone_count` | `tests/skeleton.tcyr` `lookups` |
 | `src/skeleton.rs` `bone_direction_follows_geometry` | `tests/skeleton.tcyr` `directions` |
 | `src/skeleton.rs` `chain_to_root` | `tests/skeleton.tcyr` `chains` |
