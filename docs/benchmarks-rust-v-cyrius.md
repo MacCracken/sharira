@@ -48,7 +48,7 @@ and IK skeletons before their modules existed.
 | fatigue_update | 29 | — | — | fatigue (M4) |
 | fatigue_time_to_exhaustion | 8 | — | — | fatigue (M4) |
 | allometric_skeleton_biped_70kg | 804 | 8,266 | 10,575 | allometry (M2b) |
-| apply_morphology_20 | 764 | — | — | morphology (M2b) |
+| apply_morphology_20 | 764 | 11,010 | 14,877 | morphology (M2b) |
 | soorat_skeleton_viz_20 | 840 | — | — | soorat (M6) |
 | soorat_muscle_overlay_19 | 671 | — | — | soorat (M6) |
 
@@ -73,6 +73,11 @@ mammalian preset and drops it, as Rust drops its returned `Skeleton` (minimum of
 of that is the bone's two 68-byte record copies through the stdlib's `memcpy`, a byte loop (30 ns as nine word
 copies; cyrius's open `memcpy` issue, where sharira's numbers went). The f64 tier's records are 104 bytes, hence its
 2.3 µs more. No stand-in is carried; no speedup is claimed.
+
+**The morphology (M2b part 3, 2026-12-03).** `tests/morphology.bcyr` applies the heavy build to 1.2.0's
+`build_skeleton(20)` and drops the result (minimum of three runs). It is `allometric_skeleton`'s cost again: twenty
+`add_bone`s, about 360 ns each in the f32 tier, most of it the two record copies through the stdlib's byte-loop
+`memcpy`, plus the array's growth to 32 records. No speedup is claimed.
 
 ## Cyrius only: the allometric predictors (M2b)
 

@@ -1,0 +1,18 @@
+# morphology_shared.cyr — morphology's precision-free part, shared by both tiers (scripts/gen_f64.py never transforms
+# it): the field names of `BoneScale` and `Morphology`, and the integer half of `Morphology::random`'s hash (M2b
+# part 3).
+
+# BoneScale's and Morphology's fields in declaration order (serde's and Debug's), as NUL-separated lists for
+# src/json.cyr's struct reader.
+var _SHAR_BONE_SCALE_FIELDS = "bone_id\0length_scale\0mass_scale\0width_scale\0";
+var _SHAR_MORPHOLOGY_FIELDS = "name\0bone_scales\0height_factor\0mass_factor\0";
+
+# random's hash of a seed (a u64's bits), before its float steps: x = seed × 6364136223846793005 +
+# 1442695040888963407, both wrapping at 64 bits as Rust's `wrapping_mul` and `wrapping_add`, then `((x >> 33) ^ x) as
+# u32` (`>>` is the logical shift, Rust's on a u64). Returns 0 … 2^32 − 1.
+#must_use
+#pure
+fn _shar_morphology_hash(seed): i64 {
+    var x = seed * 6364136223846793005 + 1442695040888963407;
+    return ((x >> 33) ^ x) & 4294967295;
+}

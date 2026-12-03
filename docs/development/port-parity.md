@@ -1522,3 +1522,72 @@ hex literal has; `--self-test` and every generated file are unchanged.
 **The gates:** every step exits 0 in 467 s, with the same parity line on all four runs (218,347 rows); coverage 299
 of 299.
 
+## 25. M2b part 3: morphology, and M2b complete (2026-12-03)
+
+**The port.** `src/morphology.cyr` holds morphology.rs in both tiers:
+
+- `SharBoneScale` (a BoneId and three scales) with `uniform` (mass scale³, left to right) and `identity`, the id
+  saturated into a BoneId;
+- `SharMorphology`, an owner (ADR 007): its name in its own arena, its bone scales in an owned array, the two
+  factors. Every constructor returns a Result, since the name is stored, and `shar_morphology_drop` releases it;
+- the six presets (identity, average, heavy, lean, tall, compact), `with_bone_scale` (in place, the id saturated, a
+  scale read from the morphology itself copied first), `clone`, `random`, the bone-scale accessors, and
+  `apply_morphology`;
+- their JSON both ways and Debug.
+
+`src/morphology_shared.cyr` holds the field names and random's integer hash: `seed × 6364136223846793005 +
+1442695040888963407`, wrapping, then `((x >> 33) ^ x) as u32`, Cyrius's `>>` being Rust's u64 shift (probe P1). The
+float steps are per tier: `u32::MAX as f32` is 2³², `as f64` 2³² − 1, so `_shar_of_int(4294967295)` gives each tier's
+own divisor. `height.powi(3)` is `_shar_powi`, compiler-rt's order. A bone's length scale is its first override's
+`length_scale × height_factor` (the first wins when two name it), and its position scales by its parent's length
+scale, 1 for a root (1.2.0's approximation). The width scale is carried and never applied, as in 1.2.0.
+
+**Generated presets.** `src/morphology_data.cyr` holds the presets' names and factors and BoneScale::identity's ones.
+`tall` writes its mass factor as `1.15 * 1.15 * 1.15`, which `gen.py` now evaluates at each width with
+`rustsrc.eval_const` (every literal and product rounded there: 1.520875 in binary32, 1.5208749999999995 in binary64).
+`gen.py` also skips `Vec::new()` fields, and `rustsrc.struct_fields` reads a shorthand field (`Self { bone_id, … }`).
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 221,974):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `BoneScale::identity` / `uniform` (ids 0, 2, 65535, 65536, −1, 70000; scales with ±0, NaN, ±∞, the extremes) | 6 / 84 | 6 / 84 |
+| `Morphology::identity` … `compact` | 1 each | 1 each |
+| `Morphology::random` (39 seeds: 0, 1, 42, 99, 7, the u64 edges 2⁶³ − 1, 2⁶³, 2⁶⁴ − 2, 2⁶⁴ − 1, 30 drawn; 11 variances inside, at and past [0, 0.5], ±0, NaN, ±∞) | 429 | 429 |
+| `Morphology::apply` (the Rust tests' 13 skeletons × 39 morphologies: the presets, two random, 30 drawn with repeated overrides, the per-bone test's; 20 drawn skeletons × 4) | 587 | 587 |
+| `json::BoneScale::to_json` / `from_json` | 40 / 280 | 40 / 280 |
+| `json::Morphology::to_json` / `from_json` | 40 / 320 | 40 / 320 |
+| `Debug<BoneScale>`, `Debug<Morphology>` | 9, 12 | 10, 12 |
+
+**It bites.** Seven mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| the hash's `>>` as `>>>` (the arithmetic shift) | 310 |
+| `h` dividing by 2³² in both tiers (fails only the f64 tier's rows) | 195 |
+| random's mass from `h(seed)`, not `h(seed + 1)` | 390 |
+| the length scale skipping the first override | 288 |
+| a bone's position scaled by its own length scale, not its parent's | 534 |
+| `uniform`'s mass scale squared, not cubed | 90 |
+| random's variance with no floor at 0 | 234 |
+
+**Tests.** `tests/morphology.tcyr` (48 assertions per tier) ports morphology.rs's 11 tests. It also covers the first
+of two overrides winning, a child placed by its parent's length scale, `with_bone_scale` saturating an id and copying
+a scale from inside the morphology, a u64 seed printed unsigned, a NaN variance passing through, `tall`'s factor at
+the tier's width, a clone outliving its source, a double drop, the exact texts, and a refused document keeping
+nothing.
+
+**Bench.** `apply_morphology_20` takes 11.0 µs in the f32 tier and 14.9 µs in the f64 tier, against Rust's 764 ns
+(minimum of three). It is the same cost as `allometric_skeleton`'s (§24): twenty `add_bone`s through the stdlib's
+byte-at-a-time `memcpy`.
+
+**M2b complete:**
+- preset, allometry and morphology ported, the first f64 island among them;
+- surface parity 16, 18 and 19 of 19 items;
+- all 31 of M2b's Rust tests, 69 of 244 in all;
+- both bench twins;
+- Rust's exact `{:.N}` in `src/logging.cyr` (L17, filed upstream).
+
+**The gates:** every step exits 0 in 527 s, with the same parity line on all four runs (221,974 rows); coverage 341
+of 341.
+

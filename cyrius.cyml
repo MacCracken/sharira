@@ -70,6 +70,9 @@ modules = [
     "src/preset.cyr",
     "src/allometry_data.cyr",
     "src/allometry.cyr",
+    "src/morphology_shared.cyr",
+    "src/morphology_data.cyr",
+    "src/morphology.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]

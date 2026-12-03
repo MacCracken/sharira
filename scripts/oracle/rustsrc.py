@@ -350,7 +350,8 @@ def fn_body(src, name):
 
 
 def struct_fields(body):
-    """`field: value` pairs of a struct literal's body, values as text (commas inside brackets kept)."""
+    """`field: value` pairs of a struct literal's body, values as text (commas inside brackets kept); a shorthand field
+    (`Self { bone_id, … }`) is (bone_id, bone_id)."""
     out, depth, cur = [], 0, ""
     for c in body.strip()[1:-1] + ",":
         if c in "([{":
@@ -359,7 +360,7 @@ def struct_fields(body):
             depth -= 1
         if c == "," and depth == 0:
             if cur.strip():
-                f, v = cur.split(":", 1)
+                f, v = cur.split(":", 1) if ":" in cur else (cur, cur)
                 out.append((f.strip(), " ".join(v.split())))
             cur = ""
         else:

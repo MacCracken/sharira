@@ -25,6 +25,9 @@ include "src/pose.cyr"
 include "src/preset.cyr"
 include "src/allometry_data.cyr"
 include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -478,6 +481,52 @@ fn main() {
       "SharAllometricParams.metabolic_rate_exp at 120");
     assert_eq(_shar_allometric_params_at(m_SharAllometricParams, 3), m_SharAllometricParams + 384,
       "_shar_allometric_params_at(base, 3)");
+    assert_eq(sizeof(SharBoneScale), 20, "sizeof(SharBoneScale)");
+    var m_SharBoneScale = alloc(28);
+    var p_SharBoneScale: *SharBoneScale = _shar_bone_scale_at(m_SharBoneScale, 0);
+    p_SharBoneScale.bone_id = 91;
+    assert_eq(load64(m_SharBoneScale + 0), 91, "SharBoneScale.bone_id at 0");
+    var vSharBoneScale2: f32 = f32_from(2.5);
+    p_SharBoneScale.length_scale = vSharBoneScale2;
+    assert_eq(load32(m_SharBoneScale + 8), f32_from(2.5), "SharBoneScale.length_scale at 8");
+    var vSharBoneScale3: f32 = f32_from(3.5);
+    p_SharBoneScale.mass_scale = vSharBoneScale3;
+    assert_eq(load32(m_SharBoneScale + 12), f32_from(3.5), "SharBoneScale.mass_scale at 12");
+    var vSharBoneScale4: f32 = f32_from(4.5);
+    p_SharBoneScale.width_scale = vSharBoneScale4;
+    assert_eq(load32(m_SharBoneScale + 16), f32_from(4.5), "SharBoneScale.width_scale at 16");
+    assert_eq(_shar_bone_scale_at(m_SharBoneScale, 3), m_SharBoneScale + 60, "_shar_bone_scale_at(base, 3)");
+    assert_eq(sizeof(SharMorphology), 80, "sizeof(SharMorphology)");
+    var m_SharMorphology = alloc(88);
+    var p_SharMorphology: *SharMorphology = _shar_morphology_at(m_SharMorphology, 0);
+    p_SharMorphology.name = 91;
+    assert_eq(load64(m_SharMorphology + 0), 91, "SharMorphology.name at 0");
+    p_SharMorphology.name_len = 92;
+    assert_eq(load64(m_SharMorphology + 8), 92, "SharMorphology.name_len at 8");
+    p_SharMorphology.bone_scales.data = 93;
+    assert_eq(load64(m_SharMorphology + 16), 93, "SharMorphology.bone_scales.data at 16");
+    p_SharMorphology.bone_scales.len = 94;
+    assert_eq(load64(m_SharMorphology + 24), 94, "SharMorphology.bone_scales.len at 24");
+    p_SharMorphology.bone_scales.cap = 95;
+    assert_eq(load64(m_SharMorphology + 32), 95, "SharMorphology.bone_scales.cap at 32");
+    p_SharMorphology.bone_scales.stride = 96;
+    assert_eq(load64(m_SharMorphology + 40), 96, "SharMorphology.bone_scales.stride at 40");
+    p_SharMorphology.names.head = 97;
+    assert_eq(load64(m_SharMorphology + 48), 97, "SharMorphology.names.head at 48");
+    p_SharMorphology.names.used = 98;
+    assert_eq(load64(m_SharMorphology + 56), 98, "SharMorphology.names.used at 56");
+    p_SharMorphology.names.size = 99;
+    assert_eq(load64(m_SharMorphology + 64), 99, "SharMorphology.names.size at 64");
+    var vSharMorphology10: f32 = f32_from(10.5);
+    p_SharMorphology.height_factor = vSharMorphology10;
+    assert_eq(load32(m_SharMorphology + 72), f32_from(10.5), "SharMorphology.height_factor at 72");
+    var vSharMorphology11: f32 = f32_from(11.5);
+    p_SharMorphology.mass_factor = vSharMorphology11;
+    assert_eq(load32(m_SharMorphology + 76), f32_from(11.5), "SharMorphology.mass_factor at 76");
+    assert_eq(_shar_morphology_bone_scales_at(m_SharMorphology), m_SharMorphology + 16,
+      "_shar_morphology_bone_scales_at");
+    assert_eq(_shar_morphology_names_at(m_SharMorphology), m_SharMorphology + 48, "_shar_morphology_names_at");
+    assert_eq(_shar_morphology_at(m_SharMorphology, 3), m_SharMorphology + 240, "_shar_morphology_at(base, 3)");
     return assert_summary();
 }
 

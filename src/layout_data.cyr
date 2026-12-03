@@ -253,3 +253,35 @@ fn _shar_pose_slots_at(p): *SharArray {
 fn _shar_allometric_params_at(base, i): *SharAllometricParams {
     return base + i * 128;
 }
+
+# SharBoneScale: 20 bytes.
+
+# The address of record i of a strided SharBoneScale array at base (D8).
+#must_use
+#pure
+fn _shar_bone_scale_at(base, i): *SharBoneScale {
+    return base + i * 20;
+}
+
+# SharMorphology: 80 bytes.
+
+# The address of record i of a strided SharMorphology array at base (D8).
+#must_use
+#pure
+fn _shar_morphology_at(base, i): *SharMorphology {
+    return base + i * 80;
+}
+
+# The address of `bone_scales` (SharArray) in the SharMorphology at p: p + 16.
+#must_use
+#pure
+fn _shar_morphology_bone_scales_at(p): *SharArray {
+    return p + 16;
+}
+
+# The address of `names` (SharArena) in the SharMorphology at p: p + 48.
+#must_use
+#pure
+fn _shar_morphology_names_at(p): *SharArena {
+    return p + 48;
+}

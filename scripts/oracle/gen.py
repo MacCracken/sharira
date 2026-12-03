@@ -408,6 +408,8 @@ def constants_data():
 MODULE_DATA = {
     "joint": [("Joint", "human_knee"), ("Joint", "human_shoulder")],
     "allometry": [("AllometricParams", "mammalian"), ("AllometricParams", "avian")],
+    "morphology": [("BoneScale", "identity"), ("Morphology", "identity"), ("Morphology", "average"),
+                   ("Morphology", "heavy"), ("Morphology", "lean"), ("Morphology", "tall"), ("Morphology", "compact")],
 }
 # Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
 # too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
@@ -460,10 +462,15 @@ def flatten_value(src, path, v):
     """The data leaves of one field's value text, as (path, kind, value): a float literal ("f", its text); a
     `"text".into()` ("s", the text); an enum variant ("e", its index); `Some(x)` as x; a constructor call
     `T::c(a, b)` as each literal argument under its parameter's name; a struct literal `T { f: v, … }` as each field.
-    A field set from a parameter (`parent_bone: parent`) gives nothing."""
+    A field set from a parameter (`parent_bone: parent`) gives nothing, and so does `Vec::new()`. An arithmetic
+    expression of float literals (`1.15 * 1.15 * 1.15`) is ("x", its text)."""
     v = " ".join(v.split())
     if FLOAT_LIT.fullmatch(v):
         return [(path, "f", v.replace("_", ""))]
+    if v == "Vec::new()":
+        return []
+    if re.fullmatch(r"[-\d._ ]+(?:[*/+-] [-\d._ ]+)+", v) and FLOAT_LIT.search(v):
+        return [(path, "x", v)]
     m = re.fullmatch(r'"([^"\\]*)"\.into\(\)', v)
     if m:
         return [(path, "s", m.group(1))]
@@ -525,7 +532,8 @@ def module_data(module):
            "# scripts/gen_f64.py renames the first to the second. An enum variant: its member's value, one `const SHAR_…`.",
            "# A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes. A",
            "# float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both",
-           "# tiers read under that name.", ""]
+           "# tiers read under that name. A float the source writes as an expression of literals: its value at each",
+           "# width, every literal and operation rounded there (rustsrc.eval_const).", ""]
     for ty in MODULE_FIELDS.get(module, []):
         names = rs.struct_names(rs.module_src(module), ty)
         out.append(f"# {ty}'s {len(names)} field names, NUL-separated, in declaration order (serde's and Debug's).")
@@ -546,6 +554,12 @@ def module_data(module):
                 out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(rs.decimal_to(val, 64))};")
             elif kind == "d":
                 out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(rs.decimal_to(val, 64))};")
+            elif kind == "x":
+                v32 = rs.eval_const(val, lambda name: None, 32)
+                v64 = rs.eval_const(val, lambda name: None, 64)
+                out.append(f"# {val}, each operation rounded at the tier's width")
+                out.append(f"var SHAR_{base}: f32 = {f32_literal(v32)};")
+                out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(v64)};")
             elif kind == "e":
                 out.append(f"const SHAR_{base} = {val};")
             else:
@@ -1532,6 +1546,7 @@ def json_rows():
     pose_json_rows(m, Rng(0x706F6A73))  # "pojs"
     bp_json_rows(m)
     allometry_json_rows(m, Rng(0x616C6A73))  # "aljs"
+    morphology_json_rows(m, Rng(0x6D6F6A73))  # "mojs"
     return m
 
 
@@ -1721,6 +1736,7 @@ def debug_rows():
     pose_debug_rows(both, Rng(0x706F6462))  # "podb"
     allometry_debug_rows(both, Rng(0x616C6462))  # "aldb"
     fixed_rows(m, Rng(0x66697864), pool32, pool64)  # "fixd"
+    morphology_debug_rows(both, Rng(0x6D6F6462))  # "modb"
     return m
 
 
@@ -3421,9 +3437,263 @@ def allometry_skeleton_rows(m):
                   [g.err("InvalidSkeleton")], "no member")
 
 
+# ── morphology (M2b part 3): rust-old/src/morphology.rs, transcribed ──
+# A bone scale is (bone id, length, mass, width); a morphology is (name bytes, [bone scale], height factor, mass
+# factor).
+
+M64 = (1 << 64) - 1
+MORPH_PRESETS = ["identity", "average", "heavy", "lean", "tall", "compact"]
+
+
+def mo_src():
+    return rs.module_src("morphology")
+
+
+def mo_preset(T, ctor):
+    """`Morphology::<ctor>()` at tier T: its name and factors from the literal, an expression evaluated at the tier's
+    width, and no bone scales."""
+    vals = dict(ctor_literal(mo_src(), "Morphology", ctor))
+    name = re.fullmatch(r'"([^"]*)"\.into\(\)', vals["name"]).group(1).encode()
+
+    def num(text):
+        return rs.eval_const(text, lambda n: None, T.width)
+    return (name, [], num(vals["height_factor"]), num(vals["mass_factor"]))
+
+
+def mo_identity_scale(T, bid):
+    """`BoneScale::identity` (morphology.rs:38), the id saturated into a BoneId."""
+    vals = dict(ctor_literal(mo_src(), "BoneScale", "identity"))
+    return (min(max(bid, 0), 65535), *(rs.decimal_to(vals[k], T.width) for k in ("length_scale", "mass_scale",
+                                                                                   "width_scale")))
+
+
+def mo_uniform(T, bid, scale):
+    """`BoneScale::uniform` (morphology.rs:28): length and width the scale, mass scale³ (left to right)."""
+    r = T.rnd
+    return (min(max(bid, 0), 65535), scale, r(r(scale * scale) * scale), scale)
+
+
+def mo_hash(seed):
+    """random's `h` before its float steps: `((x >> 33) ^ x) as u32`, x = seed × 6364136223846793005 +
+    1442695040888963407, both wrapping (u64)."""
+    x = (seed * 6364136223846793005 + 1442695040888963407) & M64
+    return ((x >> 33) ^ x) & 0xFFFFFFFF
+
+
+def mo_random(T, seed, variance):
+    """`Morphology::random` (morphology.rs:130): the variance clamped to [0, 0.5] (NaN kept), `h(s)` = bits as float /
+    u32::MAX as float × 2 − 1 (u32::MAX is 2³² as an f32, 2³² − 1 as an f64), height = 1 + h(seed) × variance, mass =
+    height.powi(3) × (1 + h(seed + 1) × variance × 0.5); named `random_{seed}`."""
+    r = T.rnd
+    v = rclamp(variance, 0.0, 0.5)
+    umax = r(4294967295.0)
+
+    def h(sd):
+        return r(r(r(r(float(mo_hash(sd))) / umax) * 2.0) - 1.0)
+    height = r(1.0 + r(h(seed) * v))
+    mass = r(powi(T, height, 3) * r(1.0 + r(r(h((seed + 1) & M64) * v) * 0.5)))
+    return (f"random_{seed}".encode(), [], height, mass)
+
+
+def mo_scale_for(m, bid, which):
+    """morphology.rs's private bone_length_scale / bone_mass_scale: the first bone scale with this id, times the
+    global factor; the global factor when none has it."""
+    factor = m[2] if which == 1 else m[3]
+    for sc in m[1]:
+        if sc[0] == bid:
+            return sc[which] * factor
+    return factor
+
+
+def mo_apply(T, name, bones, m):
+    """`apply_morphology` (morphology.rs:178): named `{skeleton}_{morphology}`; each bone's length and mass by its own
+    scales, its position by its parent's length scale (1 for a root), the rest kept."""
+    r = T.rnd
+
+    def ls(bid):
+        return r(mo_scale_for(m, bid, 1))
+
+    def ms(bid):
+        return r(mo_scale_for(m, bid, 2))
+    out = []
+    for b in bones:
+        ps = 1.0 if b[2] is None else ls(b[2])
+        out.append((b[0], b[1], b[2], r(b[3] * ls(b[0])), r(b[4] * ms(b[0])), tuple(r(c * ps) for c in b[5]), b[6]))
+    return name + b"_" + m[0], out
+
+
+def mo_scale_tokens(T, sc):
+    return [g.i(sc[0]), T.tok(sc[1]), T.tok(sc[2]), T.tok(sc[3])]
+
+
+def mo_tokens(T, m):
+    """A morphology as row tokens: its name, its bone-scale count, each scale, the two factors."""
+    out = [g.sb(m[0]), g.v(len(m[1]))]
+    for sc in m[1]:
+        out += mo_scale_tokens(T, sc)
+    return out + [T.tok(m[2]), T.tok(m[3])]
+
+
+def mo_draw(T, rng, nmax=4):
+    """A morphology: a drawn name, 0 … nmax bone scales (ids often repeated, so the first must win), and factors from
+    a pool with zeros, NaN and ±∞."""
+    pool = [1.0, 0.5, 2.0, 0.95, 1.4, 0.0, -0.0, -1.0, NAN, INF, 1e-30, 3.0]
+    pick = lambda: T.rnd(pool[rng.int(0, len(pool) - 1)] if rng.int(0, 2) else rng.uniform(0.2, 3.0))
+    n = rng.int(0, nmax)
+    scales = [(rng.int(0, 5), pick(), pick(), pick()) for _ in range(n)]
+    name = [b"m", b"", b"heavy", "é中".encode(), b"a_b"][rng.int(0, 4)]
+    return (name, scales, pick(), pick())
+
+
+def morphology_rows():
+    """morphology.rs (M2b part 3), both tiers (`BoneScale::…` / `BoneScale64::…`, `Morphology…`): BoneScale's uniform
+    and identity over every kind of scale and id; the six presets; random over seeds (0, 1, 42, 99, the u64 edges,
+    drawn) and variances inside, at and past [0, 0.5], ±0, NaN, ±∞; apply_morphology on the Rust tests' and drawn
+    skeletons under the presets, random ones, and drawn ones with repeated per-bone overrides. Class A."""
+    m = g.Module("morphology")
+    rng = Rng(0x6D6F7270)  # "morp"
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        scales = [r(x) for x in [1.0, 2.0, 0.5, 0.0, -0.0, -1.5, NAN, INF, -INF, 1e-20, 1e20, 1.15]] + [T.max, T.sub]
+        for bid in [0, 2, 65535, 65536, -1, 70000]:
+            m.row(f"BoneScale{d}::identity", "A", [g.i(bid)], mo_scale_tokens(T, mo_identity_scale(T, bid)))
+            for sc in scales:
+                m.row(f"BoneScale{d}::uniform", "A", [g.i(bid), T.tok(sc)], mo_scale_tokens(T, mo_uniform(T, bid, sc)))
+        for ctor in MORPH_PRESETS:
+            m.row(f"Morphology{d}::{ctor}", "A", [], mo_tokens(T, mo_preset(T, ctor)))
+        seeds = [0, 1, 42, 99, 7, 2 ** 63 - 1, 2 ** 63, M64, M64 - 1] + [rng.next() for _ in range(30)]
+        variances = [r(x) for x in [0.1, 0.0, -0.0, 0.5, 0.75, -0.1, NAN, INF, -INF, 0.25, 1e-30]]
+        for seed in seeds:
+            for v in variances:
+                sgn = seed - (1 << 64) if seed >= 1 << 63 else seed
+                m.row(f"Morphology{d}::random", "A", [g.i(sgn), T.tok(v)], mo_tokens(T, mo_random(T, seed, v)))
+        morphs = [mo_preset(T, c) for c in MORPH_PRESETS] + [mo_random(T, s, r(0.1)) for s in (42, 99)]
+        morphs += [mo_draw(T, rng) for _ in range(30)]
+        ident = mo_preset(T, "identity")
+        morphs.append((ident[0], [(2, r(2.0), r(8.0), r(2.0))], ident[2], ident[3]))  # per_bone_override
+        skels = [sk_literal(T, s) for s in sk_fixed()]
+        for name, bones in skels:
+            for mo in morphs:
+                nm, out = mo_apply(T, name, bones, mo)
+                m.row(f"Morphology{d}::apply", "A", sk_skeleton_tokens(T, name, bones) + mo_tokens(T, mo),
+                      sk_skeleton_tokens(T, nm, out))
+        for k in range(20):
+            name, bones = sk_random(T, rng, k % 5)
+            for mo in [mo_draw(T, rng, 6) for _ in range(3)] + [mo_preset(T, "tall")]:
+                nm, out = mo_apply(T, name, bones, mo)
+                m.row(f"Morphology{d}::apply", "A", sk_skeleton_tokens(T, name, bones) + mo_tokens(T, mo),
+                      sk_skeleton_tokens(T, nm, out))
+    return m
+
+
+MO_SCALE_FIELDS = ["bone_id", "length_scale", "mass_scale", "width_scale"]
+MO_FIELDS = ["name", "bone_scales", "height_factor", "mass_factor"]
+
+
+def json_scale_text(sc, width):
+    f = rs.json_float
+    return (f'{{"bone_id":{sc[0]},"length_scale":{f(sc[1], width)},"mass_scale":{f(sc[2], width)},'
+            f'"width_scale":{f(sc[3], width)}}}')
+
+
+def json_morph_text(mo, width):
+    f = rs.json_float
+    return ('{"name":' + json_str(rs.from_utf8_lossy(mo[0])) + ',"bone_scales":['
+            + ",".join(json_scale_text(sc, width) for sc in mo[1]) + f'],"height_factor":{f(mo[2], width)},'
+            f'"mass_factor":{f(mo[3], width)}}}')
+
+
+def json_node_scale(v, width):
+    """A BoneScale from a node (serde derive's rules), or None."""
+    f = serde_struct(v, MO_SCALE_FIELDS)
+    if f is None:
+        return None
+    bid = json_node_uint(f[0], 65535)
+    vals = [json_node_float(x, width) for x in f[1:]]
+    if bid is None or None in vals:
+        return None
+    return (bid, *vals)
+
+
+def json_node_morph(v, width):
+    """A Morphology from a node, or None: a UTF-8 name, a list of bone scales, two floats."""
+    f = serde_struct(v, MO_FIELDS)
+    if f is None or not isinstance(f[0], str) or not is_utf8_text(f[0]) or not isinstance(f[1], list):
+        return None
+    scales = [json_node_scale(x, width) for x in f[1]]
+    h, ms = json_node_float(f[2], width), json_node_float(f[3], width)
+    if None in scales or h is None or ms is None:
+        return None
+    return (f[0].encode("utf-8"), scales, h, ms)
+
+
+def morphology_json_rows(m, rng):
+    """morphology's JSON (M2b part 3), both tiers (`json::BoneScale::…` / `json::Morphology64::…`): the writers, and
+    the readers on each text written, reordered, as a sequence, with an unknown member, and refused (a missing or null
+    field, an id past u16, a scale that is no object)."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        for _ in range(40):
+            mo = mo_draw(T, rng)
+            sc = (rng.int(0, 70000) if rng.int(0, 3) == 0 else rng.int(0, 9), *mo_draw(T, rng, 0)[2:], T.rnd(1.5))
+            sc = (min(sc[0], 65535),) + sc[1:]
+            text = json_scale_text(sc, w)
+            m.row(f"json::BoneScale{d}::to_json", "A", mo_scale_tokens(T, sc), [g.s(text)])
+            parts = text[1:-1].split(",")
+            docs = [text, "{" + ",".join(parts[::-1]) + "}", "[" + ",".join(p.split(":", 1)[1] for p in parts) + "]",
+                    "{" + ",".join(parts[:2]) + ',"x":[1]' + "," + ",".join(parts[2:]) + "}",
+                    "{" + ",".join(parts[1:]) + "}", '{"bone_id":65536' + "," + ",".join(parts[1:]) + "}",
+                    "{" + ",".join(parts[:3]) + ',"width_scale":null}']
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_scale, w)
+                m.row(f"json::BoneScale{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else mo_scale_tokens(T, rr))
+            text = json_morph_text(mo, w)
+            m.row(f"json::Morphology{d}::to_json", "A", mo_tokens(T, mo), [g.s(text)])
+            name = json_str(rs.from_utf8_lossy(mo[0]))
+            sc_text = "[" + ",".join(json_scale_text(x, w) for x in mo[1]) + "]"
+            f = rs.json_float
+            hf, mf = f(mo[2], w), f(mo[3], w)
+            docs = [text, f'{{"mass_factor":{mf},"height_factor":{hf},"bone_scales":{sc_text},"name":{name}}}',
+                    f"[{name},{sc_text},{hf},{mf}]", f'{{"name":{name},"bone_scales":{sc_text},"height_factor":{hf}}}',
+                    f'{{"name":{name},"bone_scales":[7],"height_factor":{hf},"mass_factor":{mf}}}',
+                    f'{{"name":{name},"bone_scales":null,"height_factor":{hf},"mass_factor":{mf}}}',
+                    f'{{"name":1,"bone_scales":[],"height_factor":{hf},"mass_factor":{mf}}}',
+                    f'{{"z":0,"name":{name},"bone_scales":[],"height_factor":1,"mass_factor":2}}']
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_morph, w)
+                m.row(f"json::Morphology{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else mo_tokens(T, rr))
+
+
+def mo_scale_value(sc, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "BoneScale", [("bone_id", ("tuple", "BoneId", [("int", sc[0])])), ("length_scale", (kind, sc[1])),
+                                    ("mass_scale", (kind, sc[2])), ("width_scale", (kind, sc[3]))])
+
+
+def morphology_debug_rows(both, rng):
+    """morphology's Debug (M2b part 3), both tiers: `BoneScale { bone_id: BoneId(2), … }` and `Morphology { name: …,
+    bone_scales: [BoneScale { … }], height_factor: …, mass_factor: … }`."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        kind = "f32" if T.width == 32 else "f64"
+        for _ in range(12):
+            mo = mo_draw(T, rng, 3)
+            for sc in mo[1][:1]:
+                both(f"Debug<BoneScale{d}>", mo_scale_tokens(T, sc), mo_scale_value(sc, T.width))
+            both(f"Debug<Morphology{d}>", mo_tokens(T, mo),
+                 ("struct", "Morphology", [("name", ("str", rs.from_utf8_lossy(mo[0]))),
+                                           ("bone_scales", ("list", [mo_scale_value(sc, T.width) for sc in mo[1]])),
+                                           ("height_factor", (kind, mo[2])), ("mass_factor", (kind, mo[3]))]))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
-           ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows)]
+           ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
+           ("morphology", morphology_rows)]
 
 
 def outputs():

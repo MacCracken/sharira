@@ -77,6 +77,9 @@ include "src/pose.cyr"
 include "src/preset.cyr"
 include "src/allometry_data.cyr"
 include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
@@ -84,6 +87,7 @@ include "src/f64/skeleton.cyr"
 include "src/f64/joint.cyr"
 include "src/f64/pose.cyr"
 include "src/f64/allometry.cyr"
+include "src/f64/morphology.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -559,6 +563,13 @@ fn _par_json(fp, fl): i64 {
         if (tb == Err) { _par_got_err(vb); } else { _par_got_i(vb); }
         return 1;
     }
+    var mk = _par_motext_kind(fp, fl);
+    if (mk > 0) {
+        var rmo = 0;
+        if (mk > 100) { rmo = _par_motext64(sb, mk - 100, 0); } else { rmo = _par_motext32(sb, mk, 0); }
+        if ((mk % 100) % 2 == 0) { return rmo; }
+        return _par_text(sb, rmo);
+    }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 0) {
         var ra = 0;
@@ -625,6 +636,9 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     if (pk > 100) { return _par_ptext64(sb, pk - 100, alt); }
     if (pk > 0) { return _par_ptext32(sb, pk, alt); }
     if (_par_eq(fp, fl, "Debug<BodyPlan>") == 1) { return shar_body_plan_debug(sb, _par_in(0)); }
+    var mdk = _par_motext_kind(fp, fl);
+    if (mdk > 100) { return _par_motext64(sb, mdk - 100, alt); }
+    if (mdk > 0) { return _par_motext32(sb, mdk, alt); }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
     if (ak > 0) { return _par_altext32(sb, ak, alt); }
@@ -2907,6 +2921,392 @@ fn _par_altext_kind(fp, fl): i64 {
     return 0;
 }
 
+# ── morphology rows (M2b part 3: src/morphology.cyr and its generated twin) ──────────────────────
+
+# Appends a bone scale: its id and three scales.
+fn _par_msc32_out(sc: *SharBoneScale) {
+    _par_got_i(sc.bone_id);
+    var l: f32 = sc.length_scale;
+    var m: f32 = sc.mass_scale;
+    var w: f32 = sc.width_scale;
+    _par_got_g(load32(&l));
+    _par_got_g(load32(&m));
+    _par_got_g(load32(&w));
+    return 0;
+}
+
+# Builds the morphology whose inputs start at k (its name, its scale count, each scale's id and three scales, the two
+# factors) into m. Returns the index after it, or -1.
+fn _par_mo32_in(m: *SharMorphology, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var n = _par_in(k + 1);
+    var at = k + 2 + 4 * n;
+    var h: f32 = _par_in(at);
+    var mf: f32 = _par_in(at + 1);
+    var t, e = _shar_morphology_init(m, np, load64(&lw), h, mf);
+    if (t == Err) { return 0 - 1; }
+    var i = 0;
+    while (i < n) {
+        var sc: SharBoneScale;
+        var q = k + 2 + 4 * i;
+        sc.bone_id = _par_in(q);
+        var l: f32 = _par_in(q + 1);
+        var ms: f32 = _par_in(q + 2);
+        var w: f32 = _par_in(q + 3);
+        sc.length_scale = l;
+        sc.mass_scale = ms;
+        sc.width_scale = w;
+        var t2, e2 = shar_morphology_with_bone_scale(m, &sc);
+        if (t2 == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at + 2;
+}
+
+# Appends a morphology: its name, its scale count, each scale, the two factors.
+fn _par_mo32_out(m: *SharMorphology) {
+    _par_got_text(m.name, m.name_len);
+    var n = shar_morphology_bone_scale_count(m);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_msc32_out(shar_morphology_bone_scale_at(m, i));
+        i = i + 1;
+    }
+    var h: f32 = m.height_factor;
+    var mf: f32 = m.mass_factor;
+    _par_got_g(load32(&h));
+    _par_got_g(load32(&mf));
+    return 0;
+}
+
+# One f32-tier morphology row after its type (`BoneScale::` or `Morphology::`): fp, fl name the function.
+fn _par_mo32(fp, fl): i64 {
+    if (_par_eq(fp, fl, "BoneScale::identity") == 1) {
+        var sc: SharBoneScale;
+        shar_bone_scale_identity(&sc, _par_in(0));
+        _par_msc32_out(&sc);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "BoneScale::uniform") == 1) {
+        var su: SharBoneScale;
+        var s: f32 = _par_in(1);
+        shar_bone_scale_uniform(&su, _par_in(0), s);
+        _par_msc32_out(&su);
+        return 1;
+    }
+    var m: SharMorphology;
+    var made = 1;
+    if (_par_eq(fp, fl, "Morphology::identity") == 1) {
+        var t1, e1 = shar_morphology_identity(&m);
+    } else {
+        if (_par_eq(fp, fl, "Morphology::average") == 1) {
+            var t2, e2 = shar_morphology_average(&m);
+        } else {
+            if (_par_eq(fp, fl, "Morphology::heavy") == 1) {
+                var t3, e3 = shar_morphology_heavy(&m);
+            } else {
+                if (_par_eq(fp, fl, "Morphology::lean") == 1) {
+                    var t4, e4 = shar_morphology_lean(&m);
+                } else {
+                    if (_par_eq(fp, fl, "Morphology::tall") == 1) {
+                        var t5, e5 = shar_morphology_tall(&m);
+                    } else {
+                        if (_par_eq(fp, fl, "Morphology::compact") == 1) {
+                            var t6, e6 = shar_morphology_compact(&m);
+                        } else {
+                            made = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (made == 1) {
+        _par_mo32_out(&m);
+        shar_morphology_drop(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Morphology::random") == 1) {
+        var v: f32 = _par_in(1);
+        var t7, e7 = shar_morphology_random(&m, _par_in(0), v);
+        if (t7 == Err) { return 0 - 1; }
+        _par_mo32_out(&m);
+        shar_morphology_drop(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Morphology::apply") == 1) {
+        var s: SharSkeleton;
+        var k = _par_skel32(&s);
+        if (k < 0) { return 0 - 1; }
+        var k2 = _par_mo32_in(&m, k);
+        if (k2 != _par_in_n) { return 0 - 1; }
+        var o: SharSkeleton;
+        var t8, e8 = shar_apply_morphology(&o, &s, &m);
+        shar_skeleton_drop(&s);
+        shar_morphology_drop(&m);
+        if (t8 == Err) {
+            _par_got_err(e8);
+            return 1;
+        }
+        _par_skel32_out(&o);
+        shar_skeleton_drop(&o);
+        return 1;
+    }
+    return 0;
+}
+
+# One f32-tier morphology text row: which 1 / 2 a BoneScale's writer / reader, 3 / 4 a Morphology's, 5 / 6 their
+# Debug, in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_motext32(sb, which, alt): i64 {
+    if (which == 1 || which == 5) {
+        var sc: SharBoneScale;
+        sc.bone_id = _par_in(0);
+        var l: f32 = _par_in(1);
+        var ms: f32 = _par_in(2);
+        var w: f32 = _par_in(3);
+        sc.length_scale = l;
+        sc.mass_scale = ms;
+        sc.width_scale = w;
+        if (which == 1) { return shar_bone_scale_to_json(sb, &sc); }
+        return shar_bone_scale_debug(sb, &sc, alt, 0);
+    }
+    if (which == 3 || which == 6) {
+        var m: SharMorphology;
+        if (_par_mo32_in(&m, 0) != _par_in_n) { return 0 - 1; }
+        var r = 0;
+        if (which == 3) { r = shar_morphology_to_json(sb, &m); } else { r = shar_morphology_debug(sb, &m, alt, 0); }
+        shar_morphology_drop(&m);
+        return r;
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var rs: SharBoneScale;
+        var t, e = shar_bone_scale_from_json(dp, load64(&lw), &rs);
+        if (t == Err) { _par_got_err(e); } else { _par_msc32_out(&rs); }
+        return 1;
+    }
+    var rm: SharMorphology;
+    var t2, e2 = shar_morphology_from_json(dp, load64(&lw), &rm);
+    if (t2 == Err) {
+        _par_got_err(e2);
+        return 1;
+    }
+    _par_mo32_out(&rm);
+    shar_morphology_drop(&rm);
+    return 1;
+}
+
+# Appends a bone scale: its id and three scales.
+fn _par_msc64_out(sc: *Shar64BoneScale) {
+    _par_got_i(sc.bone_id);
+    var l: f64 = sc.length_scale;
+    var m: f64 = sc.mass_scale;
+    var w: f64 = sc.width_scale;
+    _par_got_f(load64(&l));
+    _par_got_f(load64(&m));
+    _par_got_f(load64(&w));
+    return 0;
+}
+
+# Builds the morphology whose inputs start at k (its name, its scale count, each scale's id and three scales, the two
+# factors) into m. Returns the index after it, or -1.
+fn _par_mo64_in(m: *Shar64Morphology, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var n = _par_in(k + 1);
+    var at = k + 2 + 4 * n;
+    var h: f64 = _par_in(at);
+    var mf: f64 = _par_in(at + 1);
+    var t, e = _shar64_morphology_init(m, np, load64(&lw), h, mf);
+    if (t == Err) { return 0 - 1; }
+    var i = 0;
+    while (i < n) {
+        var sc: Shar64BoneScale;
+        var q = k + 2 + 4 * i;
+        sc.bone_id = _par_in(q);
+        var l: f64 = _par_in(q + 1);
+        var ms: f64 = _par_in(q + 2);
+        var w: f64 = _par_in(q + 3);
+        sc.length_scale = l;
+        sc.mass_scale = ms;
+        sc.width_scale = w;
+        var t2, e2 = shar64_morphology_with_bone_scale(m, &sc);
+        if (t2 == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at + 2;
+}
+
+# Appends a morphology: its name, its scale count, each scale, the two factors.
+fn _par_mo64_out(m: *Shar64Morphology) {
+    _par_got_text(m.name, m.name_len);
+    var n = shar64_morphology_bone_scale_count(m);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_msc64_out(shar64_morphology_bone_scale_at(m, i));
+        i = i + 1;
+    }
+    var h: f64 = m.height_factor;
+    var mf: f64 = m.mass_factor;
+    _par_got_f(load64(&h));
+    _par_got_f(load64(&mf));
+    return 0;
+}
+
+# One f64-tier morphology row after its type (`BoneScale::` or `Morphology::`): fp, fl name the function.
+fn _par_mo64(fp, fl): i64 {
+    if (_par_eq(fp, fl, "BoneScale64::identity") == 1) {
+        var sc: Shar64BoneScale;
+        shar64_bone_scale_identity(&sc, _par_in(0));
+        _par_msc64_out(&sc);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "BoneScale64::uniform") == 1) {
+        var su: Shar64BoneScale;
+        var s: f64 = _par_in(1);
+        shar64_bone_scale_uniform(&su, _par_in(0), s);
+        _par_msc64_out(&su);
+        return 1;
+    }
+    var m: Shar64Morphology;
+    var made = 1;
+    if (_par_eq(fp, fl, "Morphology64::identity") == 1) {
+        var t1, e1 = shar64_morphology_identity(&m);
+    } else {
+        if (_par_eq(fp, fl, "Morphology64::average") == 1) {
+            var t2, e2 = shar64_morphology_average(&m);
+        } else {
+            if (_par_eq(fp, fl, "Morphology64::heavy") == 1) {
+                var t3, e3 = shar64_morphology_heavy(&m);
+            } else {
+                if (_par_eq(fp, fl, "Morphology64::lean") == 1) {
+                    var t4, e4 = shar64_morphology_lean(&m);
+                } else {
+                    if (_par_eq(fp, fl, "Morphology64::tall") == 1) {
+                        var t5, e5 = shar64_morphology_tall(&m);
+                    } else {
+                        if (_par_eq(fp, fl, "Morphology64::compact") == 1) {
+                            var t6, e6 = shar64_morphology_compact(&m);
+                        } else {
+                            made = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (made == 1) {
+        _par_mo64_out(&m);
+        shar64_morphology_drop(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Morphology64::random") == 1) {
+        var v: f64 = _par_in(1);
+        var t7, e7 = shar64_morphology_random(&m, _par_in(0), v);
+        if (t7 == Err) { return 0 - 1; }
+        _par_mo64_out(&m);
+        shar64_morphology_drop(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Morphology64::apply") == 1) {
+        var s: Shar64Skeleton;
+        var k = _par_skel64(&s);
+        if (k < 0) { return 0 - 1; }
+        var k2 = _par_mo64_in(&m, k);
+        if (k2 != _par_in_n) { return 0 - 1; }
+        var o: Shar64Skeleton;
+        var t8, e8 = shar64_apply_morphology(&o, &s, &m);
+        shar64_skeleton_drop(&s);
+        shar64_morphology_drop(&m);
+        if (t8 == Err) {
+            _par_got_err(e8);
+            return 1;
+        }
+        _par_skel64_out(&o);
+        shar64_skeleton_drop(&o);
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier morphology text row: which 1 / 2 a BoneScale's writer / reader, 3 / 4 a Morphology's, 5 / 6 their
+# Debug, in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_motext64(sb, which, alt): i64 {
+    if (which == 1 || which == 5) {
+        var sc: Shar64BoneScale;
+        sc.bone_id = _par_in(0);
+        var l: f64 = _par_in(1);
+        var ms: f64 = _par_in(2);
+        var w: f64 = _par_in(3);
+        sc.length_scale = l;
+        sc.mass_scale = ms;
+        sc.width_scale = w;
+        if (which == 1) { return shar64_bone_scale_to_json(sb, &sc); }
+        return shar64_bone_scale_debug(sb, &sc, alt, 0);
+    }
+    if (which == 3 || which == 6) {
+        var m: Shar64Morphology;
+        if (_par_mo64_in(&m, 0) != _par_in_n) { return 0 - 1; }
+        var r = 0;
+        if (which == 3) { r = shar64_morphology_to_json(sb, &m); } else { r = shar64_morphology_debug(sb, &m, alt, 0); }
+        shar64_morphology_drop(&m);
+        return r;
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var rs: Shar64BoneScale;
+        var t, e = shar64_bone_scale_from_json(dp, load64(&lw), &rs);
+        if (t == Err) { _par_got_err(e); } else { _par_msc64_out(&rs); }
+        return 1;
+    }
+    var rm: Shar64Morphology;
+    var t2, e2 = shar64_morphology_from_json(dp, load64(&lw), &rm);
+    if (t2 == Err) {
+        _par_got_err(e2);
+        return 1;
+    }
+    _par_mo64_out(&rm);
+    shar64_morphology_drop(&rm);
+    return 1;
+}
+
+# One `morphology` row, its events silenced as the skeleton rows' are.
+fn _par_morphology(fp, fl): i64 {
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = _par_mo32(fp, fl);
+    if (r == 0) { r = _par_mo64(fp, fl); }
+    sakshi_set_level(level);
+    return r;
+}
+
+# The morphology text row fp names: 1 / 2 BoneScale's writer / reader, 3 / 4 Morphology's, 5 / 6 their Debug, plus
+# 100 for the f64 tier's; 0 for another row.
+fn _par_motext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::BoneScale::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::BoneScale::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "json::Morphology::to_json") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::Morphology::from_json") == 1) { return 4; }
+    if (_par_eq(fp, fl, "Debug<BoneScale>") == 1) { return 5; }
+    if (_par_eq(fp, fl, "Debug<Morphology>") == 1) { return 6; }
+    if (_par_eq(fp, fl, "json::BoneScale64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::BoneScale64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "json::Morphology64::to_json") == 1) { return 103; }
+    if (_par_eq(fp, fl, "json::Morphology64::from_json") == 1) { return 104; }
+    if (_par_eq(fp, fl, "Debug<BoneScale64>") == 1) { return 105; }
+    if (_par_eq(fp, fl, "Debug<Morphology64>") == 1) { return 106; }
+    return 0;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -2929,6 +3329,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "pose") == 1) { return _par_pose(fp, fl); }
     if (_par_eq(mp, ml, "preset") == 1) { return _par_preset(fp, fl); }
     if (_par_eq(mp, ml, "allometry") == 1) { return _par_allometry(fp, fl); }
+    if (_par_eq(mp, ml, "morphology") == 1) { return _par_morphology(fp, fl); }
     return 0;
 }
 

@@ -37,10 +37,9 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
-PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry"]
+PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "morphology": "M2b",
     "kinematics": "M2c", "body": "M2c",
     "ik": "M3",
     "muscle": "M4", "fatigue": "M4", "bioenergetics": "M4",
@@ -67,6 +66,8 @@ TYPES = {
     "Pose": ("SharPose", "pose"),
     "BodyPlan": ("SharBodyPlan", "body_plan"),
     "AllometricParams": ("SharAllometricParams", "allometric_params"),
+    "BoneScale": ("SharBoneScale", "bone_scale"),
+    "Morphology": ("SharMorphology", "morphology"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.

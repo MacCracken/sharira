@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 58 ported; 11 at M2b, 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 69 ported; 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -24,13 +24,13 @@
 | `src/joint.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/kinematics.rs` | 9 | 0 | 0 | 0 | 0 | 9 (M2c) |
 | `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
-| `src/morphology.rs` | 11 | 0 | 0 | 0 | 0 | 11 (M2b) |
+| `src/morphology.rs` | 11 | 0 | 11 | 0 | 0 | — |
 | `src/muscle.rs` | 22 | 0 | 0 | 0 | 0 | 22 (M4) |
 | `src/pose.rs` | 8 | 0 | 8 | 0 | 0 | — |
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **58** | **0** | **0** | |
+| **Total** | **242** | **2** | **69** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -67,6 +67,17 @@
 | `src/joint.rs` `violation_zero_within_limits` | `tests/joint.tcyr` `violations` |
 | `src/logging.rs` `doc try_init` | `tests/logging.tcyr` `doc_try_init` |
 | `src/logging.rs` `repeated_init_does_not_panic` | `tests/logging.tcyr` `repeated_init_does_not_panic` |
+| `src/morphology.rs` `compact_shorter_bones` | `tests/morphology.tcyr` `builds` |
+| `src/morphology.rs` `heavy_increases_mass` | `tests/morphology.tcyr` `builds` |
+| `src/morphology.rs` `identity_preserves_skeleton` | `tests/morphology.tcyr` `identity_and_hierarchy` |
+| `src/morphology.rs` `lean_decreases_mass` | `tests/morphology.tcyr` `builds` |
+| `src/morphology.rs` `per_bone_override` | `tests/morphology.tcyr` `overrides` |
+| `src/morphology.rs` `preserves_hierarchy` | `tests/morphology.tcyr` `identity_and_hierarchy` |
+| `src/morphology.rs` `presets_have_names` | `tests/morphology.tcyr` `names_and_clone` |
+| `src/morphology.rs` `random_bounded` | `tests/morphology.tcyr` `randoms` |
+| `src/morphology.rs` `random_produces_variation` | `tests/morphology.tcyr` `randoms` |
+| `src/morphology.rs` `tall_increases_lengths` | `tests/morphology.tcyr` `builds` |
+| `src/morphology.rs` `zero_variance_is_identity` | `tests/morphology.tcyr` `randoms` |
 | `src/pose.rs` `auto_resize_on_set` | `tests/pose.tcyr` `joints` |
 | `src/pose.rs` `blend_endpoints` | `tests/pose.tcyr` `blending` |
 | `src/pose.rs` `blend_midpoint` | `tests/pose.tcyr` `blending` |

@@ -40,8 +40,20 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2a part 3: poses, `pose_blend_20` | done 2026-12-03: **M2a complete** |
 | M2b part 1: body plans and allometric parameters (the first f64 island) | done 2026-12-03 |
 | M2b part 2: `scale_skeleton`, `allometric_skeleton` (an exact `{:.N}` float printer for their names) | done 2026-12-03 |
-| M2b part 3: morphology, `apply_morphology_20` | next |
-| M2c–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M2b part 3: morphology, `apply_morphology_20` | done 2026-12-03: **M2b complete** |
+| M2c: kinematics and the body | next |
+| M3–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2b part 3, 2026-12-03** (`port-parity.md` §25), **M2b complete**:
+- **Morphology:** `SharBoneScale` (`uniform`, `identity`) and `SharMorphology` (an owner: its name and bone scales)
+  with the six presets (generated, `tall`'s `1.15 * 1.15 * 1.15` evaluated at each width), `with_bone_scale`, `clone`,
+  `random` (its u64 hash with Rust's wrapping and logical shift) and `apply_morphology`, JSON and Debug, both tiers.
+- **Rows:** 3,627, all ok on the first run (the corpus is 221,974); seven mutations fail 2,041. morphology.rs's 11
+  tests are ported (69 of 244); `tests/morphology.tcyr` 48 assertions per tier. `apply_morphology_20` runs at 11.0 µs
+  (f32), 14.9 µs (f64), against Rust's 764 ns: `add_bone`'s byte-loop copies again.
+- **M2b:** preset, allometry and morphology done; surface parity complete for all three; all 31 of M2b's Rust tests;
+  both bench twins.
+- **Gates:** every step exits 0 in 527 s (coverage 341 of 341).
 
 **M2b part 2, 2026-12-03** (`port-parity.md` §24):
 - **Skeletons:** `shar_scale_skeleton` and `shar_allometric_skeleton`, both tiers, 1.2.0's text line by line; each bone
@@ -461,8 +473,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2b part 3: morphology, both tiers: `BoneScale` (`uniform`, `identity`), `Morphology` (owned: a name and a list of
-bone scales) with its five presets, `with_bone_scale`, `random` (its seeded `u64` hash with Rust's wrapping and
-logical shifts) and `apply_morphology`, their JSON and Debug, morphology.rs's 11 tests and the `apply_morphology_20`
-twin. `tall`'s mass factor is the literal expression `1.15 * 1.15 * 1.15`, which the generator evaluates at each
-tier's width.
+M2c: kinematics and the body (the plan's M2c row): FK into a reused `WorldTransforms` with its sparse index, the
+world center of mass, and `Body` (update, cache invalidation through `pose_mut`, `constrain_pose`,
+`total_violation`), both tiers, with kinematics.rs's 9 and body.rs's 10 tests and the four bench twins (`fk_biped_20`,
+`fk_chain_100`, `body_update_20`, `world_center_of_mass_100`). It starts with the plan's split into parts.

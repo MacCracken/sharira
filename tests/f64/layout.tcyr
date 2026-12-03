@@ -25,6 +25,9 @@ include "src/f64/pose.cyr"
 include "src/preset.cyr"
 include "src/allometry_data.cyr"
 include "src/f64/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/f64/morphology.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -513,6 +516,57 @@ fn main() {
       "Shar64AllometricParams.metabolic_rate_exp at 120");
     assert_eq(_shar64_allometric_params_at(m_Shar64AllometricParams, 3), m_Shar64AllometricParams + 384,
       "_shar64_allometric_params_at(base, 3)");
+    assert_eq(sizeof(Shar64BoneScale), 32, "sizeof(Shar64BoneScale)");
+    var m_Shar64BoneScale = alloc(40);
+    var p_Shar64BoneScale: *Shar64BoneScale = _shar64_bone_scale_at(m_Shar64BoneScale, 0);
+    p_Shar64BoneScale.bone_id = 91;
+    assert_eq(load64(m_Shar64BoneScale + 0), 91, "Shar64BoneScale.bone_id at 0");
+    var vShar64BoneScale2: f64 = 2.5;
+    p_Shar64BoneScale.length_scale = vShar64BoneScale2;
+    var wShar64BoneScale2: f64 = 2.5;
+    assert_eq(load64(m_Shar64BoneScale + 8), load64(&wShar64BoneScale2), "Shar64BoneScale.length_scale at 8");
+    var vShar64BoneScale3: f64 = 3.5;
+    p_Shar64BoneScale.mass_scale = vShar64BoneScale3;
+    var wShar64BoneScale3: f64 = 3.5;
+    assert_eq(load64(m_Shar64BoneScale + 16), load64(&wShar64BoneScale3), "Shar64BoneScale.mass_scale at 16");
+    var vShar64BoneScale4: f64 = 4.5;
+    p_Shar64BoneScale.width_scale = vShar64BoneScale4;
+    var wShar64BoneScale4: f64 = 4.5;
+    assert_eq(load64(m_Shar64BoneScale + 24), load64(&wShar64BoneScale4), "Shar64BoneScale.width_scale at 24");
+    assert_eq(_shar64_bone_scale_at(m_Shar64BoneScale, 3), m_Shar64BoneScale + 96, "_shar64_bone_scale_at(base, 3)");
+    assert_eq(sizeof(Shar64Morphology), 88, "sizeof(Shar64Morphology)");
+    var m_Shar64Morphology = alloc(96);
+    var p_Shar64Morphology: *Shar64Morphology = _shar64_morphology_at(m_Shar64Morphology, 0);
+    p_Shar64Morphology.name = 91;
+    assert_eq(load64(m_Shar64Morphology + 0), 91, "Shar64Morphology.name at 0");
+    p_Shar64Morphology.name_len = 92;
+    assert_eq(load64(m_Shar64Morphology + 8), 92, "Shar64Morphology.name_len at 8");
+    p_Shar64Morphology.bone_scales.data = 93;
+    assert_eq(load64(m_Shar64Morphology + 16), 93, "Shar64Morphology.bone_scales.data at 16");
+    p_Shar64Morphology.bone_scales.len = 94;
+    assert_eq(load64(m_Shar64Morphology + 24), 94, "Shar64Morphology.bone_scales.len at 24");
+    p_Shar64Morphology.bone_scales.cap = 95;
+    assert_eq(load64(m_Shar64Morphology + 32), 95, "Shar64Morphology.bone_scales.cap at 32");
+    p_Shar64Morphology.bone_scales.stride = 96;
+    assert_eq(load64(m_Shar64Morphology + 40), 96, "Shar64Morphology.bone_scales.stride at 40");
+    p_Shar64Morphology.names.head = 97;
+    assert_eq(load64(m_Shar64Morphology + 48), 97, "Shar64Morphology.names.head at 48");
+    p_Shar64Morphology.names.used = 98;
+    assert_eq(load64(m_Shar64Morphology + 56), 98, "Shar64Morphology.names.used at 56");
+    p_Shar64Morphology.names.size = 99;
+    assert_eq(load64(m_Shar64Morphology + 64), 99, "Shar64Morphology.names.size at 64");
+    var vShar64Morphology10: f64 = 10.5;
+    p_Shar64Morphology.height_factor = vShar64Morphology10;
+    var wShar64Morphology10: f64 = 10.5;
+    assert_eq(load64(m_Shar64Morphology + 72), load64(&wShar64Morphology10), "Shar64Morphology.height_factor at 72");
+    var vShar64Morphology11: f64 = 11.5;
+    p_Shar64Morphology.mass_factor = vShar64Morphology11;
+    var wShar64Morphology11: f64 = 11.5;
+    assert_eq(load64(m_Shar64Morphology + 80), load64(&wShar64Morphology11), "Shar64Morphology.mass_factor at 80");
+    assert_eq(_shar64_morphology_bone_scales_at(m_Shar64Morphology), m_Shar64Morphology + 16,
+      "_shar64_morphology_bone_scales_at");
+    assert_eq(_shar64_morphology_names_at(m_Shar64Morphology), m_Shar64Morphology + 48, "_shar64_morphology_names_at");
+    assert_eq(_shar64_morphology_at(m_Shar64Morphology, 3), m_Shar64Morphology + 264, "_shar64_morphology_at(base, 3)");
     return assert_summary();
 }
 

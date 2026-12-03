@@ -34,6 +34,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **layout.py** (M2a part 2a): an array helper whose name is already a field helper's takes `_item_at`
   (`_shar_joint_limits_item_at`); no earlier name changes. `scripts/surface_parity.py` drops ported modules from its
   schedule.
+- **gen.py** (M2b part 3): preset data skips `Vec::new()` fields and evaluates a field written as an expression of
+  literals (`tall`'s `1.15 * 1.15 * 1.15`) at each width; `rustsrc.struct_fields` reads shorthand fields
+  (`Self { bone_id, … }`). The data files' headers gain a sentence; no constant changes.
 - **gen_f64.py** (M2b part 2): the hex-literal check needs a word boundary before `0x`, so a decimal's tail in a
   string (`"0.50x"`) is no longer read as a hex literal. Every generated file is unchanged.
 - **gen.py** (M2b part 1): a preset's float in a field Rust declares `f64` gets only its `SHAR64_…` constant, which
@@ -50,6 +53,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **morphology** (M2b part 3), both tiers.
+  - `SharBoneScale` (`uniform`, `identity`) and `SharMorphology`, an owner (its name and bone scales) with the six
+    presets, `with_bone_scale`, `clone`, `drop`, `random` (1.2.0's u64 hash, wrapping, with the logical shift) and
+    `shar_apply_morphology` (each bone by its first override or the global factors, its position by its parent's
+    length scale).
+  - JSON both ways and Debug.
+  - 3,627 rows, all ok on the first run; seven mutations fail 2,041. morphology.rs's 11 tests are ported. The
+    `apply_morphology_20` twin runs at 11.0 µs (f32), 14.9 µs (f64), against Rust's 764 ns.
+  - **M2b is complete.**
 - **allometry, skeletons** (M2b part 2), both tiers: `shar_scale_skeleton` (lengths and positions × factor, masses ×
   factor³, named `{name}_scaled_{factor:.2}x`) and `shar_allometric_skeleton` (a skeleton from a mass and a body plan,
   spine, head and three bones per limb, ids equal to indices, named `{plan:?}_{mass:.1}kg`; a plan that is no member

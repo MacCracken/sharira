@@ -9,7 +9,8 @@
 # scripts/gen_f64.py renames the first to the second. An enum variant: its member's value, one `const SHAR_…`.
 # A String: its text and length, `_SHAR_…` and `_SHAR_…_LEN`, borrowed by the record the preset writes. A
 # float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both
-# tiers read under that name.
+# tiers read under that name. A float the source writes as an expression of literals: its value at each
+# width, every literal and operation rounded there (rustsrc.eval_const).
 
 # Rust: sharira::joint::Joint::human_knee()
 var _SHAR_JOINT_HUMAN_KNEE_NAME = "knee";
