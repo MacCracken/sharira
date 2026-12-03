@@ -1309,8 +1309,85 @@ def json_str(text):
     return json.dumps(text, ensure_ascii=False)
 
 
+# ── debug (M1a part 4): Rust's `{:?}` of every float, and the derived layout of the shapes sharira's types hold ──
+
+def debug_rows():
+    """Rust's `{:?}` of every float the JSON rows write, at each precision (fmtf's f32 Debug form and src/debug.cyr's
+    f64 one), and the derived layout of the shapes sharira 1.2.0's types are made of, each row giving `{:?}` then
+    `{:#?}`: glam's `Vec3` and `Quat` (tuple structs, glam's own Debug), the `BoneId` newtype over an integer,
+    `[f32; 3]`, `Vec<f32>` and `Vec<Vec3>` (lists nested two deep), `Bone` itself (a newtype, a String, an
+    `Option<BoneId>`, two f32s, a Vec3 and a Quat), and the f64 tier's `DVec3` and `Vec<f64>`. jantu's rows and model
+    (rustsrc.debug_render), on sharira's shapes. Class A."""
+    m = g.Module("debug")
+    rng = Rng(0x64656267)  # "debg"
+    s32, r32 = json_floats32(rng)
+    s64, r64 = json_floats64(rng)
+    for b in s32 + r32:
+        m.row("f32::debug", "A", [g_bits(b)], [g.s(rs.debug_float(g.from_bits32(b), 32))])
+    for b in s64 + r64:
+        m.row("f64::debug", "A", [f_bits(b)], [g.s(rs.debug_float(g.from_bits(b), 64))])
+
+    def both(fn, ins, v):
+        m.row(fn, "A", ins, [g.s(rs.debug_render(v, False)), g.s(rs.debug_render(v, True))])
+
+    pool32 = s32 + r32
+    pool64 = s64 + r64
+
+    def pick32():
+        return pool32[rng.int(0, len(pool32) - 1)]
+
+    def pick64():
+        return pool64[rng.int(0, len(pool64) - 1)]
+
+    def f32s(bs):
+        return [("f32", g.from_bits32(b)) for b in bs]
+
+    fixed3 = [[0x3F800000, 0x40000000, 0x40400000], [0x00000000, 0x80000000, 0x3F000000],
+              [0x7FC00000, 0x7F800000, 0xFF800000], [0x33D6BF95, 0x5A0E1BCA, 0x00000001]]
+    for bs in fixed3 + [[pick32() for _ in range(3)] for _ in range(6)]:
+        both("Debug<Vec3>", [g_bits(b) for b in bs], ("tuple", "Vec3", f32s(bs)))
+    fixed4 = [[0x00000000, 0x00000000, 0x00000000, 0x3F800000], [0x3F3504F3, 0x00000000, 0x00000000, 0x3F3504F3],
+              [0x80000000, 0x7FC00000, 0x38D1B717, 0xBF800000]]
+    for bs in fixed4 + [[pick32() for _ in range(4)] for _ in range(5)]:
+        both("Debug<Quat>", [g_bits(b) for b in bs], ("tuple", "Quat", f32s(bs)))
+    for n in (0, 1, 7, 255, 65535):
+        both("Debug<BoneId>", [g.i(n)], ("tuple", "BoneId", [("int", n)]))
+    for _ in range(6):
+        bs = [pick32() for _ in range(3)]
+        both("Debug<[f32; 3]>", [g_bits(b) for b in bs], ("list", f32s(bs)))
+    for n in (0, 1, 2, 5, 12):
+        bs = [pick32() for _ in range(n)]
+        both("Debug<Vec<f32>>", [g_bits(b) for b in bs], ("list", f32s(bs)))
+    for k in (0, 1, 2, 3):
+        groups = [[pick32() for _ in range(3)] for _ in range(k)]
+        both("Debug<Vec<Vec3>>", [g_bits(b) for grp in groups for b in grp],
+             ("list", [("tuple", "Vec3", f32s(grp)) for grp in groups]))
+    names = [b"pelvis", b"", b"left_femur", b'say "hi"', b"tab\there\nnewline", "caf\u00e9 \U0001f600".encode(),
+             b"\x00\x01\x7f", b"a\x80b", "\u3164\uff9e".encode(), b"spine_3"]
+    parents = [-1, 0, 1, -1, 65535, 3, -1, 2, 7, 0]
+    for i, raw in enumerate(names):
+        idn = [0, 1, 2, 3, 4, 65535, 9, 10, 11, 12][i]
+        par = parents[i]
+        vals = [pick32() for _ in range(9)] if i >= 2 else [0x3E4CCCCD, 0x40A00000] + [0] * 3 + [0, 0, 0, 0x3F800000]
+        ins = [g.i(idn), g.sb(raw), g.i(par)] + [g_bits(b) for b in vals]
+        parent = ("unit", "None") if par < 0 else ("tuple", "Some", [("tuple", "BoneId", [("int", par)])])
+        both("Debug<Bone>", ins,
+             ("struct", "Bone", [("id", ("tuple", "BoneId", [("int", idn)])), ("name", ("str", rs.from_utf8_lossy(raw))),
+                                 ("parent", parent), ("length", ("f32", g.from_bits32(vals[0]))),
+                                 ("mass", ("f32", g.from_bits32(vals[1]))),
+                                 ("local_position", ("tuple", "Vec3", f32s(vals[2:5]))),
+                                 ("local_rotation", ("tuple", "Quat", f32s(vals[5:9])))]))
+    for bs in [[0x3FF0000000000000, 0x8000000000000000, 0x7FF8000000000000]] + [[pick64() for _ in range(3)]
+                                                                                for _ in range(5)]:
+        both("Debug<DVec3>", [f_bits(b) for b in bs], ("tuple", "DVec3", [("f64", g.from_bits(b)) for b in bs]))
+    for n in (0, 1, 3, 7):
+        bs = [pick64() for _ in range(n)]
+        both("Debug<Vec<f64>>", [f_bits(b) for b in bs], ("list", [("f64", g.from_bits(b)) for b in bs]))
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
-           ("json", json_rows)]
+           ("json", json_rows), ("debug", debug_rows)]
 
 
 def outputs():

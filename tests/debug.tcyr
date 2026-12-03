@@ -1,0 +1,184 @@
+# sharira — src/debug.cyr: the Debug primitives every type's writer is built from
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/debug.tsv pins the float forms (10,294 f32s, 15,130 f64s) and sharira's shapes in both forms against the
+# models debug_xcheck.py checks against rustc's recorded text. This suite covers what the rows can't: every helper on a
+# buffer too small (it returns the whole length and writes nothing past the room), the empty struct, tuple and list in
+# both forms, a value nested three deep, and the f64 form's bounds, read at the bit patterns either side.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+
+var _t_hdr[24];
+var _t_buf[512];
+
+# A builder over the 512-byte test buffer with room for cap bytes, the rest filled with 0xAA.
+fn sbuf(cap) {
+    var k = 0;
+    while (k < 512) {
+        store8(&_t_buf + k, 170);
+        k = k + 1;
+    }
+    return shar_sb_on(&_t_hdr, &_t_buf, cap);
+}
+
+# 1 when builder sb holds exactly the C string want.
+fn holds(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# 1 when nothing past byte cap of the test buffer was written.
+fn untouched_past(cap) {
+    var k = cap;
+    while (k < 512) {
+        if (load8(&_t_buf + k) != 170) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The f64 whose bits are b, as Debug writes it, into a fresh builder: 1 when the text is want.
+fn f64_is(b, want) {
+    var sb = sbuf(512);
+    var x: f64 = b;
+    _shar64_dbg_num(sb, x);
+    return holds(sb, want);
+}
+
+# The f64 form at its bounds: the f64 nearest 1e-4 is positional and the one below it exponential; 1e16 is exponential
+# and the one below it positional.
+fn f64_bounds() {
+    test_group("debug: the f64 form's bounds");
+    assert_eq(f64_is(0x3F1A36E2EB1C432D, "0.0001"), 1, "the f64 nearest 1e-4: positional");
+    assert_eq(f64_is(0x3F1A36E2EB1C432C, "9.999999999999999e-5"), 1, "the one below: exponential");
+    assert_eq(f64_is(0x4341C37937E08000, "1e16"), 1, "1e16: exponential");
+    assert_eq(f64_is(0x4341C37937E07FFF, "9999999999999998.0"), 1, "the one below: positional, with .0");
+    assert_eq(f64_is(0x8000000000000000, "-0.0"), 1, "-0.0");
+    assert_eq(f64_is(0xFFF8000000000000, "NaN"), 1, "a negative NaN has no sign");
+    assert_eq(f64_is(0xFFF0000000000000, "-inf"), 1, "-inf");
+    assert_eq(f64_is(0x0000000000000001, "5e-324"), 1, "the least subnormal");
+    assert_eq(f64_is(0x7FEFFFFFFFFFFFFF, "1.7976931348623157e308"), 1, "f64::MAX");
+    var sb = sbuf(512);
+    var x: f32 = f32_from(0.1);
+    _shar_dbg_num(sb, x);
+    assert_eq(holds(sb, "0.1"), 1, "an f32's own shortest digits");
+    sb = sbuf(512);
+    var big: f32 = f32_from(16777216.0);
+    _shar_dbg_num(sb, big);
+    assert_eq(holds(sb, "16777216.0"), 1, "2^24 keeps its .0");
+    return 0;
+}
+
+# A struct with no field is its bare name; a tuple with none too; an empty list is `[]` in both forms.
+fn empties() {
+    test_group("debug: empty structs, tuples and lists");
+    var a = 0;
+    while (a < 2) {
+        var sb = sbuf(512);
+        var w = _shar_dbg_text(sb, "Unit");
+        w = w + _shar_dbg_struct_end(sb, a, 0, 0);
+        assert_eq(holds(sb, "Unit"), 1, "a struct with no field");
+        assert_eq(w, 4, "its length");
+        sb = sbuf(512);
+        _shar_dbg_text(sb, "Empty");
+        _shar_dbg_tuple_end(sb, a, 0, 0);
+        assert_eq(holds(sb, "Empty"), 1, "a tuple with no field");
+        sb = sbuf(512);
+        var arr: f32[1];
+        _shar_dbg_nums(sb, a, 2, &arr, 0);
+        assert_eq(holds(sb, "[]"), 1, "an empty list, even nested");
+        a = a + 1;
+    }
+    return 0;
+}
+
+# Three levels: a struct holding a list of newtypes, alternate, each level indented by its own depth.
+fn nesting() {
+    test_group("debug: three levels deep");
+    var alt = 0;
+    while (alt < 2) {
+        var sb = sbuf(512);
+        var w = _shar_dbg_text(sb, "Limb");
+        w = w + _shar_dbg_field(sb, alt, 0, "angles", 1);
+        w = w + _shar_sb_byte(sb, 91);
+        var k = 0;
+        while (k < 2) {
+            var first = 0;
+            if (k == 0) { first = 1; }
+            w = w + _shar_dbg_item(sb, alt, 1, first);
+            var x: f32 = f32_from(0.25);
+            if (k == 1) { x = f32_from(-1.5); }
+            w = w + _shar_dbg_newtype(sb, alt, 2, "Activation", x);
+            w = w + _shar_dbg_next(sb, alt);
+            k = k + 1;
+        }
+        w = w + _shar_dbg_list_end(sb, alt, 1, 2);
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_field(sb, alt, 0, "alive", 0);
+        w = w + _shar_dbg_bool(sb, 1);
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_struct_end(sb, alt, 0, 2);
+        if (alt == 0) {
+            assert_eq(holds(sb, "Limb { angles: [Activation(0.25), Activation(-1.5)], alive: true }"), 1, "{:?}");
+        } else {
+            var want = "Limb {\n    angles: [\n        Activation(\n            0.25,\n        ),\n";
+            assert_eq(memeq(load64(sb), want, strlen(want)), 1, "{:#?}: each level four spaces deeper");
+            var tail = "        Activation(\n            -1.5,\n        ),\n    ],\n    alive: true,\n}";
+            assert_eq(memeq(load64(sb) + load64(sb + 8) - strlen(tail), tail, strlen(tail)), 1,
+              "{:#?}: and back out");
+        }
+        assert_eq(w, load64(sb + 8), "the lengths add up");
+        alt = alt + 1;
+    }
+    return 0;
+}
+
+# Every helper appends as far as the room allows, returns the whole length, and writes nothing past the room.
+fn cut() {
+    test_group("debug: helpers on a buffer too small");
+    var y: f64 = 0.12345678901234568;
+    var sb = sbuf(5);
+    assert_eq(_shar64_dbg_num(sb, y), 19, "the whole length of an f64's text");
+    assert_eq(load64(sb + 8), 5, "5 bytes written");
+    assert_eq(untouched_past(5), 1, "nothing past the room");
+    sb = sbuf(3);
+    var x: f32 = f32_from(0.5);
+    assert_eq(_shar_dbg_newtype(sb, 1, 1, "Activation", x), 30, "an alternate newtype's whole length");
+    assert_eq(untouched_past(3), 1, "nothing past the room");
+    sb = sbuf(7);
+    var arr: f32[3];
+    arr[0] = f32_from(1.0);
+    arr[1] = f32_from(2.0);
+    arr[2] = f32_from(3.0);
+    assert_eq(_shar_dbg_nums(sb, 0, 0, &arr, 3), 15, "[1.0, 2.0, 3.0]");
+    assert_eq(load64(sb + 8), 7, "cut at the room");
+    assert_eq(untouched_past(7), 1, "nothing past it");
+    sb = sbuf(0);
+    assert_eq(_shar_dbg_field(sb, 1, 2, "angle", 1), 22, "an alternate field's lead-in at depth 2");
+    assert_eq(untouched_past(0), 1, "nothing written");
+    return 0;
+}
+
+# Runs every group; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    f64_bounds();
+    empties();
+    nesting();
+    cut();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

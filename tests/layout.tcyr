@@ -12,6 +12,7 @@ include "src/error.cyr"
 include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
+include "src/debug.cyr"
 include "src/layout_data.cyr"
 
 # Checks every size, field offset and record address; returns the number of failed assertions.

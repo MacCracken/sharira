@@ -676,3 +676,53 @@ verdicts must be exclusive, and a number read as an f32 or f64 must write back t
 **The gates:** every step exits 0 in 303 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64 (61,908
 rows). The corpus is 3.2× part 2's, and wine and qemu replay it in full, so the run is longer. The first run failed
 the lint on one comment line of `tests/parity.tcyr`, rewrapped.
+
+## 12. M1a part 4: Debug's primitives (2026-12-02)
+
+**`src/debug.cyr`** (ADR 004 point 5): jantu's primitives (mastishk's before them), with sharira's names. Every
+`shar_<type>_debug(sb, p, alt, depth)` writer from M1b on is built from them:
+- **the floats:** `_shar_dbg_num` (an f32's `{:?}`, `fmtf`'s form) and `_shar64_dbg_num` (an f64's, through
+  `_shar_fmt_f64_debug`, which the vendored printer lacks; ledger L12);
+- **the layout:** core::fmt's struct, tuple and list builders, each value writing its own indentation from its depth,
+  which gives the same text as Rust's PadAdapter;
+- **composites:** float arrays and one-float newtypes, at each precision.
+
+Each helper writes into the caller's buffer, never grows it, and returns the whole length.
+
+**Rows** (`tests/golden/debug.tsv`, class A, 25,482, all ok on the first run):
+- `f32::debug` and `f64::debug`: 10,294 and 15,130 values (the JSON rows' sets).
+- 58 layout rows, each giving `{:?}` then `{:#?}`, on shapes sharira 1.2.0's types are made of:
+
+| Shape | Rows |
+|---|---|
+| glam's `Vec3` | 10 |
+| glam's `Quat` | 8 |
+| the `BoneId` newtype over an integer | 5 |
+| `[f32; 3]` | 6 |
+| `Vec<f32>` | 5 |
+| `Vec<Vec3>` | 4 |
+| the f64 tier's `DVec3` | 6 |
+| the f64 tier's `Vec<f64>` | 4 |
+| `Bone` itself | 10 |
+
+`Bone`'s rows combine a newtype, a String with every escaping branch, an `Option<BoneId>` (`None` and
+`Some(BoneId(n))`), two f32s, and a Vec3 and a Quat nested inside. The corpus is now 87,390 rows.
+
+**Against rustc** (`scripts/oracle/debug_xcheck.py`, jantu's, in the gates and CI). It runs the models over pravash's
+recordings of rustc's own `{:?}`: 2,565 f32s, 6,871 f64s, and 49 structs in both forms. It also runs them over selah's
+Display text of 12,030 floats. 0 differences.
+
+**`tests/debug.tcyr`** (34 assertions, jantu's; its synthetic shape is renamed with names of the same length, so every
+length assertion holds as written):
+- the f64 form's bounds at the bit patterns either side;
+- the empty struct, tuple and list in both forms;
+- a value nested three deep;
+- every helper on a buffer too small.
+
+The fuzz harness adds the two float Debug writers over random bit patterns and capacities.
+
+**M1a is complete.** The defaults and field offsets it lists are generated with their structs, from M1b.
+
+**The gates:** every step exits 0 in 319 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64 (87,390
+rows). The first run failed `gen_f64.py --check`: `src/debug.cyr` serves both tiers, as jantu's does, and had to join
+the transform's shared set.

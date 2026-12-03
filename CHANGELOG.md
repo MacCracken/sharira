@@ -23,6 +23,10 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   architecture overview and testing guide moved to `rust-old/docs/`.
 
 ### Added
+- **debug** (M1a part 4): `src/debug.cyr`, the primitives of Rust's derived Debug: the f32 and f64 `{:?}` and
+  core::fmt's struct, tuple and list layout, into caller buffers (ADR 004). 25,482 golden rows; `scripts/oracle/
+  debug_xcheck.py` checks the models against rustc's recorded text (0 differences); `tests/debug.tcyr`. M1a is
+  complete.
 - **json readers** (M1a part 3b): `src/json.cyr`'s pre-pass, document and readers: any number text to the nearest f32
   or f64, integers, bools, Strings, arrays, structs and variants by serde's derive rules (D6, ADR 004). 16,977 golden
   rows; `scripts/oracle/json_xcheck.py` checks the models against serde_json's recorded text and decisions (31,972

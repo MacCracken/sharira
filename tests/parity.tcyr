@@ -26,6 +26,9 @@
 # - `error` rows: src/error.cyr's message of each code (by Rust variant name), ShariraError's Display and Debug
 #   (`{:?}` and `{:#?}`) over texts in every escaping branch, and Rust's `{:?}` of a str (rustc's own escape set,
 #   src/str_debug_data.cyr), class A.
+# Added at M1a part 4:
+# - `debug` rows: Rust's `{:?}` of 10,294 f32 and 15,130 f64 values, and the derived layout (`{:?}` and `{:#?}`) of
+#   glam's Vec3 and Quat, BoneId, arrays, Vecs nested two deep, Bone, and the f64 tier's DVec3 and Vec<f64>, class A.
 # Added at M1a part 3a:
 # - `json` rows: serde_json's text of 10,294 f32 and 15,130 f64 values (src/fmtf.cyr through src/json.cyr's number
 #   writers), and the u64, bool and String writers, class A; from part 3b the readers: the f32 and f64 value of every
@@ -46,6 +49,7 @@ include "src/error.cyr"
 include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
+include "src/debug.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -342,6 +346,152 @@ fn _par_json(fp, fl): i64 {
     return _par_json_read(fp, fl);
 }
 
+# ── debug rows ──────────────────────────────────────────────────────────────────────
+
+# The inputs from k on, n of them, as consecutive binary32 (wide 0) or binary64 (wide 1) values in fresh memory.
+fn _par_dbg_floats(k, n, wide): i64 {
+    var size = 4;
+    if (wide == 1) { size = 8; }
+    var p = alloc(size * n + 8);
+    var i = 0;
+    while (i < n) {
+        if (wide == 1) { store64(p + 8 * i, _par_in(k + i)); } else { store32(p + 4 * i, _par_in(k + i)); }
+        i = i + 1;
+    }
+    return p;
+}
+
+# A tuple struct `name` of the n floats at p (binary32, or binary64 when wide is 1) at depth: glam's `Vec3(..)`,
+# `Quat(..)` and `DVec3(..)`, whose Debug is a `debug_tuple`.
+fn _par_dbg_tuple(sb, alt, depth, name, p, n, wide): i64 {
+    var w = _shar_dbg_text(sb, name);
+    var i = 0;
+    while (i < n) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_tfield(sb, alt, depth, first);
+        if (wide == 1) {
+            var y: f64 = load64(p + 8 * i);
+            w = w + _shar64_dbg_num(sb, y);
+        } else {
+            var x: f32 = load32(p + 4 * i);
+            w = w + _shar_dbg_num(sb, x);
+        }
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    return w + _shar_dbg_tuple_end(sb, alt, depth, n);
+}
+
+# `BoneId(n)` at depth.
+fn _par_dbg_bone_id(sb, alt, depth, n): i64 {
+    var w = _shar_dbg_text(sb, "BoneId");
+    w = w + _shar_dbg_tfield(sb, alt, depth, 1);
+    w = w + _shar_dbg_u64(sb, n);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
+}
+
+# A `Bone` at depth 0 from the inputs: its id, name (`s:`), parent (-1 for None), length, mass, local_position (3)
+# and local_rotation (4).
+fn _par_dbg_bone(sb, alt): i64 {
+    var lw[8];
+    var np = _par_in_bytes(1, &lw);
+    var p = _par_dbg_floats(3, 9, 0);
+    var w = _shar_dbg_text(sb, "Bone");
+    w = w + _shar_dbg_field(sb, alt, 0, "id", 1);
+    w = w + _par_dbg_bone_id(sb, alt, 1, _par_in(0));
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, 0, "name", 0);
+    w = w + _shar_debug_str(sb, np, load64(&lw));
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, 0, "parent", 0);
+    if (_par_in(2) < 0) {
+        w = w + _shar_dbg_text(sb, "None");
+    } else {
+        w = w + _shar_dbg_text(sb, "Some");
+        w = w + _shar_dbg_tfield(sb, alt, 1, 1);
+        w = w + _par_dbg_bone_id(sb, alt, 2, _par_in(2));
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_tuple_end(sb, alt, 1, 1);
+    }
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, 0, "length", 0);
+    var len: f32 = load32(p);
+    w = w + _shar_dbg_num(sb, len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, 0, "mass", 0);
+    var mass: f32 = load32(p + 4);
+    w = w + _shar_dbg_num(sb, mass);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, 0, "local_position", 0);
+    w = w + _par_dbg_tuple(sb, alt, 1, "Vec3", p + 8, 3, 0);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, 0, "local_rotation", 0);
+    w = w + _par_dbg_tuple(sb, alt, 1, "Quat", p + 20, 4, 0);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, 0, 7);
+}
+
+# Writes the layout row `fp` names, in the form alt, at depth 0. Returns its length, or -1 for no such row.
+fn _par_dbg_shape(fp, fl, sb, alt): i64 {
+    if (_par_eq(fp, fl, "Debug<Vec3>") == 1) {
+        return _par_dbg_tuple(sb, alt, 0, "Vec3", _par_dbg_floats(0, 3, 0), 3, 0);
+    }
+    if (_par_eq(fp, fl, "Debug<Quat>") == 1) {
+        return _par_dbg_tuple(sb, alt, 0, "Quat", _par_dbg_floats(0, 4, 0), 4, 0);
+    }
+    if (_par_eq(fp, fl, "Debug<DVec3>") == 1) {
+        return _par_dbg_tuple(sb, alt, 0, "DVec3", _par_dbg_floats(0, 3, 1), 3, 1);
+    }
+    if (_par_eq(fp, fl, "Debug<BoneId>") == 1) { return _par_dbg_bone_id(sb, alt, 0, _par_in(0)); }
+    if (_par_eq(fp, fl, "Debug<Bone>") == 1) { return _par_dbg_bone(sb, alt); }
+    if (_par_eq(fp, fl, "Debug<[f32; 3]>") == 1 || _par_eq(fp, fl, "Debug<Vec<f32>>") == 1) {
+        return _shar_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 0), _par_in_n);
+    }
+    if (_par_eq(fp, fl, "Debug<Vec<f64>>") == 1) {
+        return _shar64_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 1), _par_in_n);
+    }
+    if (_par_eq(fp, fl, "Debug<Vec<Vec3>>") == 1) {
+        var n = _par_in_n / 3;
+        var p = _par_dbg_floats(0, _par_in_n, 0);
+        var w = _shar_sb_byte(sb, 91);
+        var i = 0;
+        while (i < n) {
+            var first = 0;
+            if (i == 0) { first = 1; }
+            w = w + _shar_dbg_item(sb, alt, 0, first);
+            w = w + _par_dbg_tuple(sb, alt, 1, "Vec3", p + 12 * i, 3, 0);
+            w = w + _shar_dbg_next(sb, alt);
+            i = i + 1;
+        }
+        return w + _shar_dbg_list_end(sb, alt, 0, n);
+    }
+    return 0 - 1;
+}
+
+# One `debug` row (src/debug.cyr): a float's `{:?}`, or a shape's `{:?}` and `{:#?}`.
+fn _par_debug(fp, fl): i64 {
+    var hdr[24];
+    var buf[_PAR_TEXT_CAP];
+    var sb = shar_sb_on(&hdr, &buf, _PAR_TEXT_CAP);
+    if (_par_eq(fp, fl, "f32::debug") == 1) {
+        var x: f32 = _par_in(0);
+        return _par_text(sb, _shar_dbg_num(sb, x));
+    }
+    if (_par_eq(fp, fl, "f64::debug") == 1) {
+        var y: f64 = _par_in(0);
+        return _par_text(sb, _shar64_dbg_num(sb, y));
+    }
+    var w = _par_dbg_shape(fp, fl, sb, 0);
+    if (w < 0) { return 0; }
+    if (_par_text(sb, w) != 1) { return 0 - 1; }
+    var hdr2[24];
+    var buf2[_PAR_TEXT_CAP];
+    var sb2 = shar_sb_on(&hdr2, &buf2, _PAR_TEXT_CAP);
+    return _par_text(sb2, _par_dbg_shape(fp, fl, sb2, 1));
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -357,6 +507,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
+    if (_par_eq(mp, ml, "debug") == 1) { return _par_debug(fp, fl); }
     return 0;
 }
 

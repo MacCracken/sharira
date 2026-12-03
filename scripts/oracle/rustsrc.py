@@ -594,3 +594,50 @@ def debug_float(x, width):
     if lo <= abs(x) < hi:
         return sign + positional(d, k, True)
     return _exp_form(sign, d, k, False)
+
+
+# ── Rust's derived Debug layout (M1 part 4, D13) ──
+
+def _pad(text):
+    """core::fmt's PadAdapter: four spaces at the start of every line written through it."""
+    return "".join("    " + line for line in text.splitlines(keepends=True))
+
+
+def debug_render(v, alt):
+    """Rust's derived `{:?}` (alt False) or `{:#?}` (alt True) of a value described as a tuple (mastishk's model, with
+    both float widths): ("f32", x), ("f64", x), ("int", n), ("bool", b), ("str", text), ("unit", name),
+    ("struct", name, [(field, value)]), ("tuple", name, [value]) (a tuple struct or variant), ("list", [value]).
+    Written the way core::fmt's DebugStruct, DebugTuple and DebugList write, nesting through the PadAdapter."""
+    kind = v[0]
+    if kind == "f32":
+        return debug_float(v[1], 32)
+    if kind == "f64":
+        return debug_float(v[1], 64)
+    if kind == "int":
+        return str(v[1])
+    if kind == "bool":
+        return "true" if v[1] else "false"
+    if kind == "str":
+        return debug_str(v[1])
+    if kind == "unit":
+        return v[1]
+    if kind == "struct":
+        name, fields = v[1], v[2]
+        if not fields:
+            return name
+        if alt:
+            return name + " {\n" + "".join(_pad(f"{k}: {debug_render(x, alt)},\n") for k, x in fields) + "}"
+        return name + " { " + ", ".join(f"{k}: {debug_render(x, alt)}" for k, x in fields) + " }"
+    if kind == "tuple":
+        name, items = v[1], v[2]
+        if not items:
+            return name
+        if alt:
+            return name + "(\n" + "".join(_pad(debug_render(x, alt) + ",\n") for x in items) + ")"
+        return name + "(" + ", ".join(debug_render(x, alt) for x in items) + ")"
+    if kind == "list":
+        items = v[1]
+        if alt and items:
+            return "[\n" + "".join(_pad(debug_render(x, alt) + ",\n") for x in items) + "]"
+        return "[" + ", ".join(debug_render(x, alt) for x in items) + "]"
+    raise ValueError(f"debug_render: {kind}")

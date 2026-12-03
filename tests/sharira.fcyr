@@ -5,7 +5,8 @@
 # insertions, deletions, truncations, case flips). M1a part 2: SHARIRA_LOG, which comes from the environment, and the
 # text writers that read a caller's bytes (Rust's Display and `{:?}` of a String, ShariraError's Display and Debug).
 # M1a part 3b: the JSON readers (src/json.cyr's pre-pass, document and readers), each input opened as a document and
-# read as every kind. Skeleton building from arbitrary bone tables and the soorat builders join with their modules.
+# read as every kind. M1a part 4: the float Debug writers. Skeleton building from arbitrary bone tables and the soorat
+# builders join with their modules.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -17,6 +18,7 @@ include "src/error.cyr"
 include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
+include "src/debug.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
@@ -220,6 +222,28 @@ fn fuzz_json(data, len) {
     return 0;
 }
 
+# The float Debug writers on one input: its first 4 and 8 bytes as an f32's and an f64's bits (zeros past its end),
+# into a builder of random capacity: each writes min(its length, the room), nothing past the room, and never more than
+# the 24 bytes the longest form takes.
+fn fuzz_debug(data, len) {
+    var bits = 0;
+    var k = 0;
+    while (k < 8 && k < len) {
+        bits = bits | (load8(data + k) << (8 * k));
+        k = k + 1;
+    }
+    var cap = fz_below(33);
+    var sb = fz_out(cap);
+    var x: f32 = bits & 0xFFFFFFFF;
+    var w = _shar_dbg_num(sb, x);
+    if (w < 1 || w > 24 || fz_fits(sb, cap, w) == 0) { _fz_bad = _fz_bad + 1; }
+    sb = fz_out(cap);
+    var y: f64 = bits;
+    w = _shar64_dbg_num(sb, y);
+    if (w < 1 || w > 24 || fz_fits(sb, cap, w) == 0) { _fz_bad = _fz_bad + 1; }
+    return 0;
+}
+
 # Runs 50,000 inputs; 0 when every reader and writer kept its contract.
 fn main() {
     alloc_init();
@@ -275,6 +299,7 @@ fn main() {
         fuzz_main(buf, n);
         fuzz_text(buf, n);
         fuzz_json(buf, n);
+        fuzz_debug(buf, n);
         i = i + 1;
     }
     if (_fz_bad != 0) {

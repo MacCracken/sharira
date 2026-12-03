@@ -56,5 +56,6 @@ modules = [
     "src/fmtf.cyr",
     "src/logging.cyr",
     "src/json.cyr",
+    "src/debug.cyr",
     "src/layout_data.cyr",
 ]

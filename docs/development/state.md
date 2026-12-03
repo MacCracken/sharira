@@ -27,8 +27,18 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M1a part 2: logging, `SHARIRA_LOG`, fuzz | done 2026-12-02 |
 | M1a part 3a: `fmtf`, the JSON writers, the float event fields | done 2026-12-02 |
 | M1a part 3b: the JSON readers, probe P7, the JSON fuzz | done 2026-12-02 |
-| M1a part 4: Debug's primitives | next |
+| M1a part 4: Debug's primitives | done 2026-12-02: **M1a complete** |
+| M1b The vector layer | next |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1a part 4, 2026-12-02** (`port-parity.md` §12) — **M1a complete**:
+- **`src/debug.cyr`:** jantu's Debug primitives: the f32 and f64 `{:?}` (the f64 form beside the vendored printer,
+  ledger L12), and core::fmt's struct, tuple and list layout, each value writing its own indentation.
+- **Rows:** 25,482 (the float forms, and 58 layout rows on Vec3, Quat, BoneId, arrays, nested Vecs, `Bone`, DVec3),
+  all ok on the first run; the corpus is 87,390 rows.
+- **`debug_xcheck.py`:** the models against rustc's recorded Debug and Display (pravash's and selah's): 0
+  differences.
+- **Tests and fuzz:** `tests/debug.tcyr` (34 assertions); the float Debug writers in the fuzz harness.
 
 **M1a part 3b, 2026-12-02** (`port-parity.md` §11):
 - **`src/json.cyr`, the readers:** jantu's (pramana's pre-pass and document, mastishk's and rasayan's readers,
@@ -259,8 +269,8 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 ## Tests
 
-The smoke suite has 2 assertions, `tests/error.tcyr` 73, `tests/logging.tcyr` 95, `tests/json.tcyr` 135, the layout test 5,
-and the parity harness replays 61,908 golden rows; the fuzz harness runs 50,000 inputs. The Rust test ledger
+The smoke suite has 2 assertions, `tests/error.tcyr` 73, `tests/logging.tcyr` 95, `tests/json.tcyr` 135, `tests/debug.tcyr` 34, the layout test 5,
+and the parity harness replays 87,390 golden rows; the fuzz harness runs 50,000 inputs. The Rust test ledger
 (`docs/development/rust-test-ledger.md`, generated) stands at 3 of 244 (236 unit, 6 integration, 2 doc): M1a's three.
 
 ## Dependencies
@@ -279,8 +289,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1a's remaining parts (port plan §7):
-- **part 4:** Debug's primitives (an f32's `{:?}`, the `{:#?}` layout), after jantu lands its own;
-- the generated defaults and field offsets arrive with the first structs (M1b).
-The first f32 module brings P11 (the f64 transform on a real module). At M1b, P4 checks the vector layer against
-`glam.py`, and the `f32v4` column product is measured as a bit-identical speedup (port plan §3.4).
+M1b, the vector layer (port plan §7): `src/vecmath.cyr`, the ~25 glam operations 1.2.0 calls in glam 0.29.3's
+scalar order, by pointer with out pointers (D15, D16); `SharVec2` / `SharVec3` / `SharQuat` / `SharMat3` /
+`SharMat4` with their JSON shapes and Debug; probe P4 (10⁶ rows per operation against `glam.py`); the `f32v4` column
+product measured as a bit-identical speedup (port plan §3.4). The first f32 module brings P11 (the f64 transform on a
+real module).

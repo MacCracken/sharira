@@ -1,0 +1,289 @@
+# debug.cyr — Rust's derived `Debug` text, `{:?}` and `{:#?}` (D13, ADR 004 point 5): the primitives every
+# `shar_<type>_debug(sb, p, alternate, depth)` writes with, from M2. Shared by both tiers (scripts/gen_f64.py never
+# transforms it): the float helpers come in pairs, `_shar_dbg_num` / `_shar64_dbg_num` and the others below, so the
+# transform of an f32 writer is a rename; every other helper is precision-free. jantu's src/debug.cyr (mastishk's,
+# its D11, before it), with sharira's names: the caller-buffer contract and both float widths.
+#
+# ── the contract ──
+# As src/json.cyr's writers: each appends to a builder on the caller's buffer (shar_sb_on) as far as its capacity
+# allows, never grows it, and returns the bytes the whole text takes; a type's writer sums them, and a sum above the
+# room means the text was cut. Nothing allocates. `alt` is 1 for `{:#?}`; `depth` is the nesting level of the value
+# being written (0 at the top).
+#
+# ── the layout ──
+# Rust's derive writes through core::fmt's builders, and these helpers follow them step by step:
+# - a struct (`DebugStruct`): `Name { a: 1.0, b: 2.0 }`; alternate, `Name {`, then each field on its own line,
+#   `    a: 1.0,`, then `}`; with no field, `Name`;
+# - a tuple struct or variant (`DebugTuple`): `Name(1.0, 2.0)`; alternate, `Name(`, each field on its own line followed
+#   by `,`, then `)`;
+# - an array or a Vec (`DebugList`): `[1.0, 2.0]`; alternate, `[`, each entry on its own line followed by `,`, then
+#   `]`; empty, `[]` in both forms.
+# Rust indents a nested value through its PadAdapter: four spaces at the start of every line the value writes. A value
+# at depth d writes its own lines' indentation instead, 4·(d + 1) spaces before a field or entry and 4·d before its
+# closing bracket, which is the same text. Strings and floats never write a newline (a string's is escaped), so only
+# these helpers do.
+#
+# ── the scalars ──
+# An f32 (f64) as Rust's `{:?}` writes it: the shortest digits that read back to it at its own precision (an exact
+# tie rounds up), positional with at least one fraction digit while 1e-4 ≤ |x| < 1e16 (the bounds as values of the
+# float's own type) or x is 0, else `d.ddde<k>` with no `+`; `NaN`, `inf`, `-inf`. An integer in decimal, unsigned; a
+# bool as `true` / `false`; a String as `{:?}` writes it (_shar_debug_str, src/error.cyr); a unit variant as its name.
+#
+# UPSTREAM(L12): cyrius:docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md
+#   `_shar_fmt_f64_debug` (beside the vendored printer, which has an f32 Debug form only) goes with src/fmtf.cyr once
+#   the stdlib prints the shortest digits in Rust's forms; parity: the debug rows unchanged
+
+# The room a float's Debug text needs: 24 bytes at most (`-2.2250738585072014e-308`; 23 for the longest positional
+# form, `-0.00012345678901234567`).
+const _SHAR_DBG_NUM_MAX = 32;
+
+# Appends x as Rust's `{:?}` writes an f64 (core's float_to_general_debug), onto a builder that has room for
+# _SHAR_DBG_NUM_MAX bytes: the f64 counterpart of src/fmtf.cyr's `_shar_fmt_f32_debug`, on its digits and layout.
+fn _shar_fmt_f64_debug(sb, x: f64): i64 {
+    var bits = _shar_f64_bits(x);
+    var mag = bits & 0x7FFFFFFFFFFFFFFF;
+    if (mag > 0x7FF0000000000000) {
+        str_builder_add_cstr(sb, "NaN");
+        return 0;
+    }
+    if (bits < 0) { str_builder_putc(sb, 45); }
+    if (mag == 0x7FF0000000000000) {
+        str_builder_add_cstr(sb, "inf");
+        return 0;
+    }
+    if (mag == 0) {
+        str_builder_add_cstr(sb, "0.0");
+        return 0;
+    }
+    var digits[24];
+    var n, k = _shar_f64_digits(mag, &digits, 0);
+    # 0x3F1A36E2EB1C432D is the f64 nearest 1e-4, and 0x4341C37937E08000 is 1e16: the bounds Rust compares against.
+    if (mag >= 0x3F1A36E2EB1C432D && mag < 0x4341C37937E08000) { return _shar_sb_positional(sb, &digits, n, k, 1); }
+    str_builder_putc(sb, load8(&digits));
+    if (n > 1) {
+        str_builder_putc(sb, 46);
+        _shar_sb_bytes(sb, &digits + 1, n - 1);
+    }
+    str_builder_putc(sb, 101);
+    str_builder_add_int(sb, k - 1);
+    return 0;
+}
+
+# ── scalars ──
+
+# Appends x as `{:?}` writes an f32. Returns its length. The f32 tier's float writer.
+fn _shar_dbg_num(sb, x: f32): i64 {
+    var hdr[24];
+    var buf[_SHAR_DBG_NUM_MAX];
+    var t = shar_sb_on(&hdr, &buf, _SHAR_DBG_NUM_MAX);
+    _shar_fmt_f32_debug(t, x);
+    return _shar_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends x as `{:?}` writes an f64. Returns its length. The f64 tier's float writer.
+fn _shar64_dbg_num(sb, x: f64): i64 {
+    var hdr[24];
+    var buf[_SHAR_DBG_NUM_MAX];
+    var t = shar_sb_on(&hdr, &buf, _SHAR_DBG_NUM_MAX);
+    _shar_fmt_f64_debug(t, x);
+    return _shar_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends the word n as `{:?}` writes a u32, u64 or usize: unsigned decimal. Returns its length.
+fn _shar_dbg_u64(sb, n): i64 {
+    return _shar_jw_u64(sb, n);
+}
+
+# Appends `true` when b is nonzero, else `false`. Returns its length.
+fn _shar_dbg_bool(sb, b): i64 {
+    return _shar_jw_bool(sb, b);
+}
+
+# Appends the C string s as it is: a type's name, a unit variant, a field's name. Returns its length.
+fn _shar_dbg_text(sb, s): i64 {
+    return _shar_sb_cstr(sb, s);
+}
+
+# Appends 4·depth spaces. Returns their count.
+fn _shar_dbg_indent(sb, depth): i64 {
+    var w = 0;
+    var k = 0;
+    while (k < 4 * depth) {
+        w = w + _shar_sb_byte(sb, 32);
+        k = k + 1;
+    }
+    return w;
+}
+
+# ── structs (DebugStruct) ──
+
+# Before a struct's field `name` (a C string) at depth (the struct's, whose name is written first): ` { name: ` for the
+# first field and `, name: ` after, or, alternate, ` {` and a newline for the first, then 4·(depth + 1) spaces and
+# `name: `. Returns its length.
+fn _shar_dbg_field(sb, alt, depth, name, first): i64 {
+    var w = 0;
+    if (alt == 1) {
+        if (first == 1) { w = _shar_sb_cstr(sb, " {\n"); }
+        w = w + _shar_dbg_indent(sb, depth + 1);
+    } elif (first == 1) {
+        w = _shar_sb_cstr(sb, " { ");
+    } else {
+        w = _shar_sb_cstr(sb, ", ");
+    }
+    w = w + _shar_sb_cstr(sb, name);
+    return w + _shar_sb_cstr(sb, ": ");
+}
+
+# After a field's or an entry's value: alternate, `,` and a newline; otherwise nothing. Returns its length.
+fn _shar_dbg_next(sb, alt): i64 {
+    if (alt == 1) { return _shar_sb_cstr(sb, ",\n"); }
+    return 0;
+}
+
+# A struct's end after its n fields: nothing for none (Rust writes the bare name), ` }`, or, alternate, 4·depth
+# spaces and `}`. Returns its length.
+fn _shar_dbg_struct_end(sb, alt, depth, n): i64 {
+    if (n == 0) { return 0; }
+    if (alt == 1) { return _shar_dbg_indent(sb, depth) + _shar_sb_byte(sb, 125); }
+    return _shar_sb_cstr(sb, " }");
+}
+
+# ── tuple structs and tuple variants (DebugTuple) ──
+
+# Before a tuple's field at depth (the tuple's, whose name is written first): `(` for the first and `, ` after, or,
+# alternate, `(` and a newline for the first, then 4·(depth + 1) spaces. Returns its length.
+fn _shar_dbg_tfield(sb, alt, depth, first): i64 {
+    if (alt == 1) {
+        var w = 0;
+        if (first == 1) { w = _shar_sb_cstr(sb, "(\n"); }
+        return w + _shar_dbg_indent(sb, depth + 1);
+    }
+    if (first == 1) { return _shar_sb_byte(sb, 40); }
+    return _shar_sb_cstr(sb, ", ");
+}
+
+# A tuple's end after its n fields: nothing for none, `)`, or, alternate, 4·depth spaces and `)`. Returns its length.
+fn _shar_dbg_tuple_end(sb, alt, depth, n): i64 {
+    if (n == 0) { return 0; }
+    if (alt == 1) { return _shar_dbg_indent(sb, depth) + _shar_sb_byte(sb, 41); }
+    return _shar_sb_byte(sb, 41);
+}
+
+# ── arrays and Vecs (DebugList) ──
+
+# Before a list's entry at depth (the list's; it opened with `[`): `, ` before every entry but the first, or,
+# alternate, a newline before the first, then 4·(depth + 1) spaces. Returns its length.
+fn _shar_dbg_item(sb, alt, depth, first): i64 {
+    if (alt == 1) {
+        var w = 0;
+        if (first == 1) { w = _shar_sb_byte(sb, 10); }
+        return w + _shar_dbg_indent(sb, depth + 1);
+    }
+    if (first == 1) { return 0; }
+    return _shar_sb_cstr(sb, ", ");
+}
+
+# A list's end after its n entries: `]`, or, alternate with entries, 4·depth spaces and `]`. Returns its length.
+fn _shar_dbg_list_end(sb, alt, depth, n): i64 {
+    if (alt == 1 && n > 0) { return _shar_dbg_indent(sb, depth) + _shar_sb_byte(sb, 93); }
+    return _shar_sb_byte(sb, 93);
+}
+
+# ── composites ──
+
+# Appends the n f32 values at p (a `[f32; N]`, consecutive fields, or a Vec<f32>'s elements) at depth as `{:?}` writes
+# them. Returns its length.
+fn _shar_dbg_nums(sb, alt, depth, p, n): i64 {
+    var w = _shar_sb_byte(sb, 91);
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth, first);
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_dbg_num(sb, x);
+        w = w + _shar_dbg_next(sb, alt);
+        k = k + 1;
+    }
+    return w + _shar_dbg_list_end(sb, alt, depth, n);
+}
+
+# The f64 twin of _shar_dbg_nums: the n f64 values at p. Returns its length.
+fn _shar64_dbg_nums(sb, alt, depth, p, n): i64 {
+    var w = _shar_sb_byte(sb, 91);
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth, first);
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_dbg_num(sb, x);
+        w = w + _shar_dbg_next(sb, alt);
+        k = k + 1;
+    }
+    return w + _shar_dbg_list_end(sb, alt, depth, n);
+}
+
+# Appends a tuple struct of one f32 named `name` at depth (jantu's `DriveLevel(0.5)`; alternate, the value on its own
+# line). Returns its length.
+fn _shar_dbg_newtype(sb, alt, depth, name, x: f32): i64 {
+    var w = _shar_sb_cstr(sb, name);
+    w = w + _shar_dbg_tfield(sb, alt, depth, 1);
+    w = w + _shar_dbg_num(sb, x);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
+}
+
+# The f64 twin of _shar_dbg_newtype. Returns its length.
+fn _shar64_dbg_newtype(sb, alt, depth, name, x: f64): i64 {
+    var w = _shar_sb_cstr(sb, name);
+    w = w + _shar_dbg_tfield(sb, alt, depth, 1);
+    w = w + _shar64_dbg_num(sb, x);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
+}
+
+# Appends unit variant k of an enum whose n variants are the NUL-separated names, as Debug writes it: its name, in
+# both forms. Returns its length; -1, writing nothing, for a value that is no variant.
+fn _shar_dbg_variant(sb, names, n, k): i64 {
+    var name = _shar_name_at(names, n, k);
+    if (name == 0) { return 0 - 1; }
+    return _shar_sb_cstr(sb, name);
+}
+
+# Appends a struct named `name` of n f32 fields, consecutive at p (the struct itself), named by the NUL-separated
+# names, at depth, as the derive writes it: `StressState { acute: 0.5, … }`. Returns its length.
+fn _shar_dbg_fields(sb, alt, depth, name, p, n, names): i64 {
+    var w = _shar_sb_cstr(sb, name);
+    var fname = names;
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_dbg_field(sb, alt, depth, fname, first);
+        var x: f32 = load32(p + 4 * k);
+        w = w + _shar_dbg_num(sb, x);
+        w = w + _shar_dbg_next(sb, alt);
+        fname = fname + strlen(fname) + 1;
+        k = k + 1;
+    }
+    return w + _shar_dbg_struct_end(sb, alt, depth, n);
+}
+
+# The f64 twin of _shar_dbg_fields: n f64 fields at p. Returns its length.
+fn _shar64_dbg_fields(sb, alt, depth, name, p, n, names): i64 {
+    var w = _shar_sb_cstr(sb, name);
+    var fname = names;
+    var k = 0;
+    while (k < n) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _shar_dbg_field(sb, alt, depth, fname, first);
+        var x: f64 = load64(p + 8 * k);
+        w = w + _shar64_dbg_num(sb, x);
+        w = w + _shar_dbg_next(sb, alt);
+        fname = fname + strlen(fname) + 1;
+        k = k + 1;
+    }
+    return w + _shar_dbg_struct_end(sb, alt, depth, n);
+}
