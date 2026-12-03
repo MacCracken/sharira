@@ -1737,6 +1737,7 @@ def debug_rows():
     allometry_debug_rows(both, Rng(0x616C6462))  # "aldb"
     fixed_rows(m, Rng(0x66697864), pool32, pool64)  # "fixd"
     morphology_debug_rows(both, Rng(0x6D6F6462))  # "modb"
+    kinematics_debug_rows(both, Rng(0x6B696462))  # "kidb"
     return m
 
 
@@ -3690,10 +3691,219 @@ def morphology_debug_rows(both, rng):
                                            ("height_factor", (kind, mo[2])), ("mass_factor", (kind, mo[3]))]))
 
 
+# ── kinematics (M2c part 1): rust-old/src/kinematics.rs, transcribed ──
+# World transforms are (matrices, index): each matrix glam's column tuple, the index a list of slots or NO_SLOT.
+
+NO_SLOT = 4294967295
+
+
+def fk_model(P, bones, pose, root_pos, root_rot):
+    """`forward_kinematics` (kinematics.rs:96): the root matrix from the root rotation and position; per bone in
+    storage order, its parent's world matrix when the parent's id has a slot already (else the root's), times
+    `from_rotation_translation(local_rotation * pose rotation, local_position)`; the index starts as bones.len() slots
+    of NO_SLOT and grows to an id past it, and a repeated id takes its latest bone's slot."""
+    matrices, index = [], [NO_SLOT] * len(bones)
+    root_mat = gl.mat4_from_rotation_translation(P, root_rot, root_pos)
+    for b in bones:
+        pm = root_mat
+        if b[2] is not None and b[2] < len(index) and index[b[2]] != NO_SLOT:
+            pm = matrices[index[b[2]]]
+        combined = gl.quat_mul_quat(P, b[6], pose_get(pose, b[0]))
+        local = gl.mat4_from_rotation_translation(P, combined, b[5])
+        if b[0] >= len(index):
+            index += [NO_SLOT] * (b[0] + 1 - len(index))
+        index[b[0]] = len(matrices)
+        matrices.append(gl.mat4_mul_mat4(P, pm, local))
+    return matrices, index
+
+
+def wt_slot(wt, bid):
+    index = wt[1]
+    return index[bid] if 0 <= bid < len(index) and index[bid] != NO_SLOT else None
+
+
+def wt_position(wt, bid):
+    """`WorldTransforms::position`: column 3's xyz of the bone's matrix, or None."""
+    k = wt_slot(wt, bid)
+    return None if k is None else gl.vec4_truncate(wt[0][k][3])
+
+
+def wt_rotation(P, wt, bid):
+    """`WorldTransforms::rotation`: columns 0 … 2, each truncated and normalized, as a Mat3, to a quaternion."""
+    k = wt_slot(wt, bid)
+    if k is None:
+        return None
+    m = wt[0][k]
+    return gl.quat_from_mat3(P, gl.mat3_from_cols(*(gl.vec3_normalize(P, gl.vec4_truncate(m[i])) for i in range(3))))
+
+
+def world_com_model(T, P, bones, wt):
+    """`world_center_of_mass` (kinematics.rs:146): mass-weighted positions over the total mass, both sums from +0 in
+    storage order; zipped with the matrices when there are as many as bones, else through position lookups (a bone
+    with no transform skipped); the zero vector when the total is not positive."""
+    total, w = 0.0, (0.0, 0.0, 0.0)
+    if len(wt[0]) == len(bones):
+        pairs = [(b[4], gl.vec4_truncate(m[3])) for b, m in zip(bones, wt[0])]
+    else:
+        pairs = [(b[4], wt_position(wt, b[0])) for b in bones]
+    for mass, pos in pairs:
+        if pos is None:
+            continue
+        w = gl.vec3_add(P, w, gl.vec3_scale(P, pos, mass))
+        total = T.rnd(total + mass)
+    return gl.vec3_div(P, w, total) if total > 0 else (0.0, 0.0, 0.0)
+
+
+def wt_tokens(T, wt):
+    """World transforms as row outputs: the matrix count and each matrix's 16 floats, then the index's length and its
+    occupied slots as (id, slot) pairs, which with the length determine it."""
+    out = [g.v(len(wt[0]))]
+    for m in wt[0]:
+        out += [T.tok(x) for col in m for x in col]
+    pairs = [(k, v) for k, v in enumerate(wt[1]) if v != NO_SLOT]
+    out += [g.i(len(wt[1])), g.v(len(pairs))]
+    for k, v in pairs:
+        out += [g.i(k), g.i(v)]
+    return out
+
+
+def fk_chain(T, n):
+    """benchmarks.rs's `build_skeleton(n)`: `root` (0.2 m, 5 kg), then `bone_1` … each 0.1 m up from the one before."""
+    r = T.rnd
+    bones = [(0, b"root", None, r(0.2), r(5.0), (0.0, 0.0, 0.0), gl.IDENTITY)]
+    bones += [(i, f"bone_{i}".encode(), i - 1, r(0.1), r(1.0), (0.0, r(0.1), 0.0), gl.IDENTITY) for i in range(1, n)]
+    return (b"bench", bones)
+
+
+def fk_tests_skeletons(T):
+    """kinematics.rs's test skeletons, every value exact at either width: the 3-bone chain, the sparse pair (500 and
+    7), the unordered pair; and an empty one."""
+    I, Z = gl.IDENTITY, (0.0, 0.0, 0.0)
+    up = (0.0, 1.0, 0.0)
+    chain = (b"chain", [(0, b"root", None, 1.0, 1.0, Z, I), (1, b"mid", 0, 1.0, 1.0, up, I),
+                        (2, b"tip", 1, 1.0, 1.0, up, I)])
+    sparse = (b"sparse", [(500, b"root", None, 1.0, 1.0, Z, I), (7, b"child", 500, 1.0, 3.0, (0.0, 2.0, 0.0), I)])
+    unordered = (b"unordered", [(1, b"child", 0, 1.0, 1.0, up, I), (0, b"root", None, 1.0, 1.0, (5.0, 0.0, 0.0), I)])
+    return [chain, sparse, unordered, (b"empty", [])]
+
+
+def fk_root_draw(T, P, rng):
+    """A root placement: the origin and identity, an offset, a quarter turn about z, a drawn unit rotation, an
+    unnormalized one, or a NaN."""
+    r = T.rnd
+    k = rng.int(0, 6)
+    if k == 0:
+        return (0.0, 0.0, 0.0), gl.IDENTITY
+    if k == 1:
+        return (r(10.0), 0.0, 0.0), gl.IDENTITY
+    if k == 2:
+        return (0.0, 0.0, 0.0), gl.quat_from_rotation_z(P, P.pi / 2 if T.width == 64 else r(1.5707964))
+    if k <= 4:
+        pos = tuple(r(rng.uniform(-5, 5)) for _ in range(3))
+        return pos, gl.quat_normalize(P, tuple(r(rng.uniform(-1, 1)) for _ in range(4)))
+    if k == 5:
+        return tuple(r(rng.uniform(-5, 5)) for _ in range(3)), tuple(r(rng.uniform(-2, 2)) for _ in range(4))
+    return (NAN, 0.0, 0.0), gl.IDENTITY
+
+
+def fk_cases(T, P, rng):
+    """[(name, bones, pose, root_pos, root_rot)]: kinematics.rs's test skeletons, the Rust tests' skeleton set, drawn
+    ones of every mode (sparse, faulty, ill-valued), the bench's chains of 1, 2, 5, 20 and 100 bones, and allometric
+    skeletons, each under drawn poses and roots."""
+    skels = fk_tests_skeletons(T) + [sk_literal(T, sk) for sk in sk_fixed()]
+    skels += [sk_random(T, rng, k % 5) for k in range(60)]
+    skels += [fk_chain(T, n) for n in (1, 2, 5, 20, 100)]
+    mam = al_preset("mammalian")
+    skels += [allometric_skeleton_model(T, 25.0, plan, mam) for plan in (0, 1, 5)]
+    out = []
+    for name, bones in skels:
+        reps = 1 if len(bones) > 30 else 2
+        for k in range(reps):
+            n = max([b[0] for b in bones] + [0]) + 1
+            pose = [] if k == 0 and rng.int(0, 1) else pose_draw(T, P, rng, min(n + 1, 12))
+            pos, rot = fk_root_draw(T, P, rng)
+            out.append((name, bones, pose, pos, rot))
+    return out
+
+
+def fk_in_tokens(T, case):
+    name, bones, pose, pos, rot = case
+    return sk_skeleton_tokens(T, name, bones) + pose_tokens(T, pose) + [T.tok(x) for x in tuple(pos) + tuple(rot)]
+
+
+def kinematics_rows():
+    """kinematics.rs (M2c part 1), both tiers (`kinematics::…` / `kinematics64::…`): forward_kinematics's whole world
+    transforms; position, rotation and matrix of every bone's id and of ids with none (past the index, 65535, a gap);
+    world_center_of_mass on its own transforms and on another skeleton's (the lookup branch). Class A: glam's scalar
+    path (D15)."""
+    m = g.Module("kinematics")
+    rng = Rng(0x6B696E65)  # "kine"
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        cases = fk_cases(T, P, rng)
+        for case in cases:
+            name, bones, pose, pos, rot = case
+            wt = fk_model(P, bones, pose, pos, rot)
+            ins = fk_in_tokens(T, case)
+            m.row(f"kinematics{d}::forward_kinematics", "A", ins, wt_tokens(T, wt))
+            com = world_com_model(T, P, bones, wt)
+            m.row(f"kinematics{d}::world_center_of_mass", "A", ins + [g.v(0)], [T.tok(x) for x in com])
+            if len(bones) > 30:
+                continue
+            ids = sorted({b[0] for b in bones} | {len(wt[1]), len(wt[1]) + 3, 65535, 0, 8})
+            idt = [g.v(len(ids))] + [g.i(k) for k in ids]
+            pos_out, rot_out, mat_out = [], [], []
+            for k in ids:
+                p3, q = wt_position(wt, k), wt_rotation(P, wt, k)
+                slot = wt_slot(wt, k)
+                pos_out += [g.NONE] if p3 is None else [T.tok(x) for x in p3]
+                rot_out += [g.NONE] if q is None else [T.tok(x) for x in q]
+                mat_out += [g.NONE] if slot is None else [T.tok(x) for col in wt[0][slot] for x in col]
+            m.row(f"kinematics{d}::position", "A", ins + idt, pos_out)
+            m.row(f"kinematics{d}::rotation", "A", ins + idt, rot_out)
+            m.row(f"kinematics{d}::matrix", "A", ins + idt, mat_out)
+        # The lookup branch: one skeleton's masses over another's transforms (a bone dropped, or a stranger).
+        for k in range(0, len(cases) - 1, 3):
+            name, bones, pose, pos, rot = cases[k]
+            other = cases[k + 1][1] if k % 2 else bones[:-1]
+            if len(other) > 30 or len(bones) > 30:
+                continue
+            wt = fk_model(P, other, pose, pos, rot)
+            ins = fk_in_tokens(T, (name, other, pose, pos, rot)) + [g.v(1)] + sk_skeleton_tokens(T, name, bones)
+            m.row(f"kinematics{d}::world_center_of_mass", "A", ins,
+                  [T.tok(x) for x in world_com_model(T, P, bones, wt)])
+    return m
+
+
+def wt_debug_value(wt, width):
+    kind = "f32" if width == 32 else "f64"
+    mats = [("struct", glam_name("Mat4", width),
+             [(axis, ("tuple", glam_name("Vec4", width), [(kind, x) for x in col]))
+              for axis, col in zip(("x_axis", "y_axis", "z_axis", "w_axis"), m)]) for m in wt[0]]
+    return ("struct", "WorldTransforms", [("matrices", ("list", mats)), ("index", ("list", [("int", v) for v in wt[1]]))])
+
+
+def kinematics_debug_rows(both, rng):
+    """WorldTransforms' derived Debug (M2c part 1), both tiers: `WorldTransforms { matrices: [Mat4 { x_axis: Vec4(…),
+    … }], index: [0, 4294967295] }`, on small skeletons (ids below 8)."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        skels = fk_tests_skeletons(T)[:1] + [fk_tests_skeletons(T)[2], fk_tests_skeletons(T)[3]]
+        skels += [sk_random(T, rng, 0) for _ in range(6)]
+        for name, bones in skels:
+            bones = [b for b in bones if b[0] < 8 and (b[2] is None or b[2] < 8)][:3]
+            pose = pose_draw(T, P, rng, 3)
+            pos, rot = fk_root_draw(T, P, rng)
+            wt = fk_model(P, bones, pose, pos, rot)
+            both(f"Debug<WorldTransforms{d}>", fk_in_tokens(T, (name, bones, pose, pos, rot)), wt_debug_value(wt, T.width))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
-           ("morphology", morphology_rows)]
+           ("morphology", morphology_rows), ("kinematics", kinematics_rows)]
 
 
 def outputs():

@@ -37,11 +37,11 @@ and IK skeletons before their modules existed.
 | gait_blend | 61 | — | — | gait (M5) |
 | gait_controller_update | 0 | — | — | gait (M5) |
 | foot_placements_4_limbs | 48 | — | — | gait (M5) |
-| fk_biped_20 | 317 | — | — | kinematics (M2c) |
-| fk_chain_100 | 1,431 | — | — | kinematics (M2c) |
+| fk_biped_20 | 317 | 4,247 | 4,299 | kinematics (M2c) |
+| fk_chain_100 | 1,431 | 20,905 | 21,133 | kinematics (M2c) |
 | pose_blend_20 | 422 | 10,590 | 12,517 | pose (M2a) |
 | body_update_20 | 354 | — | — | body (M2c) |
-| world_center_of_mass_100 | 80 | — | — | kinematics (M2c) |
+| world_center_of_mass_100 | 80 | 2,813 | 2,948 | kinematics (M2c) |
 | ik_two_bone | 444 | — | — | ik (M3) |
 | ik_fabrik_5_bone | 945 | — | — | ik (M3) |
 | ik_fabrik_5_bone_oriented | 1,100 | — | — | ik (M3) |
@@ -78,6 +78,15 @@ copies; cyrius's open `memcpy` issue, where sharira's numbers went). The f64 tie
 `build_skeleton(20)` and drops the result (minimum of three runs). It is `allometric_skeleton`'s cost again: twenty
 `add_bone`s, about 360 ns each in the f32 tier, most of it the two record copies through the stdlib's byte-loop
 `memcpy`, plus the array's growth to 32 records. No speedup is claimed.
+
+**Forward kinematics (M2c part 1, 2026-12-03).** `tests/kinematics.bcyr` runs FK of 1.2.0's `build_skeleton(20)` and
+`(100)` at rest, the root at the origin, into one reused `WorldTransforms`, where Rust returns a new one per call (D8:
+after the first call nothing allocates), and the center of mass over the 100-bone transforms (minimum of three runs, on
+a quiet machine; a compile elsewhere had pushed earlier runs 10% up). FK is about 210 ns a bone, 13–15× Rust's, in the
+band P9 predicted (12×): a quaternion product, a matrix from it and a matrix product, each a call through memory. Two
+changes, measured A/B in this part: the center of mass reads each matrix's `w_axis` in place instead of copying it out
+through `col(3)` (bitwise the same), 4.69 → 2.97 µs; both loops index the bone records directly instead of through the
+bounds-checked accessor, FK 4.68 → 4.41 µs for 20 bones (minimum of four alternating runs each).
 
 ## Cyrius only: the allometric predictors (M2b)
 

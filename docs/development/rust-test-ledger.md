@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 69 ported; 19 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 78 ported; 10 at M2c, 21 at M3, 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -22,7 +22,7 @@
 | `src/ik.rs` | 21 | 0 | 0 | 0 | 0 | 21 (M3) |
 | `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
 | `src/joint.rs` | 14 | 0 | 14 | 0 | 0 | — |
-| `src/kinematics.rs` | 9 | 0 | 0 | 0 | 0 | 9 (M2c) |
+| `src/kinematics.rs` | 9 | 0 | 9 | 0 | 0 | — |
 | `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
 | `src/morphology.rs` | 11 | 0 | 11 | 0 | 0 | — |
 | `src/muscle.rs` | 22 | 0 | 0 | 0 | 0 | 22 (M4) |
@@ -30,7 +30,7 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **69** | **0** | **0** | |
+| **Total** | **242** | **2** | **78** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -65,6 +65,15 @@
 | `src/joint.rs` `shoulder_is_ball` | `tests/joint.tcyr` `types_and_presets` |
 | `src/joint.rs` `violation_positive_outside_limits` | `tests/joint.tcyr` `violations` |
 | `src/joint.rs` `violation_zero_within_limits` | `tests/joint.tcyr` `violations` |
+| `src/kinematics.rs` `empty_skeleton_produces_empty_transforms` | `tests/kinematics.tcyr` `rest_and_offset` |
+| `src/kinematics.rs` `parent_stored_after_child_is_treated_as_root` | `tests/kinematics.tcyr` `sparse_and_unordered` |
+| `src/kinematics.rs` `pose_rotation_affects_children` | `tests/kinematics.tcyr` `rotations` |
+| `src/kinematics.rs` `rest_pose_preserves_local_transforms` | `tests/kinematics.tcyr` `rest_and_offset` |
+| `src/kinematics.rs` `root_offset_shifts_all_bones` | `tests/kinematics.tcyr` `rest_and_offset` |
+| `src/kinematics.rs` `root_rotation_rotates_entire_skeleton` | `tests/kinematics.tcyr` `rotations` |
+| `src/kinematics.rs` `rotation_extraction` | `tests/kinematics.tcyr` `rotations` |
+| `src/kinematics.rs` `sparse_ids_resolve_parents` | `tests/kinematics.tcyr` `sparse_and_unordered` |
+| `src/kinematics.rs` `world_com_at_rest` | `tests/kinematics.tcyr` `center_of_mass` |
 | `src/logging.rs` `doc try_init` | `tests/logging.tcyr` `doc_try_init` |
 | `src/logging.rs` `repeated_init_does_not_panic` | `tests/logging.tcyr` `repeated_init_does_not_panic` |
 | `src/morphology.rs` `compact_shorter_bones` | `tests/morphology.tcyr` `builds` |

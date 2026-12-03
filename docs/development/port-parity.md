@@ -1591,3 +1591,67 @@ byte-at-a-time `memcpy`.
 **The gates:** every step exits 0 in 527 s, with the same parity line on all four runs (221,974 rows); coverage 341
 of 341.
 
+## 26. M2c part 1: forward kinematics (2026-12-03)
+
+**The port.** `src/kinematics.cyr` holds kinematics.rs in both tiers:
+
+- `SharWorldTransforms`, Rust's two private fields as owned arrays (ADR 007): `matrices`, one `SharMat4` a bone in
+  storage order, and `index`, a direct table from a bone id to its matrix's slot or `SHAR_KINEMATICS_NO_SLOT`
+  (2³² − 1, generated), one word an entry. It is caller-owned and reused (D8): `init` once, compute into it as
+  often as needed, `drop` at the end; `clone` copies it.
+- `shar_forward_kinematics(wt, skeleton, pose, root_position, root_rotation)`, 1.2.0's loop transcribed: the root
+  matrix from `from_rotation_translation`; per bone, its parent's world matrix when the parent's id has a slot
+  already (else the root's), times `from_rotation_translation(local_rotation * pose rotation, local_position)`, in
+  glam's scalar order. The index starts as `bones.len()` slots of NO_SLOT and grows as an id passes its end, exactly as
+  Rust's `vec!` and `resize`, so a reused set ends byte for byte as a fresh one would, and Debug shows the same index.
+  Both arrays are reserved before anything is written, so a refused growth leaves the transforms as they were. After
+  the first call for a skeleton, FK allocates nothing.
+- `position`, `rotation` (the normalized columns through `Mat3::from_cols` and `from_mat3`), `matrix`, `len`,
+  `is_empty`; an id outside the index, below 0 or at NO_SLOT has none (`0`, out untouched), as the skeleton's lookups
+  treat an id no bone has.
+- `shar_world_center_of_mass(out, skeleton, wt)`: both sums from +0 in storage order, over the matrices directly when
+  there are as many as bones, otherwise through position lookups (a bone with no transform skipped), and the zero
+  vector when the total is not positive.
+- WorldTransforms' derived Debug (`WorldTransforms { matrices: [Mat4 { … }], index: [0, 4294967295] }`); it derives no
+  serde.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 223,786). The cases are kinematics.rs's test
+skeletons, the Rust tests' set, 60 drawn ones of every mode (sparse ids to 65535, duplicates, missing parents, a
+parent stored later, cycles, NaN and infinite values), the bench's chains of 1, 2, 5, 20 and 100 bones, and three
+allometric skeletons, each under drawn poses and root placements (the origin, an offset, a quarter turn, drawn unit
+and unnormalized rotations, a NaN):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `kinematics::forward_kinematics`: every matrix, the index's length and its occupied slots | 169 | 169 |
+| `kinematics::position` / `rotation` / `matrix` over every bone id and ids with none | 168 each | 168 each |
+| `kinematics::world_center_of_mass` (169 on their own transforms, 55 on another skeleton's: the lookup branch) | 224 | 224 |
+| `Debug<WorldTransforms>` | 9 | 9 |
+
+The parity harness computes every row's FK into one set of transforms reused across all rows, so anything a row left
+behind would fail the next.
+
+**It bites.** Seven mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| the pose rotation before the local one | 322 |
+| local × parent, not parent × local | 1,389 |
+| the parent looked up against the bone count, not the index's current length | 252 |
+| the index sized to its final length up front | 17 |
+| the center of mass counting bones, not weighing them | 257 |
+| `rotation` leaving column 1 unnormalized | 208 |
+| the center of mass always through lookups | 20 (a repeated id) |
+
+**Tests.** `tests/kinematics.tcyr` (30 assertions per tier) ports kinematics.rs's 9 tests. It also covers one set of
+transforms reused across skeletons of different sizes (no stale slot survives), a clone outliving its source, a double
+drop, queries on empty transforms, and the Debug text's index.
+
+**Benches.** `fk_biped_20` 4.2 µs, `fk_chain_100` 20.9 µs and `world_center_of_mass_100` 2.8 µs in the f32 tier (4.3,
+21.1 and 2.9 µs in the f64 tier), against Rust's 317 ns, 1,431 ns and 80 ns. FK is about 210 ns a bone, the 12–15× P9
+foresaw. Reading each matrix's `w_axis` in place, and the bone records directly, took the center of mass from 4.7 µs
+to 3.0 µs and FK 6% down (`docs/benchmarks-rust-v-cyrius.md`).
+
+**The gates:** every step exits 0 in 528 s, with the same parity line on all four runs (223,786 rows); coverage 363
+of 363.
+

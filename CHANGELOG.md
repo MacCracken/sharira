@@ -53,6 +53,13 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **kinematics** (M2c part 1), both tiers.
+  - `SharWorldTransforms` (owned matrices and a direct bone-id index), caller-owned and reused: compute into it as
+    often as needed, and FK allocates nothing after its first call for a skeleton (D8).
+  - `shar_forward_kinematics` (1.2.0's loop in glam's scalar order: a parent not yet placed leaves its child on the
+    root frame, and the index grows exactly as Rust's), `position`, `rotation`, `matrix`, `len`, `is_empty`, `clone`,
+    `drop`, `shar_world_center_of_mass`, and the derived Debug.
+  - 1,812 rows, all ok on the first run; seven mutations fail 2,465. kinematics.rs's 9 tests are ported.
 - **morphology** (M2b part 3), both tiers.
   - `SharBoneScale` (`uniform`, `identity`) and `SharMorphology`, an owner (its name and bone scales) with the six
     presets, `with_bone_scale`, `clone`, `drop`, `random` (1.2.0's u64 hash, wrapping, with the logical shift) and

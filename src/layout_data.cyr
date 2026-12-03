@@ -285,3 +285,26 @@ fn _shar_morphology_bone_scales_at(p): *SharArray {
 fn _shar_morphology_names_at(p): *SharArena {
     return p + 48;
 }
+
+# SharWorldTransforms: 64 bytes.
+
+# The address of record i of a strided SharWorldTransforms array at base (D8).
+#must_use
+#pure
+fn _shar_world_transforms_at(base, i): *SharWorldTransforms {
+    return base + i * 64;
+}
+
+# The address of `matrices` (SharArray) in the SharWorldTransforms at p: p + 0.
+#must_use
+#pure
+fn _shar_world_transforms_matrices_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `index` (SharArray) in the SharWorldTransforms at p: p + 32.
+#must_use
+#pure
+fn _shar_world_transforms_index_at(p): *SharArray {
+    return p + 32;
+}

@@ -28,6 +28,7 @@ include "src/allometry.cyr"
 include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
+include "src/kinematics.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
@@ -527,6 +528,31 @@ fn main() {
       "_shar_morphology_bone_scales_at");
     assert_eq(_shar_morphology_names_at(m_SharMorphology), m_SharMorphology + 48, "_shar_morphology_names_at");
     assert_eq(_shar_morphology_at(m_SharMorphology, 3), m_SharMorphology + 240, "_shar_morphology_at(base, 3)");
+    assert_eq(sizeof(SharWorldTransforms), 64, "sizeof(SharWorldTransforms)");
+    var m_SharWorldTransforms = alloc(72);
+    var p_SharWorldTransforms: *SharWorldTransforms = _shar_world_transforms_at(m_SharWorldTransforms, 0);
+    p_SharWorldTransforms.matrices.data = 91;
+    assert_eq(load64(m_SharWorldTransforms + 0), 91, "SharWorldTransforms.matrices.data at 0");
+    p_SharWorldTransforms.matrices.len = 92;
+    assert_eq(load64(m_SharWorldTransforms + 8), 92, "SharWorldTransforms.matrices.len at 8");
+    p_SharWorldTransforms.matrices.cap = 93;
+    assert_eq(load64(m_SharWorldTransforms + 16), 93, "SharWorldTransforms.matrices.cap at 16");
+    p_SharWorldTransforms.matrices.stride = 94;
+    assert_eq(load64(m_SharWorldTransforms + 24), 94, "SharWorldTransforms.matrices.stride at 24");
+    p_SharWorldTransforms.index.data = 95;
+    assert_eq(load64(m_SharWorldTransforms + 32), 95, "SharWorldTransforms.index.data at 32");
+    p_SharWorldTransforms.index.len = 96;
+    assert_eq(load64(m_SharWorldTransforms + 40), 96, "SharWorldTransforms.index.len at 40");
+    p_SharWorldTransforms.index.cap = 97;
+    assert_eq(load64(m_SharWorldTransforms + 48), 97, "SharWorldTransforms.index.cap at 48");
+    p_SharWorldTransforms.index.stride = 98;
+    assert_eq(load64(m_SharWorldTransforms + 56), 98, "SharWorldTransforms.index.stride at 56");
+    assert_eq(_shar_world_transforms_matrices_at(m_SharWorldTransforms), m_SharWorldTransforms + 0,
+      "_shar_world_transforms_matrices_at");
+    assert_eq(_shar_world_transforms_index_at(m_SharWorldTransforms), m_SharWorldTransforms + 32,
+      "_shar_world_transforms_index_at");
+    assert_eq(_shar_world_transforms_at(m_SharWorldTransforms, 3), m_SharWorldTransforms + 192,
+      "_shar_world_transforms_at(base, 3)");
     return assert_summary();
 }
 

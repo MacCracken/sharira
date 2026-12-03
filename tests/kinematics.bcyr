@@ -1,0 +1,152 @@
+# sharira — src/kinematics.cyr's benches (M2c part 1), the twins of sharira 1.2.0's `fk_biped_20`, `fk_chain_100` and
+# `world_center_of_mass_100` (rust-old/benches/benchmarks.rs) on `build_skeleton(n)` at rest, the root at the origin.
+# Rust's forward_kinematics returns a new WorldTransforms per call; the twins compute into one set reused across calls,
+# as sharira's FK is meant to run (D8), so after the first call nothing allocates. Each result is folded into a sum so
+# nothing is dropped unread. scripts/gen_f64.py transforms this file into tests/f64/; comments here name no precision.
+# Results go to docs/benchmarks-rust-v-cyrius.md.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+var bench_sink = 0;
+
+# Writes `bone_<i>` at buf; returns its length.
+fn sk_bone_name(buf, i) {
+    memcpy(buf, "bone_", 5);
+    var digits[8];
+    var n = 0;
+    var x = i;
+    while (x > 0 || n == 0) {
+        store8(&digits + n, 48 + x % 10);
+        x = x / 10;
+        n = n + 1;
+    }
+    var k = 0;
+    while (k < n) {
+        store8(buf + 5 + k, load8(&digits + n - 1 - k));
+        k = k + 1;
+    }
+    return 5 + n;
+}
+
+# benchmarks.rs's `build_skeleton(bone_count)`, into s.
+fn bench_build(s: *SharSkeleton, count) {
+    var t, e = shar_skeleton_new(s, "bench", 5);
+    var b: SharBone;
+    shar_bone_new(&b, 0, "root", 4, f32_from(0.2), f32_from(5.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    var up: SharVec3;
+    shar_vec3_new(&up, f32_from(0.0), f32_from(0.1), f32_from(0.0));
+    var nm[16];
+    var i = 1;
+    while (i < count) {
+        var n = sk_bone_name(&nm, i);
+        shar_bone_new(&b, i, &nm, n, f32_from(0.1), f32_from(1.0), i - 1);
+        shar_bone_with_position(&b, &up);
+        var ti, ei = shar_skeleton_add_bone(s, &b);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# fk_biped_20 and fk_chain_100: FK of an n-bone chain at rest, into the reused transforms.
+fn bench_fk(label, count, iters) {
+    var s: SharSkeleton;
+    bench_build(&s, count);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, count);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var bn = bench_new(label);
+    var acc = 0;
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < iters) {
+        var t, e = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+        acc = acc + shar_world_transforms_len(&wt);
+        i = i + 1;
+    }
+    bench_batch_stop(bn, iters);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    shar_world_transforms_drop(&wt);
+    shar_pose_drop(&p);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# world_center_of_mass_100: the center of mass of build_skeleton(100) over its rest transforms.
+fn bench_com(iters) {
+    var s: SharSkeleton;
+    bench_build(&s, 100);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 100);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, e = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    var com: SharVec3;
+    var bn = bench_new("world_center_of_mass_100 (f32)");
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < iters) {
+        shar_world_center_of_mass(&com, &s, &wt);
+        var y: f32 = com.y;
+        acc = acc + y;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, iters);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    shar_world_transforms_drop(&wt);
+    shar_pose_drop(&p);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# Runs the benches.
+fn main() {
+    alloc_init();
+    bench_fk("fk_biped_20 (f32)", 20, 20000);
+    bench_fk("fk_chain_100 (f32)", 100, 5000);
+    bench_com(20000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

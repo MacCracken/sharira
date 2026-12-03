@@ -28,6 +28,7 @@ include "src/f64/allometry.cyr"
 include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/f64/morphology.cyr"
+include "src/f64/kinematics.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
 
@@ -567,6 +568,31 @@ fn main() {
       "_shar64_morphology_bone_scales_at");
     assert_eq(_shar64_morphology_names_at(m_Shar64Morphology), m_Shar64Morphology + 48, "_shar64_morphology_names_at");
     assert_eq(_shar64_morphology_at(m_Shar64Morphology, 3), m_Shar64Morphology + 264, "_shar64_morphology_at(base, 3)");
+    assert_eq(sizeof(Shar64WorldTransforms), 64, "sizeof(Shar64WorldTransforms)");
+    var m_Shar64WorldTransforms = alloc(72);
+    var p_Shar64WorldTransforms: *Shar64WorldTransforms = _shar64_world_transforms_at(m_Shar64WorldTransforms, 0);
+    p_Shar64WorldTransforms.matrices.data = 91;
+    assert_eq(load64(m_Shar64WorldTransforms + 0), 91, "Shar64WorldTransforms.matrices.data at 0");
+    p_Shar64WorldTransforms.matrices.len = 92;
+    assert_eq(load64(m_Shar64WorldTransforms + 8), 92, "Shar64WorldTransforms.matrices.len at 8");
+    p_Shar64WorldTransforms.matrices.cap = 93;
+    assert_eq(load64(m_Shar64WorldTransforms + 16), 93, "Shar64WorldTransforms.matrices.cap at 16");
+    p_Shar64WorldTransforms.matrices.stride = 94;
+    assert_eq(load64(m_Shar64WorldTransforms + 24), 94, "Shar64WorldTransforms.matrices.stride at 24");
+    p_Shar64WorldTransforms.index.data = 95;
+    assert_eq(load64(m_Shar64WorldTransforms + 32), 95, "Shar64WorldTransforms.index.data at 32");
+    p_Shar64WorldTransforms.index.len = 96;
+    assert_eq(load64(m_Shar64WorldTransforms + 40), 96, "Shar64WorldTransforms.index.len at 40");
+    p_Shar64WorldTransforms.index.cap = 97;
+    assert_eq(load64(m_Shar64WorldTransforms + 48), 97, "Shar64WorldTransforms.index.cap at 48");
+    p_Shar64WorldTransforms.index.stride = 98;
+    assert_eq(load64(m_Shar64WorldTransforms + 56), 98, "Shar64WorldTransforms.index.stride at 56");
+    assert_eq(_shar64_world_transforms_matrices_at(m_Shar64WorldTransforms), m_Shar64WorldTransforms + 0,
+      "_shar64_world_transforms_matrices_at");
+    assert_eq(_shar64_world_transforms_index_at(m_Shar64WorldTransforms), m_Shar64WorldTransforms + 32,
+      "_shar64_world_transforms_index_at");
+    assert_eq(_shar64_world_transforms_at(m_Shar64WorldTransforms, 3), m_Shar64WorldTransforms + 192,
+      "_shar64_world_transforms_at(base, 3)");
     return assert_summary();
 }
 

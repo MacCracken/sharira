@@ -13127,6 +13127,281 @@ fn shar_morphology_debug(sb, m: *SharMorphology, alt, depth): i64 {
     return w + _shar_dbg_struct_end(sb, alt, depth, 4);
 }
 
+# --- kinematics.cyr ---
+
+# kinematics.cyr — forward kinematics: sharira 1.2.0's `kinematics.rs` (M2c part 1), on the owned storage of
+# src/owned.cyr (D8, ADR 007).
+#
+# **Records.** A `SharWorldTransforms` holds Rust's two private fields: `matrices`, one world matrix per bone in the
+# skeleton's storage order, and `index`, a direct table from a bone id to its matrix's slot or SHAR_KINEMATICS_NO_SLOT
+# (2^32 − 1), as long as the bone count or the largest id + 1, whichever is more. It is caller-owned and reused: set
+# it up once with shar_world_transforms_init, compute into it as often as needed, release it with
+# shar_world_transforms_drop. A computation allocates only when the skeleton outgrows what the transforms already
+# hold, so FK in a loop allocates nothing after its first call (D8).
+#
+# **FK** transcribes 1.2.0's loop: a bone's world matrix is its parent's (when the parent's id has a slot already) or
+# the root matrix, times `from_rotation_translation(local_rotation * pose rotation, local_position)`, in glam's scalar
+# order (src/vecmath.cyr, D15). A parent stored after its child, or missing, leaves the child on the root frame; a
+# repeated id takes its latest bone's slot. The `#[instrument]` span is not carried (D12).
+#
+# The f64 tier (`shar64_world_transforms_*`, `Shar64WorldTransforms`) is generated from this file by
+# scripts/gen_f64.py.
+
+struct SharWorldTransforms { matrices: SharArray; index: SharArray; }
+
+# ── storage ──
+
+# Sets *out to empty transforms (no matrices, an empty index). Allocates nothing.
+fn shar_world_transforms_init(out: *SharWorldTransforms) {
+    _shar_arr_init(_shar_world_transforms_matrices_at(out), sizeof(SharMat4));
+    _shar_arr_init(_shar_world_transforms_index_at(out), 8);
+    return 0;
+}
+
+# Frees the transforms' storage and leaves them empty, so they can be computed into or dropped again.
+fn shar_world_transforms_drop(wt: *SharWorldTransforms) {
+    _shar_arr_drop(_shar_world_transforms_matrices_at(wt));
+    _shar_arr_drop(_shar_world_transforms_index_at(wt));
+    return 0;
+}
+
+# Builds a copy of the transforms into out (its own storage): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched and
+# nothing kept. Mirrors the derived `Clone`.
+fn shar_world_transforms_clone(out: *SharWorldTransforms, wt: *SharWorldTransforms): Result {
+    var c: SharWorldTransforms;
+    shar_world_transforms_init(&c);
+    var sm: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var si: *SharArray = _shar_world_transforms_index_at(wt);
+    var cm: *SharArray = _shar_world_transforms_matrices_at(&c);
+    var ci: *SharArray = _shar_world_transforms_index_at(&c);
+    if (_shar_arr_reserve(cm, sm.len) != SHAR_ERR_NONE || _shar_arr_reserve(ci, si.len) != SHAR_ERR_NONE) {
+        shar_world_transforms_drop(&c);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    if (sm.len > 0) { memcpy(cm.data, sm.data, sm.len * sm.stride); }
+    if (si.len > 0) { memcpy(ci.data, si.data, si.len * si.stride); }
+    cm.len = sm.len;
+    ci.len = si.len;
+    memcpy(out, &c, sizeof(SharWorldTransforms));
+    return Ok(0);
+}
+
+# ── queries (none allocates) ──
+
+# The matrix slot of bone id, or -1 when it has none (an id past the index, below 0, or NO_SLOT there).
+#must_use
+fn _shar_world_transforms_slot(wt: *SharWorldTransforms, id): i64 {
+    var idx: *SharArray = _shar_world_transforms_index_at(wt);
+    if (id < 0 || id >= idx.len) { return 0 - 1; }
+    var k = load64(idx.data + 8 * id);
+    if (k == SHAR_KINEMATICS_NO_SLOT) { return 0 - 1; }
+    return k;
+}
+
+# out = bone id's world position (its matrix's column 3, xyz): 1; 0, out untouched, when the bone has no transform.
+# Mirrors `WorldTransforms::position`.
+fn shar_world_transforms_position(out: *SharVec3, wt: *SharWorldTransforms, id): i64 {
+    var k = _shar_world_transforms_slot(wt, id);
+    if (k < 0) { return 0; }
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var c: SharVec4;
+    var ok = shar_mat4_col(&c, _shar_mat4_at(mats.data, k), 3);
+    shar_vec4_truncate(out, &c);
+    return ok;
+}
+
+# out = bone id's world rotation: its matrix's columns 0 … 2, each truncated to xyz and normalized (removing scale), as
+# a Mat3 turned into a quaternion: 1; 0, out untouched, when the bone has no transform. Mirrors
+# `WorldTransforms::rotation`.
+fn shar_world_transforms_rotation(out: *SharQuat, wt: *SharWorldTransforms, id): i64 {
+    var k = _shar_world_transforms_slot(wt, id);
+    if (k < 0) { return 0; }
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var m: *SharMat4 = _shar_mat4_at(mats.data, k);
+    var c: SharVec4;
+    var c0: SharVec3;
+    var c1: SharVec3;
+    var c2: SharVec3;
+    var ok = shar_mat4_col(&c, m, 0);
+    shar_vec4_truncate(&c0, &c);
+    shar_vec3_normalize(&c0, &c0);
+    ok = shar_mat4_col(&c, m, 1);
+    shar_vec4_truncate(&c1, &c);
+    shar_vec3_normalize(&c1, &c1);
+    ok = shar_mat4_col(&c, m, 2);
+    shar_vec4_truncate(&c2, &c);
+    shar_vec3_normalize(&c2, &c2);
+    var m3: SharMat3;
+    shar_mat3_from_cols(&m3, &c0, &c1, &c2);
+    shar_quat_from_mat3(out, &m3);
+    return ok;
+}
+
+# out = bone id's world matrix: 1; 0, out untouched, when the bone has no transform. Mirrors
+# `WorldTransforms::matrix`.
+fn shar_world_transforms_matrix(out: *SharMat4, wt: *SharWorldTransforms, id): i64 {
+    var k = _shar_world_transforms_slot(wt, id);
+    if (k < 0) { return 0; }
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    memcpy(out, _shar_mat4_at(mats.data, k), sizeof(SharMat4));
+    return 1;
+}
+
+# The number of bones with computed transforms. Mirrors `WorldTransforms::len`.
+#must_use
+fn shar_world_transforms_len(wt: *SharWorldTransforms): i64 {
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    return mats.len;
+}
+
+# 1 when no bone has a transform, else 0. Mirrors `WorldTransforms::is_empty`.
+#must_use
+fn shar_world_transforms_is_empty(wt: *SharWorldTransforms): i64 {
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    if (mats.len == 0) { return 1; }
+    return 0;
+}
+
+# ── forward kinematics ──
+
+# Computes the world transforms of skeleton s in pose p, placed at root_position with root_rotation, into wt (set up
+# by shar_world_transforms_init; whatever it held is replaced): each bone's world matrix is its parent's, or the root
+# matrix for a root or a parent stored after it, times its local matrix from `local_rotation * pose rotation` and
+# `local_position`. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must grow and can't, wt then unchanged. Allocates only
+# to grow. Mirrors `forward_kinematics` (which returns a new WorldTransforms).
+fn shar_forward_kinematics(wt: *SharWorldTransforms, s: *SharSkeleton, p: *SharPose, root_position: *SharVec3,
+  root_rotation: *SharQuat): Result {
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var n = bones.len;
+    # The index ends as long as the bone count, or the largest id + 1 when that is more.
+    var ilen = n;
+    var i = 0;
+    while (i < n) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        if (b.id + 1 > ilen) { ilen = b.id + 1; }
+        i = i + 1;
+    }
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var idx: *SharArray = _shar_world_transforms_index_at(wt);
+    if (_shar_arr_reserve(mats, n) != SHAR_ERR_NONE || _shar_arr_reserve(idx, ilen) != SHAR_ERR_NONE) {
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    var root: SharMat4;
+    shar_mat4_from_rotation_translation(&root, root_rotation, root_position);
+    # A fresh index: bones.len() slots of NO_SLOT, grown as an id passes its end.
+    var cur = n;
+    i = 0;
+    while (i < n) {
+        store64(idx.data + 8 * i, SHAR_KINEMATICS_NO_SLOT);
+        i = i + 1;
+    }
+    var pr: SharQuat;
+    var comb: SharQuat;
+    var local: SharMat4;
+    i = 0;
+    while (i < n) {
+        var bone: *SharBone = _shar_bone_at(bones.data, i);
+        var parent: *SharMat4 = &root;
+        var pid = bone.parent;
+        if (pid != SHAR_BONE_NONE && pid < cur) {
+            var pk = load64(idx.data + 8 * pid);
+            if (pk != SHAR_KINEMATICS_NO_SLOT) { parent = _shar_mat4_at(mats.data, pk); }
+        }
+        shar_pose_get_joint(&pr, p, bone.id);
+        shar_quat_mul(&comb, _shar_bone_local_rotation_at(bone), &pr);
+        shar_mat4_from_rotation_translation(&local, &comb, _shar_bone_local_position_at(bone));
+        var slot = bone.id;
+        while (cur <= slot) {
+            store64(idx.data + 8 * cur, SHAR_KINEMATICS_NO_SLOT);
+            cur = cur + 1;
+        }
+        store64(idx.data + 8 * slot, i);
+        shar_mat4_mul(_shar_mat4_at(mats.data, i), parent, &local);
+        i = i + 1;
+    }
+    mats.len = n;
+    idx.len = cur;
+    return Ok(0);
+}
+
+# out = the world center of mass: each bone's mass as a point mass at its world position (its matrix's column 3), the
+# weighted sum over the total mass, both summed from +0 in storage order; the zero vector when the total is not
+# positive. Transforms of this skeleton (as many matrices as bones) are read in order; others through position lookups,
+# a bone with no transform skipped. Mirrors `world_center_of_mass`.
+fn shar_world_center_of_mass(out: *SharVec3, s: *SharSkeleton, wt: *SharWorldTransforms) {
+    var total: f32 = f32_from(0.0);
+    var sum: SharVec3;
+    shar_vec3_zero(&sum);
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var n = bones.len;
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var pos: SharVec3;
+    var term: SharVec3;
+    var i = 0;
+    while (i < n) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        var have = 1;
+        if (mats.len == n) {
+            # `m.col(3).truncate()`: the w axis's xyz, read in place.
+            shar_vec4_truncate(&pos, _shar_mat4_w_axis_at(_shar_mat4_at(mats.data, i)));
+        } else {
+            have = shar_world_transforms_position(&pos, wt, b.id);
+        }
+        if (have == 1) {
+            var mass: f32 = b.mass;
+            shar_vec3_scale(&term, &pos, mass);
+            shar_vec3_add(&sum, &sum, &term);
+            total = total + mass;
+        }
+        i = i + 1;
+    }
+    var zero: f32 = f32_from(0.0);
+    if (total > zero) {
+        shar_vec3_div(out, &sum, total);
+    } else {
+        shar_vec3_zero(out);
+    }
+    return 0;
+}
+
+# ── text: Rust's derived Debug (WorldTransforms derives no serde) ──
+
+# Appends the derived Debug of the transforms at depth: `WorldTransforms { matrices: [Mat4 { x_axis: Vec4(…), … }],
+# index: [0, 1, 4294967295] }` (`DMat4`, `DVec4` in the f64 tier); alternate, each field, matrix and slot on its own
+# lines. Returns its length. Rust: `format!("{:?}", transforms)`.
+fn shar_world_transforms_debug(sb, wt: *SharWorldTransforms, alt, depth): i64 {
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var idx: *SharArray = _shar_world_transforms_index_at(wt);
+    var w = _shar_dbg_text(sb, "WorldTransforms");
+    w = w + _shar_dbg_field(sb, alt, depth, "matrices", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < mats.len) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + shar_mat4_debug(sb, _shar_mat4_at(mats.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, mats.len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "index", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    i = 0;
+    while (i < idx.len) {
+        var first2 = 0;
+        if (i == 0) { first2 = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first2);
+        w = w + _shar_dbg_u64(sb, load64(idx.data + 8 * i));
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, idx.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 2);
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -13455,4 +13730,27 @@ fn _shar_morphology_bone_scales_at(p): *SharArray {
 #pure
 fn _shar_morphology_names_at(p): *SharArena {
     return p + 48;
+}
+
+# SharWorldTransforms: 64 bytes.
+
+# The address of record i of a strided SharWorldTransforms array at base (D8).
+#must_use
+#pure
+fn _shar_world_transforms_at(base, i): *SharWorldTransforms {
+    return base + i * 64;
+}
+
+# The address of `matrices` (SharArray) in the SharWorldTransforms at p: p + 0.
+#must_use
+#pure
+fn _shar_world_transforms_matrices_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `index` (SharArray) in the SharWorldTransforms at p: p + 32.
+#must_use
+#pure
+fn _shar_world_transforms_index_at(p): *SharArray {
+    return p + 32;
 }

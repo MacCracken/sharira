@@ -80,6 +80,7 @@ include "src/allometry.cyr"
 include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
+include "src/kinematics.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/f64/vecmath.cyr"
@@ -88,6 +89,7 @@ include "src/f64/joint.cyr"
 include "src/f64/pose.cyr"
 include "src/f64/allometry.cyr"
 include "src/f64/morphology.cyr"
+include "src/f64/kinematics.cyr"
 include "src/f64/layout_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
@@ -636,6 +638,9 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     if (pk > 100) { return _par_ptext64(sb, pk - 100, alt); }
     if (pk > 0) { return _par_ptext32(sb, pk, alt); }
     if (_par_eq(fp, fl, "Debug<BodyPlan>") == 1) { return shar_body_plan_debug(sb, _par_in(0)); }
+    var kk = _par_kin_kind(fp, fl);
+    if (kk == 106) { return _par_kin64(6 + alt, sb); }
+    if (kk == 6) { return _par_kin32(6 + alt, sb); }
     var mdk = _par_motext_kind(fp, fl);
     if (mdk > 100) { return _par_motext64(sb, mdk - 100, alt); }
     if (mdk > 0) { return _par_motext32(sb, mdk, alt); }
@@ -1565,13 +1570,18 @@ fn _par_bone32(b: *SharBone, k): i64 {
 # Builds the skeleton a row's inputs give into s: its name, its bone count, then each bone as _par_bone32 reads it,
 # added with shar_skeleton_add_bone. Returns the index of the first input after it, or -1.
 fn _par_skel32(s: *SharSkeleton): i64 {
+    return _par_skel32_from(s, 0);
+}
+
+# _par_skel32, from the inputs at k0 on.
+fn _par_skel32_from(s: *SharSkeleton, k0): i64 {
     var lw[8];
-    var np = _par_in_bytes(0, &lw);
+    var np = _par_in_bytes(k0, &lw);
     if (np == 0) { return 0 - 1; }
     var t, e = shar_skeleton_new(s, np, load64(&lw));
     if (t == Err) { return 0 - 1; }
-    var n = _par_in(1);
-    var k = 2;
+    var n = _par_in(k0 + 1);
+    var k = k0 + 2;
     var i = 0;
     while (i < n) {
         var b: SharBone;
@@ -1758,13 +1768,18 @@ fn _par_bone64(b: *Shar64Bone, k): i64 {
 # Builds the skeleton a row's inputs give into s: its name, its bone count, then each bone as _par_bone64 reads it,
 # added with shar64_skeleton_add_bone. Returns the index of the first input after it, or -1.
 fn _par_skel64(s: *Shar64Skeleton): i64 {
+    return _par_skel64_from(s, 0);
+}
+
+# _par_skel64, from the inputs at k0 on.
+fn _par_skel64_from(s: *Shar64Skeleton, k0): i64 {
     var lw[8];
-    var np = _par_in_bytes(0, &lw);
+    var np = _par_in_bytes(k0, &lw);
     if (np == 0) { return 0 - 1; }
     var t, e = shar64_skeleton_new(s, np, load64(&lw));
     if (t == Err) { return 0 - 1; }
-    var n = _par_in(1);
-    var k = 2;
+    var n = _par_in(k0 + 1);
+    var k = k0 + 2;
     var i = 0;
     while (i < n) {
         var b: Shar64Bone;
@@ -3307,6 +3322,278 @@ fn _par_motext_kind(fp, fl): i64 {
     return 0;
 }
 
+# ── kinematics rows (M2c part 1: src/kinematics.cyr and its generated twin) ──────────────────────
+
+# The f32 tier's world transforms every kinematics row computes into: set up once and reused, so a row that left
+# anything behind for the next would fail it.
+var _par_wtbuf32[64];
+var _par_wton32 = 0;
+
+# The reused f32-tier transforms.
+fn _par_wt32(): *SharWorldTransforms {
+    if (_par_wton32 == 0) {
+        shar_world_transforms_init(&_par_wtbuf32);
+        _par_wton32 = 1;
+    }
+    return &_par_wtbuf32;
+}
+
+# Reads a kinematics row's skeleton, pose and root (from input 0) into s and p and computes FK into the reused
+# transforms. Returns the index after them, or -1.
+fn _par_fk32(s: *SharSkeleton, p: *SharPose): i64 {
+    var k = _par_skel32(s);
+    if (k < 0) { return 0 - 1; }
+    k = _par_pose32(p, k);
+    if (k < 0) { return 0 - 1; }
+    var pos: SharVec3;
+    var rot: SharQuat;
+    _par_vin(&pos, k, 3);
+    _par_vin(&rot, k + 3, 4);
+    var t, e = shar_forward_kinematics(_par_wt32(), s, p, &pos, &rot);
+    if (t == Err) { return 0 - 1; }
+    return k + 7;
+}
+
+# Appends world transforms: the matrix count and each matrix, the index's length and its occupied (id, slot) pairs.
+fn _par_wt32_out(wt: *SharWorldTransforms) {
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    var idx: *SharArray = _shar_world_transforms_index_at(wt);
+    _par_got_seq(mats.len);
+    var i = 0;
+    while (i < mats.len) {
+        _par_vout(_shar_mat4_at(mats.data, i), 16);
+        i = i + 1;
+    }
+    _par_got_i(idx.len);
+    var pairs = 0;
+    i = 0;
+    while (i < idx.len) {
+        if (load64(idx.data + 8 * i) != SHAR_KINEMATICS_NO_SLOT) { pairs = pairs + 1; }
+        i = i + 1;
+    }
+    _par_got_seq(pairs);
+    i = 0;
+    while (i < idx.len) {
+        var v = load64(idx.data + 8 * i);
+        if (v != SHAR_KINEMATICS_NO_SLOT) {
+            _par_got_i(i);
+            _par_got_i(v);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One f32-tier kinematics row: which 1 forward_kinematics, 2 world_center_of_mass, 3 / 4 / 5 position / rotation /
+# matrix of a list of ids, 6 / 7 Debug (6 compact, 7 alternate, into sb).
+fn _par_kin32(which, sb): i64 {
+    var s: SharSkeleton;
+    var p: SharPose;
+    var k = _par_fk32(&s, &p);
+    if (k < 0) { return 0 - 1; }
+    var wt: *SharWorldTransforms = _par_wt32();
+    var r = 1;
+    if (which == 1) { _par_wt32_out(wt); }
+    if (which == 2) {
+        var com: SharVec3;
+        if (_par_in(k) == 0) {
+            shar_world_center_of_mass(&com, &s, wt);
+        } else {
+            var other: SharSkeleton;
+            if (_par_skel32_from(&other, k + 1) < 0) { return 0 - 1; }
+            shar_world_center_of_mass(&com, &other, wt);
+            shar_skeleton_drop(&other);
+        }
+        _par_vout(&com, 3);
+    }
+    if (which >= 3 && which <= 5) {
+        var n = _par_in(k);
+        var i = 0;
+        while (i < n) {
+            var id = _par_in(k + 1 + i);
+            var v3: SharVec3;
+            var q: SharQuat;
+            var m: SharMat4;
+            if (which == 3) {
+                if (shar_world_transforms_position(&v3, wt, id) == 1) {
+                    _par_vout(&v3, 3);
+                } else {
+                    _par_got_none();
+                }
+            }
+            if (which == 4) {
+                if (shar_world_transforms_rotation(&q, wt, id) == 1) {
+                    _par_vout(&q, 4);
+                } else {
+                    _par_got_none();
+                }
+            }
+            if (which == 5) {
+                if (shar_world_transforms_matrix(&m, wt, id) == 1) {
+                    _par_vout(&m, 16);
+                } else {
+                    _par_got_none();
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if (which >= 6) { r = shar_world_transforms_debug(sb, wt, which - 6, 0); }
+    shar_skeleton_drop(&s);
+    shar_pose_drop(&p);
+    return r;
+}
+
+# The f64 tier's world transforms every kinematics row computes into: set up once and reused, so a row that left
+# anything behind for the next would fail it.
+var _par_wtbuf64[64];
+var _par_wton64 = 0;
+
+# The reused f64-tier transforms.
+fn _par_wt64(): *Shar64WorldTransforms {
+    if (_par_wton64 == 0) {
+        shar64_world_transforms_init(&_par_wtbuf64);
+        _par_wton64 = 1;
+    }
+    return &_par_wtbuf64;
+}
+
+# Reads a kinematics row's skeleton, pose and root (from input 0) into s and p and computes FK into the reused
+# transforms. Returns the index after them, or -1.
+fn _par_fk64(s: *Shar64Skeleton, p: *Shar64Pose): i64 {
+    var k = _par_skel64(s);
+    if (k < 0) { return 0 - 1; }
+    k = _par_pose64(p, k);
+    if (k < 0) { return 0 - 1; }
+    var pos: Shar64Vec3;
+    var rot: Shar64Quat;
+    _par_vin64(&pos, k, 3);
+    _par_vin64(&rot, k + 3, 4);
+    var t, e = shar64_forward_kinematics(_par_wt64(), s, p, &pos, &rot);
+    if (t == Err) { return 0 - 1; }
+    return k + 7;
+}
+
+# Appends world transforms: the matrix count and each matrix, the index's length and its occupied (id, slot) pairs.
+fn _par_wt64_out(wt: *Shar64WorldTransforms) {
+    var mats: *SharArray = _shar64_world_transforms_matrices_at(wt);
+    var idx: *SharArray = _shar64_world_transforms_index_at(wt);
+    _par_got_seq(mats.len);
+    var i = 0;
+    while (i < mats.len) {
+        _par_vout64(_shar64_mat4_at(mats.data, i), 16);
+        i = i + 1;
+    }
+    _par_got_i(idx.len);
+    var pairs = 0;
+    i = 0;
+    while (i < idx.len) {
+        if (load64(idx.data + 8 * i) != SHAR_KINEMATICS_NO_SLOT) { pairs = pairs + 1; }
+        i = i + 1;
+    }
+    _par_got_seq(pairs);
+    i = 0;
+    while (i < idx.len) {
+        var v = load64(idx.data + 8 * i);
+        if (v != SHAR_KINEMATICS_NO_SLOT) {
+            _par_got_i(i);
+            _par_got_i(v);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One f64-tier kinematics row: which 1 forward_kinematics, 2 world_center_of_mass, 3 / 4 / 5 position / rotation /
+# matrix of a list of ids, 6 / 7 Debug (6 compact, 7 alternate, into sb).
+fn _par_kin64(which, sb): i64 {
+    var s: Shar64Skeleton;
+    var p: Shar64Pose;
+    var k = _par_fk64(&s, &p);
+    if (k < 0) { return 0 - 1; }
+    var wt: *Shar64WorldTransforms = _par_wt64();
+    var r = 1;
+    if (which == 1) { _par_wt64_out(wt); }
+    if (which == 2) {
+        var com: Shar64Vec3;
+        if (_par_in(k) == 0) {
+            shar64_world_center_of_mass(&com, &s, wt);
+        } else {
+            var other: Shar64Skeleton;
+            if (_par_skel64_from(&other, k + 1) < 0) { return 0 - 1; }
+            shar64_world_center_of_mass(&com, &other, wt);
+            shar64_skeleton_drop(&other);
+        }
+        _par_vout64(&com, 3);
+    }
+    if (which >= 3 && which <= 5) {
+        var n = _par_in(k);
+        var i = 0;
+        while (i < n) {
+            var id = _par_in(k + 1 + i);
+            var v3: Shar64Vec3;
+            var q: Shar64Quat;
+            var m: Shar64Mat4;
+            if (which == 3) {
+                if (shar64_world_transforms_position(&v3, wt, id) == 1) {
+                    _par_vout64(&v3, 3);
+                } else {
+                    _par_got_none();
+                }
+            }
+            if (which == 4) {
+                if (shar64_world_transforms_rotation(&q, wt, id) == 1) {
+                    _par_vout64(&q, 4);
+                } else {
+                    _par_got_none();
+                }
+            }
+            if (which == 5) {
+                if (shar64_world_transforms_matrix(&m, wt, id) == 1) {
+                    _par_vout64(&m, 16);
+                } else {
+                    _par_got_none();
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if (which >= 6) { r = shar64_world_transforms_debug(sb, wt, which - 6, 0); }
+    shar64_skeleton_drop(&s);
+    shar64_pose_drop(&p);
+    return r;
+}
+
+# The kinematics row fp names: 1 forward_kinematics, 2 world_center_of_mass, 3 / 4 / 5 position / rotation / matrix,
+# 6 Debug, plus 100 for the f64 tier's (`kinematics64::…`, `Debug<WorldTransforms64>`); 0 for another row.
+fn _par_kin_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "kinematics::forward_kinematics") == 1) { return 1; }
+    if (_par_eq(fp, fl, "kinematics::world_center_of_mass") == 1) { return 2; }
+    if (_par_eq(fp, fl, "kinematics::position") == 1) { return 3; }
+    if (_par_eq(fp, fl, "kinematics::rotation") == 1) { return 4; }
+    if (_par_eq(fp, fl, "kinematics::matrix") == 1) { return 5; }
+    if (_par_eq(fp, fl, "Debug<WorldTransforms>") == 1) { return 6; }
+    if (_par_eq(fp, fl, "kinematics64::forward_kinematics") == 1) { return 101; }
+    if (_par_eq(fp, fl, "kinematics64::world_center_of_mass") == 1) { return 102; }
+    if (_par_eq(fp, fl, "kinematics64::position") == 1) { return 103; }
+    if (_par_eq(fp, fl, "kinematics64::rotation") == 1) { return 104; }
+    if (_par_eq(fp, fl, "kinematics64::matrix") == 1) { return 105; }
+    if (_par_eq(fp, fl, "Debug<WorldTransforms64>") == 1) { return 106; }
+    return 0;
+}
+
+# One `kinematics` row, its skeleton's events silenced as the skeleton rows' are.
+fn _par_kinematics(fp, fl): i64 {
+    var k = _par_kin_kind(fp, fl);
+    if (k == 0) { return 0; }
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = 0;
+    if (k > 100) { r = _par_kin64(k - 100, 0); } else { r = _par_kin32(k, 0); }
+    sakshi_set_level(level);
+    return r;
+}
+
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
@@ -3330,6 +3617,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "preset") == 1) { return _par_preset(fp, fl); }
     if (_par_eq(mp, ml, "allometry") == 1) { return _par_allometry(fp, fl); }
     if (_par_eq(mp, ml, "morphology") == 1) { return _par_morphology(fp, fl); }
+    if (_par_eq(mp, ml, "kinematics") == 1) { return _par_kinematics(fp, fl); }
     return 0;
 }
 

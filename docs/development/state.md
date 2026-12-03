@@ -41,8 +41,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2b part 1: body plans and allometric parameters (the first f64 island) | done 2026-12-03 |
 | M2b part 2: `scale_skeleton`, `allometric_skeleton` (an exact `{:.N}` float printer for their names) | done 2026-12-03 |
 | M2b part 3: morphology, `apply_morphology_20` | done 2026-12-03: **M2b complete** |
-| M2c: kinematics and the body | next |
+| M2c part 1: forward kinematics (`WorldTransforms`, reused; the world center of mass) | done 2026-12-03 |
+| M2c part 2: the body | next |
 | M3–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M2c part 1, 2026-12-03** (`port-parity.md` §26):
+- **Kinematics:** `SharWorldTransforms` (owned matrices and a direct id index, caller-owned and reused: FK allocates
+  nothing after its first call), `shar_forward_kinematics` (1.2.0's loop in glam's scalar order, its index grown as
+  Rust's), `position`, `rotation`, `matrix`, `len`, `is_empty`, `clone`, `drop`, `shar_world_center_of_mass`, and
+  the derived Debug, both tiers.
+- **Rows:** 1,812, all ok on the first run (the corpus is 223,786), computed into one reused set of transforms; seven
+  mutations fail 2,465. kinematics.rs's 9 tests are ported (78 of 244); `tests/kinematics.tcyr` 30 assertions per
+  tier.
+- **Benches:** `fk_biped_20` 4.2 µs, `fk_chain_100` 20.9 µs, `world_center_of_mass_100` 2.8 µs (Rust: 317, 1,431 and
+  80 ns).
+- **Gates:** every step exits 0 in 528 s (coverage 363 of 363).
 
 **M2b part 3, 2026-12-03** (`port-parity.md` §25), **M2b complete**:
 - **Morphology:** `SharBoneScale` (`uniform`, `identity`) and `SharMorphology` (an owner: its name and bone scales)
@@ -473,7 +486,10 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M2c: kinematics and the body (the plan's M2c row): FK into a reused `WorldTransforms` with its sparse index, the
-world center of mass, and `Body` (update, cache invalidation through `pose_mut`, `constrain_pose`,
-`total_violation`), both tiers, with kinematics.rs's 9 and body.rs's 10 tests and the four bench twins (`fk_biped_20`,
-`fk_chain_100`, `body_update_20`, `world_center_of_mass_100`). It starts with the plan's split into parts.
+M2c part 2: the body, both tiers. `Body` owns its skeleton, pose and joints (their names in its arena) and keeps its
+world transforms and center of mass as reused storage with a validity flag: `new`, `set_pose`, `pose_mut` (both
+invalidate), `add_joint`, `update` (FK and the center of mass, allocating nothing after the first), the world-space
+queries, `constrain_pose`, `total_violation`, `is_updated`, Debug, `clone`, `drop`, body.rs's tests and the
+`body_update_20` twin. `Body.muscles` holds M4's `Muscle`: until M4, Debug writes `muscles: []` (exact for every
+body that can exist), and `add_muscle` with the one test that calls it (`add_joint_and_muscle`) arrives with muscles,
+listed in both ledgers.

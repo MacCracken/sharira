@@ -1,0 +1,316 @@
+# sharira — src/kinematics.cyr: forward kinematics (M2c part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/kinematics.tsv pins FK's whole world transforms, every query and the center of mass over the Rust
+# tests' skeletons, drawn sparse, faulty and ill-valued ones, chains to 100 bones and allometric ones, in both tiers;
+# tests/golden/debug.tsv the Debug text. This suite ports kinematics.rs's 9 tests and covers what the rows can't: one
+# set of transforms reused across skeletons of different sizes, a clone outliving its source, a double drop, and
+# queries on empty transforms. Comments here name no precision: every test holds in both tiers.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# The Rust tests' 3-bone chain: root at the origin, mid and tip each a unit up from their parent.
+fn chain(s: *SharSkeleton) {
+    var t, e = shar_skeleton_new(s, "chain", 5);
+    var b: SharBone;
+    var up: SharVec3;
+    shar_vec3_new(&up, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    shar_bone_new(&b, 0, "root", 4, f32_from(1.0), f32_from(1.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 1, "mid", 3, f32_from(1.0), f32_from(1.0), 0);
+    shar_bone_with_position(&b, &up);
+    var t1, e1 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 2, "tip", 3, f32_from(1.0), f32_from(1.0), 1);
+    shar_bone_with_position(&b, &up);
+    var t2, e2 = shar_skeleton_add_bone(s, &b);
+    return 0;
+}
+
+# 1 when |a − (x, y, z)| < tol.
+fn at(a: *SharVec3, x: f32, y: f32, z: f32, tol: f32) {
+    var w: SharVec3;
+    shar_vec3_new(&w, x, y, z);
+    var d: SharVec3;
+    shar_vec3_sub(&d, a, &w);
+    var l: f32 = shar_vec3_length(&d);
+    if (l < tol) { return 1; }
+    return 0;
+}
+
+# bone id's world position into out; 1, or 0 when it has none.
+fn pos_of(out: *SharVec3, wt: *SharWorldTransforms, id) {
+    return shar_world_transforms_position(out, wt, id);
+}
+
+# rust src/kinematics.rs: rest_pose_preserves_local_transforms, root_offset_shifts_all_bones
+# rust src/kinematics.rs: empty_skeleton_produces_empty_transforms
+fn rest_and_offset() {
+    test_group("kinematics: rest pose, root offset, empty");
+    var s: SharSkeleton;
+    chain(&s);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 3);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, e = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    assert(is_ok(t) == 1, "FK computes");
+    assert_eq(shar_world_transforms_len(&wt), 3, "three transforms");
+    var v: SharVec3;
+    var tol: f32 = f32_from(0.00001);
+    var z: f32 = f32_from(0.0);
+    assert(pos_of(&v, &wt, 0) == 1 && at(&v, z, z, z, tol) == 1, "root at origin");
+    assert(pos_of(&v, &wt, 1) == 1 && at(&v, z, f32_from(1.0), z, tol) == 1, "mid at y=1");
+    assert(pos_of(&v, &wt, 2) == 1 && at(&v, z, f32_from(2.0), z, tol) == 1, "tip at y=2");
+    var off: SharVec3;
+    shar_vec3_new(&off, f32_from(10.0), z, z);
+    var t2, e2 = shar_forward_kinematics(&wt, &s, &p, &off, &id);
+    assert(pos_of(&v, &wt, 0) == 1 && at(&v, f32_from(10.0), z, z, tol) == 1, "root shifted by the offset");
+    assert(pos_of(&v, &wt, 2) == 1 && at(&v, f32_from(10.0), f32_from(2.0), z, tol) == 1, "tip shifted too");
+    var empty: SharSkeleton;
+    var te, ee = shar_skeleton_new(&empty, "empty", 5);
+    var p0: SharPose;
+    var t0, e0 = shar_pose_rest(&p0, 0);
+    var t3, e3 = shar_forward_kinematics(&wt, &empty, &p0, &zero, &id);
+    assert_eq(shar_world_transforms_is_empty(&wt), 1, "an empty skeleton, empty transforms (storage reused)");
+    assert_eq(pos_of(&v, &wt, 0), 0, "and no bone has a position");
+    shar_world_transforms_drop(&wt);
+    shar_skeleton_drop(&s);
+    shar_skeleton_drop(&empty);
+    shar_pose_drop(&p);
+    shar_pose_drop(&p0);
+    return 0;
+}
+
+# rust src/kinematics.rs: pose_rotation_affects_children, root_rotation_rotates_entire_skeleton, rotation_extraction
+fn rotations() {
+    test_group("kinematics: rotations");
+    var s: SharSkeleton;
+    chain(&s);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 3);
+    var q90: SharQuat;
+    var half_pi: f32 = SHAR_CORE_FRAC_PI_2;
+    shar_quat_from_rotation_z(&q90, half_pi);
+    var ts, es = shar_pose_set_joint(&p, 0, &q90);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, e = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    var v: SharVec3;
+    var tol: f32 = f32_from(0.0001);
+    var z: f32 = f32_from(0.0);
+    assert(pos_of(&v, &wt, 1) == 1 && at(&v, f32_from(-1.0), z, z, tol) == 1, "mid swings to (-1, 0, 0)");
+    assert(pos_of(&v, &wt, 2) == 1 && at(&v, f32_from(-2.0), z, z, tol) == 1, "tip to (-2, 0, 0)");
+    var rest: SharPose;
+    var tr, er = shar_pose_rest(&rest, 3);
+    var t2, e2 = shar_forward_kinematics(&wt, &s, &rest, &zero, &q90);
+    assert(pos_of(&v, &wt, 2) == 1 && at(&v, f32_from(-2.0), z, z, tol) == 1, "a rotated root turns everything");
+    var q45: SharQuat;
+    var quarter_pi: f32 = SHAR_CORE_FRAC_PI_4;
+    shar_quat_from_rotation_z(&q45, quarter_pi);
+    var t3, e3 = shar_pose_set_joint(&rest, 0, &q45);
+    var t4, e4 = shar_forward_kinematics(&wt, &s, &rest, &zero, &id);
+    var got: SharQuat;
+    assert_eq(shar_world_transforms_rotation(&got, &wt, 0), 1, "a rotation is extracted");
+    var dot: f32 = got.x * q45.x + got.y * q45.y + got.z * q45.z + got.w * q45.w;
+    if (dot < z) { dot = z - dot; }
+    assert(dot > f32_from(0.999), "and it matches the pose's");
+    var m: SharMat4;
+    assert_eq(shar_world_transforms_matrix(&m, &wt, 1), 1, "a matrix");
+    assert_eq(shar_world_transforms_matrix(&m, &wt, 3), 0, "none past the bones");
+    shar_world_transforms_drop(&wt);
+    shar_world_transforms_drop(&wt);
+    assert_eq(shar_world_transforms_len(&wt), 0, "a dropped set is empty, and drops again");
+    shar_skeleton_drop(&s);
+    shar_pose_drop(&p);
+    shar_pose_drop(&rest);
+    return 0;
+}
+
+# rust src/kinematics.rs: world_com_at_rest
+fn center_of_mass() {
+    test_group("kinematics: center of mass");
+    var s: SharSkeleton;
+    chain(&s);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 3);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, e = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    var com: SharVec3;
+    shar_world_center_of_mass(&com, &s, &wt);
+    var z: f32 = f32_from(0.0);
+    assert(at(&com, z, f32_from(1.0), z, f32_from(0.00001)) == 1, "three equal masses at y = 0, 1, 2: y = 1");
+    var empty: SharWorldTransforms;
+    shar_world_transforms_init(&empty);
+    shar_world_center_of_mass(&com, &s, &empty);
+    assert(at(&com, z, z, z, f32_from(0.00001)) == 1, "no transforms, no mass: the zero vector");
+    shar_world_transforms_drop(&wt);
+    shar_skeleton_drop(&s);
+    shar_pose_drop(&p);
+    return 0;
+}
+
+# rust src/kinematics.rs: sparse_ids_resolve_parents, parent_stored_after_child_is_treated_as_root
+fn sparse_and_unordered() {
+    test_group("kinematics: sparse ids, a parent stored after its child");
+    var s: SharSkeleton;
+    var t, e = shar_skeleton_new(&s, "sparse", 6);
+    var b: SharBone;
+    shar_bone_new(&b, 500, "root", 4, f32_from(1.0), f32_from(1.0), SHAR_BONE_NONE);
+    var t1, e1 = shar_skeleton_add_bone(&s, &b);
+    var two: SharVec3;
+    shar_vec3_new(&two, f32_from(0.0), f32_from(2.0), f32_from(0.0));
+    shar_bone_new(&b, 7, "child", 5, f32_from(1.0), f32_from(3.0), 500);
+    shar_bone_with_position(&b, &two);
+    var t2, e2 = shar_skeleton_add_bone(&s, &b);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 0);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var root: SharVec3;
+    var z: f32 = f32_from(0.0);
+    shar_vec3_new(&root, f32_from(1.0), z, z);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t3, e3 = shar_forward_kinematics(&wt, &s, &p, &root, &id);
+    assert_eq(shar_world_transforms_len(&wt), 2, "two transforms");
+    var v: SharVec3;
+    var tol: f32 = f32_from(0.00001);
+    assert(pos_of(&v, &wt, 7) == 1 && at(&v, f32_from(1.0), f32_from(2.0), z, tol) == 1, "the child off its parent");
+    assert_eq(pos_of(&v, &wt, 8), 0, "a gap has none");
+    assert_eq(pos_of(&v, &wt, 65535), 0, "nor does 65535, past the index");
+    assert_eq(pos_of(&v, &wt, 0 - 1), 0, "nor a negative id");
+    var com: SharVec3;
+    shar_world_center_of_mass(&com, &s, &wt);
+    assert(at(&com, f32_from(1.0), f32_from(1.5), z, tol) == 1, "the center of mass of the pair");
+    var u: SharSkeleton;
+    var tu, eu = shar_skeleton_new(&u, "unordered", 9);
+    var up: SharVec3;
+    shar_vec3_new(&up, z, f32_from(1.0), z);
+    shar_bone_new(&b, 1, "child", 5, f32_from(1.0), f32_from(1.0), 0);
+    shar_bone_with_position(&b, &up);
+    var t4, e4 = shar_skeleton_add_bone(&u, &b);
+    var five: SharVec3;
+    shar_vec3_new(&five, f32_from(5.0), z, z);
+    shar_bone_new(&b, 0, "root", 4, f32_from(1.0), f32_from(1.0), SHAR_BONE_NONE);
+    shar_bone_with_position(&b, &five);
+    var t5, e5 = shar_skeleton_add_bone(&u, &b);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var t6, e6 = shar_forward_kinematics(&wt, &u, &p, &zero, &id);
+    var on_root = pos_of(&v, &wt, 1) == 1 && at(&v, z, f32_from(1.0), z, tol) == 1;
+    assert(on_root, "a child before its parent: the root frame");
+    var tv, ev = shar_skeleton_validate(&u);
+    assert(is_ok(tv) == 0, "and validate refuses that order");
+    assert_eq(pos_of(&v, &wt, 7), 0, "the sparse skeleton's old slots are gone from the reused set");
+    shar_world_transforms_drop(&wt);
+    shar_skeleton_drop(&s);
+    shar_skeleton_drop(&u);
+    shar_pose_drop(&p);
+    return 0;
+}
+
+var _t_hdr[24];
+var _t_buf[4096];
+
+# A builder over the 4096-byte test buffer.
+fn sbuf() {
+    return shar_sb_on(&_t_hdr, &_t_buf, 4096);
+}
+
+# A clone outlives its source; Debug writes the derive's text.
+fn clone_and_text() {
+    test_group("kinematics: clone, Debug");
+    var s: SharSkeleton;
+    chain(&s);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 3);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, e = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    var c: SharWorldTransforms;
+    var tc, ec = shar_world_transforms_clone(&c, &wt);
+    shar_world_transforms_drop(&wt);
+    var v: SharVec3;
+    var z: f32 = f32_from(0.0);
+    var kept = pos_of(&v, &c, 2) == 1 && at(&v, z, f32_from(2.0), z, f32_from(0.00001)) == 1;
+    assert(kept, "a clone outlives its source");
+    var one: SharSkeleton;
+    var to, eo = shar_skeleton_new(&one, "one", 3);
+    var b: SharBone;
+    shar_bone_new(&b, 1, "a", 1, f32_from(1.0), f32_from(1.0), SHAR_BONE_NONE);
+    var tb, eb = shar_skeleton_add_bone(&one, &b);
+    var t2, e2 = shar_forward_kinematics(&c, &one, &p, &zero, &id);
+    var sb = sbuf();
+    var n = shar_world_transforms_debug(sb, &c, 0, 0);
+    var d1 = "WorldTransforms { matrices: [";
+    var d2 = "(0.0, 0.0, 0.0, 1.0) }], index: [4294967295, 0] }";
+    var l2 = strlen(d2);
+    var ok = 0;
+    if (memeq(load64(sb), d1, strlen(d1)) == 1 && memeq(load64(sb) + n - l2, d2, l2) == 1) { ok = 1; }
+    assert(ok == 1 && n == load64(sb + 8), "Debug: the matrices, and the index with its empty slot");
+    shar_world_transforms_drop(&c);
+    shar_skeleton_drop(&s);
+    shar_skeleton_drop(&one);
+    shar_pose_drop(&p);
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    rest_and_offset();
+    rotations();
+    center_of_mass();
+    sparse_and_unordered();
+    clone_and_text();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);
