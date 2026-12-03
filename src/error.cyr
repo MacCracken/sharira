@@ -1,0 +1,348 @@
+# error.cyr — sharira's errors: the SHAR_ERR_* codes (D7) and ShariraError's value, SharError (ADR 002 row 3). Shared
+# by both precision tiers.
+#
+# A fallible sharira function returns a value-form Result whose Err payload is one of these codes:
+# `var t, v = shar_f(..); if (is_err_result(t) == 1) { .. v is the code .. }`. The values follow the order of Rust
+# 1.2.0's `ShariraError` variants and are append-only (the Cyrius form of #[non_exhaustive]); the codes Cyrius needs
+# that Rust has no variant for follow them. Of the six variants, 1.2.0's library constructs two: InvalidSkeleton
+# (`Skeleton::validate` names the first violation it finds) and BoneNotFound. The values that made a call fail (which
+# bone, which parent) are not carried in the code: the failure site writes the error's Display text as a level-gated
+# sakshi event (M1a part 2), so it costs nothing unless asked for.
+#
+# ShariraError itself is a public value in 1.2.0 (each variant carries a String; it is Display, Debug, Clone,
+# PartialEq and Eq), so it ports as a record, as jantu's JantuError does: SharError holds a code and its text, borrowed
+# from the caller's storage (a pointer and a byte length; nothing here allocates). A text is UTF-8 as a Rust String is;
+# bytes that are not are read as `String::from_utf8_lossy` reads them, by every writer here.
+#
+# Text goes into a str_builder on the caller's buffer (shar_sb_on), which these writers never grow: each appends as far
+# as the capacity allows and returns the whole text's length, so a return above the room left means the text was cut.
+#
+# Rust's `{:?}` of a str escapes the code points rustc's own tables mark, which src/str_debug_data.cyr holds (vendored
+# from pravash 2.0.1, mastishk's method): a rule rebuilt from the general category and Grapheme_Extend differs from
+# rustc on 6 code points. The UTF-8 reader and the escaping are mastishk's (src/error.cyr there), the record and its
+# writers jantu's, with sharira's prefix.
+#
+# The golden corpus names an error by its Rust variant (`E:BoneNotFound`): shar_error_name gives that name, and the
+# parity is on the code.
+#   UPSTREAM(L10): cyrius:docs/development/proposals/2026-12-02-data-carrying-enum-variants.md
+#     replace SharError and the per-code writers with `enum ShariraError: union` (a tag and a Str payload) once the
+#     proposal's stage 1 ships; parity: every error row and tests/error.tcyr unchanged
+
+enum SharErrorCode {
+    SHAR_ERR_NONE = 0;
+    SHAR_ERR_INVALID_SKELETON = 1;
+    SHAR_ERR_INVALID_JOINT = 2;
+    SHAR_ERR_INVALID_GAIT = 3;
+    SHAR_ERR_BONE_NOT_FOUND = 4;
+    SHAR_ERR_COMPUTATION_ERROR = 5;
+    SHAR_ERR_IK_ERROR = 6;
+    # Cyrius only, from here: a refused allocation (where Rust aborts the process), the JSON readers' refusal, a caller
+    # buffer too small for a result Rust returns as an owned value, and shar_log_try_init's refusal once sharira's level
+    # is installed (Rust's `logging::InitError`, M1a part 2).
+    SHAR_ERR_OUT_OF_MEMORY = 7;
+    SHAR_ERR_DESERIALIZE = 8;
+    SHAR_ERR_BUFFER_TOO_SMALL = 9;
+    SHAR_ERR_ALREADY_INITIALIZED = 10;
+}
+
+# The number of codes, SHAR_ERR_NONE included: every code is in 0 .. SHAR_ERR_COUNT - 1.
+const SHAR_ERR_COUNT = 11;
+
+# ShariraError's value: its variant's code and its text, the `len` bytes at `text` (borrowed: the caller keeps them
+# alive while the record is in use). Rust: `ShariraError::BoneNotFound(String)` and the others.
+struct SharError { code: i64; text: i64; len: i64; }
+
+# The name of an error code: Rust 1.2.0's variant name (`"BoneNotFound"`) for the codes that mirror one,
+# `"OutOfMemory"`, `"Deserialize"`, `"BufferTooSmall"` and `"AlreadyInitialized"` for the Cyrius-only codes, `"None"`
+# for SHAR_ERR_NONE, and `"Unknown"` for a value that is no code.
+#must_use
+#pure
+fn shar_error_name(code): cstring {
+    match code {
+        SHAR_ERR_NONE => { return "None"; }
+        SHAR_ERR_INVALID_SKELETON => { return "InvalidSkeleton"; }
+        SHAR_ERR_INVALID_JOINT => { return "InvalidJoint"; }
+        SHAR_ERR_INVALID_GAIT => { return "InvalidGait"; }
+        SHAR_ERR_BONE_NOT_FOUND => { return "BoneNotFound"; }
+        SHAR_ERR_COMPUTATION_ERROR => { return "ComputationError"; }
+        SHAR_ERR_IK_ERROR => { return "IKError"; }
+        SHAR_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
+        SHAR_ERR_DESERIALIZE => { return "Deserialize"; }
+        SHAR_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        SHAR_ERR_ALREADY_INITIALIZED => { return "AlreadyInitialized"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# The fixed message of an error code: Rust's Display text up to its payload (`"bone not found"` of `bone not found:
+# {0}`), `"no error"` for SHAR_ERR_NONE and `"unknown error"` for a value that is no code.
+#must_use
+#pure
+fn shar_error_message(code): cstring {
+    match code {
+        SHAR_ERR_NONE => { return "no error"; }
+        SHAR_ERR_INVALID_SKELETON => { return "invalid skeleton"; }
+        SHAR_ERR_INVALID_JOINT => { return "invalid joint"; }
+        SHAR_ERR_INVALID_GAIT => { return "invalid gait"; }
+        SHAR_ERR_BONE_NOT_FOUND => { return "bone not found"; }
+        SHAR_ERR_COMPUTATION_ERROR => { return "computation error"; }
+        SHAR_ERR_IK_ERROR => { return "IK error"; }
+        SHAR_ERR_OUT_OF_MEMORY => { return "an allocation was refused"; }
+        SHAR_ERR_DESERIALIZE => { return "malformed JSON document"; }
+        SHAR_ERR_BUFFER_TOO_SMALL => { return "the result buffer is too small"; }
+        SHAR_ERR_ALREADY_INITIALIZED => { return "sharira's log level is already installed"; }
+        _ => { return "unknown error"; }
+    }
+    return "unknown error";
+}
+
+# Fills *out with the error `code` and its text, the `len` bytes at `text` (borrowed; a null text or a negative length
+# is the empty text). Rust: `ShariraError::BoneNotFound("femur".into())` and the others. Returns 0.
+fn shar_error_new(out: *SharError, code, text, len): i64 {
+    out.code = code;
+    if (text == 0 || len < 0) {
+        out.text = 0;
+        out.len = 0;
+        return 0;
+    }
+    out.text = text;
+    out.len = len;
+    return 0;
+}
+
+# 1 when a and b are the same error: the same code and the same text, byte for byte. Rust: the derived `PartialEq`
+# (the same variant and an equal String).
+#must_use
+fn shar_error_eq(a: *SharError, b: *SharError): i64 {
+    if (a.code != b.code || a.len != b.len) { return 0; }
+    var n = a.len;
+    if (n == 0) { return 1; }
+    return memeq(a.text, b.text, n);
+}
+
+# ── text into caller buffers ──
+
+# Makes `hdr` (24 bytes: buf, len, cap) a str_builder on the caller's buffer `buf` of `cap` bytes, empty, and returns
+# it. Every writer in sharira appends to such a builder as far as its capacity allows and never grows it, so writing
+# text never allocates and never aborts.
+fn shar_sb_on(hdr, buf, cap): i64 {
+    store64(hdr, buf);
+    store64(hdr + 8, 0);
+    store64(hdr + 16, cap);
+    return hdr;
+}
+
+# Appends the n bytes at p to builder sb as far as its capacity allows, never growing it. Returns n.
+fn _shar_sb_fit(sb, p, n): i64 {
+    var len = load64(sb + 8);
+    var m = load64(sb + 16) - len;
+    if (n < m) { m = n; }
+    var buf = load64(sb) + len;
+    var i = 0;
+    while (i < m) {
+        store8(buf + i, load8(p + i));
+        i = i + 1;
+    }
+    if (m > 0) { store64(sb + 8, len + m); }
+    return n;
+}
+
+# Appends the byte c to sb when it has room, never growing it. Returns 1.
+fn _shar_sb_byte(sb, c): i64 {
+    var len = load64(sb + 8);
+    if (len < load64(sb + 16)) {
+        store8(load64(sb) + len, c);
+        store64(sb + 8, len + 1);
+    }
+    return 1;
+}
+
+# Appends the C string s to sb as far as it fits. Returns its length.
+fn _shar_sb_cstr(sb, s): i64 {
+    return _shar_sb_fit(sb, s, strlen(s));
+}
+
+# ── Rust's text of a String: Display (`{}`) and Debug (`{:?}`) ──
+#
+# A Rust String is UTF-8 by type; a Cyrius text is bytes. Both writers read the bytes as Rust's
+# `String::from_utf8_lossy` does, so a text that is not UTF-8 writes what that String would (ADR 002 row 3).
+
+# Reads the UTF-8 sequence at p + i (of the n bytes at p): stores its code point at cpp and returns its length, or,
+# for an ill-formed sequence, stores -1 and returns the length of its maximal subpart (at least 1), which
+# `String::from_utf8_lossy` replaces with one U+FFFD (Unicode's recommended substitution). Overlongs, surrogates and
+# code points past U+10FFFF are ill-formed (RFC 3629's table of second-byte ranges).
+fn _shar_utf8_next(p, n, i, cpp): i64 {
+    var b0 = load8(p + i);
+    if (b0 < 128) {
+        store64(cpp, b0);
+        return 1;
+    }
+    var need = 0;
+    var lo = 128;
+    var hi = 191;
+    var cp = 0;
+    if (b0 >= 194 && b0 <= 223) { need = 1; cp = b0 & 31; }
+    if (b0 >= 224 && b0 <= 239) { need = 2; cp = b0 & 15; }
+    if (b0 >= 240 && b0 <= 244) { need = 3; cp = b0 & 7; }
+    if (b0 == 224) { lo = 160; }
+    if (b0 == 237) { hi = 159; }
+    if (b0 == 240) { lo = 144; }
+    if (b0 == 244) { hi = 143; }
+    if (need == 0) {
+        store64(cpp, 0 - 1);
+        return 1;
+    }
+    var k = 1;
+    while (k <= need) {
+        if (i + k >= n) {
+            store64(cpp, 0 - 1);
+            return k;
+        }
+        var c = load8(p + i + k);
+        if (c < lo || c > hi) {
+            store64(cpp, 0 - 1);
+            return k;
+        }
+        cp = (cp << 6) | (c & 63);
+        lo = 128;
+        hi = 191;
+        k = k + 1;
+    }
+    store64(cpp, cp);
+    return need + 1;
+}
+
+# 1 when rustc's `<str as Debug>` writes code point cp as `\u{…}` (src/str_debug_data.cyr: rustc 1.99.1's own set,
+# recorded by pravash, by binary search), else 0. The named escapes (`\0 \t \n \r \" \\`) are not in it.
+#must_use
+fn _shar_debug_escapes(cp): i64 {
+    var lo = 0;
+    var hi = _SHAR_STR_DEBUG_RANGES - 1;
+    while (lo <= hi) {
+        var mid = (lo + hi) / 2;
+        if (cp < load64(&_SHAR_STR_DEBUG_ESC + 16 * mid)) {
+            hi = mid - 1;
+        } elif (cp > load64(&_SHAR_STR_DEBUG_ESC + 16 * mid + 8)) {
+            lo = mid + 1;
+        } else {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+# Appends Rust's `\u{…}` escape of code point cp (lowercase hex, no leading zeros). Returns its length.
+fn _shar_sb_hexu(sb, cp): i64 {
+    var digits[8];
+    var n = 0;
+    var v = cp;
+    while (n == 0 || v > 0) {
+        var d = v & 15;
+        if (d < 10) { store8(&digits + n, 48 + d); }
+        if (d >= 10) { store8(&digits + n, 87 + d); }
+        v = v >> 4;
+        n = n + 1;
+    }
+    var w = _shar_sb_byte(sb, 92);
+    w = w + _shar_sb_byte(sb, 117);
+    w = w + _shar_sb_byte(sb, 123);
+    while (n > 0) {
+        n = n - 1;
+        w = w + _shar_sb_byte(sb, load8(&digits + n));
+    }
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# U+FFFD REPLACEMENT CHARACTER, which stands for an ill-formed subpart: its UTF-8 bytes EF BF BD, little-endian.
+var _SHAR_UTF8_FFFD: i64[1] = { 0xBDBFEF };
+
+# Appends U+FFFD's three bytes. Returns 3.
+fn _shar_sb_fffd(sb): i64 {
+    return _shar_sb_fit(sb, &_SHAR_UTF8_FFFD, 3);
+}
+
+# Appends Rust's `{}` of the String `String::from_utf8_lossy` makes of the n bytes at p: UTF-8 as it is, and U+FFFD
+# for each ill-formed subpart. Returns the text's length.
+fn _shar_text_display(sb, p, n): i64 {
+    var cpw[8];
+    var w = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _shar_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            w = w + _shar_sb_fffd(sb);
+        } else {
+            w = w + _shar_sb_fit(sb, p + i, k);
+        }
+        i = i + k;
+    }
+    return w;
+}
+
+# Appends Rust's `{:?}` of the String `String::from_utf8_lossy` makes of the n bytes at p (core::fmt's `impl Debug
+# for str`): in double quotes; `\0 \t \r \n \\ \"` escaped by name; a char rustc escapes (_shar_debug_escapes: its
+# grapheme extenders and the chars its is_printable rejects) as `\u{…}`; any other as itself (`'` included). Returns
+# the text's length.
+fn _shar_debug_str(sb, p, n): i64 {
+    var cpw[8];
+    var w = _shar_sb_byte(sb, 34);
+    var i = 0;
+    while (i < n) {
+        var k = _shar_utf8_next(p, n, i, &cpw);
+        var cp = load64(&cpw);
+        var esc = 0;
+        if (cp == 0) { esc = 48; }
+        if (cp == 9) { esc = 116; }
+        if (cp == 13) { esc = 114; }
+        if (cp == 10) { esc = 110; }
+        if (cp == 92) { esc = 92; }
+        if (cp == 34) { esc = 34; }
+        if (esc != 0) {
+            w = w + _shar_sb_byte(sb, 92);
+            w = w + _shar_sb_byte(sb, esc);
+        } else {
+            if (cp < 0) {
+                w = w + _shar_sb_fffd(sb);
+            } else {
+                # Printable ASCII is written as it is, unlooked-up: core's own fast path (`needs_escape`).
+                if (cp >= 32 && cp <= 126) {
+                    w = w + _shar_sb_byte(sb, cp);
+                } elif (_shar_debug_escapes(cp) == 1) {
+                    w = w + _shar_sb_hexu(sb, cp);
+                } else {
+                    w = w + _shar_sb_fit(sb, p + i, k);
+                }
+            }
+        }
+        i = i + k;
+    }
+    return w + _shar_sb_byte(sb, 34);
+}
+
+# ── ShariraError's Display and Debug ──
+
+# Appends thiserror's Display of the error at p (`bone not found: femur`): its code's message, `: ` and its text.
+# Returns the text's length. Rust: `err.to_string()`.
+fn shar_error_display(sb, p: *SharError): i64 {
+    var w = _shar_sb_cstr(sb, shar_error_message(p.code));
+    w = w + _shar_sb_byte(sb, 58);
+    w = w + _shar_sb_byte(sb, 32);
+    return w + _shar_text_display(sb, p.text, p.len);
+}
+
+# Appends Rust's derived Debug of the error at p: `{:?}` is `BoneNotFound("femur")`, and `{:#?}` (alternate = 1) puts
+# the text on its own line, indented four spaces, with a trailing comma: `BoneNotFound(\n    "femur",\n)`. The text is
+# written as Rust's `{:?}` of a str. Returns the text's length.
+fn shar_error_debug(sb, p: *SharError, alternate): i64 {
+    var w = _shar_sb_cstr(sb, shar_error_name(p.code));
+    w = w + _shar_sb_byte(sb, 40);
+    if (alternate == 1) {
+        w = w + _shar_sb_cstr(sb, "\n    ");
+        w = w + _shar_debug_str(sb, p.text, p.len);
+        w = w + _shar_sb_cstr(sb, ",\n");
+    } else {
+        w = w + _shar_debug_str(sb, p.text, p.len);
+    }
+    return w + _shar_sb_byte(sb, 41);
+}

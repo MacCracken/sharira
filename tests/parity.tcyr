@@ -22,6 +22,10 @@
 #   f64) and unary minus; class C on src/crf32.cyr (`_shar_cr_*f`: binary32 by narrowing; `_shar64_cr_*`: the vendored
 #   binary64 primitives), at 0 ulp (ADR 003); the `as f64` / `as f32` crossings. The stdlib's f64 counterparts run as
 #   ungated shadow lines.
+# Added at M1a part 1:
+# - `error` rows: src/error.cyr's message of each code (by Rust variant name), ShariraError's Display and Debug
+#   (`{:?}` and `{:#?}`) over texts in every escaping branch, and Rust's `{:?}` of a str (rustc's own escape set,
+#   src/str_debug_data.cyr), class A.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -29,15 +33,107 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
 alloc_init();
 
-# The Rust variant name of an error code: no error codes until M1a (src/error.cyr).
+# The Rust variant name of an error code (src/error.cyr).
 #must_use
 fn _par_error_name(code): i64 {
-    return "?";
+    return shar_error_name(code);
+}
+
+# ── inputs ──────────────────────────────────────────────────────────────────────────
+
+# Input token k, an `s:` token, decoded into a fresh buffer (a NUL byte allowed); its length goes to *lenp. 0 if the
+# token is no `s:` token or an escape is malformed. (jantu's, from mastishk's and rasayan's tests/parity.tcyr.)
+fn _par_in_bytes(k, lenp): i64 {
+    var at = k * 8;
+    if (k >= _par_in_n || load64(_par_in_k + at) != 115) { return 0; }
+    var p = load64(_par_in_v + at);
+    var len = load64(_par_in_l + at);
+    var out = alloc(len + 1);
+    if (out == 0) { return 0; }
+    var n = 0;
+    var j = 0;
+    while (j < len) {
+        var c = load8(p + j);
+        if (c == 37) {
+            if (j + 2 >= len) { return 0; }
+            var hi = _par_hex_upper(load8(p + j + 1));
+            var lo = _par_hex_upper(load8(p + j + 2));
+            if (hi < 0 || lo < 0) { return 0; }
+            c = hi * 16 + lo;
+            j = j + 3;
+        } else {
+            j = j + 1;
+        }
+        store8(out + n, c);
+        n = n + 1;
+    }
+    store64(lenp, n);
+    return out;
+}
+
+# Appends a NUL-terminated string result.
+fn _par_got_cstr(p) {
+    _par_got_text(p, strlen(p));
+    return 0;
+}
+
+# ── error rows ──────────────────────────────────────────────────────────────────────
+
+# The bytes every error row's text is written into: the longest golden text is under 200 bytes.
+const _PAR_TEXT_CAP = 1024;
+
+# Appends the text in builder sb as the row's result, after checking the writer's returned length `want` against what
+# it wrote (every golden text fits _PAR_TEXT_CAP, so a cut or a miscount is a failure: -1). Returns 1.
+fn _par_text(sb, want): i64 {
+    if (want != load64(sb + 8)) { return 0 - 1; }
+    _par_got_text(load64(sb), load64(sb + 8));
+    return 1;
+}
+
+# The code whose Rust variant name is the bytes [p, p + n), or -1.
+#must_use
+fn _par_error_code(p, n): i64 {
+    var c = 0;
+    while (c < SHAR_ERR_COUNT) {
+        if (_par_eq(p, n, shar_error_name(c)) == 1) { return c; }
+        c = c + 1;
+    }
+    return 0 - 1;
+}
+
+# One `error` row (src/error.cyr).
+fn _par_error(fp, fl): i64 {
+    var lw[8];
+    var hdr[24];
+    var buf[_PAR_TEXT_CAP];
+    var sb = shar_sb_on(&hdr, &buf, _PAR_TEXT_CAP);
+    var np = _par_in_bytes(0, &lw);
+    if (np == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "error::str::debug") == 1) {
+        return _par_text(sb, _shar_debug_str(sb, np, load64(&lw)));
+    }
+    var code = _par_error_code(np, load64(&lw));
+    if (code < 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "error::ShariraError::message") == 1) {
+        _par_got_cstr(shar_error_message(code));
+        return 1;
+    }
+    var tl[8];
+    var tp = _par_in_bytes(1, &tl);
+    if (tp == 0) { return 0 - 1; }
+    var e: SharError;
+    shar_error_new(&e, code, tp, load64(&tl));
+    if (_par_eq(fp, fl, "error::ShariraError::display") == 1) { return _par_text(sb, shar_error_display(sb, &e)); }
+    if (_par_eq(fp, fl, "error::ShariraError::debug") == 1) { return _par_text(sb, shar_error_debug(sb, &e, 0)); }
+    if (_par_eq(fp, fl, "error::ShariraError::debug_alt") == 1) { return _par_text(sb, shar_error_debug(sb, &e, 1)); }
+    return 0;
 }
 
 # ── math rows ───────────────────────────────────────────────────────────────────────
@@ -145,6 +241,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
         if (r == 0) { r = _par_math64(fp, fl); }
         return r;
     }
+    if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     return 0;
 }
 

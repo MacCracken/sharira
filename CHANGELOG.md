@@ -23,6 +23,13 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   architecture overview and testing guide moved to `rust-old/docs/`.
 
 ### Added
+- **error** (M1a part 1): `SHAR_ERR_*` codes and `ShariraError`'s value as the record `SharError`, with thiserror's
+  Display, the derived Debug (`{:?}` and `{:#?}`) and equality, written into caller buffers (ADR 002 row 3, amended).
+  A String's Debug text uses rustc's own escape set, vendored from pravash 2.0.1 by `scripts/vendor_str_debug.py`
+  (ADR 004, amended). 1,004 golden rows (class A) and `tests/error.tcyr`, with `error_display` ported.
+- **Parity bookkeeping** (M1a part 1): `scripts/surface_parity.py` (every public Rust item has its Cyrius name) and
+  `scripts/rust_test_ledger.py` (every Rust test ported; `docs/development/rust-test-ledger.md`) in the gates; coverage
+  on.
 - **The conversion ledger and the upstream requests** (M0 part 3c): the port plan's §10 is a ledger table (L1–L3,
   L5–L11), and `scripts/upstream_ledger.py --check` (a gate and CI step) keeps every `UPSTREAM(Ln)` stand-in, ledger
   row and request in step. 13 requests were filed in the upstream repos, each checked for duplicates first;

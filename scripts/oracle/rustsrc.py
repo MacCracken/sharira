@@ -441,3 +441,56 @@ def double_rounding_literals():
         if bits32(direct) != bits32(via):
             bad.append((mod, line, text, bits32(direct), bits32(via)))
     return bad
+
+
+# ── text: Rust's Display and Debug of a String (M1a part 1) ──
+
+STR_DEBUG_DATA = ROOT / "src" / "str_debug_data.cyr"
+_ESC = None
+
+
+def str_debug_escapes():
+    """[(lo, hi)]: the code points rustc's `<str as Debug>` writes as `\\u{…}`, rustc 1.99.1's own set (Unicode
+    17.0.0) as pravash recorded it, read from the vendored src/str_debug_data.cyr (scripts/vendor_str_debug.py;
+    mastishk's model)."""
+    global _ESC
+    if _ESC is None:
+        text = STR_DEBUG_DATA.read_text()
+        n = int(re.search(r"const _SHAR_STR_DEBUG_RANGES = (\d+);", text).group(1))
+        words = [int(w, 16) for w in re.findall(r"0x([0-9A-F]+)", text.split("= {", 1)[1])]
+        if len(words) != 2 * n:
+            raise SystemExit(f"rustsrc: {STR_DEBUG_DATA.name} holds {len(words)} words for {n} ranges")
+        _ESC = list(zip(words[0::2], words[1::2]))
+    return _ESC
+
+
+def debug_escapes(cp):
+    """1 when rustc writes code point cp as `\\u{…}` in a str's Debug text (the named escapes aside)."""
+    import bisect
+    ranges = str_debug_escapes()
+    k = bisect.bisect_right([lo for lo, _ in ranges], cp) - 1
+    return k >= 0 and ranges[k][0] <= cp <= ranges[k][1]
+
+
+def from_utf8_lossy(raw):
+    """Rust's `String::from_utf8_lossy`: each maximal ill-formed subpart becomes one U+FFFD (Unicode's recommended
+    substitution, which Python's "replace" handler also follows)."""
+    return raw.decode("utf-8", "replace")
+
+
+def debug_str(text):
+    """Rust's `{:?}` of a str (core::fmt `impl Debug for str`): quoted; `\\0 \\t \\r \\n \\\\ \\"` escaped by name;
+    a char rustc escapes (debug_escapes: its grapheme extenders and the chars its is_printable rejects) as `\\u{hex}`
+    (lowercase hex, no leading zeros); any other as itself, the single quote included."""
+    named = {"\0": "\\0", "\t": "\\t", "\r": "\\r", "\n": "\\n", "\\": "\\\\", '"': '\\"'}
+    out = ['"']
+    for ch in text:
+        cp = ord(ch)
+        if ch in named:
+            out.append(named[ch])
+        elif debug_escapes(cp):
+            out.append(f"\\u{{{cp:x}}}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)

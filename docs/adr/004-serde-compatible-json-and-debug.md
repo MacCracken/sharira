@@ -42,6 +42,13 @@ shortest printer.
 5. **`Debug`** is carried: `shar_<type>_debug(sb, alternate)` writes Rust's derived Debug text, `{:?}` and `{:#?}`,
    including glam's Debug forms (`Vec3(1.0, 2.0, 3.0)`, `Quat(…)`) and Rust's float Debug form (shortest digits,
    `1.0` keeps its `.0`). The writers sit beside each module's JSON codecs.
+   A String field's Debug text is Rust's `{:?}` of a str, which escapes the code points rustc's own Unicode tables
+   mark. A rule rebuilt from the general category and Grapheme_Extend differs from rustc on six code points (the
+   four Hangul fillers, which rustc escapes, and U+FF9E / U+FF9F, which it writes as they are; mastishk's
+   port-parity.md §4.4), so the set is rustc 1.99.1's own, recorded by pravash and vendored from pravash 2.0.1's tag
+   (`src/str_debug_data.cyr`, `scripts/vendor_str_debug.py`), as mastishk does. Nothing runs Rust: the table is data
+   at a tag. The Python model reads the same table, and the UTF-8 reading and escaping are written independently on
+   each side. *(Amended at M1a part 1.)*
 6. **Golden rows**: every writer's output is class A against the Python model of serde_json's and Rust's Debug text,
    and every reader is fuzzed (`fuzz --poison --bounds`).
 

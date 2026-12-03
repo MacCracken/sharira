@@ -44,8 +44,8 @@ CHECK = "--check" in sys.argv
 SELF_TEST = "--self-test" in sys.argv
 
 # Hand-written files that serve both tiers (or neither): never transformed.
-SHARED = {"main", "constants", "crmath", "crmath_data", "crf32", "mathx", "error", "logging", "json", "fmtf",
-          "layout_data"}
+SHARED = {"main", "constants", "crmath", "crmath_data", "crf32", "mathx", "str_debug_data", "error", "logging",
+          "json", "fmtf", "layout_data"}
 # Files in src/f64/ another generator owns: scripts/oracle/layout.py writes the f64 tier's address helpers.
 OWNED_ELSEWHERE = {"layout_data.cyr"}
 # Functions with a hand-written f64 twin, by f32 name: `slerp` takes the correctly rounded acos in the f64 tier

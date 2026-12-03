@@ -671,7 +671,114 @@ def math_rows():
     return m
 
 
-MODULES = [("constants", constants), ("math", math_rows)]
+# ── error (M1a part 1): ShariraError's names, messages, Display and Debug text ──
+
+ERROR_VARIANTS = ["InvalidSkeleton", "InvalidJoint", "InvalidGait", "BoneNotFound", "ComputationError", "IKError"]
+
+# Code points the text rows use beyond ASCII, one per kind of char rustc's `<str as Debug>` treats its own way (the
+# escape set is rustc's, src/str_debug_data.cyr; the comments give each one's general category and what rustc does).
+# The Hangul fillers and the halfwidth sound marks are the six code points where a rule rebuilt from the category and
+# Grapheme_Extend differs from rustc (mastishk's port-parity.md §4.4). mastishk's set.
+TEXT_CHARS = [
+    "é",      # Ll, printable
+    " ",      # Zs NO-BREAK SPACE: escaped
+    "­",      # Cf SOFT HYPHEN: escaped
+    "\u0085",      # Cc NEXT LINE: escaped
+    "́",      # Mn COMBINING ACUTE ACCENT: grapheme-extended, escaped
+    "⃝",      # Me COMBINING ENCLOSING CIRCLE: grapheme-extended, escaped
+    "ா",      # Mc TAMIL VOWEL SIGN AA: Other_Grapheme_Extend, escaped
+    "ः",      # Mc DEVANAGARI SIGN VISARGA: printable, not grapheme-extended
+    "ﾞ",      # Lm HALFWIDTH KATAKANA VOICED SOUND MARK: Grapheme_Extend in Unicode 17, yet rustc writes it
+    "ﾟ",      # Lm HALFWIDTH KATAKANA SEMI-VOICED SOUND MARK: the same
+    "ㅤ",      # Lo HANGUL FILLER: printable by category, yet rustc escapes it
+    "ᅟ",      # Lo HANGUL CHOSEONG FILLER: the same
+    "ﾠ",      # Lo HALFWIDTH HANGUL FILLER: the same
+    "‌",      # Cf ZERO WIDTH NON-JOINER: grapheme-extended, escaped
+    "‍",      # Cf ZERO WIDTH JOINER: escaped
+    " ",      # Zl LINE SEPARATOR: escaped
+    " ",      # Zp PARAGRAPH SEPARATOR: escaped
+    "͸",      # Cn (unassigned): escaped
+    "﻿",      # Cf BYTE ORDER MARK: escaped
+    "￿",      # Cn (noncharacter): escaped
+    "�",      # So REPLACEMENT CHARACTER: printable
+    "",      # Co private use: escaped
+    "中",      # Lo CJK: printable
+    "\U0001f600",  # So emoji: printable
+    "\U0001d165",  # Mc MUSICAL SYMBOL COMBINING STEM: Other_Grapheme_Extend, escaped
+    "\U000e0041",  # Cf TAG LATIN CAPITAL LETTER A: escaped
+    "\U000e0100",  # Mn VARIATION SELECTOR-17: escaped
+    "\U0010fffd",  # Co plane-16 private use: escaped
+    "˿",      # Sk, the last code point below the Grapheme_Extend fast path: printable
+    "̀",      # Mn, the first Grapheme_Extend code point: escaped
+]
+
+# Ill-formed UTF-8: each maximal subpart becomes one U+FFFD.
+LOSSY = [b"a\x80b", b"\xc0\xaf", b"\xe2\x82", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf0\x9f\x98", b"ok\xff"]
+
+DEBUG_STR = [
+    b"", b"femur", b"left_upper_arm", b"it's", b'say "hi"', b"back\\slash", b"\x00\t\r\n", b"\x01\x1b\x1f\x7f", b" ~",
+    "café".encode(), "é".encode(), "́start".encode(), "\U0001f600 中".encode(),
+] + [ch.encode() for ch in TEXT_CHARS] + LOSSY
+
+
+def error_variants():
+    """[(variant, message)] of `ShariraError`, in declaration order, read from the spec's text: each variant is a
+    tuple variant over a String, and its message is its `#[error("…")]` format up to `: {0}`."""
+    body = rs.block(rs.module_src("error"), r"pub enum ShariraError \{")
+    out = []
+    for m in re.finditer(r'#\[error\("([^"]*)"\)\]\s*(\w+)\((\w+)\)', body):
+        fmt, name, ty = m.group(1), m.group(2), m.group(3)
+        if ty != "String" or not fmt.endswith(": {0}"):
+            raise SystemExit(f"gen: ShariraError::{name} is not a String tuple variant with `<message>: {{0}}`")
+        out.append((name, fmt[:-len(": {0}")]))
+    if [n for n, _ in out] != ERROR_VARIANTS:
+        raise SystemExit(f"gen: ShariraError's variants changed: {out}")
+    return out
+
+
+def debug_tuple(name, fields, alternate):
+    """Rust's derived Debug of a tuple struct or variant (`Formatter::debug_tuple`) over the fields' own Debug texts:
+    `Name(a, b)`, or with `{:#?}` one field a line, indented four spaces (the PadAdapter indents a field's own line
+    breaks too), each followed by a comma."""
+    if not alternate:
+        return f"{name}(" + ", ".join(fields) + ")"
+    return f"{name}(\n" + "".join("    " + fld.replace("\n", "\n    ") + ",\n" for fld in fields) + ")"
+
+
+def error_rows():
+    """error.rs (M1a part 1, ADR 002 row 3): each variant's message, read from its `#[error]` text; thiserror's
+    Display (`<message>: <text>`) and the derived Debug, `{:?}` and `{:#?}` (`BoneNotFound("…")`), of every variant
+    over texts that exercise every branch of a String's text; and Rust's `{:?}` of a str on its own (which the soorat
+    bridge's String fields write too, at M6). A text is bytes, read as `String::from_utf8_lossy` reads them. Class A."""
+    m = g.Module("error")
+    rng = Rng(0x73686572)  # "sher"
+    variants = error_variants()
+    for name, msg in variants:
+        m.row("error::ShariraError::message", "A", [g.s(name)], [g.s(msg)])
+    # The Rust test's payload, the library's own kinds of text, then texts over every escaping branch.
+    texts = [b"femur", b"bone 3 has parent 7, which does not exist", b"cycle at bone 12", b"", b"a",
+             b'say "hi"', b"back\\slash", b"tab\there\nnewline", "café é \U0001f600".encode()]
+    texts += [ch.encode() for ch in TEXT_CHARS] + LOSSY
+    for name, msg in variants:
+        for raw in texts:
+            text = rs.from_utf8_lossy(raw)
+            m.row("error::ShariraError::display", "A", [g.s(name), g.sb(raw)], [g.s(f"{msg}: {text}")])
+            m.row("error::ShariraError::debug", "A", [g.s(name), g.sb(raw)],
+                  [g.s(debug_tuple(name, [rs.debug_str(text)], False))])
+            m.row("error::ShariraError::debug_alt", "A", [g.s(name), g.sb(raw)],
+                  [g.s(debug_tuple(name, [rs.debug_str(text)], True))])
+    # A str's Debug text: every branch of `impl Debug for str`, over bytes read as from_utf8_lossy reads them.
+    for raw in DEBUG_STR:
+        m.row("error::str::debug", "A", [g.sb(raw)], [g.s(rs.debug_str(rs.from_utf8_lossy(raw)))])
+    pool = [bytes([c]) for c in range(0x20, 0x7F)] + [bytes([c]) for c in range(0x00, 0x20)] + [b"\x7f"]
+    pool += [ch.encode() for ch in TEXT_CHARS] + [b"\x80", b"\xc0", b"\xe2\x82", b"\xed\xa0", b"\xf4\x90", b"\xff"]
+    for _ in range(120):
+        raw = b"".join(pool[rng.int(0, len(pool) - 1)] for _ in range(rng.int(1, 12)))
+        m.row("error::str::debug", "A", [g.sb(raw)], [g.s(rs.debug_str(rs.from_utf8_lossy(raw)))])
+    return m
+
+
+MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows)]
 
 
 def outputs():

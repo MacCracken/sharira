@@ -50,4 +50,7 @@ modules = [
     "src/crmath.cyr",
     "src/crf32.cyr",
     "src/mathx.cyr",
+    "src/str_debug_data.cyr",
+    "src/error.cyr",
+    "src/layout_data.cyr",
 ]

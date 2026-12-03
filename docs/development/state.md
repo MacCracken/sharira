@@ -23,8 +23,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M0 part 3b: probes P3 (the 2³² midpoint scan), P6, P9, P10, P12 | done 2026-12-02 |
 | M0 part 3c: step 10, the upstream requests (filed) and the conversion ledger | done 2026-12-02 |
 | M0 part 3: steps 8–10 (three-target baselines, probes P0–P12, upstream requests) | done 2026-12-02 (parts 3a–3c) |
-| M1a Foundation | next |
+| M1a part 1: error, rustc's str escape set, surface parity, the Rust-test ledger, coverage | done 2026-12-02 |
+| M1a part 2: logging, `SHARIRA_LOG`, fuzz | next |
 | M1b–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M1a part 1, 2026-12-02** (`port-parity.md` §8; ADR 002 row 3 and ADR 004 amended):
+- **`src/error.cyr`:** the `SHAR_ERR_*` codes (variant order, then four Cyrius-only ones, `ALREADY_INITIALIZED` new
+  for logging) and `ShariraError`'s value as the record `SharError`, with thiserror's Display, the derived Debug and
+  `_eq`, written into caller buffers. `error_display` is ported as written.
+- **Rust's `{:?}` of a str is rustc's own escape set**, vendored from pravash 2.0.1 (`src/str_debug_data.cyr`,
+  `scripts/vendor_str_debug.py`), as mastishk does: a rule from the category and Grapheme_Extend is wrong on six
+  code points. jantu still uses that rule.
+- **Rows:** 1,004 error rows, class A, all ok; the corpus is 19,149 rows.
+- **Bookkeeping:** `surface_parity.py` (error 11 of 11; logging's 3 at part 2) and `rust_test_ledger.py` (1 of 244;
+  logging's 2 at part 2) run in the gates; coverage runs (7 of 7). The first struct brings the generated layout
+  helpers (`src/layout_data.cyr`) and `tests/layout.tcyr` into every run. Fixing the scripts' source cut found that part
+  3c's call counts had dropped ik.rs; the two cyrius sections filed then were corrected.
 
 **M0 part 3c, 2026-12-02** (port plan §10; `docs/development/issues/README.md`):
 - **The ledger:** §10 is now pramana's table, rows L1–L3 and L5–L11 (L11, a stable sort for `GaitController::new`,
@@ -58,8 +72,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 - **Checked and not filed:** the shift operators and the default NaN's sign (both documented in the guide), the
   typed-pointer rules (by design), `memcpy` (sharira's records copy in 3–8 ns), the exponent-literal message
   (rasayan's issue covers it), duplicate names (P12 checks), the platforms (P10), `vec` (unused).
-- **Corrected:** the plan's §8.1 call counts (`min` / `max` / `clamp` 6 / 6 / 11 on f32 in library code; `is_finite`
-  11, `abs` 14).
+- **§8.1's call counts** gained their f32 breakdown (`min` / `max` / `clamp` 6 / 8 / 13 on f32, of 7 / 12 / 19).
 
 **M0 part 3b, 2026-12-02** (`port-parity.md` §6, ADR 005):
 - **P3, the binary32 midpoints:** every finite binary32 argument of `expf`, `logf`, `sinf`, `cosf` and `acosf` was
@@ -205,12 +218,13 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
 - **Cyrius port:** the shared math layer (`src/constants.cyr`, `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`,
-  `mathx.cyr`) in `[lib]`; no Rust module ported yet.
+  `mathx.cyr`) and `error.rs` (`src/error.cyr`, with rustc's str escape set `src/str_debug_data.cyr`) in `[lib]`.
 
 ## Tests
 
-The smoke suite has 2 assertions, and the parity harness replays 18,145 golden rows. The Rust test ledger stands at
-0 of 244 (236 unit, 6 integration, 2 doc).
+The smoke suite has 2 assertions, `tests/error.tcyr` 73, and the parity harness replays 19,149 golden rows. The Rust
+test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 1 of 244 (236 unit, 6 integration, 2 doc),
+with logging's 2 due at M1a part 2.
 
 ## Dependencies
 
@@ -228,10 +242,11 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M1a, the foundation (port plan §7):
-- the primitives' and helpers' range-edge rows;
-- `SHAR_ERR_*`, logging (`shar_log_init` / `try_init`);
-- serde_json's f32 and f64 text (probe P7);
-- the generated defaults and field offsets.
+M1a's remaining parts (port plan §7):
+- **part 2:** logging (`shar_log_init` / `shar_log_try_init`, every `SHARIRA_LOG` form, the failure-site event that
+  carries an error's text), its two Rust tests, and fuzzing the variable;
+- **part 3:** the JSON layer and `fmtf` (probe P7: serde_json's f32 and f64 text, 9k+ floats per precision);
+- **part 4:** Debug's primitives (an f32's `{:?}`, the `{:#?}` layout), after jantu lands its own;
+- the generated defaults and field offsets arrive with the first structs (M1b).
 The first f32 module brings P11 (the f64 transform on a real module). At M1b, P4 checks the vector layer against
 `glam.py`, and the `f32v4` column product is measured as a bit-identical speedup (port plan §3.4).

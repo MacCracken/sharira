@@ -1,0 +1,219 @@
+# sharira — src/error.cyr: Rust 1.2.0's error test, ported, and the Cyrius surface
+# Stdlib auto-included via cyrius.cyml
+#
+# error.rs's one test (`error_display`) runs here as it is written; tests/golden/error.tsv holds its case among its
+# rows. Beside it: every code's name and message (ADR 002 row 3), the record's equality, the exact Display and Debug
+# texts, the writers' contract on a buffer too small, and Rust's `{:?}` of a str on rustc's own escape set.
+
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+
+var _tx_hdr[24];
+var _tx_buf[512];
+
+# An empty builder over a 512-byte buffer, which every text below fits.
+fn _tx() {
+    return shar_sb_on(&_tx_hdr, &_tx_buf, 512);
+}
+
+# 1 when the text in builder sb contains the C string `needle` (Rust's `str::contains`).
+fn _tx_has(sb, needle) {
+    var n = strlen(needle);
+    var len = load64(sb + 8);
+    var k = 0;
+    while (k + n <= len) {
+        if (memeq(load64(sb) + k, needle, n) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when the text in builder sb is the C string `want`.
+fn _tx_is(sb, want) {
+    var n = strlen(want);
+    if (load64(sb + 8) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# Fills *e with `code` and the C string `text`.
+fn _err(e: *SharError, code, text) {
+    shar_error_new(e, code, text, strlen(text));
+    return 0;
+}
+
+# Rust's `error_display`: BoneNotFound("femur")'s text contains the bone's name.
+# rust src/error.rs: error_display
+fn error_display() {
+    test_group("error: error_display");
+    var e: SharError;
+    _err(&e, SHAR_ERR_BONE_NOT_FOUND, "femur");
+    var sb = _tx();
+    shar_error_display(sb, &e);
+    assert_eq(_tx_has(sb, "femur"), 1, "e.to_string().contains(\"femur\")");
+    assert_eq(_tx_is(sb, "bone not found: femur"), 1, "the whole text is thiserror's");
+    return 0;
+}
+
+# The codes are D7's, in ShariraError's variant order, then the Cyrius-only ones; each has its name and message, and a
+# value that is no code reads as Unknown.
+fn error_codes() {
+    test_group("error: the codes, names and messages");
+    assert_eq(SHAR_ERR_NONE, 0, "NONE is 0");
+    assert_eq(SHAR_ERR_INVALID_SKELETON, 1, "InvalidSkeleton is 1");
+    assert_eq(SHAR_ERR_INVALID_JOINT, 2, "InvalidJoint is 2");
+    assert_eq(SHAR_ERR_INVALID_GAIT, 3, "InvalidGait is 3");
+    assert_eq(SHAR_ERR_BONE_NOT_FOUND, 4, "BoneNotFound is 4");
+    assert_eq(SHAR_ERR_COMPUTATION_ERROR, 5, "ComputationError is 5");
+    assert_eq(SHAR_ERR_IK_ERROR, 6, "IKError is 6");
+    assert_eq(SHAR_ERR_OUT_OF_MEMORY, 7, "OutOfMemory is 7");
+    assert_eq(SHAR_ERR_DESERIALIZE, 8, "Deserialize is 8");
+    assert_eq(SHAR_ERR_BUFFER_TOO_SMALL, 9, "BufferTooSmall is 9");
+    assert_eq(SHAR_ERR_ALREADY_INITIALIZED, 10, "AlreadyInitialized is 10");
+    assert_eq(SHAR_ERR_COUNT, 11, "eleven codes");
+    assert_eq(memeq(shar_error_name(SHAR_ERR_IK_ERROR), "IKError", 8), 1, "a variant's name, acronym kept");
+    assert_eq(memeq(shar_error_name(SHAR_ERR_DESERIALIZE), "Deserialize", 12), 1, "a Cyrius-only name");
+    assert_eq(memeq(shar_error_name(SHAR_ERR_NONE), "None", 5), 1, "NONE's name");
+    assert_eq(memeq(shar_error_name(99), "Unknown", 8), 1, "no code: Unknown");
+    assert_eq(memeq(shar_error_name(0 - 1), "Unknown", 8), 1, "a negative value: Unknown");
+    assert_eq(memeq(shar_error_message(SHAR_ERR_IK_ERROR), "IK error", 9), 1, "a message");
+    assert_eq(memeq(shar_error_message(SHAR_ERR_NONE), "no error", 9), 1, "NONE's message");
+    assert_eq(memeq(shar_error_message(99), "unknown error", 14), 1, "no code's message");
+    var c = 0;
+    while (c < SHAR_ERR_COUNT) {
+        assert_eq(memeq(shar_error_name(c), "Unknown", 8), 0, "every code has a name of its own");
+        assert_eq(memeq(shar_error_message(c), "unknown error", 14), 0, "every code has a message of its own");
+        c = c + 1;
+    }
+    return 0;
+}
+
+# SharError's value: a null text or a negative length is the empty text; equality is the derived PartialEq's (the same
+# variant and the same text, byte for byte).
+fn error_value() {
+    test_group("error: the SharError record and its equality");
+    var a: SharError;
+    var b: SharError;
+    shar_error_new(&a, SHAR_ERR_INVALID_JOINT, 0, 5);
+    assert_eq(a.len, 0, "a null text is empty");
+    shar_error_new(&b, SHAR_ERR_INVALID_JOINT, "abc", 0 - 2);
+    assert_eq(b.len, 0, "a negative length is empty");
+    assert_eq(shar_error_eq(&a, &b), 1, "two empty texts of one variant are equal");
+    _err(&a, SHAR_ERR_INVALID_JOINT, "b");
+    _err(&b, SHAR_ERR_INVALID_JOINT, "b");
+    assert_eq(shar_error_eq(&a, &b), 1, "InvalidJoint(\"b\") == InvalidJoint(\"b\")");
+    var buf[4];
+    store8(&buf, 98);
+    shar_error_new(&b, SHAR_ERR_INVALID_JOINT, &buf, 1);
+    assert_eq(shar_error_eq(&a, &b), 1, "equal texts in different storage are equal");
+    _err(&b, SHAR_ERR_INVALID_GAIT, "b");
+    assert_eq(shar_error_eq(&a, &b), 0, "another variant differs");
+    _err(&b, SHAR_ERR_INVALID_JOINT, "c");
+    assert_eq(shar_error_eq(&a, &b), 0, "another text differs");
+    _err(&b, SHAR_ERR_INVALID_JOINT, "bb");
+    assert_eq(shar_error_eq(&a, &b), 0, "a longer text differs");
+    return 0;
+}
+
+# The exact Display and Debug texts: thiserror's, and the derived Debug's `{:?}` and `{:#?}` with the text as a str's
+# Debug.
+fn error_texts() {
+    test_group("error: Display and Debug texts");
+    var e: SharError;
+    _err(&e, SHAR_ERR_INVALID_SKELETON, "say \"hi\"\n");
+    var sb = _tx();
+    var n = shar_error_display(sb, &e);
+    assert_eq(_tx_is(sb, "invalid skeleton: say \"hi\"\n"), 1, "Display writes the text as it is");
+    assert_eq(n, load64(sb + 8), "Display returns its length");
+    sb = _tx();
+    n = shar_error_debug(sb, &e, 0);
+    assert_eq(_tx_is(sb, "InvalidSkeleton(\"say \\\"hi\\\"\\n\")"), 1, "{:?} escapes the text");
+    assert_eq(n, load64(sb + 8), "Debug returns its length");
+    sb = _tx();
+    shar_error_debug(sb, &e, 1);
+    assert_eq(_tx_is(sb, "InvalidSkeleton(\n    \"say \\\"hi\\\"\\n\",\n)"), 1, "{:#?}: one field a line");
+    _err(&e, SHAR_ERR_COMPUTATION_ERROR, "");
+    sb = _tx();
+    shar_error_display(sb, &e);
+    assert_eq(_tx_is(sb, "computation error: "), 1, "an empty text keeps the separator, as thiserror's");
+    sb = _tx();
+    shar_error_debug(sb, &e, 0);
+    assert_eq(_tx_is(sb, "ComputationError(\"\")"), 1, "an empty text's Debug");
+    var bad[4];
+    store8(&bad, 97);
+    store8(&bad + 1, 128);
+    store8(&bad + 2, 98);
+    shar_error_new(&e, SHAR_ERR_IK_ERROR, &bad, 3);
+    sb = _tx();
+    shar_error_display(sb, &e);
+    assert_eq(_tx_is(sb, "IK error: a\xEF\xBF\xBDb"), 1, "an ill-formed byte reads as U+FFFD");
+    return 0;
+}
+
+# The writers' contract: on a buffer too small, the text is cut at the capacity, nothing is written past it, and the
+# return is the whole text's length, so a caller can tell.
+fn writer_contract() {
+    test_group("error: a buffer too small");
+    var e: SharError;
+    _err(&e, SHAR_ERR_BONE_NOT_FOUND, "left_femur");
+    var hdr[24];
+    var buf[16];
+    var k = 0;
+    while (k < 16) {
+        store8(&buf + k, 33);
+        k = k + 1;
+    }
+    var sb = shar_sb_on(&hdr, &buf, 8);
+    var n = shar_error_display(sb, &e);
+    assert_eq(n, 26, "the whole text's length: `bone not found: left_femur`");
+    assert_eq(load64(sb + 8), 8, "the builder holds its capacity's worth");
+    assert_eq(memeq(&buf, "bone not", 8), 1, "the first 8 bytes");
+    assert_eq(load8(&buf + 8), 33, "nothing past the capacity");
+    sb = shar_sb_on(&hdr, &buf, 0);
+    n = shar_error_debug(sb, &e, 1);
+    assert_eq(load64(sb + 8), 0, "a zero capacity writes nothing");
+    assert(n > 0, "and still returns the length");
+    assert_eq(load8(&buf), 98, "the buffer is untouched");
+    return 0;
+}
+
+# Rust's `{:?}` of a str: the named escapes, `\u{…}` for each code point rustc escapes, the rest as itself.
+fn debug_str() {
+    test_group("error: a str's Debug text");
+    var sb = _tx();
+    var n = _shar_debug_str(sb, "it's \\ \t", 8);
+    assert_eq(_tx_is(sb, "\"it's \\\\ \\t\""), 1, "`'` stays, `\\` and tab escape");
+    assert_eq(n, load64(sb + 8), "it returns its length");
+    sb = _tx();
+    _shar_debug_str(sb, "e\xCC\x81\xC3\xA9", 5);
+    assert_eq(_tx_is(sb, "\"e\\u{301}\xC3\xA9\""), 1, "U+0301 (Mn) escapes; U+00E9 stays");
+    sb = _tx();
+    _shar_debug_str(sb, "\xE3\x85\xA4\xEF\xBE\x9E", 6);
+    assert_eq(_tx_is(sb, "\"\\u{3164}\xEF\xBE\x9E\""), 1, "rustc escapes U+3164 and writes U+FF9E as it is");
+    sb = _tx();
+    _shar_debug_str(sb, "\xF0\x9F\x98\x80\x01", 5);
+    assert_eq(_tx_is(sb, "\"\xF0\x9F\x98\x80\\u{1}\""), 1, "an emoji stays; U+0001 escapes");
+    var c = 32;
+    var esc = 0;
+    while (c <= 126) {
+        esc = esc + _shar_debug_escapes(c);
+        c = c + 1;
+    }
+    assert_eq(esc, 0, "the table escapes no printable ASCII (core's fast path skips the lookup)");
+    return 0;
+}
+
+# Runs every group; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    error_display();
+    error_codes();
+    error_value();
+    error_texts();
+    writer_contract();
+    debug_str();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

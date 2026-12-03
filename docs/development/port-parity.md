@@ -436,3 +436,60 @@ Part 3a's first full run failed one step, the per-file lint: a comment line of `
 That is the kind of thing the gate is for. It was fixed, and the run repeated clean. Part 3b's first run failed the
 probe step on a bug in the check itself: it counted P9's benches by their `ns avg` lines, and the three skeletons
 report in µs. The count now takes any unit.
+
+## 8. M1a part 1: errors and the parity bookkeeping (2026-12-02)
+
+**`src/error.cyr`** (ADR 002 row 3, amended): the `SHAR_ERR_*` codes in `ShariraError`'s variant order, then the four
+Cyrius-only codes (`ALREADY_INITIALIZED` is new, for `logging::InitError` at part 2). `ShariraError` itself is a
+public value in 1.2.0 (Display, Debug, Clone, PartialEq, Eq), so it ports as jantu's `JntError` does: the record
+`SharError`, a code and a text borrowed from the caller, with `shar_error_new`, `_eq`, `_display` and `_debug`, writing
+into caller buffers and never growing them.
+
+**Rust's `{:?}` of a str is rustc's own escape set**, not a rule. jantu's port rebuilds it from the general category
+and Grapheme_Extend. mastishk measured that rule against pravash's recording of rustc 1.99.1 (all 1,112,064
+non-surrogate code points) and found it wrong on six:
+- rustc escapes the four Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 (Lo, printable by category);
+- rustc writes U+FF9E and U+FF9F as they are (Lm, Grapheme_Extend in Unicode 17.0.0).
+
+So sharira vendors that recording as mastishk does: `src/str_debug_data.cyr`, 910 ranges, from pravash's tag 2.0.1
+(`e3f614c`) by `scripts/vendor_str_debug.py` (`--check` in the gates and CI, "unverified" without `../pravash`). Its
+ranges are identical to mastishk's copy. No Rust runs: the table is data at a tag. This needs no Unicode leaf and no
+upstream request (mastishk dropped its Grapheme_Extend draft for the same reason). Printable ASCII skips the lookup,
+as core's fast path does, and a test checks that the table escapes none of it.
+
+**Rows** (`tests/golden/error.tsv`, class A, 1,004):
+
+| Function | Rows | What |
+|---|---|---|
+| `error::ShariraError::message` | 6 | each variant's message, read from its `#[error]` text |
+| `error::ShariraError::display` | 276 | thiserror's text, every variant over 46 texts |
+| `error::ShariraError::debug` / `debug_alt` | 276 / 276 | the derived `{:?}` and `{:#?}` |
+| `error::str::debug` | 170 | every branch of `impl Debug for str`, the six code points, ill-formed UTF-8, 120 seeded strings |
+
+The 46 texts are the Rust test's `femur`, the kinds of message the library builds, and one per escaping branch. All
+1,004 pass on the first run; the corpus is now 19,149 rows.
+
+**`tests/error.tcyr`** (73 assertions): `error_display` as written (`# rust src/error.rs: error_display`), the codes'
+values, names and messages, the record's equality, the exact texts, the writers' contract on a buffer too small, and
+the escape set's two directions (U+3164 escaped, U+FF9E written).
+
+**The bookkeeping**, which the gates skipped until M1:
+- `scripts/surface_parity.py` (jantu's, with sharira's modules, milestones and names). error's 11 public items all
+  have their Cyrius names, and logging's 3 are listed as due at part 2. Its source cut is at `#[cfg(test)] mod tests`:
+  ik.rs has a `#[cfg(test)] use` at line 11, above its items, which cutting at the first `#[cfg(test)]` would drop.
+  The same mistake had cut ik.rs out of part 3c's call counts; the cyrius sections filed then were corrected
+  (`max` 8 and `clamp` 13 on f32, `is_finite` 15; 32 functions return `f32`, 21 of them public).
+- `scripts/rust_test_ledger.py` (jantu's) writes `docs/development/rust-test-ledger.md`: 244 Rust tests (236 unit, 6
+  integration, 2 doc), 1 ported, logging's 2 at part 2. Two changes from jantu's: a ` ```text ` fence is no doc test
+  (rustdoc doesn't run it; 1.2.0 has 5), and integration.rs's crate-root imports (`use sharira::{BodyPlan, …}`) map to
+  their modules through lib.rs's `pub use` lines.
+- `cyrius coverage --exec --min 80` now runs: 7 of 7 public functions executed.
+- **The first struct** (`SharError`) brings `layout.py`'s output: `src/layout_data.cyr` (`_shar_error_at`, in `[lib]`)
+  and `tests/layout.tcyr` (its size, every field's offset written through the field and read at the offset, and the
+  record address), in every gate run. The generated test's `main` now carries a doc comment, which `cyrius audit`
+  requires of every function in `tests/`.
+
+**The gates:** every step exits 0 in 191 s, with one parity summary line on ELF, ELF `--bounds`, PE and aarch64
+(19,149 rows). The first run failed three steps, each fixed: `layout.py --check` (the first struct's helpers were not
+yet generated), a comment line of `error.cyr` over 120 characters, and `cyrius audit` (the generated layout test's
+undocumented `main`).
