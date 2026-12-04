@@ -45,8 +45,20 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M2c part 2: the body (`muscles` at M4) | done 2026-12-03: **M2c complete** |
 | M3 part 1: the IK chain, the target, the chain geometry; the work-table pool | done 2026-12-03 |
 | M3 part 2: the two-bone solver, `ik_two_bone` | done 2026-12-03 |
-| M3 part 3: FABRIK, the two FABRIK twins | next |
-| M4–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M3 part 3: FABRIK, the two FABRIK twins | done 2026-12-03: **M3 complete** |
+| M4: muscle and energy (muscle, fatigue, bioenergetics; Body's muscles) | next |
+| M5–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M3 part 3, 2026-12-03** (`port-parity.md` §30), **M3 complete**:
+- **FABRIK:** `shar_solve_fabrik`, 1.2.0's line by line (the reach with its tolerance floor, the passes, an orientation
+  fixing the effector), into a caller's reused pose, its positions on a second pool slot, both tiers.
+- **Rows:** 4,475, all ok on the first run (the corpus is 237,545), every solved row checked through FK; seven
+  mutations fail 3,458 (an eighth is equivalent). ik.rs's nine FABRIK tests are ported (108 of 244);
+  `tests/ik.tcyr` 53 assertions per tier. `fabrik_orientation_constraint` reaches at binary32 only by its rounding: at
+  binary64 the goal sits on the straight chain's line and the chain stays straight, which the f64 suite asserts.
+- **Benches:** `ik_fabrik_5_bone` 8.9 µs, `ik_fabrik_5_bone_oriented` 11.7 µs (Rust: 945 and 1,100 ns).
+- **M3:** ik.rs complete; surface parity 9 of 9; all 21 of its tests; all three bench twins.
+- **Gates:** every step exits 0 in 533 s (coverage 429 of 429).
 
 **M3 part 2, 2026-12-03** (`port-parity.md` §29):
 - **The two-bone solver:** `shar_solve_two_bone`, 1.2.0's line by line, into a caller's reused pose (Ok(1) / Ok(0) for
@@ -522,8 +534,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M3 part 3: `solve_fabrik` (the forward and backward passes from the rest pose to the tolerance or the iteration cap,
-the reachability test with its tolerance floor, an effector orientation fixing the last bone's rotation) into a
-caller's reused pose, its positions on pool scratch, both tiers, with ik.rs's nine FABRIK tests (the malformed chains
-among them), rows on, inside and outside the reach with orientations and joint limits, the FK round trip on every
-row, and the `ik_fabrik_5_bone` and `ik_fabrik_5_bone_oriented` twins. M3 is then complete.
+M4: muscle and energy (the plan's M4 row): muscle.rs's Hill model (force-length, force-velocity, the tendon,
+pennation) and activation dynamics; fatigue.rs's Xia & Frey-Law two-regime update and closed-form endurance;
+bioenergetics.rs's `MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`); and Body's `muscles` with `add_muscle` and the
+`add_joint_and_muscle` test listed for M4 at M2c. Both tiers, with the modules' 48 tests and the doc test, and the five
+bench twins. It starts with the plan's split into parts.

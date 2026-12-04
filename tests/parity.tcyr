@@ -3852,6 +3852,7 @@ fn _par_ik32(fp, fl): i64 {
     if (fl > 9 && memeq(fp, "IKChain::", 9) == 1) { mine = 1; }
     if (mine == 0) { return 0; }
     if (_par_eq(fp, fl, "ik::solve_two_bone") == 1) { return _par_ik32_two_bone(); }
+    if (_par_eq(fp, fl, "ik::solve_fabrik") == 1) { return _par_ik32_fabrik(); }
     if (_par_eq(fp, fl, "ik::rotation_between") == 1) {
         var a: SharVec3;
         var b: SharVec3;
@@ -4016,6 +4017,7 @@ fn _par_ik64(fp, fl): i64 {
     if (fl > 11 && memeq(fp, "IKChain64::", 11) == 1) { mine = 1; }
     if (mine == 0) { return 0; }
     if (_par_eq(fp, fl, "ik64::solve_two_bone") == 1) { return _par_ik64_two_bone(); }
+    if (_par_eq(fp, fl, "ik64::solve_fabrik") == 1) { return _par_ik64_fabrik(); }
     if (_par_eq(fp, fl, "ik64::rotation_between") == 1) {
         var a: Shar64Vec3;
         var b: Shar64Vec3;
@@ -4417,6 +4419,80 @@ fn _par_ik64_two_bone(): i64 {
     } else {
         _par_pose64_out(&pose);
         r = _par_ik64_tip(&s, &pose, shar64_ik_chain_bone_id_at(&c, 1), &pos, &rot);
+    }
+    shar64_pose_drop(&pose);
+    shar64_ik_chain_drop(&c);
+    shar64_skeleton_drop(&s);
+    return r;
+}
+
+# One f32-tier `ik::solve_fabrik` row: a skeleton, a chain, a target, a root, the iteration cap and the
+# tolerance; the pose and its tip, or None.
+fn _par_ik32_fabrik(): i64 {
+    var s: SharSkeleton;
+    var k = _par_skel32(&s);
+    if (k < 0) { return 0 - 1; }
+    var c: SharIKChain;
+    k = _par_ik32_ids(&c, k);
+    if (k < 0) { return 0 - 1; }
+    k = _par_ik32_joints(&c, k);
+    if (k < 0) { return 0 - 1; }
+    var tg: SharIKTarget;
+    k = _par_ik32_target(&tg, k);
+    var pos: SharVec3;
+    var rot: SharQuat;
+    _par_vin(&pos, k, 3);
+    _par_vin(&rot, k + 3, 4);
+    var iters = _par_in(k + 7);
+    var tol: f32 = _par_in(k + 8);
+    if (k + 9 != _par_in_n) { return 0 - 1; }
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var t, got = shar_solve_fabrik(&pose, &c, &tg, &s, &pos, &rot, iters, tol);
+    if (t == Err) { return 0 - 1; }
+    var r = 1;
+    if (got == 0) {
+        _par_got_none();
+    } else {
+        _par_pose32_out(&pose);
+        r = _par_ik32_tip(&s, &pose, shar_ik_chain_bone_id_at(&c, shar_ik_chain_len(&c) - 1), &pos, &rot);
+    }
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return r;
+}
+
+# One f64-tier `ik64::solve_fabrik` row: a skeleton, a chain, a target, a root, the iteration cap and the
+# tolerance; the pose and its tip, or None.
+fn _par_ik64_fabrik(): i64 {
+    var s: Shar64Skeleton;
+    var k = _par_skel64(&s);
+    if (k < 0) { return 0 - 1; }
+    var c: Shar64IKChain;
+    k = _par_ik64_ids(&c, k);
+    if (k < 0) { return 0 - 1; }
+    k = _par_ik64_joints(&c, k);
+    if (k < 0) { return 0 - 1; }
+    var tg: Shar64IKTarget;
+    k = _par_ik64_target(&tg, k);
+    var pos: Shar64Vec3;
+    var rot: Shar64Quat;
+    _par_vin64(&pos, k, 3);
+    _par_vin64(&rot, k + 3, 4);
+    var iters = _par_in(k + 7);
+    var tol: f64 = _par_in(k + 8);
+    if (k + 9 != _par_in_n) { return 0 - 1; }
+    var pose: Shar64Pose;
+    var tp, ep = shar64_pose_rest(&pose, 0);
+    var t, got = shar64_solve_fabrik(&pose, &c, &tg, &s, &pos, &rot, iters, tol);
+    if (t == Err) { return 0 - 1; }
+    var r = 1;
+    if (got == 0) {
+        _par_got_none();
+    } else {
+        _par_pose64_out(&pose);
+        r = _par_ik64_tip(&s, &pose, shar64_ik_chain_bone_id_at(&c, shar64_ik_chain_len(&c) - 1), &pos, &rot);
     }
     shar64_pose_drop(&pose);
     shar64_ik_chain_drop(&c);

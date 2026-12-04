@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 99 ported, 10 at a later part of their milestone; 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 108 ported, 1 at a later part of their milestone; 50 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -19,7 +19,7 @@
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
 | `src/fatigue.rs` | 19 | 1 | 0 | 0 | 0 | 20 (M4) |
 | `src/gait.rs` | 33 | 0 | 0 | 0 | 0 | 33 (M5) |
-| `src/ik.rs` | 21 | 0 | 12 | 0 | 9 | — |
+| `src/ik.rs` | 21 | 0 | 21 | 0 | 0 | — |
 | `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
 | `src/joint.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/kinematics.rs` | 9 | 0 | 9 | 0 | 0 | — |
@@ -30,22 +30,13 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **99** | **0** | **10** | |
+| **Total** | **242** | **2** | **108** | **0** | **1** | |
 
 ## Due at a later part of their milestone
 
 | Rust test | Ported at |
 |---|---|
 | `src/body.rs` `add_joint_and_muscle` | M4 (muscle) |
-| `src/ik.rs` `fabrik_converges_within_iterations` | M3 part 3 |
-| `src/ik.rs` `fabrik_downward_leg_under_rotated_root` | M3 part 3 |
-| `src/ik.rs` `fabrik_fk_round_trip` | M3 part 3 |
-| `src/ik.rs` `fabrik_on_allometric_skeleton` | M3 part 3 |
-| `src/ik.rs` `fabrik_orientation_constraint` | M3 part 3 |
-| `src/ik.rs` `fabrik_reaches_target` | M3 part 3 |
-| `src/ik.rs` `fabrik_respects_joint_limits` | M3 part 3 |
-| `src/ik.rs` `fabrik_unreachable` | M3 part 3 |
-| `src/ik.rs` `malformed_chains_do_not_panic` | M3 part 3 |
 
 ## Where each is ported
 
@@ -78,7 +69,16 @@
 | `src/ik.rs` `chain_from_skeleton` | `tests/ik.tcyr` `chains` |
 | `src/ik.rs` `chain_from_skeleton_invalid` | `tests/ik.tcyr` `chains` |
 | `src/ik.rs` `chain_total_length` | `tests/ik.tcyr` `chains` |
+| `src/ik.rs` `fabrik_converges_within_iterations` | `tests/ik.tcyr` `fabrik_basics` |
+| `src/ik.rs` `fabrik_downward_leg_under_rotated_root` | `tests/ik.tcyr` `fabrik_leg_and_allometric` |
+| `src/ik.rs` `fabrik_fk_round_trip` | `tests/ik.tcyr` `fabrik_basics` |
+| `src/ik.rs` `fabrik_on_allometric_skeleton` | `tests/ik.tcyr` `fabrik_leg_and_allometric` |
+| `src/ik.rs` `fabrik_orientation_constraint` | `tests/ik.tcyr` `fabrik_edges` |
+| `src/ik.rs` `fabrik_reaches_target` | `tests/ik.tcyr` `fabrik_basics` |
+| `src/ik.rs` `fabrik_respects_joint_limits` | `tests/ik.tcyr` `fabrik_edges` |
+| `src/ik.rs` `fabrik_unreachable` | `tests/ik.tcyr` `fabrik_basics` |
 | `src/ik.rs` `from_skeleton_terminates_on_cycle` | `tests/ik.tcyr` `chains` |
+| `src/ik.rs` `malformed_chains_do_not_panic` | `tests/ik.tcyr` `fabrik_edges` |
 | `src/ik.rs` `two_bone_downward_leg_under_rotated_root` | `tests/ik.tcyr` `two_bone_leg_and_limits` |
 | `src/ik.rs` `two_bone_fk_round_trip` | `tests/ik.tcyr` `two_bone_basics` |
 | `src/ik.rs` `two_bone_pole_vector_sets_bend_side` | `tests/ik.tcyr` `two_bone_poles` |

@@ -4377,6 +4377,7 @@ def ik_rows():
                 m.row(f"ik{d}::any_perpendicular", "A", [T.tok(c) for c in v],
                       [T.tok(c) for c in ik_any_perpendicular(T, P, v)])
     ik_two_bone_rows(m)
+    ik_fabrik_rows(m)
     return m
 
 
@@ -4552,6 +4553,171 @@ def ik_two_bone_rows(m):
                     m.row(f"ik{d}::solve_two_bone", "A", ins, pose_out(T, pose) + [T.tok(x) for x in tip])
         if reached < 20:
             raise SystemExit(f"gen: only {reached} two-bone round trips checked")
+
+
+def ik_solve_fabrik(T, P, bones, ids, joints, target, orientation, root_pos, root_rot, max_iter, tol, stats=None):
+    """`solve_fabrik` (ik.rs:308): None for a non-finite target or a chain the geometry refuses; a finite orientation,
+    normalized, fixes the effector's world rotation and moves the goal to where its origin must be; None past the reach
+    (the segments' sum from −0, plus max(tolerance, 1e-6), unless nothing is left to move and the goal is at the root);
+    then from the rest positions, up to max_iter rounds while the end misses the goal by tolerance or more: the forward
+    pass from the goal to the root, the backward pass from the root out; the tip set to the target under an
+    orientation; and to_pose. Every operation in Rust's order at the tier's width."""
+    r = T.rnd
+    eps = rs.decimal_to("0.000001", T.width)
+    if not gl.vec3_is_finite(target):
+        return None
+    geom = ik_geometry(T, P, bones, ids, root_pos, root_rot)
+    if geom is None:
+        return None
+    n = len(ids)
+    ori = gl.quat_normalize(P, orientation) if orientation is not None and gl.quat_is_finite(orientation) else None
+    if ori is not None:
+        tip_offset = gl.quat_mul_vec3(P, ori, gl.vec3_scale(P, geom[2][n - 1], geom[1][n - 1]))
+        goal, seg = gl.vec3_sub(P, target, tip_offset), n - 1
+    else:
+        goal, seg = target, n
+    pos = list(geom[0])
+    lengths = geom[1][:seg]
+    reach = -0.0
+    for length in lengths:
+        reach = r(reach + length)
+    root = pos[0]
+    d = gl.vec3_length(P, gl.vec3_sub(P, goal, root))
+    if d > r(reach + rmax(tol, eps)) and (seg > 0 or d > eps):
+        return None
+    converged = False
+    for _ in range(max_iter):
+        if seg == 0:
+            break
+        err = gl.vec3_length(P, gl.vec3_sub(P, pos[seg], goal))
+        if err < tol:
+            converged = True
+            break
+        pos[seg] = goal
+        for i in range(seg - 1, -1, -1):
+            dr = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, pos[i], pos[i + 1]))
+            pos[i] = gl.vec3_add(P, pos[i + 1], gl.vec3_scale(P, dr, lengths[i]))
+        pos[0] = root
+        for i in range(seg):
+            dr = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, pos[i + 1], pos[i]))
+            pos[i + 1] = gl.vec3_add(P, pos[i], gl.vec3_scale(P, dr, lengths[i]))
+    if stats is not None:
+        stats["converged"] = converged
+    if ori is not None:
+        pos[n] = target
+    return ik_to_pose(T, P, bones, ids, joints, geom, pos, ori)
+
+
+def ik_fabrik_rows(m):
+    """solve_fabrik (M3 part 3), both tiers (`ik::solve_fabrik` / `ik64::…`): chains of one to six bones (from_skeleton's
+    free joints, some with human knee or shoulder limits, some short of joints) on ik.rs's fixtures, the bench's chain,
+    the Rust tests' skeletons, allometric and drawn ones, under drawn roots; at reachable draws, the reach's edge (its
+    threshold's neighbours in ulps), past it, the root, NaN; with orientations absent, drawn, unnormalized and NaN; at
+    0, 1, 10 and 100 iterations and tolerances 0.001, 1e-4, 0, a negative one and NaN; and refused chains. A solved row
+    also gives the effector's tip after FK of its pose. Class A."""
+    rng = Rng(0x696B6633)  # "ikf3"
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        eps = rs.decimal_to("0.000001", T.width)
+        fixtures = [ik_two_bone_skeleton(T), ik_three_bone_skeleton(T), ik_downward_leg(T), ik_arm(T), fk_chain(T, 5)]
+        mam = al_preset("mammalian")
+        skels = fixtures + [allometric_skeleton_model(T, 70.0, 0, mam)] + ik_skeletons(T, rng)[5:]
+        checked = 0
+        for si, (name, bones) in enumerate(skels):
+            if not bones or max(b[0] for b in bones) >= 64:
+                continue
+            sk = sk_skeleton_tokens(T, name, bones)
+            chains = []
+            for _ in range(3):
+                e = bones[rng.int(0, len(bones) - 1)][0]
+                up = sk_chain_to_root(bones, e)[0]
+                root = up[min(len(up) - 1, rng.int(0, 5))]
+                ch = ik_from_skeleton(bones, root, e)
+                if ch is None:
+                    continue
+                ids, joints = ch
+                k = rng.int(0, 5)
+                if k == 0:
+                    joints = [joint_preset(T, ("human_knee", "human_shoulder")[rng.int(0, 1)], j[2], j[3]) for j in joints]
+                elif k == 1:
+                    joints = joints[:-1]
+                chains.append((ids, joints))
+            ids_all = [b[0] for b in bones]
+            if len(ids_all) >= 2:
+                chains.append(([ids_all[-1], ids_all[0]], []))
+            for ids, joints in chains:
+                pos, rot = fk_root_draw(T, P, rng) if rng.int(0, 2) else ((0.0, 0.0, 0.0), gl.IDENTITY)
+                geom = ik_geometry(T, P, bones, ids, pos, rot)
+                cases = []
+                if geom is None:
+                    cases.append(((r(0.5), r(0.5), 0.0), None, 10, r(0.001)))
+                else:
+                    reach = -0.0
+                    for length in geom[1]:
+                        reach = r(reach + length)
+                    root = geom[0][0]
+
+                    def unit():
+                        return gl.vec3_normalize(P, tuple(r(rng.uniform(-1, 1)) for _ in range(3)))
+                    tols = [r(0.001), r(0.0001), 0.0, r(-0.5), NAN]
+                    for _ in range(4):
+                        tgt = gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(rng.uniform(0.1, 0.95) * reach)))
+                        cases.append((tgt, None, [0, 1, 10, 100][rng.int(0, 3)], tols[rng.int(0, 2)]))
+                    tol = r(0.001)
+                    edge = r(reach + rmax(tol, eps))
+                    u = unit()
+                    sc = edge
+                    for _ in range(2):
+                        sc = T.next_down(sc)
+                    for _ in range(5):
+                        cases.append((gl.vec3_add(P, root, gl.vec3_scale(P, u, sc)), None, 10, tol))
+                        sc = T.next_up(sc)
+                    cases.append((gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(reach * 1.5 + 0.1))), None, 10, tol))
+                    cases.append((root, None, 10, tol))
+                    cases.append(((NAN, 0.0, 0.0), None, 10, tol))
+                    for tl in [r(-0.5), NAN]:
+                        cases.append((gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(0.5 * reach))), None, 20, tl))
+                    for _ in range(3):
+                        tgt = gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(rng.uniform(0.1, 0.9) * reach)))
+                        ori = [pose_draw_quat(T, P, rng), tuple(r(rng.uniform(-2, 2)) for _ in range(4)),
+                               (NAN, 0.0, 0.0, 1.0)][rng.int(0, 2)]
+                        cases.append((tgt, ori, 30, r(0.0001)))
+                    if si <= len(fixtures):
+                        # The round trip's own cases: reachable targets, 100 iterations at 1e-4 (ik.rs's settings).
+                        for _ in range(8):
+                            tgt = gl.vec3_add(P, root, gl.vec3_scale(P, unit(), r(rng.uniform(0.3, 0.9) * reach)))
+                            cases.append((tgt, None, 100, r(0.0001)))
+                for tgt, ori, iters, tol in cases:
+                    st = {}
+                    pose = ik_solve_fabrik(T, P, bones, ids, joints, tgt, ori, pos, rot, iters, tol, st)
+                    ins = sk + ik_chain_in(T, ids, joints) + [T.tok(x) for x in tgt]
+                    ins += ([g.NONE] if ori is None else [T.tok(x) for x in ori]) + [g.NONE]
+                    ins += [T.tok(x) for x in tuple(pos) + tuple(rot)] + [g.i(iters), T.tok(tol)]
+                    if pose is None:
+                        m.row(f"ik{d}::solve_fabrik", "A", ins, [g.NONE])
+                        continue
+                    tip = ik_tip_after(P, bones, pose, ids[-1], pos, rot)
+                    # The round trip, where it must hold: a fixture's free chain under a unit root, no orientation,
+                    # converged within its tolerance.
+                    free = all(j[1] == 0 and j[4] == (None, None, None) for j in joints) and len(joints) == len(ids)
+                    unit_root = abs(math.sqrt(sum(x * x for x in rot)) - 1.0) < 1e-5 and gl.vec3_is_finite(pos)
+                    # Nor inside the radius the chain cannot fold to, max(0, 2 · longest − total): a target there
+                    # (its root, for one bone) converges with the bones collapsed onto it, and to_pose leaves them
+                    # at rest.
+                    lens = geom[1]
+                    inner = max(0.0, 2 * max(lens) - sum(lens)) + 1e-3
+                    outside = gl.vec3_length(P, gl.vec3_sub(P, tgt, geom[0][0])) >= inner
+                    if si < len(fixtures) + 1 and free and unit_root and ori is None and st.get("converged") \
+                            and outside and gl.vec3_is_finite(tip) and tol > 0:
+                        miss = gl.vec3_length(P, gl.vec3_sub(P, tip, tgt))
+                        if miss > 2 * tol + 1e-3:
+                            raise SystemExit(f"gen: FABRIK FK round trip misses by {miss} ({name}, {ids}, {tgt})")
+                        checked += 1
+                    m.row(f"ik{d}::solve_fabrik", "A", ins, pose_out(T, pose) + [T.tok(x) for x in tip])
+        if checked < 30:
+            raise SystemExit(f"gen: only {checked} FABRIK round trips checked")
 
 
 def ik_chain_in(T, ids, joints):

@@ -43,8 +43,8 @@ and IK skeletons before their modules existed.
 | body_update_20 | 354 | 4,900 | 4,960 | body (M2c) |
 | world_center_of_mass_100 | 80 | 2,813 | 2,948 | kinematics (M2c) |
 | ik_two_bone | 444 | 4,860 | 4,790 | ik (M3) |
-| ik_fabrik_5_bone | 945 | — | — | ik (M3) |
-| ik_fabrik_5_bone_oriented | 1,100 | — | — | ik (M3) |
+| ik_fabrik_5_bone | 945 | 8,878 | 9,033 | ik (M3) |
+| ik_fabrik_5_bone_oriented | 1,100 | 11,674 | 11,421 | ik (M3) |
 | fatigue_update | 29 | — | — | fatigue (M4) |
 | fatigue_time_to_exhaustion | 8 | — | — | fatigue (M4) |
 | allometric_skeleton_biped_70kg | 804 | 8,266 | 10,575 | allometry (M2b) |
@@ -97,6 +97,12 @@ builds ran elsewhere, so `fk_biped_20` ran in the same runs as a control: it gav
 geometry's scratch from the pool, where Rust returns a new pose each call. The 11× is mostly transcendentals: two
 shortest arcs (`acos` and `sin_cos` each) and two Euler clamps (two `atan2`, an `asin` and three `sin_cos` each), all
 correctly rounded, plus the geometry's walks. `fk_biped_20` ran beside it as a control, 3% above its quiet figure.
+
+**FABRIK (M3 part 3, 2026-12-03).** `tests/ik.bcyr` runs FABRIK on 1.2.0's `build_skeleton(5)`, ten rounds at 0.001,
+into one reused pose, its positions and geometry on pool scratch. It covers the knee-limited chain and the free chain
+with an orientation `rot_z(−0.8)`. Of the 9–10×, the five `to_pose` aims and clamps (an `acos`, a `sin_cos`, two
+`atan2`, an `asin` and three `sin_cos` each, all correctly rounded) are most; the passes themselves are arithmetic.
+Measured with `fk_biped_20` alongside as a control, 2.4% above its quiet figure.
 
 ## Cyrius only: the allometric predictors (M2b)
 

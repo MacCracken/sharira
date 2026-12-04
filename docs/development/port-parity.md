@@ -1846,3 +1846,71 @@ each), every transcendental correctly rounded. `fk_biped_20` ran beside it as a 
 **The gates:** every step exits 0 in 892 s (other builds held the load average near 15; 507 s at part 1), with the same
 parity line on all four runs (233,070 rows); coverage 427 of 427.
 
+## 30. M3 part 3: FABRIK, and M3 complete (2026-12-03)
+
+**The port.** `shar_solve_fabrik(out, chain, target, skeleton, root_position, root_rotation, max_iterations,
+tolerance)`, both tiers, 1.2.0's `solve_fabrik` line by line:
+- the finite-target check and the geometry;
+- a finite orientation, normalized, which moves the goal to where the effector's origin must be and drops the last
+  segment;
+- the reach, the remaining segments' sum from −0, with the refusal `dist > reach + max(tolerance, 1e-6)` unless
+  nothing is left to move and the goal is at the root (TRACE);
+- up to `max_iterations` rounds (read as a u32) while the end misses the goal by `tolerance` or more (TRACE on
+  convergence): the forward pass from the goal to the root, then the backward pass from the root out;
+- the tip set to the target under an orientation, and `to_pose` with the orientation as the effector's.
+
+The iterated positions take a second pool slot beside the geometry's, both given back on every path, so a solve
+allocates nothing once the pool and `out` have grown.
+
+**The FK round trip.** As for the two-bone solver, each solved row also gives the effector's tip after FK of its pose.
+The model asserts the tip lands within 2·tolerance + 10⁻³ on the fixtures' free chains under a unit root, with no
+orientation, once converged and outside the radius a chain cannot fold to, max(0, 2·longest − total). A one-bone chain
+aimed at its own root shows why that last condition is needed: FABRIK converges with every position on the root, and
+`to_pose` leaves the bone at rest.
+
+**An f64-tier divergence in a Rust test.** `fabrik_orientation_constraint` puts the effector's goal, (1, 1.5, 0) less its
+bone turned by `rot_z(−π/2)`, on the straight three-bone chain's line, where FABRIK has no side to bend to. At binary32
+the rotation's rounding leaves the goal 4·10⁻⁸ off the line, and a hundred rounds grow that into a bend, so 1.2.0's
+test reaches. At binary64 the goal is 2·10⁻¹⁶ off, the hundred rounds leave the chain straight, and the tip ends at
+(1, 2, 0). Both tiers' rows pin their own outcome. `tests/ik.tcyr` tells the tier by its epsilon, found by halving: the
+f32 tier asserts 1.2.0's reach and the f64 tier the straight chain.
+
+**Rows**, class A, both tiers, all ok on the first run (the corpus is 237,545):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `ik::solve_fabrik`: chains of one to six bones (free, knee or shoulder limits, a joint short) on ik.rs's fixtures, the bench's chain, an allometric biped, the Rust tests' and drawn skeletons, under drawn roots; reachable draws at 0, 1, 10 and 100 rounds and tolerances 0.001, 1e-4 and 0; the reach's edge in ulps; past it; the root; NaN; negative and NaN tolerances; orientations drawn, unnormalized and NaN; eight round-trip cases per fixture chain at ik.rs's settings; refused chains | 2,305 (1,387 solved) | 2,170 (1,231 solved) |
+
+**It bites.** Eight mutations, one at a time:
+
+| Mutation | Rows that fail |
+|---|---|
+| the reach's tolerance without its 1e-6 floor | 110 |
+| a fixed effector never refused | 183 |
+| converging at err = tolerance | 9 |
+| the backward pass leaving the root where the forward pass put it | 1,498 |
+| the forward pass pulling the wrong way | 949 |
+| the orientation not normalized | 55 |
+| one round too many | 654 |
+| the tip not set to the target under an orientation | 0 |
+
+The last is equivalent, in 1.2.0 as here. Under an orientation, `to_pose` gives the effector bone the orientation
+itself and never reads the tip's position, so nothing observable changes.
+
+**Tests.** `tests/ik.tcyr` (53 assertions per tier) ports ik.rs's nine FABRIK tests. Among them are the malformed chains
+(no joints, bones out of order, a NaN target, for both solvers), the orientation constraint with its one-bone cases,
+and the ±45° limits. It also covers a refusal leaving the pose untouched and the pool clean after every solve.
+
+**Benches.** `ik_fabrik_5_bone` takes 8.9 µs and `ik_fabrik_5_bone_oriented` 11.7 µs in the f32 tier (9.0 and
+11.4 µs in the f64 tier), against Rust's 945 ns and 1,100 ns. They were measured with `fk_biped_20` alongside as a
+control, 2.4% above its quiet figure. Five `to_pose` aims and clamps (an `acos`, a `sin_cos`, two `atan2`, an `asin`
+and three `sin_cos` each) make most of it; the ten rounds of passes are arithmetic.
+
+**M3 complete:**
+- ik.rs ported in both tiers: the chain, the target, the geometry, both solvers;
+- surface parity 9 of 9;
+- all 21 of ik.rs's tests, 108 of 244 in all;
+- all three bench twins.
+
+**The gates:** every step exits 0 in 533 s, with the same parity line on all four runs (237,545 rows); coverage 429
+of 429.

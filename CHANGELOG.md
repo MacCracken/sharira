@@ -55,6 +55,12 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **ik, FABRIK** (M3 part 3), both tiers: `shar_solve_fabrik`, 1.2.0's forward and backward passes with the reach's
+  tolerance floor and an effector orientation, into a caller's reused pose, its positions on pool scratch. 4,475 rows,
+  all ok on the first run, each solved row checked through FK; seven mutations fail 3,458. ik.rs's nine FABRIK tests
+  are ported (at binary64, `fabrik_orientation_constraint`'s goal lies on the straight chain's line and the chain stays
+  straight; the f64 suite asserts that). The twins run at 8.9 µs (`ik_fabrik_5_bone`) and 11.7 µs (oriented), against
+  Rust's 945 ns and 1,100 ns. **M3 is complete.**
 - **ik, the two-bone solver** (M3 part 2), both tiers: `shar_solve_two_bone`, 1.2.0's law-of-cosines solver with its
   pole, fallbacks and unreachable test, into a caller's reused pose (Ok(1) / Ok(0) for Rust's Option); nothing
   allocates once the pool and the pose have grown. 3,465 rows, all ok on the first run, each solved row checked through

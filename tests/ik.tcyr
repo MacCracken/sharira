@@ -6,8 +6,8 @@
 # Debug. This suite ports ik.rs's chain tests and covers what the rows can't: the work-table pool (slots given back,
 # reused, more than eight at once), a geometry refused for an empty or broken chain, to_pose reusing its output pose,
 # a clone outliving its source, and the text; part 2, ik.rs's eight two-bone tests, with refusals leaving the pose
-# untouched and the pool clean. FABRIK's tests join at part 3. Comments here name no precision: every test holds in both
-# tiers.
+# untouched and the pool clean; part 3, ik.rs's nine FABRIK tests. Comments here name no precision: every test holds in
+# both tiers.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -486,6 +486,299 @@ fn two_bone_leg_and_limits() {
     return 0;
 }
 
+# ik.rs's three_bone_chain: bones 0, 1, 2 with free ball joints j0, j1, j2.
+fn three_bone_chain(c: *SharIKChain) {
+    var ids[24];
+    store64(&ids, 0);
+    store64(&ids + 8, 1);
+    store64(&ids + 16, 2);
+    var js[512];
+    free_joint(_shar_joint_at(&js, 0), "j0", 2, SHAR_JOINT_TYPE_BALL, 0, 0);
+    free_joint(_shar_joint_at(&js, 1), "j1", 2, SHAR_JOINT_TYPE_BALL, 0, 1);
+    free_joint(_shar_joint_at(&js, 2), "j2", 2, SHAR_JOINT_TYPE_BALL, 1, 2);
+    var t, e = shar_ik_chain_new(c, &ids, 3, &js, 3);
+    return 0;
+}
+
+# Solves the chain with FABRIK for a target at (x, y, z) (orientation ori or 0) from the origin, into pose: Ok's
+# payload, or −1.
+fn fabrik(pose: *SharPose, c: *SharIKChain, s: *SharSkeleton, x: f32, y: f32, z: f32, ori: *SharQuat, iters,
+  tol: f32) {
+    var tp: SharVec3;
+    shar_vec3_new(&tp, x, y, z);
+    var tg: SharIKTarget;
+    shar_ik_target_new(&tg, &tp, ori, 0);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var t, got = shar_solve_fabrik(pose, c, &tg, s, &zero, &id, iters, tol);
+    if (t == Err) { return 0 - 1; }
+    return got;
+}
+
+# |a · b| for two quaternions.
+fn qdot(a: *SharQuat, b: *SharQuat) {
+    var d: f32 = a.x * b.x;
+    d = d + a.y * b.y;
+    d = d + a.z * b.z;
+    d = d + a.w * b.w;
+    var r: f32 = _shar_abs(d);
+    return r;
+}
+
+# rust src/ik.rs: fabrik_fk_round_trip, fabrik_reaches_target, fabrik_unreachable, fabrik_converges_within_iterations
+fn fabrik_basics() {
+    test_group("ik: FABRIK, reaching");
+    var s: SharSkeleton;
+    three_bones(&s);
+    var c: SharIKChain;
+    three_bone_chain(&c);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var goals[96];
+    shar_vec3_new(_shar_vec3_at(&goals, 0), f32_from(1.0), f32_from(2.0), f32_from(0.0));
+    shar_vec3_new(_shar_vec3_at(&goals, 1), f32_from(-1.2), f32_from(1.0), f32_from(0.9));
+    shar_vec3_new(_shar_vec3_at(&goals, 2), f32_from(0.5), f32_from(-1.5), f32_from(0.5));
+    var tol: f32 = f32_from(0.0001);
+    var ok = 0;
+    var k = 0;
+    while (k < 3) {
+        var gp: *SharVec3 = _shar_vec3_at(&goals, k);
+        var tip: SharVec3;
+        if (fabrik(&pose, &c, &s, gp.x, gp.y, gp.z, 0, 100, tol) == 1) {
+            if (tip_after(&tip, &s, &pose, 2, &zero, &id) == 2) { ok = ok + reaches(&tip, gp, f32_from(0.01)); }
+        }
+        k = k + 1;
+    }
+    assert_eq(ok, 3, "three goals reached through FK");
+    var r1 = fabrik(&pose, &c, &s, f32_from(1.0), f32_from(2.0), f32_from(0.0), 0, 50, f32_from(0.01));
+    assert_eq(r1, 1, "a reachable target is solved");
+    var before = shar_pose_len(&pose);
+    var r2 = fabrik(&pose, &c, &s, f32_from(0.0), f32_from(5.0), f32_from(0.0), 0, 50, f32_from(0.01));
+    assert(r2 == 0 && shar_pose_len(&pose) == before, "an unreachable one: none, the pose untouched");
+    var r3 = fabrik(&pose, &c, &s, f32_from(0.5), f32_from(2.5), f32_from(0.0), 0, 10, f32_from(0.05));
+    assert_eq(r3, 1, "an easy target within ten rounds");
+    assert_eq(_shar_scratch_claimed(), 0, "every solve gave its scratch back");
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# rust src/ik.rs: fabrik_downward_leg_under_rotated_root, fabrik_on_allometric_skeleton
+fn fabrik_leg_and_allometric() {
+    test_group("ik: FABRIK, a rotated leg, an allometric arm");
+    var leg: SharSkeleton;
+    downward_leg(&leg);
+    var c: SharIKChain;
+    var tc, gc = shar_ik_chain_from_skeleton(&c, &leg, 1, 3);
+    var root_pos: SharVec3;
+    shar_vec3_new(&root_pos, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    var qy: SharQuat;
+    var qx: SharQuat;
+    var root_rot: SharQuat;
+    shar_quat_from_rotation_y(&qy, f32_from(-1.1));
+    shar_quat_from_rotation_x(&qx, f32_from(0.3));
+    shar_quat_mul(&root_rot, &qy, &qx);
+    var rest: SharPose;
+    var tr, er = shar_pose_rest(&rest, 4);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var tf, ef = shar_forward_kinematics(&wt, &leg, &rest, &root_pos, &root_rot);
+    var hip: SharVec3;
+    var gh = shar_world_transforms_position(&hip, &wt, 1);
+    var off: SharVec3;
+    shar_vec3_new(&off, f32_from(0.25), f32_from(-0.7), f32_from(0.3));
+    var goal: SharVec3;
+    shar_vec3_add(&goal, &hip, &off);
+    var tg: SharIKTarget;
+    shar_ik_target_new(&tg, &goal, 0, 0);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var ts, got = shar_solve_fabrik(&pose, &c, &tg, &leg, &root_pos, &root_rot, 100, f32_from(0.0001));
+    var tip: SharVec3;
+    var gt = tip_after(&tip, &leg, &pose, 3, &root_pos, &root_rot);
+    assert(got == 1 && gt == 2 && reaches(&tip, &goal, f32_from(0.01)) == 1, "the foot's tip on the goal");
+    var params: SharAllometricParams;
+    shar_allometric_params_mammalian(&params);
+    var body: SharSkeleton;
+    var tb, eb = shar_allometric_skeleton(&body, 70.0, SHAR_BODY_PLAN_BIPEDAL, &params);
+    var upper: *SharBone = shar_skeleton_find_bone(&body, "limb_0_upper", 12);
+    var ext: *SharBone = shar_skeleton_find_bone(&body, "limb_0_extremity", 16);
+    var ui = upper.id;
+    var xi = ext.id;
+    var arm: SharIKChain;
+    var ta, ga = shar_ik_chain_from_skeleton(&arm, &body, ui, xi);
+    var empty: SharPose;
+    var tm, em = shar_pose_rest(&empty, 0);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var tw, ew = shar_forward_kinematics(&wt, &body, &empty, &zero, &id);
+    var shoulder: SharVec3;
+    var gs = shar_world_transforms_position(&shoulder, &wt, ui);
+    var reach: f32 = shar_ik_chain_total_length(&arm, &body);
+    var dir: SharVec3;
+    shar_vec3_new(&dir, f32_from(0.3), f32_from(-0.5), f32_from(0.4));
+    shar_vec3_normalize(&dir, &dir);
+    var span: f32 = f32_from(0.7) * reach;
+    shar_vec3_scale(&dir, &dir, span);
+    var goal2: SharVec3;
+    shar_vec3_add(&goal2, &shoulder, &dir);
+    shar_ik_target_new(&tg, &goal2, 0, 0);
+    var t2, got2 = shar_solve_fabrik(&pose, &arm, &tg, &body, &zero, &id, 100, f32_from(0.0001));
+    var tip2: SharVec3;
+    var gt2 = tip_after(&tip2, &body, &pose, xi, &zero, &id);
+    assert(got2 == 1 && gt2 == 2 && reaches(&tip2, &goal2, f32_from(0.01)) == 1, "an allometric biped's arm reaches");
+    shar_ik_chain_drop(&arm);
+    shar_skeleton_drop(&body);
+    shar_pose_drop(&empty);
+    shar_world_transforms_drop(&wt);
+    shar_pose_drop(&rest);
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&leg);
+    return 0;
+}
+
+# rust src/ik.rs: malformed_chains_do_not_panic, fabrik_orientation_constraint, fabrik_respects_joint_limits
+fn fabrik_edges() {
+    test_group("ik: FABRIK, malformed chains, orientation, limits");
+    var s2: SharSkeleton;
+    two_bones(&s2);
+    var ids[24];
+    store64(&ids, 0);
+    store64(&ids + 8, 1);
+    var bare: SharIKChain;
+    var tn, en = shar_ik_chain_new(&bare, &ids, 2, 0, 0);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, 0);
+    var one: f32 = f32_from(1.0);
+    var z: f32 = f32_from(0.0);
+    var tol: f32 = f32_from(0.001);
+    assert(solve(&pose, &bare, &s2, one, one, z, 0) == 1, "a chain with no joints: two-bone solves");
+    assert(fabrik(&pose, &bare, &s2, one, one, z, 0, 10, tol) == 1, "and FABRIK");
+    store64(&ids, 1);
+    store64(&ids + 8, 0);
+    var broken: SharIKChain;
+    var tb, eb = shar_ik_chain_new(&broken, &ids, 2, 0, 0);
+    assert(solve(&pose, &broken, &s2, one, one, z, 0) == 0, "bones out of order: two-bone refuses");
+    assert(fabrik(&pose, &broken, &s2, one, one, z, 0, 10, tol) == 0, "and FABRIK");
+    var nan: f32 = z / z;
+    var tc: SharIKChain;
+    two_bone_chain(&tc);
+    assert(solve(&pose, &tc, &s2, nan, z, z, 0) == 0, "a NaN target: two-bone refuses");
+    assert(fabrik(&pose, &tc, &s2, nan, z, z, 0, 10, tol) == 0, "and FABRIK");
+    var s3: SharSkeleton;
+    three_bones(&s3);
+    var c3: SharIKChain;
+    three_bone_chain(&c3);
+    var q: SharQuat;
+    var half_pi: f32 = SHAR_CORE_FRAC_PI_2;
+    var nhalf: f32 = -half_pi;
+    shar_quat_from_rotation_z(&q, nhalf);
+    var tf: f32 = f32_from(0.0001);
+    var r = fabrik(&pose, &c3, &s3, one, f32_from(1.5), z, &q, 100, tf);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var tk, ek = shar_forward_kinematics(&wt, &s3, &pose, &zero, &id);
+    var eff: SharQuat;
+    var ge = shar_world_transforms_rotation(&eff, &wt, 2);
+    var qd: f32 = qdot(&eff, &q);
+    assert(r == 1 && ge == 1 && qd > f32_from(0.9999), "the effector takes the target's orientation");
+    var tip: SharVec3;
+    var goal: SharVec3;
+    shar_vec3_new(&goal, one, f32_from(1.5), z);
+    var gt = tip_after(&tip, &s3, &pose, 2, &zero, &id);
+    # The effector's goal, (1, 1.5, 0) less its rotated bone, lies on the straight chain's line, where FABRIK has no
+    # side to bend to. At binary32 the rotation's rounding puts it 4e-8 off the line, which a hundred rounds grow into a
+    # bend, so 1.2.0's test reaches; at binary64 it is 2e-16 off and the chain stays straight, the tip at (1, 2, 0)
+    # (port-parity.md §30). The tier is told by its epsilon, found by halving.
+    var eps: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var probe: f32 = one + eps * half;
+    while (probe != one) {
+        eps = eps * half;
+        probe = one + eps * half;
+    }
+    if (eps > f32_from(0.0000001)) {
+        assert(gt == 2 && reaches(&tip, &goal, f32_from(0.01)) == 1, "with its tip on the goal");
+    } else {
+        var straight: SharVec3;
+        shar_vec3_new(&straight, one, f32_from(2.0), z);
+        var kept = reaches(&tip, &straight, f32_from(0.000001));
+        assert(gt == 2 && kept == 1, "the chain left straight, its tip at (1, 2, 0)");
+    }
+    var single: SharIKChain;
+    store64(&ids, 0);
+    var ts, es = shar_ik_chain_new(&single, &ids, 1, 0, 0);
+    var r1 = fabrik(&pose, &single, &s3, one, z, z, &q, 10, tf);
+    var j0: SharQuat;
+    shar_pose_get_joint(&j0, &pose, 0);
+    var d0: f32 = qdot(&j0, &q);
+    assert(r1 == 1 && d0 > f32_from(0.9999), "one bone: reached by its orientation alone");
+    assert_eq(fabrik(&pose, &single, &s3, z, z, one, &q, 10, tf), 0, "and refused off it");
+    var js[512];
+    var k = 0;
+    while (k < 3) {
+        var j: *SharJoint = _shar_joint_at(&js, k);
+        var parent = k - 1;
+        if (parent < 0) { parent = 0; }
+        free_joint(j, "j", 1, SHAR_JOINT_TYPE_BALL, parent, k);
+        var l: *SharJointLimits = _shar_joint_limits_at(j);
+        l.has_x = 1;
+        l.has_y = 1;
+        l.has_z = 1;
+        shar_axis_limit_new(_shar_joint_limits_x_at(l), f32_from(-45.0), f32_from(45.0));
+        shar_axis_limit_new(_shar_joint_limits_y_at(l), f32_from(-45.0), f32_from(45.0));
+        shar_axis_limit_new(_shar_joint_limits_z_at(l), f32_from(-45.0), f32_from(45.0));
+        k = k + 1;
+    }
+    store64(&ids, 0);
+    store64(&ids + 8, 1);
+    store64(&ids + 16, 2);
+    var lim: SharIKChain;
+    var tl, el = shar_ik_chain_new(&lim, &ids, 3, &js, 3);
+    var r2 = fabrik(&pose, &lim, &s3, one, f32_from(2.0), z, 0, 50, f32_from(0.01));
+    var max: f32 = _shar_to_radians(f32_from(45.0)) + f32_from(0.01);
+    var within = 1;
+    k = 0;
+    while (k < 3) {
+        var qk: SharQuat;
+        shar_pose_get_joint(&qk, &pose, k);
+        var e: SharVec3;
+        shar_quat_to_euler_xyz(&e, &qk);
+        var ex: f32 = _shar_abs(e.x);
+        var ey: f32 = _shar_abs(e.y);
+        var ez: f32 = _shar_abs(e.z);
+        if (ex > max || ey > max || ez > max) { within = 0; }
+        k = k + 1;
+    }
+    assert(r2 == 1 && within == 1, "every rotation within ±45° on every axis");
+    assert_eq(_shar_scratch_claimed(), 0, "the pool clean after every solve");
+    shar_ik_chain_drop(&lim);
+    shar_ik_chain_drop(&single);
+    shar_world_transforms_drop(&wt);
+    shar_ik_chain_drop(&c3);
+    shar_skeleton_drop(&s3);
+    shar_ik_chain_drop(&tc);
+    shar_ik_chain_drop(&broken);
+    shar_ik_chain_drop(&bare);
+    shar_pose_drop(&pose);
+    shar_skeleton_drop(&s2);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -496,6 +789,9 @@ fn main() {
     two_bone_basics();
     two_bone_poles();
     two_bone_leg_and_limits();
+    fabrik_basics();
+    fabrik_leg_and_allometric();
+    fabrik_edges();
     return assert_summary();
 }
 

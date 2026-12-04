@@ -1,4 +1,5 @@
-# sharira — src/ik.cyr's benches. `ik_two_bone` (M3 part 2) is the twin of sharira 1.2.0's
+# sharira — src/ik.cyr's benches, the twins of sharira 1.2.0's `ik_two_bone` (M3 part 2), `ik_fabrik_5_bone` and
+# `ik_fabrik_5_bone_oriented` (M3 part 3). `ik_two_bone` follows 1.2.0's
 # (rust-old/benches/benchmarks.rs): the bench's arm (shoulder, upper_arm, forearm hanging along −Y), the chain upper_arm
 # → forearm with a human shoulder and knee, the target (0.2, −0.4, 0) with the pole +Z, the root at the origin. Rust's
 # solver returns a new Pose each call; the twin solves into one reused pose, and the geometry's scratch comes from the
@@ -39,6 +40,45 @@ include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
 var bench_sink = 0;
+
+# Writes `bone_<i>` at buf; returns its length.
+fn sk_bone_name(buf, i) {
+    memcpy(buf, "bone_", 5);
+    var digits[8];
+    var n = 0;
+    var x = i;
+    while (x > 0 || n == 0) {
+        store8(&digits + n, 48 + x % 10);
+        x = x / 10;
+        n = n + 1;
+    }
+    var k = 0;
+    while (k < n) {
+        store8(buf + 5 + k, load8(&digits + n - 1 - k));
+        k = k + 1;
+    }
+    return 5 + n;
+}
+
+# benchmarks.rs's `build_skeleton(bone_count)`, into s.
+fn bench_build(s: *SharSkeleton, count) {
+    var t, e = shar_skeleton_new(s, "bench", 5);
+    var b: SharBone;
+    shar_bone_new(&b, 0, "root", 4, f32_from(0.2), f32_from(5.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    var up: SharVec3;
+    shar_vec3_new(&up, f32_from(0.0), f32_from(0.1), f32_from(0.0));
+    var nm[16];
+    var i = 1;
+    while (i < count) {
+        var n = sk_bone_name(&nm, i);
+        shar_bone_new(&b, i, &nm, n, f32_from(0.1), f32_from(1.0), i - 1);
+        shar_bone_with_position(&b, &up);
+        var ti, ei = shar_skeleton_add_bone(s, &b);
+        i = i + 1;
+    }
+    return 0;
+}
 
 # benchmarks.rs's build_two_bone_chain: the arm into s, its chain into c.
 fn bench_arm(s: *SharSkeleton, c: *SharIKChain) {
@@ -100,10 +140,71 @@ fn bench_two_bone(iters) {
     return 0;
 }
 
+# ik_fabrik_5_bone (oriented 0) and ik_fabrik_5_bone_oriented (1): FABRIK on build_skeleton(5), 10 rounds at 0.001.
+fn bench_fabrik(oriented, iters) {
+    var s: SharSkeleton;
+    bench_build(&s, 5);
+    var c: SharIKChain;
+    var tp: SharVec3;
+    var q: SharQuat;
+    var qp = 0;
+    var bn = 0;
+    if (oriented == 0) {
+        # benchmarks.rs's chain: bones 0 … 4 with a human knee between each pair.
+        var ids[40];
+        var js[1024];
+        var i = 0;
+        while (i < 5) {
+            store64(&ids + 8 * i, i);
+            i = i + 1;
+        }
+        i = 0;
+        while (i < 4) {
+            shar_joint_human_knee(_shar_joint_at(&js, i), i, i + 1);
+            i = i + 1;
+        }
+        var t, e = shar_ik_chain_new(&c, &ids, 5, &js, 4);
+        shar_vec3_new(&tp, f32_from(0.1), f32_from(0.3), f32_from(0.0));
+        bn = bench_new("ik_fabrik_5_bone (f32)");
+    } else {
+        var t2, got = shar_ik_chain_from_skeleton(&c, &s, 0, 4);
+        shar_vec3_new(&tp, f32_from(0.15), f32_from(0.3), f32_from(0.05));
+        shar_quat_from_rotation_z(&q, f32_from(-0.8));
+        qp = &q;
+        bn = bench_new("ik_fabrik_5_bone_oriented (f32)");
+    }
+    var tg: SharIKTarget;
+    shar_ik_target_new(&tg, &tp, qp, 0);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var pose: SharPose;
+    var tr, er = shar_pose_rest(&pose, 0);
+    var tol: f32 = f32_from(0.001);
+    var acc = 0;
+    bench_batch_start(bn);
+    var k = 0;
+    while (k < iters) {
+        var ts, solved = shar_solve_fabrik(&pose, &c, &tg, &s, &zero, &id, 10, tol);
+        acc = acc + solved;
+        k = k + 1;
+    }
+    bench_batch_stop(bn, iters);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    shar_pose_drop(&pose);
+    shar_ik_chain_drop(&c);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
 # Runs the benches.
 fn main() {
     alloc_init();
     bench_two_bone(20000);
+    bench_fabrik(0, 20000);
+    bench_fabrik(1, 20000);
     return 0;
 }
 
