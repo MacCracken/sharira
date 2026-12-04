@@ -332,6 +332,15 @@ fn _shar_muscle_insertion_offset_at(p): *SharVec3 {
     return p + 76;
 }
 
+# SharFatigueState: 20 bytes.
+
+# The address of record i of a strided SharFatigueState array at base (D8).
+#must_use
+#pure
+fn _shar_fatigue_state_at(base, i): *SharFatigueState {
+    return base + i * 20;
+}
+
 # SharBody: 284 bytes.
 
 # The address of record i of a strided SharBody array at base (D8).

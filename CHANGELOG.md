@@ -39,6 +39,8 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   file is unchanged.
 - **gen.py** (M4 part 1): preset data skips a field written as `x.into()`, a glam constant or an expression of a
   parameter (`rest_length * 0.5`), and `MODULE_FIELDS` gains Muscle's 17 field names.
+- **gen.py** (M4 part 2): `MODULE_DATA` and `MODULE_FIELDS` gain FatigueState (`src/fatigue_data.cyr`: with_rates'
+  pools and the five field names); every earlier generated file and row is unchanged.
 - **Benches** (M4 part 1): `tests/allometry.bcyr` folds its f64 sum into a typed sink (it had added an f64 to an
   integer, a warning).
 - **layout.py** (M3 part 1): `snake` ends an acronym where a capitalized word starts (`SharIKChain` → `ik_chain`, D4's
@@ -62,6 +64,13 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **fatigue** (M4 part 2), both tiers: `SharFatigueState`, Xia & Frey-Law's three-compartment model in 1.2.0's
+  operation order: `fresh`, `with_rates`, `update` (implicit Euler in its two regimes, the clamp-and-renormalize guard
+  and the degenerate reset, with its `fatigue update` TRACE event), `capacity`, `is_fatigued`, `time_to_exhaustion`
+  (the closed form, its ln correctly rounded), `reset`, and JSON and Debug. 7,450 rows (sessions of up to 66,000
+  steps, every recorded frame bit for bit), all ok at 0 ulp on the first run; twenty-three mutations fail 3 to 1,404
+  rows each, or the suite for the event's two. fatigue.rs's 19 tests and its doc test are ported. The twins run at
+  141 / 126 ns (f32) and 148 / 109 ns (f64) against Rust's 29 / 8 ns.
 - **muscle** (M4 part 1), both tiers: `SharMuscle` and `MuscleGroup` (`src/muscle_shared.cyr`), 1.2.0's Hill model in
   its operation order: `new`, `force_at` and `current_force` (Thelen's active curve, the passive curve, Hill's
   force-velocity hyperbola floored at 0 and the eccentric branch, cos of pennation), `set_activation` (with its

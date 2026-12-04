@@ -84,6 +84,8 @@ include "src/kinematics.cyr"
 include "src/muscle_shared.cyr"
 include "src/muscle_data.cyr"
 include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
@@ -96,6 +98,7 @@ include "src/f64/allometry.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
 include "src/f64/muscle.cyr"
+include "src/f64/fatigue.cyr"
 include "src/f64/body.cyr"
 include "src/f64/ik.cyr"
 include "src/f64/layout_data.cyr"
@@ -598,6 +601,13 @@ fn _par_json(fp, fl): i64 {
         if (muk % 100 == 2) { return rmu; }
         return _par_text(sb, rmu);
     }
+    var fsk = _par_fstext_kind(fp, fl);
+    if (fsk > 0) {
+        var rfs = 0;
+        if (fsk > 100) { rfs = _par_fstext64(sb, fsk - 100, 0); } else { rfs = _par_fstext32(sb, fsk, 0); }
+        if (fsk % 100 == 2) { return rfs; }
+        return _par_text(sb, rfs);
+    }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 0) {
         var ra = 0;
@@ -680,6 +690,9 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var mud = _par_mutext_kind(fp, fl);
     if (mud > 100) { return _par_mutext64(sb, mud - 100, alt); }
     if (mud > 0) { return _par_mutext32(sb, mud, alt); }
+    var fsd = _par_fstext_kind(fp, fl);
+    if (fsd > 100) { return _par_fstext64(sb, fsd - 100, alt); }
+    if (fsd > 0) { return _par_fstext32(sb, fsd, alt); }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
     if (ak > 0) { return _par_altext32(sb, ak, alt); }
@@ -4234,6 +4247,202 @@ fn _par_muscle(fp, fl): i64 {
     return r;
 }
 
+# ── fatigue rows (M4 part 2: src/fatigue.cyr and its generated twin) ──────────────────────────────
+
+# Runs a session row's segments on s from input k (the segment count, then each segment's demand, dt, steps and
+# recording stride), appending the pools after every stride-th step and each segment's last.
+fn _par_fs32_session(s: *SharFatigueState, k) {
+    var nseg = _par_in(k);
+    var j = 0;
+    while (j < nseg) {
+        var b = k + 1 + 4 * j;
+        var demand: f32 = _par_in(b);
+        var dt: f32 = _par_in(b + 1);
+        var steps = _par_in(b + 2);
+        var every = _par_in(b + 3);
+        var i = 1;
+        while (i <= steps) {
+            shar_fatigue_state_update(s, demand, dt);
+            if (i % every == 0 || i == steps) { _par_vout(s, 3); }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# One f32-tier fatigue row (`FatigueState::…`); 0 for another.
+fn _par_fs32(fp, fl): i64 {
+    var s: SharFatigueState;
+    if (_par_eq(fp, fl, "FatigueState::fresh") == 1) {
+        shar_fatigue_state_fresh(&s);
+        _par_vout(&s, 5);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "FatigueState::with_rates") == 1) {
+        var f: f32 = _par_in(0);
+        var r: f32 = _par_in(1);
+        shar_fatigue_state_with_rates(&s, f, r);
+        _par_vout(&s, 5);
+        return 1;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "FatigueState::update") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "FatigueState::session") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "FatigueState::capacity") == 1) { which = 3; }
+    if (_par_eq(fp, fl, "FatigueState::is_fatigued") == 1) { which = 4; }
+    if (_par_eq(fp, fl, "FatigueState::reset") == 1) { which = 5; }
+    if (_par_eq(fp, fl, "FatigueState::time_to_exhaustion") == 1) { which = 6; }
+    if (which == 0) { return 0; }
+    _par_vin(&s, 0, 5);
+    var x: f32 = _par_in(5);
+    if (which == 1) {
+        var dt: f32 = _par_in(6);
+        shar_fatigue_state_update(&s, x, dt);
+        _par_vout(&s, 3);
+    }
+    if (which == 2) { _par_fs32_session(&s, 5); }
+    if (which == 3) {
+        var c: f32 = shar_fatigue_state_capacity(&s);
+        _par_got_g(load32(&c));
+    }
+    if (which == 4) { _par_got_i(shar_fatigue_state_is_fatigued(&s)); }
+    if (which == 5) {
+        shar_fatigue_state_reset(&s);
+        _par_vout(&s, 5);
+    }
+    if (which == 6) {
+        var t: f32 = shar_fatigue_state_time_to_exhaustion(&s, x);
+        _par_got_g(load32(&t));
+    }
+    return 1;
+}
+
+# One f32-tier fatigue text row: which 1 / 2 a FatigueState's writer / reader, 3 its Debug in the form alt. A writer's
+# length; a reader's 1, or -1 for an unusable row.
+fn _par_fstext32(sb, which, alt): i64 {
+    var s: SharFatigueState;
+    if (which == 1 || which == 3) {
+        _par_vin(&s, 0, 5);
+        if (which == 1) { return shar_fatigue_state_to_json(sb, &s); }
+        return shar_fatigue_state_debug(sb, &s, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var t, e = shar_fatigue_state_from_json(dp, load64(&lw), &s);
+    if (t == Err) { _par_got_err(e); } else { _par_vout(&s, 5); }
+    return 1;
+}
+
+# Runs a session row's segments on s from input k (the segment count, then each segment's demand, dt, steps and
+# recording stride), appending the pools after every stride-th step and each segment's last.
+fn _par_fs64_session(s: *Shar64FatigueState, k) {
+    var nseg = _par_in(k);
+    var j = 0;
+    while (j < nseg) {
+        var b = k + 1 + 4 * j;
+        var demand: f64 = _par_in(b);
+        var dt: f64 = _par_in(b + 1);
+        var steps = _par_in(b + 2);
+        var every = _par_in(b + 3);
+        var i = 1;
+        while (i <= steps) {
+            shar64_fatigue_state_update(s, demand, dt);
+            if (i % every == 0 || i == steps) { _par_vout64(s, 3); }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# One f64-tier fatigue row (`FatigueState64::…`); 0 for another.
+fn _par_fs64(fp, fl): i64 {
+    var s: Shar64FatigueState;
+    if (_par_eq(fp, fl, "FatigueState64::fresh") == 1) {
+        shar64_fatigue_state_fresh(&s);
+        _par_vout64(&s, 5);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "FatigueState64::with_rates") == 1) {
+        var f: f64 = _par_in(0);
+        var r: f64 = _par_in(1);
+        shar64_fatigue_state_with_rates(&s, f, r);
+        _par_vout64(&s, 5);
+        return 1;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "FatigueState64::update") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "FatigueState64::session") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "FatigueState64::capacity") == 1) { which = 3; }
+    if (_par_eq(fp, fl, "FatigueState64::is_fatigued") == 1) { which = 4; }
+    if (_par_eq(fp, fl, "FatigueState64::reset") == 1) { which = 5; }
+    if (_par_eq(fp, fl, "FatigueState64::time_to_exhaustion") == 1) { which = 6; }
+    if (which == 0) { return 0; }
+    _par_vin64(&s, 0, 5);
+    var x: f64 = _par_in(5);
+    if (which == 1) {
+        var dt: f64 = _par_in(6);
+        shar64_fatigue_state_update(&s, x, dt);
+        _par_vout64(&s, 3);
+    }
+    if (which == 2) { _par_fs64_session(&s, 5); }
+    if (which == 3) {
+        var c: f64 = shar64_fatigue_state_capacity(&s);
+        _par_got_f(load64(&c));
+    }
+    if (which == 4) { _par_got_i(shar64_fatigue_state_is_fatigued(&s)); }
+    if (which == 5) {
+        shar64_fatigue_state_reset(&s);
+        _par_vout64(&s, 5);
+    }
+    if (which == 6) {
+        var t: f64 = shar64_fatigue_state_time_to_exhaustion(&s, x);
+        _par_got_f(load64(&t));
+    }
+    return 1;
+}
+
+# One f64-tier fatigue text row: which 1 / 2 a FatigueState's writer / reader, 3 its Debug in the form alt. A writer's
+# length; a reader's 1, or -1 for an unusable row.
+fn _par_fstext64(sb, which, alt): i64 {
+    var s: Shar64FatigueState;
+    if (which == 1 || which == 3) {
+        _par_vin64(&s, 0, 5);
+        if (which == 1) { return shar64_fatigue_state_to_json(sb, &s); }
+        return shar64_fatigue_state_debug(sb, &s, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var t, e = shar64_fatigue_state_from_json(dp, load64(&lw), &s);
+    if (t == Err) { _par_got_err(e); } else { _par_vout64(&s, 5); }
+    return 1;
+}
+
+# The fatigue text row fp names: 1 / 2 a FatigueState's writer / reader, 3 its Debug, plus 100 for the f64 tier's
+# (`json::FatigueState64::…`, `Debug<FatigueState64>`); 0 for another row.
+fn _par_fstext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::FatigueState::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::FatigueState::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "Debug<FatigueState>") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::FatigueState64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::FatigueState64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "Debug<FatigueState64>") == 1) { return 103; }
+    return 0;
+}
+
+# One `fatigue` row, its events silenced as the muscle rows' are.
+fn _par_fatigue(fp, fl): i64 {
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = _par_fs32(fp, fl);
+    if (r == 0) { r = _par_fs64(fp, fl); }
+    sakshi_set_level(level);
+    return r;
+}
+
 # ── ik rows (M3: src/ik.cyr and its generated twin) ───────────────────────────────────────────────
 
 # Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
@@ -4957,6 +5166,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "body") == 1) { return _par_body(fp, fl); }
     if (_par_eq(mp, ml, "ik") == 1) { return _par_ik(fp, fl); }
     if (_par_eq(mp, ml, "muscle") == 1) { return _par_muscle(fp, fl); }
+    if (_par_eq(mp, ml, "fatigue") == 1) { return _par_fatigue(fp, fl); }
     return 0;
 }
 

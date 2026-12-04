@@ -38,10 +38,10 @@ root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
-          "body", "ik", "muscle"]
+          "body", "ik", "muscle", "fatigue"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "fatigue": "M4", "bioenergetics": "M4",
+    "bioenergetics": "M4",
     "gait": "M5", "biomechanics": "M5",
     "bridge": "M6", "integration/soorat": "M6",
 }
@@ -73,6 +73,7 @@ TYPES = {
     "IKTarget": ("SharIKTarget", "ik_target"),
     "MuscleGroup": ("SharMuscleGroup", "muscle_group"),
     "Muscle": ("SharMuscle", "muscle"),
+    "FatigueState": ("SharFatigueState", "fatigue_state"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.

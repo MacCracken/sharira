@@ -32,6 +32,8 @@ include "src/kinematics.cyr"
 include "src/muscle_shared.cyr"
 include "src/muscle_data.cyr"
 include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
@@ -625,6 +627,26 @@ fn main() {
     assert_eq(_shar_muscle_origin_offset_at(m_SharMuscle), m_SharMuscle + 64, "_shar_muscle_origin_offset_at");
     assert_eq(_shar_muscle_insertion_offset_at(m_SharMuscle), m_SharMuscle + 76, "_shar_muscle_insertion_offset_at");
     assert_eq(_shar_muscle_at(m_SharMuscle, 3), m_SharMuscle + 324, "_shar_muscle_at(base, 3)");
+    assert_eq(sizeof(SharFatigueState), 20, "sizeof(SharFatigueState)");
+    var m_SharFatigueState = alloc(28);
+    var p_SharFatigueState: *SharFatigueState = _shar_fatigue_state_at(m_SharFatigueState, 0);
+    var vSharFatigueState1: f32 = f32_from(1.5);
+    p_SharFatigueState.resting = vSharFatigueState1;
+    assert_eq(load32(m_SharFatigueState + 0), f32_from(1.5), "SharFatigueState.resting at 0");
+    var vSharFatigueState2: f32 = f32_from(2.5);
+    p_SharFatigueState.active = vSharFatigueState2;
+    assert_eq(load32(m_SharFatigueState + 4), f32_from(2.5), "SharFatigueState.active at 4");
+    var vSharFatigueState3: f32 = f32_from(3.5);
+    p_SharFatigueState.fatigued = vSharFatigueState3;
+    assert_eq(load32(m_SharFatigueState + 8), f32_from(3.5), "SharFatigueState.fatigued at 8");
+    var vSharFatigueState4: f32 = f32_from(4.5);
+    p_SharFatigueState.fatigue_rate = vSharFatigueState4;
+    assert_eq(load32(m_SharFatigueState + 12), f32_from(4.5), "SharFatigueState.fatigue_rate at 12");
+    var vSharFatigueState5: f32 = f32_from(5.5);
+    p_SharFatigueState.recovery_rate = vSharFatigueState5;
+    assert_eq(load32(m_SharFatigueState + 16), f32_from(5.5), "SharFatigueState.recovery_rate at 16");
+    assert_eq(_shar_fatigue_state_at(m_SharFatigueState, 3), m_SharFatigueState + 60,
+      "_shar_fatigue_state_at(base, 3)");
     assert_eq(sizeof(SharBody), 284, "sizeof(SharBody)");
     var m_SharBody = alloc(292);
     var p_SharBody: *SharBody = _shar_body_at(m_SharBody, 0);

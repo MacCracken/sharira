@@ -32,6 +32,8 @@ include "src/f64/kinematics.cyr"
 include "src/muscle_shared.cyr"
 include "src/muscle_data.cyr"
 include "src/f64/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/f64/fatigue.cyr"
 include "src/f64/body.cyr"
 include "src/f64/ik.cyr"
 include "src/layout_shared_data.cyr"
@@ -683,6 +685,33 @@ fn main() {
     assert_eq(_shar64_muscle_insertion_offset_at(m_Shar64Muscle), m_Shar64Muscle + 112,
       "_shar64_muscle_insertion_offset_at");
     assert_eq(_shar64_muscle_at(m_Shar64Muscle, 3), m_Shar64Muscle + 528, "_shar64_muscle_at(base, 3)");
+    assert_eq(sizeof(Shar64FatigueState), 40, "sizeof(Shar64FatigueState)");
+    var m_Shar64FatigueState = alloc(48);
+    var p_Shar64FatigueState: *Shar64FatigueState = _shar64_fatigue_state_at(m_Shar64FatigueState, 0);
+    var vShar64FatigueState1: f64 = 1.5;
+    p_Shar64FatigueState.resting = vShar64FatigueState1;
+    var wShar64FatigueState1: f64 = 1.5;
+    assert_eq(load64(m_Shar64FatigueState + 0), load64(&wShar64FatigueState1), "Shar64FatigueState.resting at 0");
+    var vShar64FatigueState2: f64 = 2.5;
+    p_Shar64FatigueState.active = vShar64FatigueState2;
+    var wShar64FatigueState2: f64 = 2.5;
+    assert_eq(load64(m_Shar64FatigueState + 8), load64(&wShar64FatigueState2), "Shar64FatigueState.active at 8");
+    var vShar64FatigueState3: f64 = 3.5;
+    p_Shar64FatigueState.fatigued = vShar64FatigueState3;
+    var wShar64FatigueState3: f64 = 3.5;
+    assert_eq(load64(m_Shar64FatigueState + 16), load64(&wShar64FatigueState3), "Shar64FatigueState.fatigued at 16");
+    var vShar64FatigueState4: f64 = 4.5;
+    p_Shar64FatigueState.fatigue_rate = vShar64FatigueState4;
+    var wShar64FatigueState4: f64 = 4.5;
+    assert_eq(load64(m_Shar64FatigueState + 24), load64(&wShar64FatigueState4),
+      "Shar64FatigueState.fatigue_rate at 24");
+    var vShar64FatigueState5: f64 = 5.5;
+    p_Shar64FatigueState.recovery_rate = vShar64FatigueState5;
+    var wShar64FatigueState5: f64 = 5.5;
+    assert_eq(load64(m_Shar64FatigueState + 32), load64(&wShar64FatigueState5),
+      "Shar64FatigueState.recovery_rate at 32");
+    assert_eq(_shar64_fatigue_state_at(m_Shar64FatigueState, 3), m_Shar64FatigueState + 120,
+      "_shar64_fatigue_state_at(base, 3)");
     assert_eq(sizeof(Shar64Body), 296, "sizeof(Shar64Body)");
     var m_Shar64Body = alloc(304);
     var p_Shar64Body: *Shar64Body = _shar64_body_at(m_Shar64Body, 0);

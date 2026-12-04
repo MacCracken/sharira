@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 132 ported; 27 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 152 ported; 7 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -17,7 +17,7 @@
 | `src/body.rs` | 10 | 0 | 10 | 0 | 0 | — |
 | `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
-| `src/fatigue.rs` | 19 | 1 | 0 | 0 | 0 | 20 (M4) |
+| `src/fatigue.rs` | 19 | 1 | 20 | 0 | 0 | — |
 | `src/gait.rs` | 33 | 0 | 0 | 0 | 0 | 33 (M5) |
 | `src/ik.rs` | 21 | 0 | 21 | 0 | 0 | — |
 | `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
@@ -30,7 +30,7 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 2 | 0 | 0 | 4 (M5) |
-| **Total** | **242** | **2** | **132** | **0** | **0** | |
+| **Total** | **242** | **2** | **152** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -61,6 +61,26 @@
 | `src/body.rs` `set_pose_invalidates` | `tests/body.tcyr` `updates` |
 | `src/body.rs` `update_computes_transforms` | `tests/body.tcyr` `updates` |
 | `src/error.rs` `error_display` | `tests/error.tcyr` `error_display` |
+| `src/fatigue.rs` `active_pool_tracks_target_load` | `tests/fatigue.tcyr` `stepping` |
+| `src/fatigue.rs` `conservation` | `tests/fatigue.tcyr` `stepping` |
+| `src/fatigue.rs` `custom_rates` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `doc FatigueState` | `tests/fatigue.tcyr` `doc_fatigue_state` |
+| `src/fatigue.rs` `fresh_state_full_capacity` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `higher_activation_fatigues_faster` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `is_fatigued_threshold` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `large_dt_stable` | `tests/fatigue.tcyr` `stepping` |
+| `src/fatigue.rs` `light_load_is_sustainable` | `tests/fatigue.tcyr` `stepping` |
+| `src/fatigue.rs` `nan_inputs_are_ignored` | `tests/fatigue.tcyr` `stepping` |
+| `src/fatigue.rs` `negative_dt_no_change` | `tests/fatigue.tcyr` `stepping` |
+| `src/fatigue.rs` `recovery_at_rest` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `reset_restores_fresh` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `serde_roundtrip` | `tests/fatigue.tcyr` `text` |
+| `src/fatigue.rs` `sustained_effort_reduces_capacity` | `tests/fatigue.tcyr` `capacity` |
+| `src/fatigue.rs` `time_to_exhaustion_edge_cases` | `tests/fatigue.tcyr` `endurance` |
+| `src/fatigue.rs` `time_to_exhaustion_follows_endurance_curve` | `tests/fatigue.tcyr` `endurance` |
+| `src/fatigue.rs` `time_to_exhaustion_matches_simulation` | `tests/fatigue.tcyr` `endurance` |
+| `src/fatigue.rs` `time_to_exhaustion_zero_demand` | `tests/fatigue.tcyr` `endurance` |
+| `src/fatigue.rs` `zero_dt_no_change` | `tests/fatigue.tcyr` `stepping` |
 | `src/ik.rs` `chain_from_skeleton` | `tests/ik.tcyr` `chains` |
 | `src/ik.rs` `chain_from_skeleton_invalid` | `tests/ik.tcyr` `chains` |
 | `src/ik.rs` `chain_total_length` | `tests/ik.tcyr` `chains` |

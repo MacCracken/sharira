@@ -45,8 +45,8 @@ and IK skeletons before their modules existed.
 | ik_two_bone | 444 | 4,860 | 4,790 | ik (M3) |
 | ik_fabrik_5_bone | 945 | 8,878 | 9,033 | ik (M3) |
 | ik_fabrik_5_bone_oriented | 1,100 | 11,674 | 11,421 | ik (M3) |
-| fatigue_update | 29 | — | — | fatigue (M4) |
-| fatigue_time_to_exhaustion | 8 | — | — | fatigue (M4) |
+| fatigue_update | 29 | 141 | 148 | fatigue (M4) |
+| fatigue_time_to_exhaustion | 8 | 126 | 109 | fatigue (M4) |
 | allometric_skeleton_biped_70kg | 804 | 8,266 | 10,575 | allometry (M2b) |
 | apply_morphology_20 | 764 | 11,010 | 14,877 | morphology (M2b) |
 | soorat_skeleton_viz_20 | 840 | — | — | soorat (M6) |
@@ -111,6 +111,15 @@ alongside as a control, 3% above its quiet figure). A force is an `exp` and a `c
 Rust's libm takes a few ns for each; that is nearly all of the 134 ns. The f32 tier is the slower one because a binary32
 primitive tests the binary64 value for a midpoint before it rounds (P9). The activation step is a division and four
 operations, 22 ns, about 2× Rust's 12 ns. No speedup is claimed.
+
+**Fatigue (M4 part 2, 2026-12-03).** `tests/fatigue.bcyr` steps a fresh state by 1 ms at a demand of 0.8, the state
+carried from call to call as Criterion's closure carries it, and takes the endurance time at 0.6 of a state stepped
+1000 times by 10 ms at 0.6 first (minimum of three runs, on a quiet machine: `fk_biped_20` alongside read 4.21 µs). The
+second regime starts at step 28,820 and takes 97 % of the million steps: two dozen operations, six of them divisions,
+on top of the first regime's. The step is 5× Rust's 29 ns: each of the five `non_negative` calls is a call to
+`_shar_max` as well, and every operation goes through memory. The endurance time is one correctly rounded `ln`
+(binary32 at 72–162 ns, P9), nearly all of its 126 ns; the f64 tier's `ln` is cheaper, as P9 found. No speedup is
+claimed.
 
 ## Cyrius only: the allometric predictors (M2b)
 

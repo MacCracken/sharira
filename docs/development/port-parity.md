@@ -2003,3 +2003,90 @@ transform now refuses the marker on any other line, and its self-test covers tha
 **The gates:** every step exits 0 in 795 s under outside load (load average 4.5–5), with the same parity line on all
 four runs (241,580 rows); coverage 464 of 464. A first run stopped only at `cyrius distlib --check`: the bundle had
 not been regenerated with the new modules (`cyrius distlib --all`).
+
+## 32. M4 part 2: fatigue (2026-12-03)
+
+**What.** fatigue.rs in both tiers: `SharFatigueState` holds Rust's five f32 fields in Rust's order (`src/fatigue.cyr`,
+the f64 twin generated), with with_rates' pools and the field names generated into `src/fatigue_data.cyr` and the
+three rate constants from `src/constants.cyr`. Its JSON and Debug are the all-float struct helpers AxisLimit's use.
+
+**The model** is fatigue.rs's text in its operation order:
+- `update`: a NaN or non-positive dt returns at once; the target is the demand clamped into [0, 1], NaN read as 0;
+  the rates through `non_negative` (NaN to 0, then `_shar_max` with 0, so −0 gives +0 as rustc's `max` does);
+  regime 1's implicit-Euler step (`dt * l * target` as `(dt·L)·TL`, `1 − MA' − MF'` left to right); when MR' falls
+  below 0, regime 2's closed form, its denominator `(1 + a) − l·r·a/((1 + r)(1 + l))` and `l·(MR + r·MF/(1 + r))/(1 + l)`
+  in Rust's grouping; the clamp of each pool, the left-to-right sum, and the division by it while the sum is above the
+  binary32 (or binary64) 1e-9 and finite, else the reset;
+- the `fatigue update` event at TRACE with MR, MA, MF and the clamped target (the f64 widening in Display form), after
+  the state is set, on the reset path too, and never for a no-op dt;
+- `time_to_exhaustion`: +∞ for a NaN or non-positive demand or F ≤ 0; TL = min(demand, 1); 0 once the clamped MF has
+  reached 1 − TL; with R ≤ 0 the linear (1 − TL − MF₀)/(F·TL), +∞ when F·TL underflows to 0, as IEEE division gives;
+  else +∞ for MF∞ ≤ 1 − TL and ln((MF∞ − MF₀)/(MF∞ − (1 − TL)))/R, the ln correctly rounded.
+
+The generator models the same text, every operation rounded at the tier's width and its divisions IEEE (`glam._div`,
+so an underflowed F·TL gives +∞ instead of Python's exception). Across its rows the model takes regime 1 128,304 times,
+regime 2 22,486 times, the reset 277 times and the no-op 445 times in the binary32 tier (binary64: 126,206, 25,254, 290,
+493); `fatigue_rows` asserts that each tier saw all four.
+
+**Rows**, class A, both tiers, all ok at 0 ulp on the first parity run (the corpus is 249,030):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `fresh`; `with_rates` over the rate pool (0.009 … 10, 1e-6, 0, −0, −0.01, NaN, ∞) | 1 + 28 | 1 + 28 |
+| `update`: drawn states (fresh, part-fatigued, heavily fatigued, corrupted pools with NaN, ±∞, negatives and subnormals; drawn and special rates) at demands below 0, past 1, NaN and ±∞ and dt from 1/240 s to 1000 s, 0, −0, negative, NaN, ∞ | 1,500 | 1,500 |
+| `update` at regime 2's edge: a nearly spent resting pool under a heavy load, dt from 1 ms to 10 s | 200 | 200 |
+| `session`: the Rust tests' (60 s at full load then 600 s at rest, 0.7 for 10 s, an hour at 10 % in 0.1 s steps, 0.3 then rest, the custom rates, NaN rates, the 1000 s step), the benches', 0.5 and 0.8 to failure, and 40 drawn sessions of 1–3 segments; the pools at every recorded frame | 51 (6,528 values) | 51 (6,696 values) |
+| `capacity`, `is_fatigued`, `reset` on drawn states, a third of them stepped first | 300 each | 300 each |
+| `time_to_exhaustion`: drawn states and demands | 500 | 500 |
+| `time_to_exhaustion` at R/(F + R) and its neighbours, the Rust tests' loads, at and past 1 (just past, 1.5, ∞), over MF₀ 0, 0.2, 0.6 and NaN, for the default rates, (0.05, 0.002), R = 0, F = 0, F = R and R = ∞ | 312 | 312 |
+| json: 25 written, 210 / 190 read (reordered, sequence, an unknown member, a missing field, a string, a null, a short sequence, `[]`, `null`); a state with a non-finite field is written only | 235 | 215 |
+| debug: 8, both forms | 8 | 8 |
+
+**It bites.** Twenty-three mutations, one at a time, replaying the whole corpus and both tiers' suites:
+
+| Mutation | Rows that fail | Suite assertions that fail (per tier) |
+|---|---|---|
+| a NaN demand passing through the clamp | 81 | 1 |
+| a NaN dt not a no-op | 217 | 2 |
+| regime 2 never taken | 666 | 3 |
+| regime 2's denominator without its second term | 506 | 0 |
+| regime 2's inflow as l·(pool/(1 + l)) | 103 | 0 |
+| `non_negative` passing negatives | 122 | 0 |
+| the guard at 0 instead of 1e-9 | 3 | 0 |
+| the guard without `is_finite` | 135 | 0 |
+| a degenerate sum keeping the pools | 504 | 2 |
+| `time_to_exhaustion` not spent at MF₀ = 1 − TL | 3 | 0 |
+| `time_to_exhaustion` without the cap at 1 | 6 | 0 |
+| R = 0's rate F instead of F·TL | 60 | 1 |
+| sustainable only below MF∞ = 1 − TL, not at it | 6 | 0 |
+| MF₀ unclamped | 37 | 0 |
+| the capacity unclamped | 65 | 0 |
+| `is_fatigued` at 0.95 | 20 | 0 |
+| the event's target the raw demand | 0 | 1 |
+| no event on the reset path | 0 | 1 |
+| `with_rates` swapping the rates | 54 | 15 |
+| the JSON without `recovery_rate` | 50 | 3 |
+| regime 1 without L | 1,404 | 5 |
+| regime 1's `dt·F·MA'` as `dt·(F·MA')` | 71 | 0 |
+| regime 1's `1 − MA' − MF'` as `1 − MF' − MA'` | 624 | 0 |
+
+The cap at 1 first survived: past 1 it changes the result only when MF is NaN and MF∞ is 0 (R = ∞), where the capped
+form returns +∞ and the uncapped NaN, and no drawn state had both. The boundary rows gained R = ∞ and loads past 1, and
+the mutation fails 6 rows. The two event mutations are the suite's to catch: the parity rows run with events silenced.
+
+**Tests.** `tests/fatigue.tcyr` (56 assertions per tier) ports fatigue.rs's 19 tests and its doc test (`doc
+FatigueState`), the serde round trip compared bit for bit, and covers the event (its target clamped and NaN read as 0,
+the reset path, none for a no-op dt or with logging off), a refused document leaving the state untouched, serde's
+sequence form, and the alternate Debug. The ledger stands at 152 of 244.
+
+**Benches.** `fatigue_update` 141 ns and `fatigue_time_to_exhaustion` 126 ns in the f32 tier, 148 and 109 ns in the
+f64 tier, against Rust's 29 and 8 ns (minimum of three runs, on a quiet machine: `fk_biped_20` alongside read
+4.21 µs). The bench's step runs regime 2 from step 28,820, 97 % of its million steps; the endurance time is one
+correctly rounded ln.
+
+**The generator.** The first fatigue run took 1 h 39 min and then stopped: the model read the spec's constants from
+the source on every step, and Python's division raised on the underflowed F·TL. The constants are now read once per
+tier and the division is IEEE; the whole corpus writes in 2 min 50 s again.
+
+**The gates:** every step exits 0 in 812 s (load average 1–2), with the same parity line on all four runs
+(249,030 rows); coverage 484 of 484.

@@ -47,9 +47,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M3 part 2: the two-bone solver, `ik_two_bone` | done 2026-12-03 |
 | M3 part 3: FABRIK, the two FABRIK twins | done 2026-12-03: **M3 complete** |
 | M4 part 1: muscle (the Hill model, activation, the tendon, the text); Body's muscles | done 2026-12-03 |
-| M4 part 2: fatigue (the two-regime update, endurance, the doc test) | next |
-| M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | — |
+| M4 part 2: fatigue (the two-regime update, endurance, the doc test) | done 2026-12-03 |
+| M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | next |
 | M5–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M4 part 2, 2026-12-03** (`port-parity.md` §32):
+- **Fatigue:** `SharFatigueState`, fatigue.rs's Xia & Frey-Law model in its operation order: `fresh`, `with_rates`,
+  `update` (implicit Euler in both regimes, the guard and the degenerate reset, `fatigue update` at TRACE),
+  `capacity`, `is_fatigued`, `time_to_exhaustion` (ln correctly rounded), `reset`, JSON and Debug, both tiers.
+- **Rows:** 7,450 (fatigue 6,984, json 450, debug 16), all ok at 0 ulp (the corpus is 249,030), sessions of up to
+  66,000 steps compared at every recorded frame; twenty-three mutations fail 3 to 1,404 rows each, or the suite for
+  the event's two. fatigue.rs's 19 tests and its doc test are ported (152 of 244); `tests/fatigue.tcyr` 56 assertions
+  per tier. Surface parity 14 of 14.
+- **Benches:** `fatigue_update` 141 ns and `fatigue_time_to_exhaustion` 126 ns (f64: 148, 109 ns), against Rust's 29
+  and 8 ns.
+- **Gates:** every step exits 0 in 812 s (load average 1–2; coverage 484 of 484).
 
 **M4 part 1, 2026-12-03** (`port-parity.md` §31):
 - **The muscle:** `SharMuscle` and `MuscleGroup` (shared), muscle.rs's Hill model in its operation order (the active
@@ -525,17 +537,17 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** `[lib]` lists 34 files: the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
+- **Cyrius port:** `[lib]` lists 36 files: the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
   `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the
   vector layer (`vecmath`), and the ported modules with their shared and generated files: skeleton, joint, pose,
-  preset, allometry, morphology, kinematics, muscle, body, ik, and the layout helpers. `src/f64/` holds the f64 tier's
-  10 generated modules and its layout helpers.
+  preset, allometry, morphology, kinematics, muscle, fatigue, body, ik, and the layout helpers. `src/f64/` holds the
+  f64 tier's 11 generated modules and its layout helpers.
 
 ## Tests
 
-`cyrius test` runs 29 suites, warning-free: 18 in `tests/` (the parity harness among them) and their 11 transformed
-twins in `tests/f64/`. The parity harness replays 241,580 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the
-fuzz harness runs 50,000 inputs. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 132
+`cyrius test` runs 31 suites, warning-free: 19 in `tests/` (the parity harness among them) and their 12 transformed
+twins in `tests/f64/`. The parity harness replays 249,030 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the
+fuzz harness runs 50,000 inputs. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 152
 of 244 (242 unit and integration, 2 doc), with nothing due left unported.
 
 ## Dependencies
@@ -554,7 +566,5 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M4 part 2: fatigue.rs (the plan's M4 row): the Xia & Frey-Law two-regime update and the closed-form endurance, with
-fatigue sessions at several `dt` (class T), its 19 tests and its doc test (`doc FatigueState::update`), and the
-`fatigue_update` and `fatigue_time_to_exhaustion` twins, both tiers. Then part 3: bioenergetics.rs's
-`MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`) and its 7 tests.
+M4 part 3: bioenergetics.rs's `MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`, an f64 island that scales
+fatigue's default rates), its sessions (class T) and its 7 tests, both tiers. That completes M4.

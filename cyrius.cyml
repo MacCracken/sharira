@@ -77,6 +77,8 @@ modules = [
     "src/muscle_shared.cyr",
     "src/muscle_data.cyr",
     "src/muscle.cyr",
+    "src/fatigue_data.cyr",
+    "src/fatigue.cyr",
     "src/body.cyr",
     "src/ik.cyr",
     "src/layout_shared_data.cyr",

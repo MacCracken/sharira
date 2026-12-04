@@ -411,12 +411,14 @@ MODULE_DATA = {
     "morphology": [("BoneScale", "identity"), ("Morphology", "identity"), ("Morphology", "average"),
                    ("Morphology", "heavy"), ("Morphology", "lean"), ("Morphology", "tall"), ("Morphology", "compact")],
     "muscle": [("Muscle", "new")],
+    "fatigue": [("FatigueState", "with_rates")],
 }
 # Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
 # too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
 MODULE_FIELDS = {
     "allometry": ["AllometricParams"],
     "muscle": ["Muscle"],
+    "fatigue": ["FatigueState"],
 }
 FLOAT_LIT = re.compile(r"-?\d[\d_]*\.\d[\d_]*")
 
@@ -1553,6 +1555,7 @@ def json_rows():
     allometry_json_rows(m, Rng(0x616C6A73))  # "aljs"
     morphology_json_rows(m, Rng(0x6D6F6A73))  # "mojs"
     muscle_json_rows(m, Rng(0x6D756A73))  # "mujs"
+    fatigue_json_rows(m, Rng(0x66616A73))  # "fajs"
     return m
 
 
@@ -1747,6 +1750,7 @@ def debug_rows():
     body_debug_rows(both, Rng(0x626F6462))  # "bodb"
     ik_debug_rows(both, Rng(0x696B6462))  # "ikdb"
     muscle_debug_rows(both, Rng(0x6D756462))  # "mudb"
+    fatigue_debug_rows(both, Rng(0x66616462))  # "fadb"
     return m
 
 
@@ -5146,11 +5150,327 @@ def muscle_debug_rows(both, rng):
             both(f"Debug<Muscle{d}>", mu_tokens(T, mu), mu_value(mu, T.width))
 
 
+# ── fatigue (M4 part 2): rust-old/src/fatigue.rs, transcribed ──
+# A state is a list in FatigueState's field order: resting (MR), active (MA), fatigued (MF), fatigue_rate (F),
+# recovery_rate (R).
+
+FS_FIELDS = ["resting", "active", "fatigued", "fatigue_rate", "recovery_rate"]
+
+
+_FS_K = {}
+
+
+def fs_k(T):
+    """fatigue.rs's constants and with_rates' literal at the tier's width, read from the source once per tier (a session
+    steps tens of thousands of times): RESTING, ACTIVE, FATIGUED, F0 and R0 (the default rates), L (RECRUITMENT_RATE),
+    EPS (update's `1e-9`) and NINE (is_fatigued's `0.9`)."""
+    if T.width not in _FS_K:
+        d = {base.split("WITH_RATES_", 1)[1]: rs.decimal_to(val, T.width)
+             for base, kind, val in preset_data("fatigue", "FatigueState", "with_rates") if kind == "f"}
+        d["F0"] = mu_const("fatigue::FatigueState::DEFAULT_FATIGUE_RATE", T)
+        d["R0"] = mu_const("fatigue::FatigueState::DEFAULT_RECOVERY_RATE", T)
+        d["L"] = mu_const("fatigue::FatigueState::RECRUITMENT_RATE", T)
+        d["EPS"] = rs.decimal_to("0.000000001", T.width)
+        d["NINE"] = rs.decimal_to("0.9", T.width)
+        _FS_K[T.width] = d
+    return _FS_K[T.width]
+
+
+def fs_with_rates(T, f, r):
+    """`FatigueState::with_rates` (fatigue.rs:65): every unit resting, the rates as given (its literal, generated)."""
+    k = fs_k(T)
+    return [k["RESTING"], k["ACTIVE"], k["FATIGUED"], f, r]
+
+
+def fs_fresh(T):
+    """`FatigueState::fresh`: with_rates at the default rates."""
+    k = fs_k(T)
+    return fs_with_rates(T, k["F0"], k["R0"])
+
+
+def fs_nn(x):
+    """fatigue.rs's `non_negative`: NaN to 0, else `x.max(0.0)`."""
+    return 0.0 if x != x else rmax(x, 0.0)
+
+
+def fs_update(T, s, demand, dt):
+    """`FatigueState::update` (fatigue.rs:95): (the new state, the regime taken: 1, 2, or 0 for a no-op dt, 3 for the
+    degenerate reset)."""
+    r = T.rnd
+    if dt != dt or dt <= 0.0:
+        return list(s), 0
+    target = 0.0 if demand != demand else rclamp(demand, 0.0, 1.0)
+    f, rr_ = fs_nn(s[3]), fs_nn(s[4])
+    l = fs_k(T)["L"]
+    mr, ma, mf = s[0], s[1], s[2]
+    ma_new = r(r(ma + r(r(dt * l) * target)) / r(1.0 + r(dt * r(l + f))))
+    mf_new = r(r(mf + r(r(dt * f) * ma_new)) / r(1.0 + r(dt * rr_)))
+    mr_new = r(r(1.0 - ma_new) - mf_new)
+    regime = 1
+    if mr_new < 0.0:
+        regime = 2
+        a, rr, ll = r(dt * f), r(dt * rr_), r(dt * l)
+        denom = r(r(1.0 + a) - r(r(r(ll * rr) * a) / r(r(1.0 + rr) * r(1.0 + ll))))
+        ma_new = r(gl._div(r(ma + r(r(ll * r(mr + r(r(rr * mf) / r(1.0 + rr)))) / r(1.0 + ll))), denom))
+        mf_new = r(r(mf + r(a * ma_new)) / r(1.0 + rr))
+        mr_new = r(r(mr + r(rr * mf_new)) / r(1.0 + ll))
+    mrc, mac, mfc = fs_nn(mr_new), fs_nn(ma_new), fs_nn(mf_new)
+    total = r(r(mrc + mac) + mfc)
+    if total > fs_k(T)["EPS"] and abs(total) != INF and total == total:
+        return [r(mrc / total), r(mac / total), r(mfc / total), s[3], s[4]], regime
+    fresh = fs_with_rates(T, s[3], s[4])
+    return fresh, 3
+
+
+def fs_capacity(T, s):
+    """`FatigueState::capacity`: (MR + MA) clamped to [0, 1] (NaN passes through Rust's clamp)."""
+    return rclamp(T.rnd(s[0] + s[1]), 0.0, 1.0)
+
+
+def fs_tte(T, s, demand):
+    """`FatigueState::time_to_exhaustion` (fatigue.rs:186): the closed form, ln correctly rounded."""
+    r = T.rnd
+    if demand != demand or demand <= 0.0:
+        return INF
+    target = rmin(demand, 1.0)
+    f, rr_ = fs_nn(s[3]), fs_nn(s[4])
+    if f <= 0.0:
+        return INF
+    mf_fail = r(1.0 - target)
+    mf0 = rclamp(s[2], 0.0, 1.0)
+    if mf0 >= mf_fail:
+        return 0.0
+    if rr_ <= 0.0:
+        return r(gl._div(r(mf_fail - mf0), r(f * target)))  # F·TL may underflow to 0: +∞, as in Rust
+    mf_inf = r(r(f * target) / rr_)
+    if mf_inf <= mf_fail:
+        return INF
+    return r(T.log(r(r(mf_inf - mf0) / r(mf_inf - mf_fail))) / rr_)
+
+
+def fs_tokens(T, s):
+    return [T.tok(x) for x in s]
+
+
+FS_RATES = ["0.009", "0.002", "0.05", "0.005", "0.01", "0.5", "10", "0.000001"]
+
+
+def fs_draw(T, rng):
+    """A state: fresh, part-fatigued pools summing to 1, heavily fatigued, or corrupted pools; rates the defaults, drawn
+    ones, zero, negative, NaN or ∞."""
+    r = T.rnd
+    k = rng.int(0, 6)
+    if k == 0:
+        s = fs_fresh(T)
+    elif k <= 2:
+        a = r(rng.uniform(0, 1))
+        b = r(rng.uniform(0, 1) * (1 - a))
+        s = [r(1.0 - a - b), a, b] if rng.int(0, 1) else [a, b, r(1.0 - a - b)]
+    elif k <= 4:
+        mf = r(rng.uniform(0.3, 0.98))
+        ma = r(rng.uniform(0, 1.0 - mf))
+        s = [r(r(1.0 - mf) - ma), ma, mf]
+    else:
+        pool = [0.0, -0.0, 1.0, 0.5, -0.25, 2.0, NAN, INF, -INF, T.sub, r(1.0000001)]
+        s = [pool[rng.int(0, len(pool) - 1)] for _ in range(3)]
+    s = s[:3] + fs_fresh(T)[3:]
+    j = rng.int(0, 5)
+    if j == 1:
+        s[3] = rs.decimal_to(FS_RATES[rng.int(0, len(FS_RATES) - 1)], T.width)
+        s[4] = rs.decimal_to(FS_RATES[rng.int(0, len(FS_RATES) - 1)], T.width)
+    elif j == 2:
+        rate_specials = [0.0, -0.0, r(-0.01), NAN, INF]
+        s[3 + rng.int(0, 1)] = rate_specials[rng.int(0, 4)]
+    return s
+
+
+def fs_demand(T, rng):
+    r = T.rnd
+    pool = [0.0, -0.0, r(-0.5), r(0.1), r(0.18), r(0.3), r(0.5), r(0.8), 1.0, r(1.5), NAN, INF, -INF]
+    return pool[rng.int(0, len(pool) - 1)] if rng.int(0, 2) else r(rng.uniform(0, 1))
+
+
+def fs_dt(T, rng):
+    r = T.rnd
+    pool = [r(1 / 240), r(0.001), r(0.01), r(0.1), 1.0, 10.0, 1000.0, 0.0, -0.0, r(-0.01), NAN, INF, T.sub]
+    return pool[rng.int(0, len(pool) - 1)]
+
+
+def fs_session(T, s, segments):
+    """Runs segments of (demand, dt, steps, every) from s: the outputs (each recorded frame's pools: every `every`-th
+    step and each segment's last), the final state and the regimes seen."""
+    out, seen = [], set()
+    for demand, dt, steps, every in segments:
+        for k in range(1, steps + 1):
+            s, reg = fs_update(T, s, demand, dt)
+            seen.add(reg)
+            if k % every == 0 or k == steps:
+                out += [T.tok(x) for x in s[:3]]
+    return out, s, seen
+
+
+def fatigue_rows():
+    """fatigue.rs (M4 part 2), both tiers (`FatigueState::…` / `FatigueState64::…`): fresh and with_rates; single
+    updates from drawn, fatigued and corrupted states at demands below 0, past 1, NaN and ±∞ and dt from 1/240 s to
+    1000 s, 0, negative, NaN, ∞ (each regime and the degenerate reset); sessions of up to 60,000 steps at the Rust tests'
+    and drawn loads, the full state at chosen frames; capacity and is_fatigued; time_to_exhaustion over loads around
+    R/(F + R), at and past 1, with R = 0, F = 0, R = ∞ and a capacity already below the load; reset. Class A: every
+    frame bit for bit (the plan's class T trajectories, gated as A like the body's and the muscle's), ln correctly
+    rounded."""
+    m = g.Module("fatigue")
+    rng = Rng(0x66617467)  # "fatg"
+    regimes = {32: set(), 64: set()}
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        m.row(f"FatigueState{d}::fresh", "A", [], fs_tokens(T, fs_fresh(T)))
+        rates = [rs.decimal_to(x, T.width) for x in FS_RATES] + [0.0, -0.0, r(-0.01), NAN, INF]
+        for i in range(0, len(rates), 2):
+            for j in range(1, len(rates), 3):
+                m.row(f"FatigueState{d}::with_rates", "A", [T.tok(rates[i]), T.tok(rates[j])],
+                      fs_tokens(T, fs_with_rates(T, rates[i], rates[j])))
+        for _ in range(1500):
+            s = fs_draw(T, rng)
+            demand, dt = fs_demand(T, rng), fs_dt(T, rng)
+            ns, reg = fs_update(T, s, demand, dt)
+            regimes[T.width].add(reg)
+            m.row(f"FatigueState{d}::update", "A", fs_tokens(T, s) + [T.tok(demand), T.tok(dt)], fs_tokens(T, ns[:3]))
+        # Regime 2's edge: a heavy load on a nearly spent resting pool, at steps that just tip MR below 0 and just don't.
+        for _ in range(200):
+            mf = r(rng.uniform(0.5, 0.95))
+            ma = r(rng.uniform(0, 1.0 - mf))
+            s = [r(r(1.0 - mf) - ma), ma, mf] + fs_fresh(T)[3:]
+            demand = r(rng.uniform(0.6, 1.0))
+            dt = r(10 ** rng.uniform(-3, 1))
+            ns, reg = fs_update(T, s, demand, dt)
+            regimes[T.width].add(reg)
+            m.row(f"FatigueState{d}::update", "A", fs_tokens(T, s) + [T.tok(demand), T.tok(dt)], fs_tokens(T, ns[:3]))
+        # Sessions: the Rust tests' (60 s at full load and its 600 s recovery, 0.7 for 10 s, 1 h at 10% in 0.1 s steps,
+        # 0.3 then rest), every bench's, and drawn ones.
+        dt01 = r(0.01)
+        fixed = [
+            (fs_fresh(T), [(1.0, dt01, 6000, 500), (0.0, dt01, 60000, 5000)]),
+            (fs_fresh(T), [(r(0.7), dt01, 1000, 50)]),
+            (fs_fresh(T), [(r(0.1), r(0.1), 36000, 3000)]),
+            (fs_fresh(T), [(r(0.3), dt01, 100, 10), (0.0, dt01, 100, 10)]),
+            (fs_fresh(T), [(r(0.8), r(0.001), 2000, 100)]),
+            (fs_fresh(T), [(r(0.6), dt01, 1000, 100)]),
+            (fs_fresh(T), [(1.0, r(1000.0), 3, 1)]),
+            (fs_with_rates(T, r(0.05), r(0.002)), [(1.0, dt01, 3000, 300)]),
+            (fs_with_rates(T, NAN, NAN), [(r(0.5), dt01, 50, 10)]),
+        ]
+        for load in (r(0.5), r(0.8)):
+            fixed.append((fs_fresh(T), [(load, dt01, 12000, 400)]))
+        for _ in range(40):
+            segs = []
+            for _ in range(rng.int(1, 3)):
+                segs.append((fs_demand(T, rng), [r(1 / 240), r(0.01), r(0.1), r(0.5), 1.0][rng.int(0, 4)],
+                             rng.int(1, 400), rng.int(1, 50)))
+            fixed.append((fs_draw(T, rng), segs))
+        for s0, segs in fixed:
+            ins = fs_tokens(T, s0) + [g.v(len(segs))]
+            for demand, dt, steps, every in segs:
+                ins += [T.tok(demand), T.tok(dt), g.i(steps), g.i(every)]
+            out, _, seen = fs_session(T, s0, segs)
+            regimes[T.width] |= seen
+            m.row(f"FatigueState{d}::session", "A", ins, out)
+        for _ in range(300):
+            s = fs_draw(T, rng)
+            if rng.int(0, 2) == 0:
+                s, _ = fs_update(T, s, fs_demand(T, rng), r(rng.uniform(0, 50)))
+            cap = fs_capacity(T, s)
+            m.row(f"FatigueState{d}::capacity", "A", fs_tokens(T, s), [T.tok(cap)])
+            m.row(f"FatigueState{d}::is_fatigued", "A", fs_tokens(T, s),
+                  [g.b(cap < fs_k(T)["NINE"])])
+            m.row(f"FatigueState{d}::reset", "A", fs_tokens(T, s), fs_tokens(T, fs_with_rates(T, s[3], s[4])))
+        for _ in range(500):
+            s = fs_draw(T, rng)
+            demand = fs_demand(T, rng)
+            m.row(f"FatigueState{d}::time_to_exhaustion", "A", fs_tokens(T, s) + [T.tok(demand)],
+                  [T.tok(fs_tte(T, s, demand))])
+        # The sustainable limit R/(F + R) and its neighbours (MF∞ against 1 − TL), and R = 0, F = 0, R = ∞, a spent
+        # state; loads past 1 too, which only a NaN MF with MF∞ = 0 tells from 1 (the cap at 1 gives ∞, no cap NaN).
+        for f_, r_ in [(None, None), ("0.05", "0.002"), ("0.01", "0.0"), ("0.0", "0.002"), ("0.009", "0.009"),
+                       ("0.009", None)]:
+            s = fs_fresh(T)
+            if f_ is not None:
+                s = fs_with_rates(T, rs.decimal_to(f_, T.width), INF if r_ is None else rs.decimal_to(r_, T.width))
+            f, rr_ = s[3], s[4]
+            lim = r(rr_ / r(f + rr_)) if 0 < f + rr_ < INF else r(0.5)
+            loads = [lim, T.next_up(lim), T.next_down(lim), T.next_up(T.next_up(lim)), r(0.15), r(0.2), r(0.5),
+                     r(0.8), 1.0, T.next_down(1.0), T.next_up(1.0), r(1.5), INF]
+            for mf0 in (0.0, r(0.2), r(0.6), NAN):
+                s2 = list(s)
+                s2[2] = mf0
+                for load in loads:
+                    m.row(f"FatigueState{d}::time_to_exhaustion", "A", fs_tokens(T, s2) + [T.tok(load)],
+                          [T.tok(fs_tte(T, s2, load))])
+    for w, seen in regimes.items():
+        assert seen >= {0, 1, 2, 3}, (w, seen)
+    return m
+
+
+def fs_json_text(s, width):
+    return [(FS_FIELDS[k], rs.json_float(s[k], width)) for k in range(5)]
+
+
+def json_node_fatigue(v, width):
+    nodes = serde_struct(v, FS_FIELDS)
+    if nodes is None:
+        return None
+    vals = [json_node_float(n, width) for n in nodes]
+    return None if None in vals else vals
+
+
+def fatigue_json_rows(m, rng):
+    """FatigueState's JSON in both tiers (`json::FatigueState::…` / `json::FatigueState64::…`): the writer, and the
+    reader on each text written, reordered, as a sequence, with an unknown member, and refused (a missing field, a
+    string, a null, a short sequence)."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        for _ in range(25):
+            s = fs_draw(T, rng)
+            parts = fs_json_text(s, w)
+            if any(v == "null" for _, v in parts):
+                m.row(f"json::FatigueState{d}::to_json", "A", fs_tokens(T, s),
+                      [g.s("{" + ",".join(f'"{k}":{v}' for k, v in parts) + "}")])
+                continue
+
+            def obj(ps):
+                return "{" + ",".join(f'"{k}":{v}' for k, v in ps) + "}"
+            text = obj(parts)
+            m.row(f"json::FatigueState{d}::to_json", "A", fs_tokens(T, s), [g.s(text)])
+            docs = [text, obj(parts[::-1]), "[" + ",".join(v for _, v in parts) + "]",
+                    obj(parts[:2] + [("x", "[1,{}]")] + parts[2:]), obj(parts[1:]),
+                    obj(parts[:2] + [("fatigued", '"0.5"')] + parts[3:]),
+                    obj(parts[:4] + [("recovery_rate", "null")]),
+                    "[" + ",".join(v for _, v in parts[:4]) + "]", "[]", "null"]
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_fatigue, w)
+                m.row(f"json::FatigueState{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else fs_tokens(T, rr))
+
+
+def fs_value(s, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "FatigueState", [(FS_FIELDS[k], (kind, s[k])) for k in range(5)])
+
+
+def fatigue_debug_rows(both, rng):
+    """FatigueState's derived Debug in both tiers."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        for _ in range(8):
+            s = fs_draw(T, rng)
+            both(f"Debug<FatigueState{d}>", fs_tokens(T, s), fs_value(s, T.width))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
            ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
-           ("muscle", muscle_rows)]
+           ("muscle", muscle_rows), ("fatigue", fatigue_rows)]
 
 
 def outputs():
