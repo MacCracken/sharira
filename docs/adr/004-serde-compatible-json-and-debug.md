@@ -31,7 +31,11 @@ shortest printer.
      treats them (unknown fields ignored), unit enums as their variant names, glam's arrays;
    - writers on `str_builder` with the vendored `fmtf.cyr` (pravash's and selah's, with its f32 printer);
    - `MetabolicCoupling.energy` through rasayan 2.0.1's own `ry_bioenergy_state_to_json` / `_from_json`, which
-     rasayan's ADR 0004 makes byte-identical to serde_json.
+     rasayan's ADR 0004 makes byte-identical to serde_json. *(As built, M4 part 3: through sharira's own f64 struct
+     helpers instead, on rasayan's declared field names. rasayan's writer grows a heap `str_builder` through an
+     allocator, and its reader parses a whole document, where sharira writes into a caller's fixed buffer and reads
+     `energy` as a node of the coupling's tree. The text is the same derive's either way, and the golden rows hold
+     every byte against the model of serde_json.)*
 2. **The f32 tier writes serde_json's f32 text**, the shortest digits that round-trip a binary32 (`0.1`, `1.0`), and
    is **byte-identical to 1.2.0 in both directions**. The f64 tier writes serde_json's f64 text. The f64 islands
    (`AllometricParams`, `MetabolicCoupling`'s scalars) write f64 text in both tiers, as 1.2.0 does.
@@ -62,8 +66,8 @@ shortest printer.
 
 - **Positive**
   - Saved bodies, poses and gaits move between 1.x and the f32 tier unchanged, in either direction.
-  - The bioenergetics coupling round-trips through rasayan's own codecs, so the two libraries cannot disagree on its
-    text.
+  - The bioenergetics coupling's `energy` is serde's derive of rasayan's declared fields, so the two libraries write
+    the same text for it (as built: sharira's helpers, held to serde_json's bytes by the golden rows).
 - **Negative**
   - sharira owns 30 hand-written codec pairs and 35 Debug writers.
 - **Neutral**

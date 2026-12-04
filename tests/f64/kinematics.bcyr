@@ -140,7 +140,8 @@ fn bench_com(iters) {
         i = i + 1;
     }
     bench_batch_stop(bn, iters);
-    bench_sink = bench_sink + acc;
+    var z: f64 = 0.0;
+    if (acc != z) { bench_sink = bench_sink + 1; }
     bench_report(bn);
     shar64_world_transforms_drop(&wt);
     shar64_pose_drop(&p);

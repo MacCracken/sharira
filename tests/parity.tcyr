@@ -54,6 +54,7 @@
 #   each form), class A; a form the port refuses takes `warn` (ADR 002 row 14; the golden row is the port's level).
 
 include "tests/ulp.cyr"
+include "lib/rasayan.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -90,6 +91,9 @@ include "src/body.cyr"
 include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
+include "src/bioenergetics_data.cyr"
+include "src/bioenergetics.cyr"
+include "src/layout_bio_data.cyr"
 include "src/f64/vecmath.cyr"
 include "src/f64/skeleton.cyr"
 include "src/f64/joint.cyr"
@@ -102,6 +106,8 @@ include "src/f64/fatigue.cyr"
 include "src/f64/body.cyr"
 include "src/f64/ik.cyr"
 include "src/f64/layout_data.cyr"
+include "src/f64/bioenergetics.cyr"
+include "src/f64/layout_bio_data.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -608,6 +614,12 @@ fn _par_json(fp, fl): i64 {
         if (fsk % 100 == 2) { return rfs; }
         return _par_text(sb, rfs);
     }
+    var mck = _par_mctext_kind(fp, fl);
+    if (mck > 0) {
+        var rmc = _par_mctext(sb, mck, 0);
+        if (mck % 100 == 2) { return rmc; }
+        return _par_text(sb, rmc);
+    }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 0) {
         var ra = 0;
@@ -693,6 +705,8 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var fsd = _par_fstext_kind(fp, fl);
     if (fsd > 100) { return _par_fstext64(sb, fsd - 100, alt); }
     if (fsd > 0) { return _par_fstext32(sb, fsd, alt); }
+    var mcd = _par_mctext_kind(fp, fl);
+    if (mcd > 0) { return _par_mctext(sb, mcd, alt); }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
     if (ak > 0) { return _par_altext32(sb, ak, alt); }
@@ -4443,6 +4457,208 @@ fn _par_fatigue(fp, fl): i64 {
     return r;
 }
 
+# ── bioenergetics rows (M4 part 3: src/bioenergetics.cyr on rasayan 2.0.1, and its generated twin) ─────────
+# A coupling is seven consecutive binary64 fields in both tiers (rasayan's four, then the mass, the amplification and
+# the fraction), so _par_vin64 / _par_vout64 read and write it whole.
+
+# Runs a session row's segments on mc and fs from input k (the segment count, then each segment's power, dt, demand,
+# update flag, steps and recording stride): a tick each step, then the fatigue update at the demand when flagged,
+# appending phosphocreatine, glycogen and MET, then the fatigue state, after every stride-th step and each segment's
+# last.
+fn _par_mc32_session(mc: *SharMetabolicCoupling, fs: *SharFatigueState, k) {
+    var nseg = _par_in(k);
+    var j = 0;
+    while (j < nseg) {
+        var b = k + 1 + 6 * j;
+        var power: f64 = _par_in(b);
+        var dt: f32 = _par_in(b + 1);
+        var demand: f32 = _par_in(b + 2);
+        var upd = _par_in(b + 3);
+        var steps = _par_in(b + 4);
+        var every = _par_in(b + 5);
+        var i = 1;
+        while (i <= steps) {
+            shar_metabolic_coupling_tick(mc, fs, power, dt);
+            if (upd == 1) { shar_fatigue_state_update(fs, demand, dt); }
+            if (i % every == 0 || i == steps) {
+                _par_vout64(mc, 3);
+                _par_vout(fs, 5);
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# One f32-tier coupling row (`MetabolicCoupling::…`); 0 for another.
+fn _par_mc32(fp, fl): i64 {
+    var mc: SharMetabolicCoupling;
+    var fs: SharFatigueState;
+    if (_par_eq(fp, fl, "MetabolicCoupling::default") == 1) {
+        shar_metabolic_coupling_default(&mc);
+        _par_vout64(&mc, 7);
+        return 1;
+    }
+    var x: f64 = _par_in(0);
+    if (_par_eq(fp, fl, "MetabolicCoupling::with_mass") == 1) {
+        shar_metabolic_coupling_with_mass(&mc, x);
+        _par_vout64(&mc, 7);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MetabolicCoupling::atp_demand") == 1) {
+        shar_metabolic_coupling_default(&mc);
+        var a: f64 = shar_metabolic_coupling_atp_demand(&mc, x);
+        _par_got_f(load64(&a));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MetabolicCoupling::met_from_activity") == 1) {
+        shar_metabolic_coupling_with_mass(&mc, x);
+        var pw: f64 = _par_in(1);
+        var met: f64 = shar_metabolic_coupling_met_from_activity(&mc, pw);
+        _par_got_f(load64(&met));
+        return 1;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "MetabolicCoupling::tick") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "MetabolicCoupling::session") == 1) { which = 2; }
+    if (which == 0) { return 0; }
+    _par_vin64(&mc, 0, 7);
+    _par_vin(&fs, 7, 5);
+    if (which == 1) {
+        var power: f64 = _par_in(12);
+        var dt: f32 = _par_in(13);
+        shar_metabolic_coupling_tick(&mc, &fs, power, dt);
+        _par_vout64(&mc, 4);
+        _par_vout(&fs, 5);
+        return 1;
+    }
+    _par_mc32_session(&mc, &fs, 12);
+    return 1;
+}
+
+# Runs a session row's segments on mc and fs from input k (the f64 tier's _par_mc32_session).
+fn _par_mc64_session(mc: *Shar64MetabolicCoupling, fs: *Shar64FatigueState, k) {
+    var nseg = _par_in(k);
+    var j = 0;
+    while (j < nseg) {
+        var b = k + 1 + 6 * j;
+        var power: f64 = _par_in(b);
+        var dt: f64 = _par_in(b + 1);
+        var demand: f64 = _par_in(b + 2);
+        var upd = _par_in(b + 3);
+        var steps = _par_in(b + 4);
+        var every = _par_in(b + 5);
+        var i = 1;
+        while (i <= steps) {
+            shar64_metabolic_coupling_tick(mc, fs, power, dt);
+            if (upd == 1) { shar64_fatigue_state_update(fs, demand, dt); }
+            if (i % every == 0 || i == steps) {
+                _par_vout64(mc, 3);
+                _par_vout64(fs, 5);
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# One f64-tier coupling row (`MetabolicCoupling64::…`); 0 for another.
+fn _par_mc64(fp, fl): i64 {
+    var mc: Shar64MetabolicCoupling;
+    var fs: Shar64FatigueState;
+    if (_par_eq(fp, fl, "MetabolicCoupling64::default") == 1) {
+        shar64_metabolic_coupling_default(&mc);
+        _par_vout64(&mc, 7);
+        return 1;
+    }
+    var x: f64 = _par_in(0);
+    if (_par_eq(fp, fl, "MetabolicCoupling64::with_mass") == 1) {
+        shar64_metabolic_coupling_with_mass(&mc, x);
+        _par_vout64(&mc, 7);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MetabolicCoupling64::atp_demand") == 1) {
+        shar64_metabolic_coupling_default(&mc);
+        var a: f64 = shar64_metabolic_coupling_atp_demand(&mc, x);
+        _par_got_f(load64(&a));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MetabolicCoupling64::met_from_activity") == 1) {
+        shar64_metabolic_coupling_with_mass(&mc, x);
+        var pw: f64 = _par_in(1);
+        var met: f64 = shar64_metabolic_coupling_met_from_activity(&mc, pw);
+        _par_got_f(load64(&met));
+        return 1;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "MetabolicCoupling64::tick") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "MetabolicCoupling64::session") == 1) { which = 2; }
+    if (which == 0) { return 0; }
+    _par_vin64(&mc, 0, 7);
+    _par_vin64(&fs, 7, 5);
+    if (which == 1) {
+        var power: f64 = _par_in(12);
+        var dt: f64 = _par_in(13);
+        shar64_metabolic_coupling_tick(&mc, &fs, power, dt);
+        _par_vout64(&mc, 4);
+        _par_vout64(&fs, 5);
+        return 1;
+    }
+    _par_mc64_session(&mc, &fs, 12);
+    return 1;
+}
+
+# One coupling text row: which 1 / 2 a MetabolicCoupling's writer / reader, 3 its Debug in the form alt, plus 100 for
+# the f64 tier's. A writer's length; a reader's 1, or -1 for an unusable row.
+fn _par_mctext(sb, which, alt): i64 {
+    var mc: SharMetabolicCoupling;
+    var m64: Shar64MetabolicCoupling;
+    var k = which % 100;
+    if (k == 1 || k == 3) {
+        _par_vin64(&mc, 0, 7);
+        _par_vin64(&m64, 0, 7);
+        if (which == 1) { return shar_metabolic_coupling_to_json(sb, &mc); }
+        if (which == 101) { return shar64_metabolic_coupling_to_json(sb, &m64); }
+        if (which == 3) { return shar_metabolic_coupling_debug(sb, &mc, alt, 0); }
+        return shar64_metabolic_coupling_debug(sb, &m64, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    if (which == 2) {
+        var t, e = shar_metabolic_coupling_from_json(dp, load64(&lw), &mc);
+        if (t == Err) { _par_got_err(e); } else { _par_vout64(&mc, 7); }
+        return 1;
+    }
+    var t2, e2 = shar64_metabolic_coupling_from_json(dp, load64(&lw), &m64);
+    if (t2 == Err) { _par_got_err(e2); } else { _par_vout64(&m64, 7); }
+    return 1;
+}
+
+# The coupling text row fp names: 1 / 2 a MetabolicCoupling's writer / reader, 3 its Debug, plus 100 for the f64
+# tier's (`json::MetabolicCoupling64::…`, `Debug<MetabolicCoupling64>`); 0 for another row.
+fn _par_mctext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::MetabolicCoupling::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::MetabolicCoupling::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "Debug<MetabolicCoupling>") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::MetabolicCoupling64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::MetabolicCoupling64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "Debug<MetabolicCoupling64>") == 1) { return 103; }
+    return 0;
+}
+
+# One `bioenergetics` row, its events (sharira's and rasayan's, through the same sakshi level) silenced.
+fn _par_bioenergetics(fp, fl): i64 {
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = _par_mc32(fp, fl);
+    if (r == 0) { r = _par_mc64(fp, fl); }
+    sakshi_set_level(level);
+    return r;
+}
+
 # ── ik rows (M3: src/ik.cyr and its generated twin) ───────────────────────────────────────────────
 
 # Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
@@ -5167,6 +5383,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "ik") == 1) { return _par_ik(fp, fl); }
     if (_par_eq(mp, ml, "muscle") == 1) { return _par_muscle(fp, fl); }
     if (_par_eq(mp, ml, "fatigue") == 1) { return _par_fatigue(fp, fl); }
+    if (_par_eq(mp, ml, "bioenergetics") == 1) { return _par_bioenergetics(fp, fl); }
     return 0;
 }
 

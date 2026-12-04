@@ -1,0 +1,114 @@
+# sharira — src/bioenergetics.cyr's bench (M4 part 3). sharira 1.2.0 has no bioenergetics bench, so this one is
+# Cyrius-only: `metabolic_coupling_tick`, the default coupling and a fresh fatigue state ticked at 300 W in 1/60 s
+# steps (the coupling and the state carried from call to call), and `metabolic_coupling_tick_fatigue`, each tick
+# followed by the fatigue update at 0.5, as 1.2.0's tests drive the pair. Each result is folded into a sum so nothing
+# is dropped unread; the floor is the same loop with no call. rasayan's bundle comes first, as a consumer of [lib.bio]
+# puts it. scripts/gen_f64.py transforms this file into tests/f64/; comments here name no precision. Results go to
+# docs/benchmarks-rust-v-cyrius.md.
+
+include "lib/rasayan.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+include "src/bioenergetics_data.cyr"
+include "src/bioenergetics.cyr"
+include "src/layout_bio_data.cyr"
+
+var bench_sink: f64 = 0.0;
+
+# The floor: the loop and the sum, no call.
+fn bench_floor(n) {
+    var bn = bench_new("bioenergetics loop only, the floor (f32)");
+    var x: f64 = 0.25;
+    var acc: f64 = 0.0;
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        acc = acc + x;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# metabolic_coupling_tick (with_update 0) and metabolic_coupling_tick_fatigue (1).
+fn bench_tick(with_update, n) {
+    var mc: SharMetabolicCoupling;
+    var fs: SharFatigueState;
+    shar_metabolic_coupling_default(&mc);
+    shar_fatigue_state_fresh(&fs);
+    var one: f32 = f32_from(1.0);
+    var sixty: f32 = f32_from(60.0);
+    var dt: f32 = one / sixty;
+    var demand: f32 = f32_from(0.5);
+    var bn = 0;
+    if (with_update == 0) { bn = bench_new("metabolic_coupling_tick (f32)"); } else {
+        bn = bench_new("metabolic_coupling_tick_fatigue (f32)");
+    }
+    bench_batch_start(bn);
+    var i = 0;
+    if (with_update == 0) {
+        while (i < n) {
+            shar_metabolic_coupling_tick(&mc, &fs, 300.0, dt);
+            i = i + 1;
+        }
+    } else {
+        while (i < n) {
+            shar_metabolic_coupling_tick(&mc, &fs, 300.0, dt);
+            shar_fatigue_state_update(&fs, demand, dt);
+            i = i + 1;
+        }
+    }
+    bench_batch_stop(bn, n);
+    var g: f64 = mc.energy.glycogen;
+    bench_sink = bench_sink + g;
+    bench_report(bn);
+    return 0;
+}
+
+# Runs the benches.
+fn main() {
+    alloc_init();
+    bench_floor(1000000);
+    bench_tick(0, 1000000);
+    bench_tick(1, 1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

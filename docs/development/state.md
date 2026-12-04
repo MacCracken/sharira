@@ -48,8 +48,33 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M3 part 3: FABRIK, the two FABRIK twins | done 2026-12-03: **M3 complete** |
 | M4 part 1: muscle (the Hill model, activation, the tendon, the text); Body's muscles | done 2026-12-03 |
 | M4 part 2: fatigue (the two-regime update, endurance, the doc test) | done 2026-12-03 |
-| M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | next |
+| M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | done 2026-12-03: **M4 complete** |
 | M5–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M4 part 3, 2026-12-03** (`port-parity.md` §33), **M4 complete**:
+- **Bioenergetics:** `SharMetabolicCoupling` (an f64 island) in the new `[lib.bio]` bundle (`dist/sharira-bio.cyr`,
+  `[lib]` plus `src/bioenergetics.cyr` and its address helpers, rasayan 2.0.1 ahead of it as its consumer declares
+  it): `default`, `with_mass`, `atp_demand`, `met_from_activity`, `tick` (`bioenergetics tick` at TRACE, after
+  rasayan's two events at the same level), `energy`, JSON and Debug, both tiers. `energy` is `SharBioenergyState`,
+  sharira's declaration of rasayan's `RyBioenergyState`, so the bundle names no rasayan type and `cyrius distlib`
+  checks it alone.
+- **The model:** `scripts/oracle/ry_energy.py` transcribes rasayan 1.2.0's energy functions from rasayan's frozen
+  text (pinned by digest, verified against `../rasayan` when present), `exp_m1` correctly rounded.
+- **Rows:** 3,813 (bioenergetics 3,474, json 323, debug 16), all ok at 0 ulp on the first run (the corpus is
+  252,843), sessions of up to 72,000 ticks at every recorded frame; sixteen mutations fail 16 to 1,860 rows each, or
+  the suite for the event's one. bioenergetics.rs's 7 tests are ported (159 of 244); `tests/bioenergetics.tcyr` 32
+  assertions per tier. Surface parity 9 of 9.
+- **Benches (Cyrius only):** `metabolic_coupling_tick` 179 ns, with the fatigue update 328 ns (f64: 180, 335 ns).
+- **The advisory:** sharira's `[lib]` (88.7 KB of static data) and rasayan's bundle (61.5 KB, its own copy of kimiya's
+  exp and ln tables) cross the compiler's 128 KiB advisory together, by a margin that depends on the target, so
+  `scripts/gates.sh` accepts it only from a suite or bench on rasayan's bundle, at most once each; the request is
+  drafted for cyrius (`docs/development/issues/`).
+- **Gate fixes:** `cr_verify.py`'s PE step hung on a cold `wine` (its services held the driver's output pipe); the
+  driver writes to a file now, with a timeout. The f64 kinematics bench warned (a float added to an integer sink),
+  unseen because the bench step read no warnings; it does now.
+- **Gates:** every step exits 0 in 1,393 s under outside load (load average 12–16), one parity line (252,843 rows) on
+  all four runs, the static-data advisory only from rasayan's suites (five on ELF, `--bounds` and aarch64, three on PE);
+  coverage 502 of 502.
 
 **M4 part 2, 2026-12-03** (`port-parity.md` §32):
 - **Fatigue:** `SharFatigueState`, fatigue.rs's Xia & Frey-Law model in its operation order: `fresh`, `with_rates`,
@@ -537,23 +562,26 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** `[lib]` lists 36 files: the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
+- **Cyrius port:** `[lib]` lists 36 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
+  helpers): the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
   `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the
   vector layer (`vecmath`), and the ported modules with their shared and generated files: skeleton, joint, pose,
   preset, allometry, morphology, kinematics, muscle, fatigue, body, ik, and the layout helpers. `src/f64/` holds the
-  f64 tier's 11 generated modules and its layout helpers.
+  f64 tier's 12 generated modules (bioenergetics among them) and its layout helpers.
 
 ## Tests
 
-`cyrius test` runs 31 suites, warning-free: 19 in `tests/` (the parity harness among them) and their 12 transformed
-twins in `tests/f64/`. The parity harness replays 249,030 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the
-fuzz harness runs 50,000 inputs. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 152
-of 244 (242 unit and integration, 2 doc), with nothing due left unported.
+`cyrius test` runs 33 suites: 20 in `tests/` (the parity harness among them) and their 13 transformed twins in
+`tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (five
+on ELF and aarch64, three on PE, where the layout tests stay under the line). The parity harness
+replays 252,843 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
+test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 159 of 244 (242 unit and integration, 2 doc),
+with nothing due left unported.
 
 ## Dependencies
 
 - **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, result, sakshi, log, bayan, freelist, atomic.
-- **optional**: rasayan 2.0.1 (`[deps.rasayan]`, `bioenergetics`).
+- **optional**: rasayan 2.0.1 (`[deps.rasayan]`, `bioenergetics`), which `[lib.bio]` calls and its consumer declares.
 - **test stdlib**: assert, bench, overflow.
 
 ## Consumers
@@ -566,5 +594,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M4 part 3: bioenergetics.rs's `MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`, an f64 island that scales
-fatigue's default rates), its sessions (class T) and its 7 tests, both tiers. That completes M4.
+M5, locomotion and balance (the plan's M5 row; M6's soorat needs its gaits): gait.rs (the gaits and presets,
+`limb_phase` and the cycle position, foot placements, the circular `blend`, the controller's stable sort and
+transitions; L11's insertion sort) and biomechanics.rs (GRF, CoT, ZMP, the transcribed hull and stability margin, D11),
+52 Rust tests and 11 benches, in parts sized as M2–M4's.

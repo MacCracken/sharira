@@ -10,21 +10,23 @@ muscle's `origin_offset`) — which the vector layer's out-pointer functions nee
 strided array come only from generated helpers, which this script writes from the struct declarations themselves:
 - `_shar_<type>_<field>_at(p): *<FieldType>` — p + the field's byte offset, for every field whose type is a struct;
 - `_shar_<type>_at(base, i): *<Type>` — base + i · sizeof(<Type>), for every struct (strided record arrays, D8).
-Three files, one per kind of struct, so that each bundle takes each helper once:
+One file per kind of struct, so that each bundle takes each helper once:
 - `src/layout_data.cyr` — the f32 tier's structs, those of the modules scripts/gen_f64.py transforms (in `[lib]`);
 - `src/f64/layout_data.cyr` — their f64 twins (`_shar64_…`, `Shar64…`), by gen_f64.py's type mapping (`f32` → `f64`,
   `Shar` → `Shar64`), written once src/f64/ exists; gen_f64.py takes it in place of src/layout_data.cyr in the f64
   tier, and leaves it alone otherwise;
 - `src/layout_shared_data.cyr` — the structs of the files both tiers share (gen_f64.py's SHARED: `SharError`), which
-  have no twin and serve both bundles.
+  have no twin and serve both bundles;
+- `src/layout_bio_data.cyr` and `src/f64/layout_bio_data.cyr` — the structs of the modules `[lib.bio]` adds to `[lib]`
+  (`SharMetabolicCoupling`, `SharBioenergyState`) and their twins, which `[lib]` never takes.
 
 The layout rules are the guide's (cyrius-guide.md "Field types (v6.6.10)"): fields are **packed**, each right after the
 one before, with no padding; `i8`/`u8` take 1 byte, `i16`/`u16` 2, `i32`/`u32`/`f32` 4, an untyped field, `i64`,
 `u64`, `f64`, `bool`, an enum, a pointer or a `Vec` 8, a tuple 8 per element, `dyn` 16, and a nested struct its own
 size, inline. A type this script does not know is an error, never a guess.
 
-tests/layout.tcyr (the f32 tier and the shared structs: it includes `[lib]`'s modules in order) and tests/f64/layout.tcyr
-(the twins: gen_f64.py's f64 bundle) check every offset in every gate run: `sizeof` of each struct, and for each scalar
+tests/layout.tcyr (the f32 tier, the shared and the bio structs: it includes rasayan's bundle and `[lib.bio]`'s modules
+in order) and tests/f64/layout.tcyr (the twins: gen_f64.py's f64 bio bundle) check every offset in every gate run: `sizeof` of each struct, and for each scalar
 field (nested ones by their path, `b.rot.x`) a value written through the field read back at the computed offset, plus
 each helper's address. `--self-test` runs the same check on a sample that includes probe 0's bone record and a
 mixed-width struct, compiled with the project's toolchain. Stdlib only.
@@ -43,7 +45,9 @@ import gen_f64  # noqa: E402  (scripts/gen_f64.py: which modules the f64 transfo
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "f32": 4, "i64": 8, "u64": 8, "f64": 8,
          "bool": 8, "cstring": 8, "Result": 8, "Option": 8, "Tagged": 8, "Vec": 8, "": 8}
 LOADS = {1: "load8", 2: "load16", 4: "load32", 8: "load64"}
-GENERATED = ("constants", "layout_data", "layout_shared_data", "crmath", "crmath_data")
+GENERATED = ("constants", "layout_data", "layout_shared_data", "layout_bio_data", "crmath", "crmath_data")
+# The dependency bundles [lib.bio] calls into, prepended to the layout tests' compile as a consumer prepends them.
+DEP_BUNDLES = ["lib/rasayan.cyr"]
 STRUCT = re.compile(r"^\s*(?:public\s+|private\s+)?struct\s+(\w+)\s*\{(.*?)\}", re.M | re.S)
 
 HEAD_DATA = ("# {file} — the field-address and record-address helpers of {what}.\n"
@@ -200,11 +204,11 @@ def layout_test(lay, names, title):
 
 
 def wrap(line):
-    """A generated line past 120 characters, its last argument (the message) moved to a continuation line indented
-    as `cyrius fmt` wants (2 spaces past the statement's)."""
-    if len(line) <= 120 or ', "' not in line:
+    """A generated line past 120 characters, its last argument (the message, or a record helper's index) moved to a
+    continuation line indented as `cyrius fmt` wants (2 spaces past the statement's)."""
+    if len(line) <= 120 or ", " not in line:
         return line
-    at = line.rindex(', "')
+    at = line.rindex(', "') if ', "' in line else line.rindex(", ")
     indent = len(line) - len(line.lstrip())
     return line[:at + 1] + "\n" + " " * (indent + 2) + line[at + 2:]
 
@@ -214,60 +218,74 @@ def decl(name, fields):
     return "struct " + name + " { " + " ".join(f"{f}: {t};" if t else f"{f};" for f, t in fields) + " }"
 
 
-def lib_modules(root):
-    """`[lib]`'s module list from cyrius.cyml, in order."""
-    with open(os.path.join(root, "cyrius.cyml"), encoding="utf-8") as h:
-        text = h.read()
-    m = re.search(r"^\[lib\]\s*\nmodules\s*=\s*\[(.*?)\]", text, re.M | re.S)
-    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
+def lib_modules(root, profile="lib"):
+    """`[lib]`'s (or `[lib.<profile>]`'s) module list from cyrius.cyml, in order."""
+    return gen_f64.lib_modules(root, profile)
 
 
 def project_structs(root):
-    """(the f32 tier's structs, the shared structs), from src/*.cyr (generated files excepted) in [lib]'s order: a struct
-    is the f32 tier's when its file is one scripts/gen_f64.py transforms."""
-    tier, shared = [], []
+    """(the f32 tier's structs, the shared structs, the bio structs), from src/*.cyr (generated files excepted) in
+    [lib.bio]'s order: a struct is the f32 tier's when its file is one scripts/gen_f64.py transforms, and a bio struct
+    when its file is one [lib.bio] adds to [lib]."""
+    tier, shared, bio = [], [], []
     tiers = set(gen_f64.tier_modules(root))
     src = os.path.join(root, "src")
-    # [lib]'s order is the dependency order, so a struct is read after the structs it embeds (SharBone after SharVec3);
-    # a file outside [lib] follows, by name.
-    listed = [os.path.basename(m) for m in lib_modules(root) if m.startswith("src/") and m.count("/") == 1]
+    # [lib.bio]'s order is the dependency order, so a struct is read after the structs it embeds (SharBone after
+    # SharVec3); a file outside it follows, by name.
+    base = {os.path.basename(m) for m in lib_modules(root)}
+    listed = [os.path.basename(m) for m in lib_modules(root, "bio") or lib_modules(root)
+              if m.startswith("src/") and m.count("/") == 1]
     rest = sorted(f for f in os.listdir(src) if f not in listed)
     for f in listed + rest:
         if f.endswith(".cyr") and f[:-4] not in GENERATED and os.path.exists(os.path.join(src, f)):
             with open(os.path.join(src, f), encoding="utf-8") as h:
                 found = [s for s in parse(h.read()) if s[0].startswith("Shar")]
-            (tier if f[:-4] in tiers else shared).extend(found)
-    return tier, shared
+            if f not in base and f in listed:
+                bio.extend(found)
+            else:
+                (tier if f[:-4] in tiers else shared).extend(found)
+    return tier, shared, bio
 
 
 PATHS = ("src/layout_data.cyr", "src/layout_shared_data.cyr", "src/f64/layout_data.cyr", "tests/layout.tcyr",
-         "tests/f64/layout.tcyr")
+         "tests/f64/layout.tcyr", "src/layout_bio_data.cyr", "src/f64/layout_bio_data.cyr")
 
 
 def outputs(root):
-    s32, sh = project_structs(root)
+    s32, sh, b32 = project_structs(root)
     if not s32 and not sh:
         return {}
-    s64 = to64(s32)
-    lay = layouts(sh + s32 + s64)
+    both64 = to64(s32 + b32)
+    s64, b64 = both64[:len(s32)], both64[len(s32):]
+    lay = layouts(sh + s32 + b32 + s64 + b64)
     n32, nsh, n64 = [n for n, _ in s32], [n for n, _ in sh], [n for n, _ in s64]
+    nb32, nb64 = [n for n, _ in b32], [n for n, _ in b64]
     files = {
         "src/layout_data.cyr": HEAD_DATA.format(file="layout_data.cyr", what="the f32 tier's structs") + helpers(lay, n32)
         + "\n",
         "src/layout_shared_data.cyr": HEAD_DATA.format(
             file="layout_shared_data.cyr", what="the structs both tiers share") + helpers(lay, nsh) + "\n",
     }
-    incl = "".join(f'include "{m}"\n' for m in lib_modules(root))
-    files["tests/layout.tcyr"] = layout_test(lay, nsh + n32, "layout.tcyr — the size and field offsets of every "
-                                             "f32-tier and shared struct.")\
+    deps_incl = "".join(f'include "{m}"\n' for m in DEP_BUNDLES) if b32 else ""
+    incl = deps_incl + "".join(f'include "{m}"\n' for m in (lib_modules(root, "bio") if b32 else lib_modules(root)))
+    title = "f32-tier, shared and bio struct" if b32 else "f32-tier and shared struct"
+    files["tests/layout.tcyr"] = layout_test(lay, nsh + n32 + nb32, "layout.tcyr — the size and field offsets of every "
+                                             f"{title}.")\
         .replace("# Checks every size", incl + "\n# Checks every size", 1)
+    if b32:
+        files["src/layout_bio_data.cyr"] = HEAD_DATA.format(
+            file="layout_bio_data.cyr", what="[lib.bio]'s f32-tier structs") + helpers(lay, nb32) + "\n"
     if os.path.isdir(os.path.join(root, "src", "f64")):
         files["src/f64/layout_data.cyr"] = HEAD_DATA.format(file="layout_data.cyr",
                                                             what="the f64 tier's structs") + helpers(lay, n64) + "\n"
-        incl64 = "".join(f'include "{m}"\n' for m in gen_f64.f64_bundle(root))
-        files["tests/f64/layout.tcyr"] = layout_test(lay, n64, "layout.tcyr — the size and field offsets of every "
-                                                     "f64-tier struct (the f64 bundle).")\
+        bundle = gen_f64.f64_bundle(root, "bio") if b32 else gen_f64.f64_bundle(root)
+        incl64 = deps_incl + "".join(f'include "{m}"\n' for m in bundle)
+        files["tests/f64/layout.tcyr"] = layout_test(lay, n64 + nb64, "layout.tcyr — the size and field offsets of "
+                                                     "every f64-tier struct (the f64 bundle).")\
             .replace("# Checks every size", incl64 + "\n# Checks every size", 1)
+        if b32:
+            files["src/f64/layout_bio_data.cyr"] = HEAD_DATA.format(
+                file="layout_bio_data.cyr", what="[lib.bio]'s f64-tier structs") + helpers(lay, nb64) + "\n"
     return files
 
 

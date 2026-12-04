@@ -121,6 +121,20 @@ on top of the first regime's. The step is 5× Rust's 29 ns: each of the five `no
 (binary32 at 72–162 ns, P9), nearly all of its 126 ns; the f64 tier's `ln` is cheaper, as P9 found. No speedup is
 claimed.
 
+## Cyrius only: the bioenergetics coupling (M4)
+
+`tests/bioenergetics.bcyr` and its transformed twin, 2026-12-03 (M4 part 3, `[lib.bio]` on rasayan 2.0.1): the default
+coupling and a fresh fatigue state ticked at 300 W in 1/60 s steps, the state carried from call to call, alone and
+with fatigue's update at 0.5 after each tick, as 1.2.0's tests drive the pair. 1.2.0 has no bench for the coupling.
+Minimum of three runs on a quiet machine, `fk_biped_20` alongside at 4.26 µs. The coupling is binary64 in both tiers,
+so the tiers run nearly the same code; the tick is arithmetic and calls (rasayan's exertion, guards and series step,
+the energy left, the two multipliers), with no transcendental at this step size.
+
+| Benchmark | f32 tier (ns) | f64 tier (ns) |
+|---|---|---|
+| metabolic_coupling_tick | 179 | 180 |
+| metabolic_coupling_tick_fatigue | 328 | 335 |
+
 ## Cyrius only: the allometric predictors (M2b)
 
 `tests/allometry.bcyr` and its transformed twin, 2026-12-03 (M2b part 1): `allometry_predict_8`, the eight predictors

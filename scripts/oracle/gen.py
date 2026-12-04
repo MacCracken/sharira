@@ -10,7 +10,8 @@ every f32 operation rounded to binary32 and every transcendental correctly round
 (and an f64 island's) the same in binary64 (MPFR, through mpfr_ref.py's binding), in the operation order of sharira
 1.2.0's source (glam 0.29.3's scalar path for its 3D math, D15). rust-old/ is the functional spec: rustsrc.py reads it
 as text; nothing here runs Rust. The Cyrius port is the second implementation: the parity harness replays every row
-against it.
+against it. bioenergetics' rows drive rasayan 1.2.0's energy model, which ry_energy.py transcribes from rasayan's frozen
+text (D17); each run checks that text against its pinned digests when a ../rasayan checkout is present.
 
 The golden corpus is not committed (D2): CI and local runs write it with `--write` before `cyrius test`.
 `scripts/oracle/digests.txt` (one sha256 per file) is committed, and `--check` requires the in-memory corpus to match
@@ -36,6 +37,7 @@ import glam as gl  # noqa: E402
 import golden as g  # noqa: E402
 import mpfr_ref  # noqa: E402
 import rustsrc as rs  # noqa: E402
+import ry_energy as ry  # noqa: E402
 
 ROOT = HERE.parents[1]
 MPFR = mpfr_ref.VERSION
@@ -412,6 +414,7 @@ MODULE_DATA = {
                    ("Morphology", "heavy"), ("Morphology", "lean"), ("Morphology", "tall"), ("Morphology", "compact")],
     "muscle": [("Muscle", "new")],
     "fatigue": [("FatigueState", "with_rates")],
+    "bioenergetics": [("MetabolicCoupling", "default")],
 }
 # Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
 # too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
@@ -419,13 +422,21 @@ MODULE_FIELDS = {
     "allometry": ["AllometricParams"],
     "muscle": ["Muscle"],
     "fatigue": ["FatigueState"],
+    "bioenergetics": ["MetabolicCoupling"],
+}
+# Field names of another crate's type a module's codecs write (MetabolicCoupling's `energy`, rasayan's BioenergyState):
+# the model's transcription (ry_energy.FIELDS), checked against the dependency's declaration in lib/ (`struct
+# RyBioenergyState`), which keeps Rust's field names.
+EXTERNAL_FIELDS = {
+    "bioenergetics": [("BioenergyState", "lib/rasayan.cyr", "RyBioenergyState", ry.FIELDS)],
 }
 FLOAT_LIT = re.compile(r"-?\d[\d_]*\.\d[\d_]*")
 
 
 def ctor_literal(src, ty, ctor):
-    """The `Self { … }` literal `<ty>::<ctor>` returns, as (field, value text) pairs in source order."""
-    imp = rs.block(src, rf"impl {ty} \{{")
+    """The `Self { … }` literal `<ty>::<ctor>` returns, as (field, value text) pairs in source order; `default` is the
+    one `impl Default for <ty>` returns."""
+    imp = rs.block(src, rf"impl Default for {ty} \{{" if ctor == "default" else rf"impl {ty} \{{")
     return rs.struct_fields(rs.block(rs.fn_body(imp, ctor)[1:], r"Self \{"))
 
 
@@ -473,6 +484,9 @@ def flatten_value(src, path, v):
     if FLOAT_LIT.fullmatch(v):
         return [(path, "f", v.replace("_", ""))]
     if v == "Vec::new()" or re.fullmatch(r"[a-z_]\w*\.into\(\)", v) or re.fullmatch(r"(Vec2|Vec3|Vec4|Quat)::[A-Z_]+", v):
+        return []
+    # Another crate's constructor (`energy::BioenergyState::default()`, rasayan's): its data is that crate's.
+    if re.fullmatch(r"[a-z_]\w*::[A-Z]\w*::\w+\(\)", v):
         return []
     if re.fullmatch(r"[a-z_]\w*(?: [*/+-] [-\d._]+)+", v):
         return []
@@ -541,9 +555,17 @@ def module_data(module):
            "# float in a field Rust declares f64 (an f64 island's): only `SHAR64_…`, the nearest binary64, which both",
            "# tiers read under that name. A float the source writes as an expression of literals: its value at each",
            "# width, every literal and operation rounded there (rustsrc.eval_const).", ""]
-    for ty in MODULE_FIELDS.get(module, []):
-        names = rs.struct_names(rs.module_src(module), ty)
+    fields = [(ty, rs.struct_names(rs.module_src(module), ty), "") for ty in MODULE_FIELDS.get(module, [])]
+    for ty, lib, decl, names in EXTERNAL_FIELDS.get(module, []):
+        body = re.search(rf"^struct {decl} \{{(.*?)^\}}", (ROOT / lib).read_text(), re.M | re.S)
+        declared = re.findall(r"^\s*(\w+)\s*:", body.group(1), re.M) if body else None
+        if declared != names:
+            raise SystemExit(f"gen: {lib}'s struct {decl} declares {declared}, not {names}")
+        fields.append((ty, names, f"# The names {lib}'s struct {decl} declares, which are Rust's."))
+    for ty, names, note in fields:
         out.append(f"# {ty}'s {len(names)} field names, NUL-separated, in declaration order (serde's and Debug's).")
+        if note:
+            out.append(note)
         out.append(f"var _SHAR_{upper_snake(ty)}_FIELDS: u8[{sum(len(n) + 1 for n in names)}] = {{")
         for n in names:
             codes = [str(c) for c in n.encode()] + ["0"]
@@ -1556,6 +1578,7 @@ def json_rows():
     morphology_json_rows(m, Rng(0x6D6F6A73))  # "mojs"
     muscle_json_rows(m, Rng(0x6D756A73))  # "mujs"
     fatigue_json_rows(m, Rng(0x66616A73))  # "fajs"
+    bioenergetics_json_rows(m, Rng(0x62696A73))  # "bijs"
     return m
 
 
@@ -1751,6 +1774,7 @@ def debug_rows():
     ik_debug_rows(both, Rng(0x696B6462))  # "ikdb"
     muscle_debug_rows(both, Rng(0x6D756462))  # "mudb"
     fatigue_debug_rows(both, Rng(0x66616462))  # "fadb"
+    bioenergetics_debug_rows(both, Rng(0x62696462))  # "bidb"
     return m
 
 
@@ -5466,11 +5490,242 @@ def fatigue_debug_rows(both, rng):
             both(f"Debug<FatigueState{d}>", fs_tokens(T, s), fs_value(s, T.width))
 
 
+# ── bioenergetics (M4 part 3): rust-old/src/bioenergetics.rs, transcribed, on rasayan's energy (ry_energy.py) ──
+# A coupling is a list in MetabolicCoupling's field order, its `energy` flattened: phosphocreatine, glycogen, met,
+# anaerobic_threshold (rasayan's BioenergyState), then body_mass_kg, fatigue_amplification, anaerobic_recovery_fraction.
+# Every field is binary64 in both tiers (an f64 island); the fatigue state it drives is the tier's.
+
+MC_FIELDS = ["energy", "body_mass_kg", "fatigue_amplification", "anaerobic_recovery_fraction"]
+_MC_K = {}
+
+
+def mc_k(T):
+    """`MetabolicCoupling::default()`'s three literals (binary64), and the tier's clamp bounds `0.1` and `0.0005` and
+    fatigue's default rates, read from the source once per tier."""
+    if T.width not in _MC_K:
+        d = {base.split("DEFAULT_", 1)[1]: rs.decimal_to(val, 64)
+             for base, kind, val in preset_data("bioenergetics", "MetabolicCoupling", "default") if kind == "d"}
+        d["CAP"] = rs.decimal_to("0.1", T.width)
+        d["FLOOR"] = rs.decimal_to("0.0005", T.width)
+        d["F0"], d["R0"] = fs_k(T)["F0"], fs_k(T)["R0"]
+        _MC_K[T.width] = d
+    return _MC_K[T.width]
+
+
+def mc_default():
+    """`MetabolicCoupling::default()`: rasayan's default energy state, 70 kg, amplification 3, fraction 0.3."""
+    k = mc_k(T64)
+    return list(ry.DEFAULT) + [k["BODY_MASS_KG"], k["FATIGUE_AMPLIFICATION"], k["ANAEROBIC_RECOVERY_FRACTION"]]
+
+
+def mc_with_mass(mass):
+    """`MetabolicCoupling::with_mass`: the default with the mass as given."""
+    c = mc_default()
+    c[4] = mass
+    return c
+
+
+def mc_tick(T, c, fs, power, dt):
+    """`MetabolicCoupling::tick` (bioenergetics.rs:82): (the coupling, the fatigue state) after one tick. A dt that is
+    not finite and positive or a power that is not finite changes nothing. `fatigue_multiplier as f32` is the tier's
+    rounding (the f64 tier's is none), and the rates are scaled from fatigue's defaults at the tier's width."""
+    if dt != dt or abs(dt) == INF or dt <= 0.0 or power != power or abs(power) == INF:
+        return list(c), list(fs)
+    r, k = T.rnd, mc_k(T)
+    met = ry.met_from_power(power, c[4])
+    e = ry.set_exertion(c[:4], met)
+    e = ry.tick(e, dt / 60.0)
+    avail = ry.energy_available(e)
+    fm = ry.fatigue_rate_from_energy(avail, c[5])
+    rm = ry.recovery_rate_modifier(ry.is_anaerobic(e), c[6])
+    fr = rclamp(r(k["F0"] * r(fm)), 0.0, k["CAP"])
+    rr = rmax(r(k["R0"] * r(rm)), k["FLOOR"])
+    return e + c[4:], list(fs[:3]) + [fr, rr]
+
+
+def mc_tokens(c):
+    return [g.f(x) for x in c]
+
+
+MC_POWERS = [0.0, -0.0, 50.0, 100.0, 300.0, 500.0, 900.0, 2000.0, -100.0, NAN, INF, -INF, 5e-324, 1e308]
+
+
+def mc_draw(rng):
+    """A coupling: the default, drawn reserves and exertion, or a corrupted energy state; masses, amplifications and
+    fractions from Default's, drawn, and the edges each guard maps (zero, negative, NaN, ∞, huge)."""
+    k = rng.int(0, 5)
+    if k == 0:
+        e = list(ry.DEFAULT)
+    elif k <= 2:
+        e = [rng.uniform(0, 1), rng.uniform(0, 1), [1.0, rng.uniform(1, 40)][rng.int(0, 1)],
+             [6.0, rng.uniform(1, 20)][rng.int(0, 1)]]
+    else:
+        pool = [0.0, -0.0, 1.0, 0.5, -0.25, 2.0, NAN, INF, -INF, 5e-324, 1e308]
+        e = [pool[rng.int(0, len(pool) - 1)] for _ in range(4)]
+    masses = [70.0, 70.0, rng.uniform(0.01, 5000), 0.0, -1.0, NAN, INF, 1e-300]
+    amps = [3.0, 3.0, 1.0, 0.5, 5.0, NAN, INF, 1e300, rng.uniform(0, 10)]
+    fracs = [0.3, 0.3, 0.0, 1.0, -0.5, 2.0, NAN, rng.uniform(0, 1)]
+    return e + [masses[rng.int(0, len(masses) - 1)], amps[rng.int(0, len(amps) - 1)],
+                fracs[rng.int(0, len(fracs) - 1)]]
+
+
+def mc_power(rng):
+    return MC_POWERS[rng.int(0, len(MC_POWERS) - 1)] if rng.int(0, 2) == 0 else rng.uniform(0, 1500)
+
+
+def mc_dt(T, rng):
+    r = T.rnd
+    pool = [r(1 / 240), r(1 / 60), r(0.01), r(0.1), 1.0, 60.0, 3600.0, 0.0, -0.0, r(-0.01), NAN, INF, T.sub]
+    return pool[rng.int(0, len(pool) - 1)] if rng.int(0, 2) else r(rng.uniform(0.001, 2))
+
+
+def mc_session(T, c, fs, segments):
+    """Runs segments of (power, dt, demand, update?, steps, every): each step a tick, then the fatigue update at the
+    demand when asked (bioenergetics.rs's tests' loop). The outputs: each recorded frame's phosphocreatine, glycogen
+    and MET, then the fatigue state's five fields (every `every`-th step and each segment's last)."""
+    out = []
+    for power, dt, demand, upd, steps, every in segments:
+        for k in range(1, steps + 1):
+            c, fs = mc_tick(T, c, fs, power, dt)
+            if upd:
+                fs, _ = fs_update(T, fs, demand, dt)
+            if k % every == 0 or k == steps:
+                out += [g.f(x) for x in c[:3]] + fs_tokens(T, fs)
+    return out
+
+
+def bioenergetics_rows():
+    """bioenergetics.rs (M4 part 3), both tiers (`MetabolicCoupling::…` / `MetabolicCoupling64::…`; the coupling is
+    binary64 in both, the fatigue state the tier's): Default and with_mass; atp_demand and met_from_activity over
+    powers and masses with each guard's edges; single ticks from drawn, depleted and corrupted couplings and fatigue
+    states at powers and dt with NaN, ±∞, zero, negative and subnormal values; sessions (the Rust tests', a sprint, two
+    hours of endurance, intervals, a 60 Hz minute, steps of a minute and an hour, drawn ones), every recorded frame.
+    Class A: rasayan's exp_m1 correctly rounded (the plan's class T sessions, gated as A like fatigue's)."""
+    m = g.Module("bioenergetics")
+    rng = Rng(0x62696F65)  # "bioe"
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        m.row(f"MetabolicCoupling{d}::default", "A", [], mc_tokens(mc_default()))
+        for mass in [70.0, 1.0, 0.02, 5000.0, 0.0, -0.0, -70.0, NAN, INF, 5e-324]:
+            m.row(f"MetabolicCoupling{d}::with_mass", "A", [g.f(mass)], mc_tokens(mc_with_mass(mass)))
+        powers = MC_POWERS + [rng.uniform(0, 2000) for _ in range(20)]
+        for pw in powers:
+            m.row(f"MetabolicCoupling{d}::atp_demand", "A", [g.f(pw)], [g.f(ry.atp_demand_from_power(pw))])
+        for mass in [70.0, 0.5, 120.0, 0.0, -1.0, NAN, INF, 1e-300, rng.uniform(1, 200)]:
+            for pw in powers[::2]:
+                m.row(f"MetabolicCoupling{d}::met_from_activity", "A", [g.f(mass), g.f(pw)],
+                      [g.f(ry.met_from_power(pw, mass))])
+        for _ in range(1500):
+            c, fs = mc_draw(rng), fs_draw(T, rng)
+            pw, dt = mc_power(rng), mc_dt(T, rng)
+            c2, fs2 = mc_tick(T, c, fs, pw, dt)
+            m.row(f"MetabolicCoupling{d}::tick", "A", mc_tokens(c) + fs_tokens(T, fs) + [g.f(pw), T.tok(dt)],
+                  mc_tokens(c2[:4]) + fs_tokens(T, fs2))
+        dt01, dt60 = r(0.1), r(1 / 60)
+        anaerobic = ry.set_exertion(ry.DEFAULT, 10.0)
+        for _ in range(100):
+            anaerobic = ry.tick(anaerobic, 1.0)
+        fixed = [
+            # test_tick_modulates_fatigue_rates: a resting tick, then 600 of 500 W each followed by update(0.9, 0.1).
+            (mc_default(), fs_fresh(T), [(0.0, dt01, 0.0, 0, 1, 1), (500.0, dt01, r(0.9), 1, 600, 50)]),
+            # test_energy_depletes_under_exertion, and test_invalid_tick_is_noop's three no-ops.
+            (mc_default(), fs_fresh(T), [(300.0, dt01, 0.0, 0, 600, 50)]),
+            (mc_default(), fs_with_rates(T, r(0.02), r(0.004)),
+             [(300.0, NAN, 0.0, 0, 1, 1), (300.0, -1.0, 0.0, 0, 1, 1), (NAN, dt01, 0.0, 0, 1, 1)]),
+            # test_recovery_slowed_when_anaerobic: 100 one-minute ticks at 10 MET through rasayan, then a resting tick.
+            (anaerobic + mc_default()[4:], fs_fresh(T), [(0.0, dt01, 0.0, 0, 1, 1)]),
+            # A 30 s sprint at 60 Hz, full effort; two hours at 200 W in 0.1 s steps; five 30 s intervals; a 60 Hz
+            # minute; steps of a minute and an hour.
+            (mc_default(), fs_fresh(T), [(900.0, dt60, 1.0, 1, 1800, 60)]),
+            (mc_default(), fs_fresh(T), [(200.0, dt01, r(0.3), 1, 72000, 6000)]),
+            (mc_default(), fs_fresh(T), [(600.0 if k % 2 == 0 else 0.0, r(0.05), r(0.8) if k % 2 == 0 else 0.0, 1,
+                                          600, 100) for k in range(10)]),
+            (mc_with_mass(85.0), fs_fresh(T), [(100.0, dt60, r(0.2), 1, 3600, 600)]),
+            (mc_default(), fs_fresh(T), [(300.0, 60.0, r(0.5), 1, 60, 10), (50.0, 3600.0, 0.0, 1, 4, 1)]),
+        ]
+        for _ in range(30):
+            segs = []
+            for _ in range(rng.int(1, 3)):
+                segs.append((mc_power(rng), [r(1 / 240), dt60, r(0.01), dt01, r(0.5), 1.0, 30.0][rng.int(0, 6)],
+                             fs_demand(T, rng), rng.int(0, 1), rng.int(1, 300), rng.int(1, 40)))
+            fixed.append((mc_draw(rng), fs_draw(T, rng), segs))
+        for c0, fs0, segs in fixed:
+            ins = mc_tokens(c0) + fs_tokens(T, fs0) + [g.v(len(segs))]
+            for pw, dt, demand, upd, steps, every in segs:
+                ins += [g.f(pw), T.tok(dt), T.tok(demand), g.i(upd), g.i(steps), g.i(every)]
+            m.row(f"MetabolicCoupling{d}::session", "A", ins, mc_session(T, c0, fs0, segs))
+    return m
+
+
+def mc_json_text(c):
+    e = ",".join(f'"{k}":{rs.json_float(x, 64)}' for k, x in zip(ry.FIELDS, c[:4]))
+    rest = ",".join(f'"{k}":{rs.json_float(x, 64)}' for k, x in zip(MC_FIELDS[1:], c[4:]))
+    return "{" + f'"energy":{{{e}}},' + rest + "}"
+
+
+def json_node_mc(v, width):
+    """MetabolicCoupling from a document's node by serde derive's rules (its `energy` a BioenergyState by the same
+    rules), every float binary64, or None."""
+    nodes = serde_struct(v, MC_FIELDS)
+    if nodes is None:
+        return None
+    en = serde_struct(nodes[0], ry.FIELDS)
+    if en is None:
+        return None
+    vals = [json_node_float(x, 64) for x in list(en) + list(nodes[1:])]
+    return None if any(x is None for x in vals) else vals
+
+
+def bioenergetics_json_rows(m, rng):
+    """MetabolicCoupling's JSON in both tiers (`json::MetabolicCoupling::…` / `…64::…`, binary64 text in both): the
+    writer, and the reader on each text written, reordered, as a sequence, with `energy` as a sequence, with unknown
+    members, and refused (a field missing outside and inside `energy`, a null, a string, `energy` a number, a short
+    sequence, `[]`, `null`)."""
+    for d in ("", "64"):
+        for k in range(25):
+            c = mc_default() if k == 0 else mc_draw(rng)
+            text = mc_json_text(c)
+            m.row(f"json::MetabolicCoupling{d}::to_json", "A", mc_tokens(c), [g.s(text)])
+            if "null" in text:
+                continue
+            en = [(f, rs.json_float(x, 64)) for f, x in zip(ry.FIELDS, c[:4])]
+            rest = [(f, rs.json_float(x, 64)) for f, x in zip(MC_FIELDS[1:], c[4:])]
+
+            def obj(ps):
+                return "{" + ",".join(f'"{f}":{v}' for f, v in ps) + "}"
+            eo, es = obj(en), "[" + ",".join(v for _, v in en) + "]"
+            docs = [text, obj(rest[::-1] + [("energy", obj(en[::-1]))]), "[" + ",".join([eo] + [v for _, v in rest]) + "]",
+                    obj([("energy", es)] + rest), obj([("energy", obj(en[:2] + [("lactate", "1")] + en[2:]))] + rest
+                                                       + [("extra", "{}")]),
+                    obj(rest), obj([("energy", obj(en[1:]))] + rest), obj([("energy", eo)] + rest[:2] + [(rest[2][0], "null")]),
+                    obj([("energy", eo), (rest[0][0], '"70"')] + rest[1:]), obj([("energy", "1.0")] + rest),
+                    "[" + eo + "," + rest[0][1] + "]", "[]", "null"]
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_mc, 64)
+                m.row(f"json::MetabolicCoupling{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else mc_tokens(rr))
+
+
+def mc_value(c):
+    return ("struct", "MetabolicCoupling",
+            [("energy", ("struct", "BioenergyState", [(f, ("f64", x)) for f, x in zip(ry.FIELDS, c[:4])]))]
+            + [(f, ("f64", x)) for f, x in zip(MC_FIELDS[1:], c[4:])])
+
+
+def bioenergetics_debug_rows(both, rng):
+    """MetabolicCoupling's derived Debug in both tiers (binary64 fields in both)."""
+    for d in ("", "64"):
+        for k in range(8):
+            c = mc_default() if k == 0 else mc_draw(rng)
+            both(f"Debug<MetabolicCoupling{d}>", mc_tokens(c), mc_value(c))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
            ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
-           ("muscle", muscle_rows), ("fatigue", fatigue_rows)]
+           ("muscle", muscle_rows), ("fatigue", fatigue_rows), ("bioenergetics", bioenergetics_rows)]
 
 
 def outputs():
@@ -5519,6 +5774,9 @@ def main(argv):
         print(__doc__)
         return 2
     mpfr_ref.self_checks()
+    ry.self_check()
+    # rasayan's energy model (bioenergetics' rows): the pinned rasayan text, checked when ../rasayan is checked out.
+    print(f"gen: rasayan's energy model {ry.spec_status(ROOT)}")
     files = outputs()
     if argv[1] == "--write":
         for path, text in files.items():

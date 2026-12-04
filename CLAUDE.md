@@ -67,10 +67,11 @@ python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10
 ```
 
 Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr` and the golden corpus
-(`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`, `src/f64/layout_data.cyr`, `tests/layout.tcyr` and
-`tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
-`src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); everything else under `src/f64/`
-and `tests/f64/`, the transformed suites and benches (`gen_f64.py`).
+(`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`, `src/f64/layout_data.cyr`, `src/layout_bio_data.cyr`,
+`src/f64/layout_bio_data.cyr`, `tests/layout.tcyr` and `tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`,
+`src/crmath_data.cyr` (`vendor_crmath.py`); `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr`
+(`vendor_fmtf.py`); everything else under `src/f64/` and `tests/f64/`, the transformed suites and benches
+(`gen_f64.py`).
 
 ## Development Process
 
@@ -116,6 +117,12 @@ time, with logs in `build/gates/`.
 - *an integer stored into an f64/f32 slot*
 - *comparison mixes f64 and integer*
 - *assigning non-pointer to typed pointer* (often a byte offset about to be scaled; see the field-address rule)
+
+The one line the gates allow is the compiler's *large static data* advisory, at most once per suite or bench that
+includes rasayan's bundle (`[lib.bio]`'s suites and benches, the layout tests, the parity harness): sharira's and
+rasayan's vendored tables cross its 128 KiB together, by an amount that depends on the target, so whether a given
+suite prints it can differ between ELF, PE and aarch64 (port plan §10, "Also filed"). No other suite and `[lib]`'s own
+build may ever print it. The benches compile warning-free too.
 
 ### Work Loop / Working Loop (continuous)
 
@@ -280,7 +287,11 @@ time, with logs in `build/gates/`.
   offset.
 - A file that includes `src/layout_data.cyr` or `src/layout_shared_data.cyr` (a suite, a bench, a probe) includes
   `[lib]`'s whole list before them, in `[lib]`'s order: the helpers name every module's structs, so each new module
-  joins every such include list (layout.py's generated tests take the list itself).
+  joins every such include list (layout.py's generated tests take the list itself). A file that takes `[lib.bio]`
+  (`src/layout_bio_data.cyr`) includes `lib/rasayan.cyr` first, then `[lib.bio]`'s whole list, as its consumer does.
+- `[lib.bio]` names no rasayan type, so `cyrius distlib` checks its bundle alone: `SharBioenergyState` is sharira's
+  declaration of rasayan's `RyBioenergyState`, and `shar_metabolic_coupling_energy` hands rasayan its address untyped
+  (a typed pointer of another struct is a compile error).
 
 ### Toolchain workarounds (open issues at the pin; port plan §1.2)
 

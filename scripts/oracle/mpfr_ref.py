@@ -111,6 +111,7 @@ def _call(fmt, name, args):
 
 
 def exp(x): return _call(_F64, "exp", (x,))
+def expm1(x): return _call(_F64, "expm1", (x,))
 def log(x): return _call(_F64, "log", (x,))
 def sin(x): return _call(_F64, "sin", (x,))
 def cos(x): return _call(_F64, "cos", (x,))

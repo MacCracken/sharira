@@ -39,6 +39,20 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   file is unchanged.
 - **gen.py** (M4 part 1): preset data skips a field written as `x.into()`, a glam constant or an expression of a
   parameter (`rest_length * 0.5`), and `MODULE_FIELDS` gains Muscle's 17 field names.
+- **gen.py** (M4 part 3): `scripts/oracle/ry_energy.py` models rasayan 1.2.0's energy functions from rasayan's frozen
+  text, pinned by digest and checked against `../rasayan` when it is checked out; `mpfr_ref.py` gains `expm1`; a
+  Default impl's literal is preset data, another crate's constructor (`energy::BioenergyState::default()`) is skipped,
+  and a dependency's field names (BioenergyState's) are generated from the transcription, checked against
+  `lib/rasayan.cyr`'s declaration. Every earlier generated file and row is unchanged.
+- **layout.py** and **gen_f64.py** (M4 part 3): the structs of the modules `[lib.bio]` adds get their own helper pair
+  (`src/layout_bio_data.cyr` and its twin), the layout tests take rasayan's bundle and `[lib.bio]`'s list, a generated
+  line past 120 columns wraps at its last argument, and `gen_f64.py --build` also compiles the f64 bio bundle on
+  rasayan. Every earlier helper is unchanged.
+- **gates.sh** (M4 part 3): the compiler's large-static-data advisory is accepted only from a suite or bench on
+  rasayan's bundle, at most once each (sharira's and rasayan's vendored tables cross 128 KiB together, by an amount
+  that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
+  cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
+  compiler warning, as the test steps do.
 - **gen.py** (M4 part 2): `MODULE_DATA` and `MODULE_FIELDS` gain FatigueState (`src/fatigue_data.cyr`: with_rates'
   pools and the five field names); every earlier generated file and row is unchanged.
 - **Benches** (M4 part 1): `tests/allometry.bcyr` folds its f64 sum into a typed sink (it had added an f64 to an
@@ -64,6 +78,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **bioenergetics** (M4 part 3), both tiers, in the new `[lib.bio]` bundle (`dist/sharira-bio.cyr`: `[lib]` plus
+  bioenergetics, on rasayan 2.0.1, which its consumer declares): `SharMetabolicCoupling` (an f64 island) with
+  `default`, `with_mass`, `atp_demand`, `met_from_activity`, `tick` (rasayan's exertion and tick, then fatigue's rates
+  from the energy left, narrowed as Rust's `as f32`, with its `bioenergetics tick` TRACE event), `energy` (rasayan's
+  view of the state), and JSON and Debug. `energy` is `SharBioenergyState`, sharira's declaration of rasayan's
+  `RyBioenergyState`, so the bundle names no rasayan type. 3,813 rows (sessions of up to 72,000 ticks, every recorded
+  frame bit for bit, against a Python model of rasayan 1.2.0's energy model with `exp_m1` correctly rounded), all ok
+  at 0 ulp on the first run; sixteen mutations fail 16 to 1,860 rows each, or the suite for the event's one.
+  bioenergetics.rs's 7 tests are ported. The tick runs at 179 ns (f32) and 180 ns (f64); 1.2.0 has no bench for it.
 - **fatigue** (M4 part 2), both tiers: `SharFatigueState`, Xia & Frey-Law's three-compartment model in 1.2.0's
   operation order: `fresh`, `with_rates`, `update` (implicit Euler in its two regimes, the clamp-and-renormalize guard
   and the degenerate reset, with its `fatigue update` TRACE event), `capacity`, `is_fatigued`, `time_to_exhaustion`
@@ -319,6 +342,13 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **crf32**: `atan2f`'s midpoint tie-break returned a tie for an exact tiny quotient at a binary32 subnormal midpoint,
   where the true value lies toward zero (`atan2f(3·2⁻¹⁴⁹, 2)` gave `0x00000002`, should be `0x00000001`); found by
   `cr_verify.py`'s exact-quotient family before any module used it.
+- **Reference tooling**: `cr_verify.py` read the PE driver's output through a pipe, and a cold `wine` starts
+  wineserver and the prefix's services, which inherit the pipe and outlive the driver: when no wineserver was already
+  up the step never saw EOF and the gates hung (overnight, at M4 part 3). The driver's output now goes to a file, and
+  each run has a 1,800 s timeout as a backstop.
+- **Benches**: `tests/kinematics.bcyr`'s `world_center_of_mass_100` added its f32 accumulator to the integer sink,
+  which the f64 tier compiled as integer arithmetic with an f64 operand (a warning the bench step did not read); it
+  now sinks through a comparison, as the skeleton benches do.
 
 ## [1.2.0] - 2026-12-01
 

@@ -45,6 +45,12 @@ a fixed-precision printer; the shortest-digits issue (L12's) only names `fmt_flo
 | new issue: `fmt_float_buf` is not Rust's `{:.N}` | cyrius `docs/development/issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md`, with `repros/2026-12-03-fmt-float-buf-fixed-precision.cyr` | the four differences measured (`{:.0}` writes a point, a signed `nan`, exponent form from 1e20, zeros past 18 decimals); asks for an exact printer beside the shortest one | L17 |
 | section | cyrius `docs/development/issues/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md` | `add_bone`'s two 72-byte record copies, 244 ns against 30 ns as words: more than half of `allometric_skeleton_biped_70kg`'s 8.3 µs; no stand-in | — |
 
+## Drafted at M4 part 3 (2026-12-03), waiting to be filed
+
+| Request | To file in | What it shows | Ledger |
+|---|---|---|---|
+| new issue: the large-static-data advisory counts initialized read-only tables | cyrius `docs/development/issues/`, from this folder's `2026-12-03-large-static-data-advisory-counts-read-only-tables.md` | sharira's `[lib]` (88,672 B, 68,410 of it vendored tables) and rasayan 2.0.1's bundle (with its own copy of kimiya's exp and ln tables) cross 131,072 B together; asks to count `.bss` only or report tables apart | "Also filed" |
+
 ## Still pending elsewhere, on the same files (not sharira's to file)
 
 Other ports drafted sections for these files on 2026-12-02 and have not filed them. sharira's sections went in without

@@ -30,6 +30,29 @@ cd "$ROOT" || exit 2
 
 # Diagnostics that come from vendored lib/ (none at the pin so far). Anything else is sharira's and fails the count.
 KNOWN='^warning:lib/'
+# The compiler's whole-program advisory past 131,072 bytes of static data. sharira's [lib] (88.7 KB, 68.4 KB of it
+# kimiya's and pravash's vendored tables) stays under it, and its build below must not print it; rasayan 2.0.1's bundle
+# carries its own copy of kimiya's exp and ln tables, so a compile that takes both can cross it: [lib.bio]'s suites and
+# benches, the layout tests and the parity harness. How far over depends on the target (the layout tests are 132,168
+# bytes on ELF, 131,672 on aarch64 and under the line on PE), so the rule is by suite, not by count: every advisory
+# must come from a suite or bench on rasayan's bundle, at most one per suite, and the line is left out of the
+# cross-target diff (M4 part 3; port plan §10, "Also filed").
+ADVISORY='^warning: large static data \('
+# The suites and benches on rasayan's bundle, by name (a tier's pair shares one).
+RY_SUITES=$(grep -l 'include "lib/rasayan.cyr"' tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/f64/*.bcyr \
+    2>/dev/null | sed -E 's#^tests/(f64/)?##; s#\.[tb]cyr$##' | sort -u)
+# The suite each advisory in a log belongs to, one per line, "?" when it cannot be told. `cyrius test` prints a
+# suite's compile diagnostics (its "unreachable fns" note first) before the suite's first section header,
+# `=== <suite>: …`; `cyrius bench` prints the bench's file before its compile diagnostics.
+adv_suites() { # adv_suites test|bench <log>
+    awk -v kind="$1" '
+        kind == "bench" && /^ +tests\/.*\.bcyr$/ { f = $1; sub(/^tests\/(f64\/)?/, "", f); sub(/\.bcyr$/, "", f) }
+        kind == "bench" && /^warning: large static data \(/ { print (f == "" ? "?" : f); next }
+        kind == "test" && /unreachable fns/ { if (p) print "?"; p = 0 }
+        kind == "test" && /^warning: large static data \(/ { if (p) print "?"; p = 1; next }
+        kind == "test" && p && /^=== / { s = $0; sub(/^=== /, "", s); sub(/[: ].*/, "", s); print s; p = 0 }
+        END { if (p) print "?" }' "$2"
+}
 
 FAILED=()
 TIMES=()
@@ -107,8 +130,14 @@ for t in '' --bounds --win --aarch64; do
     TIMES+=("$(elapsed "$s" "$e") s  cyrius test $t")
     grep -E 'parity summary' "$log"
     grep -E '^[0-9]+ passed, [0-9]+ failed' "$log" | tail -1
-    warns=$(grep -i warning "$log" | grep -viE "$KNOWN" | wc -l)
-    echo "sharira warning lines: $warns"
+    warns=$(grep -i warning "$log" | grep -viE "$KNOWN" | grep -vE "$ADVISORY" | wc -l)
+    adv=$(grep -cE "$ADVISORY" "$log")
+    want=$(grep -l 'include "lib/rasayan.cyr"' tests/*.tcyr tests/f64/*.tcyr 2>/dev/null | wc -l)
+    from=$(adv_suites test "$log" | tr '\n' ' ')
+    bad=$(adv_suites test "$log" | grep -vxF "$RY_SUITES" | wc -l)
+    echo "sharira warning lines: $warns; static-data advisories: $adv (${from:-none}), at most $want"
+    [ "$bad" -eq 0 ] || FAILED+=("cyrius test $t ($bad static-data advisories outside rasayan's suites)")
+    [ "$adv" -le "$want" ] || FAILED+=("cyrius test $t ($adv static-data advisories, at most $want)")
     [ "$rc" -eq 0 ] || FAILED+=("cyrius test $t (exit $rc)")
     grep -qE 'parity summary: .* 0 failing' "$log" || FAILED+=("cyrius test $t (no clean parity summary)")
     grep -qE '^[1-9][0-9]* passed, 0 failed$' "$log" || FAILED+=("cyrius test $t (no clean file summary)")
@@ -120,7 +149,7 @@ echo "=== three targets: parity summaries and per-function lines"
 sums=$(for t in _elf --bounds --win --aarch64; do grep -E 'parity summary' "$OUT/test$t.log"; done | sort -u | wc -l)
 echo "distinct parity summary lines across ELF, --bounds, PE, aarch64: $sums"
 [ "$sums" -eq 1 ] || FAILED+=("parity summaries differ across targets ($sums distinct)")
-gated() { grep -vE '^note:|^ +note: CYRIUS_TARGET_WIN|^warning:lib/|~ f64_(exp|ln|sin|cos) builtin' "$1"; }
+gated() { grep -vE "^note:|^ +note: CYRIUS_TARGET_WIN|^warning:lib/|~ f64_(exp|ln|sin|cos) builtin|$ADVISORY" "$1"; }
 for t in --bounds --win --aarch64; do
     if ! diff <(gated "$OUT/test_elf.log") <(gated "$OUT/test$t.log") > "$OUT/diff$t.out"; then
         echo "test $t differs from ELF beyond the builtin shadow lines:"
@@ -132,6 +161,12 @@ done
 # ── 4. Benchmarks, fuzzing, coverage, hygiene, lock, audit ───────────────────────────────────────────────────────
 PAT='passed|failed|ns avg' TAILN=6 run cyrius bench
 grep -qE '^=== [1-9][0-9]* passed, 0 failed ===$' "$OUT/step.out" || FAILED+=("cyrius bench (no clean summary)")
+# The benches compile warning-free too (a float sink in tests/kinematics.bcyr warned in the f64 tier until M4 part 3).
+bw=$(grep -i warning "$OUT/step.out" | grep -viE "$KNOWN" | grep -vE "$ADVISORY" | wc -l)
+bbad=$(adv_suites bench "$OUT/step.out" | grep -vxF "$RY_SUITES" | wc -l)
+echo "bench: sharira warning lines: $bw; static-data advisories: $(adv_suites bench "$OUT/step.out" | tr '\n' ' ')"
+[ "$bw" -eq 0 ] || FAILED+=("cyrius bench ($bw sharira warning lines)")
+[ "$bbad" -eq 0 ] || FAILED+=("cyrius bench ($bbad static-data advisories outside rasayan's suites)")
 PAT='passed|failed|FAIL|fuzz:' run cyrius fuzz --poison --bounds
 if grep -qE '^fn shar_' src/*.cyr; then
     PAT='Functions executed|failed|below' run cyrius coverage --exec --min 80

@@ -117,6 +117,7 @@ FORCED = ("special+hard", "golden corpus (class C)")   # sections run whole in -
 NEAR_MID = "near binary32 midpoints (screened)"        # run whole: --quick shrinks its pool instead
 POOL = 8_000_000        # the screen's pool of binary32 arguments (--quick: POOL / QUICK_DIV)
 MID_W = 1 << 16         # the screen's window, in binary64 ulps either side of a binary32 midpoint
+RUN_TIMEOUT = 1800      # seconds for one driver run on any target: a backstop for a hung runner, not a speed gate
 
 fb = mpfr_ref.from_bits
 bits = mpfr_ref.bits
@@ -1344,20 +1345,31 @@ def run_probe(work, target, fid, mode, args):
     res = work / "res.bin"
     want = 16 * k * n + n
     env = dict(os.environ, WINEDEBUG="-all") if target == "pe" else None
+    # The driver's output goes to a file, never a pipe: a cold `wine` starts wineserver and the prefix's services,
+    # which inherit the driver's descriptors and outlive it, so a pipe would never reach EOF and the wait would hang
+    # (it did, overnight, at M4 part 3). The timeout is the backstop for a runner that hangs itself.
+    log = work / "run.log"
+    rc = None
     for attempt in range(2):   # an emulator under load has been seen to exit 0 without its output, once
         if res.exists():
             res.unlink()
-        r = subprocess.run([*runner, str(work / out)], cwd=work, capture_output=True, env=env)
-        if r.returncode == 0 and res.exists() and res.stat().st_size == want:
+        with open(log, "wb") as h:
+            try:
+                rc = subprocess.run([*runner, str(work / out)], cwd=work, stdout=h, stderr=subprocess.STDOUT,
+                                    env=env, timeout=RUN_TIMEOUT).returncode
+            except subprocess.TimeoutExpired:
+                rc = f"timed out after {RUN_TIMEOUT} s"
+        if rc == 0 and res.exists() and res.stat().st_size == want:
             break
         if attempt == 0:
             size = res.stat().st_size if res.exists() else None
-            print(f"  (retrying on {target}: exit {r.returncode}, res.bin {size} bytes, want {want})")
-    if r.returncode != 0 or not res.exists() or res.stat().st_size != want:
-        print(r.stdout.decode(errors="replace")[-2000:], r.stderr.decode(errors="replace")[-2000:])
+            print(f"  (retrying on {target}: exit {rc}, res.bin {size} bytes, want {want})")
+    if rc != 0 or not res.exists() or res.stat().st_size != want:
+        print(log.read_bytes().decode(errors="replace")[-4000:])
         size = res.stat().st_size if res.exists() else None
-        print(f"cr_verify: driver failed on {target} (exit {r.returncode}, res.bin {size} bytes, want {want})")
+        print(f"cr_verify: driver failed on {target} (exit {rc}, res.bin {size} bytes, want {want})")
         sys.exit(2)
+    log.unlink()
     data = res.read_bytes()
     res.unlink()
     (work / "job.bin").unlink()

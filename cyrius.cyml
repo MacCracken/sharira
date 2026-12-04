@@ -43,8 +43,9 @@ stdlib = ["assert", "bench", "overflow"]
 # binary32 narrowing and the f64 tier's wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). M1a
 # added error, fmtf, logging, json and debug, M1b the vector layer (src/vecmath.cyr, the first f32-tier module) with the
 # generated field layouts after every struct (src/layout_shared_data.cyr for the shared structs, src/layout_data.cyr
-# for the f32 tier's), then each f32-tier module lands before the layouts (port plan §5 step 3), soorat last. [lib.bio] ([lib] + bioenergetics) at M4; [lib.f64], [lib.bio64] and [lib.dual]
-# at M8 (2.1.0), from the generated src/f64/ modules (D1, D5).
+# for the f32 tier's), then each f32-tier module lands before the layouts (port plan §5 step 3), soorat last.
+# [lib.bio] ([lib] + bioenergetics) follows; [lib.f64], [lib.bio64] and [lib.dual] arrive at M8 (2.1.0), from the
+# generated src/f64/ modules (D1, D5).
 [lib]
 modules = [
     "src/constants.cyr",
@@ -83,4 +84,53 @@ modules = [
     "src/ik.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
+]
+
+# [lib.bio] (port plan D5, D17; M4 part 3): [lib] plus bioenergetics, which drives rasayan 2.0.1's energy model,
+# as dist/sharira-bio.cyr. Its consumer declares rasayan itself (`[deps.rasayan]`, tag 2.0.1, as sharira does behind
+# `[features] bioenergetics`), so rasayan's bundle comes ahead of this one; sharira's own suites include
+# lib/rasayan.cyr first. The bio structs' address helpers are their own file, which [lib] never takes. The bundle
+# names no rasayan type (`SharBioenergyState` is sharira's declaration of rasayan's state), so `cyrius distlib`
+# checks it alone and lists the nine `ry_*` names its consumer's rasayan supplies.
+[lib.bio]
+modules = [
+    "src/constants.cyr",
+    "src/crmath_data.cyr",
+    "src/crmath.cyr",
+    "src/crf32.cyr",
+    "src/mathx.cyr",
+    "src/str_debug_data.cyr",
+    "src/error.cyr",
+    "src/fmtf.cyr",
+    "src/logging.cyr",
+    "src/json.cyr",
+    "src/debug.cyr",
+    "src/owned.cyr",
+    "src/vecmath.cyr",
+    "src/skeleton_shared.cyr",
+    "src/skeleton.cyr",
+    "src/joint_shared.cyr",
+    "src/joint_data.cyr",
+    "src/joint.cyr",
+    "src/pose_shared.cyr",
+    "src/pose.cyr",
+    "src/preset.cyr",
+    "src/allometry_data.cyr",
+    "src/allometry.cyr",
+    "src/morphology_shared.cyr",
+    "src/morphology_data.cyr",
+    "src/morphology.cyr",
+    "src/kinematics.cyr",
+    "src/muscle_shared.cyr",
+    "src/muscle_data.cyr",
+    "src/muscle.cyr",
+    "src/fatigue_data.cyr",
+    "src/fatigue.cyr",
+    "src/body.cyr",
+    "src/ik.cyr",
+    "src/layout_shared_data.cyr",
+    "src/layout_data.cyr",
+    "src/bioenergetics_data.cyr",
+    "src/bioenergetics.cyr",
+    "src/layout_bio_data.cyr",
 ]

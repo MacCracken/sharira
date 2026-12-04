@@ -2090,3 +2090,108 @@ tier and the division is IEEE; the whole corpus writes in 2 min 50 s again.
 
 **The gates:** every step exits 0 in 812 s (load average 1–2), with the same parity line on all four runs
 (249,030 rows); coverage 484 of 484.
+
+## 33. M4 part 3: bioenergetics on rasayan 2.0.1, and M4 complete (2026-12-03)
+
+**What.** bioenergetics.rs in both tiers, in the new `[lib.bio]` bundle: `dist/sharira-bio.cyr` is `[lib]` plus
+`src/bioenergetics.cyr`, its generated data (`src/bioenergetics_data.cyr`) and its address helpers
+(`src/layout_bio_data.cyr`), and its consumer declares rasayan 2.0.1 ahead of it (`[deps.rasayan]`, D17).
+`SharMetabolicCoupling` is an f64 island: `energy`, then `body_mass_kg`, `fatigue_amplification` and
+`anaerobic_recovery_fraction`, all f64 in both tiers. The tick is where it meets the tier: fatigue's rates are the
+tier's floats, its dt is widened (`f64::from`), and the two multipliers are narrowed (`as f32`, the f64 tier's identity)
+before they scale fatigue's defaults.
+
+**Naming no rasayan type.** `cyrius distlib` compiles each bundle alone, prepending only the manifest's dependencies,
+and rasayan is optional, so a bundle that names `RyBioenergyState` does not compile there. With
+`--features bioenergetics` it does, but then the base bundle's sidecar loses ten of its eleven stdlib leaves (rasayan's
+bundle supplies them during the check). So `energy` is a `SharBioenergyState`, sharira's declaration of rasayan's state
+(the same four f64 fields in the same order), and `shar_metabolic_coupling_energy` hands its address to rasayan's
+`ry_*` functions untyped: a typed pointer of another struct is a compile error ("cannot pass 'e' to a parameter of a
+different struct type"), an untyped address is not. The suite checks the twin through rasayan's own functions: the
+same size, and a phosphocreatine, glycogen, threshold and MET written on either side read back on the other. A plain
+`cyrius distlib --all` now writes both bundles, each with the same eleven leaves, and lists the nine `ry_*` names a
+consumer's rasayan supplies.
+
+**The reference.** `scripts/oracle/ry_energy.py` transcribes the rasayan 1.2.0 functions the coupling calls
+(`energy.rs`'s `set_exertion`, `tick`, `energy_available`, `is_anaerobic`, `atp_demand_from_power`, `met_from_power`,
+`fatigue_rate_from_energy`, `recovery_rate_modifier`, over `guard.rs` and `integrate.rs`'s `activate` and its step
+factors), from rasayan's frozen text in its operation order: binary64 arithmetic, `exp_m1` correctly rounded (MPFR's
+`expm1`, which `mpfr_ref.py` gains). The three files are pinned by digest, and every `gen.py` run checks them against
+`../rasayan/rust-old/src/` when it is checked out ("verified" here; CI reports it unverified and needs no sibling).
+Across the rows the model's integrator takes the series 183,199 times and `exp_m1` 3,960 times. rasayan 2.0.1 gates
+the same functions at 0 ulp against the same accuracy, so the two agree by construction; these rows check that they
+do, through the coupling.
+
+**Rows**, class A, both tiers, all ok at 0 ulp on the first parity run (the corpus is 252,843):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `default`; `with_mass` (70, 1, 0.02, 5000, 0, −0, −70, NaN, ∞, the smallest subnormal) | 1 + 10 | 1 + 10 |
+| `atp_demand` over 14 edge powers (0, −0, negative, NaN, ±∞, subnormal, 1e308) and 20 drawn | 34 | 34 |
+| `met_from_activity` over nine masses (0, −1, NaN, ∞, 1e-300 among them) × 17 powers | 153 | 153 |
+| `tick` from drawn couplings (default, drawn reserves and exertion, corrupted energy states; masses, amplifications from 0.5 to 1e300 and NaN, fractions outside [0, 1]) and fatigue states, at powers and dt with NaN, ±∞, zero, negative and subnormal values | 1,500 | 1,500 |
+| `session`: the Rust tests' (a resting tick then 600 ticks at 500 W each followed by `update(0.9, 0.1)`; 600 at 300 W; the three no-ops; the anaerobic state after 100 one-minute ticks at 10 MET), a 30 s sprint at 60 Hz, two hours at 200 W in 0.1 s steps, five 30 s intervals, a 60 Hz minute at 85 kg, one-minute and one-hour steps, and 30 drawn sessions; the pools, MET and fatigue state at every recorded frame | 39 (8,568 values) | 39 (8,520 values) |
+| json: 25 written, 104 / 169 read (reordered, sequence, `energy` as a sequence, unknown members at both levels, a field missing outside and inside `energy`, a null, a string, `energy` a number, a short sequence, `[]`, `null`); a coupling with a non-finite field is written only | 129 | 194 |
+| debug: 8, both forms | 8 | 8 |
+
+**It bites.** Sixteen mutations, one at a time, replaying the whole corpus and both tiers' suites:
+
+| Mutation | Rows that fail | Suite assertions that fail (per tier) |
+|---|---|---|
+| an infinite or NaN dt not refused | 288 | 1 |
+| a non-finite power not refused | 188 | 4 |
+| dt in seconds, not minutes | 1,860 | 0 |
+| the fatigue product in f64, narrowed after (Rust narrows the multiplier first) | 143 | 0 |
+| the fatigue cap 0.2 | 242 | 0 |
+| no recovery floor | 423 | 0 |
+| recovery scaled by the fatigue multiplier | 1,480 | 2 |
+| the amplification as the anaerobic fraction | 807 | 1 |
+| ticked before the exertion is set | 1,177 | 0 |
+| the MET at 70 kg, whatever the mass | 1,594 | 1 |
+| the JSON without the amplification | 50 | 2 |
+| the reader takes the fraction as the amplification | 95 | 1 |
+| Debug nests `energy` at the wrong depth | 16 | 1 |
+| `with_mass` ignores the mass | 234 | 1 |
+| the event's `energy_avail` the MET | 0 | 1 |
+| Default's amplification the fraction's literal | 22 | 4 |
+
+**Logging across two libraries.** rasayan's `set_exertion` and `bioenergy_tick` and sharira's `bioenergetics tick` all
+gate on sakshi's one level, so one tick at TRACE emits three events in that order (the suite counts them). Rust's
+`SHARIRA_LOG=trace` gives the same three; Rust's `sharira=trace` would drop rasayan's two, which the port's
+process-wide level cannot (ADR 002 row 17, as built).
+
+**Tests.** `tests/bioenergetics.tcyr` (32 assertions per tier) ports bioenergetics.rs's 7 tests. 1.2.0's anaerobic test
+asserts only while the state is anaerobic, and after its resting tick it never is, so the port also asserts the
+default recovery rate there and adds a 900 W tick that is anaerobic and slows recovery, never below 0.0005/s. It covers
+the event, the twin's layout, `with_mass`, Default's text, a bit-for-bit round trip, `energy` in sequence form, a
+refusal that leaves `*out` as it was, and the alternate Debug. The ledger stands at 159 of 244.
+
+**Benches (Cyrius only: 1.2.0 has none for the coupling).** `metabolic_coupling_tick`, 300 W in 1/60 s steps, takes
+179 ns in the f32 tier and 180 ns in the f64 tier; with fatigue's update after each tick, 328 and 335 ns (minimum of
+three runs on a quiet machine, `fk_biped_20` alongside at 4.26 µs). The tick is arithmetic and calls: the MET,
+rasayan's exertion, guards and series step, the energy left and the two multipliers; at this step size no
+transcendental runs.
+
+**The static-data advisory.** The compiler warns once a program's static data passes 131,072 bytes. sharira's `[lib]`
+has 88,672 (68,410 of them vendored read-only tables: kimiya's and the str escape set), rasayan's bundle 61,520 (with
+its own copy of kimiya's exp and ln tables), and together 132,168 on x86_64 ELF, so the suites on rasayan's bundle
+print it: the bio suites (173,360), both layout tests (which now take `[lib.bio]`'s list to check `SharBioenergyState`
+and the coupling; 132,168) and the parity harness (134,688). The total depends on the target: aarch64 is 496 bytes
+lower and PE 1,520, which leaves the layout tests just under the line on PE, so the same suite prints it on ELF and
+not on PE. Nothing either library holds is a buffer that `alloc()` could replace. `scripts/gates.sh` therefore accepts
+the advisory by suite, not by count: each one must come from a suite or bench on rasayan's bundle (told by the
+section header or bench file that follows it), at most one per suite, so a `[lib]` suite that crossed the line would
+fail it (the fatigue suite, for one, has 125,760); the line is left out of the cross-target diff, and `[lib]`'s build
+stays free of it. The request to count only `.bss` (or report tables apart) is drafted for cyrius in
+`docs/development/issues/`, beside L1, whose shared correctly rounded tier would remove the duplicate tables.
+
+**Two gate fixes.** The first full run hung overnight in `cr_verify.py`'s PE step: when no wineserver is up, `wine`
+starts it and the prefix's services, which inherit the driver's stdout pipe and outlive the driver, so the pipe never
+reached EOF. Earlier runs had passed only because a wineserver was still alive from a previous step. The driver's
+output now goes to a file, with a 1,800 s timeout per run; from a cold start the PE step takes 37 s. The same run's
+audit showed a compiler warning in `tests/f64/kinematics.bcyr` (an f32 accumulator added to the integer sink, which
+the f64 tier compiles as integer arithmetic with an f64 operand), present since M2 and unseen because the bench step
+read no warnings; the bench sinks through a comparison now, and the bench step fails on a warning.
+
+**The gates:** every step exits 0 in 1,393 s under outside load (load average 12–16), with the same parity line on all
+four runs (252,843 rows); coverage 502 of 502.

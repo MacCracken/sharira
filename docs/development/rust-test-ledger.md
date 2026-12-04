@@ -7,12 +7,12 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 152 ported; 7 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 159 ported; 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
 | `src/allometry.rs` | 14 | 0 | 14 | 0 | 0 | — |
-| `src/bioenergetics.rs` | 7 | 0 | 0 | 0 | 0 | 7 (M4) |
+| `src/bioenergetics.rs` | 7 | 0 | 7 | 0 | 0 | — |
 | `src/biomechanics.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M5) |
 | `src/body.rs` | 10 | 0 | 10 | 0 | 0 | — |
 | `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
@@ -30,7 +30,7 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 2 | 0 | 0 | 4 (M5) |
-| **Total** | **242** | **2** | **152** | **0** | **0** | |
+| **Total** | **242** | **2** | **159** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -50,6 +50,13 @@
 | `src/allometry.rs` `stride_frequency_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `walking_speed_reasonable` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `zero_mass_returns_zero` | `tests/allometry.tcyr` `invalid_masses` |
+| `src/bioenergetics.rs` `test_atp_demand_scales_with_power` | `tests/bioenergetics.tcyr` `basics` |
+| `src/bioenergetics.rs` `test_default_metabolic_coupling` | `tests/bioenergetics.tcyr` `basics` |
+| `src/bioenergetics.rs` `test_energy_depletes_under_exertion` | `tests/bioenergetics.tcyr` `ticks` |
+| `src/bioenergetics.rs` `test_invalid_tick_is_noop` | `tests/bioenergetics.tcyr` `ticks` |
+| `src/bioenergetics.rs` `test_met_from_activity` | `tests/bioenergetics.tcyr` `basics` |
+| `src/bioenergetics.rs` `test_recovery_slowed_when_anaerobic` | `tests/bioenergetics.tcyr` `ticks` |
+| `src/bioenergetics.rs` `test_tick_modulates_fatigue_rates` | `tests/bioenergetics.tcyr` `ticks` |
 | `src/body.rs` `add_joint_and_muscle` | `tests/body.tcyr` `joints_and_muscles` |
 | `src/body.rs` `bone_positions_match_fk` | `tests/body.tcyr` `positions` |
 | `src/body.rs` `com_is_weighted_average` | `tests/body.tcyr` `positions` |

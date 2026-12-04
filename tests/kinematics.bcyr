@@ -138,7 +138,8 @@ fn bench_com(iters) {
         i = i + 1;
     }
     bench_batch_stop(bn, iters);
-    bench_sink = bench_sink + acc;
+    var z: f32 = f32_from(0.0);
+    if (acc != z) { bench_sink = bench_sink + 1; }
     bench_report(bn);
     shar_world_transforms_drop(&wt);
     shar_pose_drop(&p);
