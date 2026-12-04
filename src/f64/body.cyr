@@ -2,17 +2,14 @@
 # Do not edit: change the f32 source or the transform. Regenerate: python3 -I -B scripts/gen_f64.py .
 # body.cyr — the body: sharira 1.2.0's `body.rs` (M2c part 2), on the owned storage of src/owned.cyr (D8, ADR 007).
 #
-# **The record.** A `SharBody` holds Rust's fields in Rust's order: the skeleton and the pose (owned), the joints (an
-# owned array, their names in the body's own arena), then the cached world transforms and center of mass. Rust's
-# `Option`s are a presence flag beside storage the body keeps: invalidating clears the flag and keeps the storage, so
-# `update` recomputes into it and allocates nothing after its first call (D8). It is built into the caller's storage
-# and released with shar64_body_drop.
+# **The record.** A `SharBody` holds Rust's fields in Rust's order: the skeleton and the pose (owned), the joints and
+# the muscles (owned arrays, their names in the body's own arena, `names`), then the cached world transforms and center
+# of mass. Rust's `Option`s are a presence flag beside storage the body keeps: invalidating clears the flag and keeps
+# the storage, so `update` recomputes into it and allocates nothing after its first call (D8). It is built into the
+# caller's storage and released with shar64_body_drop.
 #
 # **Moves.** `Body::new(skeleton)` and `set_pose(pose)` take their argument by value in Rust. Here they move it: the
 # body takes the record and its storage, and the caller's record is left empty (dropping it again is harmless).
-#
-# **Muscles.** Rust's `Body.muscles` holds M4's `Muscle`. Until M4 ports it, a body has none: Debug writes
-# `muscles: []`, which is exact for every body that can exist before then, and `add_muscle` arrives with muscles.
 #
 # The `#[instrument]` span on `update` is not carried (D12). The f64 tier (`shar64_body_*`, `Shar64Body`) is generated
 # from this file by scripts/gen_f64.py.
@@ -21,7 +18,8 @@ struct Shar64Body {
     skeleton: Shar64Skeleton;
     pose: Shar64Pose;
     joints: SharArray;
-    joint_names: SharArena;
+    muscles: SharArray;
+    names: SharArena;
     has_transforms;
     transforms: Shar64WorldTransforms;
     has_center_of_mass;
@@ -39,8 +37,8 @@ fn _shar64_body_invalidate(b: *Shar64Body) {
 }
 
 # Builds a body from the skeleton into out, moving the skeleton in (the caller's record is left an empty skeleton): a
-# rest pose of as many slots as bones, no joints, nothing computed. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when the pose
-# can't be had, out then untouched and the skeleton still the caller's. Mirrors `Body::new`.
+# rest pose of as many slots as bones, no joints or muscles, nothing computed. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when
+# the pose can't be had, out then untouched and the skeleton still the caller's. Mirrors `Body::new`.
 fn shar64_body_new(out: *Shar64Body, skeleton: *Shar64Skeleton): Result {
     var c: Shar64Body;
     var t, e = shar64_pose_rest(_shar64_body_pose_at(&c), shar64_skeleton_bone_count(skeleton));
@@ -51,7 +49,8 @@ fn shar64_body_new(out: *Shar64Body, skeleton: *Shar64Skeleton): Result {
     skeleton.name = &_shar_empty_text;
     skeleton.name_len = 0;
     _shar_arr_init(_shar64_body_joints_at(&c), sizeof(Shar64Joint));
-    _shar_arena_init(_shar64_body_joint_names_at(&c));
+    _shar_arr_init(_shar64_body_muscles_at(&c), sizeof(Shar64Muscle));
+    _shar_arena_init(_shar64_body_names_at(&c));
     shar64_world_transforms_init(_shar64_body_transforms_at(&c));
     shar64_vec3_zero(_shar64_body_center_of_mass_at(&c));
     _shar64_body_invalidate(&c);
@@ -59,13 +58,14 @@ fn shar64_body_new(out: *Shar64Body, skeleton: *Shar64Skeleton): Result {
     return Ok(0);
 }
 
-# Frees everything the body owns (its skeleton, pose, joints and their names, its transforms' storage) and leaves it an
-# empty body, so it can be dropped again. Every pointer taken from it is stale.
+# Frees everything the body owns (its skeleton, pose, joints, muscles and their names, its transforms' storage) and
+# leaves it an empty body, so it can be dropped again. Every pointer taken from it is stale.
 fn shar64_body_drop(b: *Shar64Body) {
     shar64_skeleton_drop(_shar64_body_skeleton_at(b));
     shar64_pose_drop(_shar64_body_pose_at(b));
     _shar_arr_drop(_shar64_body_joints_at(b));
-    _shar_arena_drop(_shar64_body_joint_names_at(b));
+    _shar_arr_drop(_shar64_body_muscles_at(b));
+    _shar_arena_drop(_shar64_body_names_at(b));
     shar64_world_transforms_drop(_shar64_body_transforms_at(b));
     _shar64_body_invalidate(b);
     return 0;
@@ -79,7 +79,7 @@ fn _shar64_body_push_joint(b: *Shar64Body, joint: *Shar64Joint): i64 {
     memcpy(&rec, joint, sizeof(Shar64Joint));
     var joints: *SharArray = _shar64_body_joints_at(b);
     if (_shar_arr_reserve(joints, joints.len + 1) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
-    var p = _shar_arena_copy(_shar64_body_joint_names_at(b), rec.name, rec.name_len);
+    var p = _shar_arena_copy(_shar64_body_names_at(b), rec.name, rec.name_len);
     if (p == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
     rec.name = p;
     rec.parent_bone = _shar_bone_id_sat(rec.parent_bone);
@@ -87,7 +87,23 @@ fn _shar64_body_push_joint(b: *Shar64Body, joint: *Shar64Joint): i64 {
     return _shar_arr_push(joints, &rec);
 }
 
-# Builds a copy of the body into out (its own skeleton, pose, joints and cached values): Ok(0);
+# Appends a copy of the muscle (its name copied into the body's arena, its bone ids saturated into 0 … 65535) to the
+# body's muscles: SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with the muscles unchanged.
+#must_use
+fn _shar64_body_push_muscle(b: *Shar64Body, muscle: *Shar64Muscle): i64 {
+    var rec: Shar64Muscle;
+    memcpy(&rec, muscle, sizeof(Shar64Muscle));
+    var muscles: *SharArray = _shar64_body_muscles_at(b);
+    if (_shar_arr_reserve(muscles, muscles.len + 1) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
+    var p = _shar_arena_copy(_shar64_body_names_at(b), rec.name, rec.name_len);
+    if (p == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
+    rec.name = p;
+    rec.origin_bone = _shar_bone_id_sat(rec.origin_bone);
+    rec.insertion_bone = _shar_bone_id_sat(rec.insertion_bone);
+    return _shar_arr_push(muscles, &rec);
+}
+
+# Builds a copy of the body into out (its own skeleton, pose, joints, muscles and cached values): Ok(0);
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched and nothing kept. Mirrors the derived `Clone`.
 fn shar64_body_clone(out: *Shar64Body, b: *Shar64Body): Result {
     var c: Shar64Body;
@@ -99,7 +115,8 @@ fn shar64_body_clone(out: *Shar64Body, b: *Shar64Body): Result {
         return Err(e2);
     }
     _shar_arr_init(_shar64_body_joints_at(&c), sizeof(Shar64Joint));
-    _shar_arena_init(_shar64_body_joint_names_at(&c));
+    _shar_arr_init(_shar64_body_muscles_at(&c), sizeof(Shar64Muscle));
+    _shar_arena_init(_shar64_body_names_at(&c));
     shar64_world_transforms_init(_shar64_body_transforms_at(&c));
     _shar64_body_invalidate(&c);
     var ok = 1;
@@ -107,6 +124,12 @@ fn shar64_body_clone(out: *Shar64Body, b: *Shar64Body): Result {
     var i = 0;
     while (ok == 1 && i < joints.len) {
         if (_shar64_body_push_joint(&c, _shar64_joint_at(joints.data, i)) != SHAR_ERR_NONE) { ok = 0; }
+        i = i + 1;
+    }
+    var muscles: *SharArray = _shar64_body_muscles_at(b);
+    i = 0;
+    while (ok == 1 && i < muscles.len) {
+        if (_shar64_body_push_muscle(&c, _shar64_muscle_at(muscles.data, i)) != SHAR_ERR_NONE) { ok = 0; }
         i = i + 1;
     }
     if (ok == 1 && b.has_transforms == 1) {
@@ -124,7 +147,7 @@ fn shar64_body_clone(out: *Shar64Body, b: *Shar64Body): Result {
     return Ok(0);
 }
 
-# ── the pose and the joints ──
+# ── the pose, the joints and the muscles ──
 
 # Sets the body's pose, moving it in (the body's old pose is freed and the caller's record is left an empty pose), and
 # invalidates the cached values. Mirrors `Body::set_pose`.
@@ -177,6 +200,30 @@ fn shar64_body_joint_at(b: *Shar64Body, i): *Shar64Joint {
     var joints: *SharArray = _shar64_body_joints_at(b);
     if (i < 0 || i >= joints.len) { return 0; }
     return _shar64_joint_at(joints.data, i);
+}
+
+# Adds a copy of the muscle (its name copied into the body, its bone ids saturated): Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), the muscles unchanged. Every muscle pointer taken before is stale. Mirrors
+# `Body::add_muscle`.
+fn shar64_body_add_muscle(b: *Shar64Body, muscle: *Shar64Muscle): Result {
+    if (_shar64_body_push_muscle(b, muscle) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# The number of the body's muscles. Rust: `body.muscles.len()`.
+#must_use
+fn shar64_body_muscle_count(b: *Shar64Body): i64 {
+    var muscles: *SharArray = _shar64_body_muscles_at(b);
+    return muscles.len;
+}
+
+# The body's muscle i (0 ≤ i < count), to read or edit in place (its activation, say); 0 past the end. Rust:
+# `&mut body.muscles[i]`.
+#must_use
+fn shar64_body_muscle_at(b: *Shar64Body, i): *Shar64Muscle {
+    var muscles: *SharArray = _shar64_body_muscles_at(b);
+    if (i < 0 || i >= muscles.len) { return 0; }
+    return _shar64_muscle_at(muscles.data, i);
 }
 
 # ── world-space values ──
@@ -294,10 +341,12 @@ fn shar64_body_total_violation(b: *Shar64Body): f64 {
 # ── text: Rust's derived Debug (Body derives no serde) ──
 
 # Appends the derived Debug of the body at depth: `Body { skeleton: Skeleton { … }, pose: Pose { … }, joints: [Joint
-# { … }], muscles: [], transforms: None, center_of_mass: None }` (or `Some(WorldTransforms { … })` and `Some(Vec3(…))`
-# once updated); alternate, each field and item on its own lines. Returns its length. Rust: `format!("{:?}", body)`.
+# { … }], muscles: [Muscle { … }], transforms: None, center_of_mass: None }` (or `Some(WorldTransforms { … })` and
+# `Some(Vec3(…))` once updated); alternate, each field and item on its own lines. Returns its length. Rust:
+# `format!("{:?}", body)`.
 fn shar64_body_debug(sb, b: *Shar64Body, alt, depth): i64 {
     var joints: *SharArray = _shar64_body_joints_at(b);
+    var muscles: *SharArray = _shar64_body_muscles_at(b);
     var w = _shar_dbg_text(sb, "Body");
     w = w + _shar_dbg_field(sb, alt, depth, "skeleton", 1);
     w = w + shar64_skeleton_debug(sb, _shar64_body_skeleton_at(b), alt, depth + 1);
@@ -319,7 +368,17 @@ fn shar64_body_debug(sb, b: *Shar64Body, alt, depth): i64 {
     w = w + _shar_dbg_list_end(sb, alt, depth + 1, joints.len);
     w = w + _shar_dbg_next(sb, alt);
     w = w + _shar_dbg_field(sb, alt, depth, "muscles", 0);
-    w = w + _shar_sb_cstr(sb, "[]");
+    w = w + _shar_sb_byte(sb, 91);
+    i = 0;
+    while (i < muscles.len) {
+        var mfirst = 0;
+        if (i == 0) { mfirst = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, mfirst);
+        w = w + shar64_muscle_debug(sb, _shar64_muscle_at(muscles.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, muscles.len);
     w = w + _shar_dbg_next(sb, alt);
     w = w + _shar_dbg_field(sb, alt, depth, "transforms", 0);
     if (b.has_transforms == 0) {

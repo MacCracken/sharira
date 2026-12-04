@@ -7,14 +7,14 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 108 ported, 1 at a later part of their milestone; 50 at M4, 56 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 132 ported; 27 at M4, 56 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
 | `src/allometry.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/bioenergetics.rs` | 7 | 0 | 0 | 0 | 0 | 7 (M4) |
 | `src/biomechanics.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M5) |
-| `src/body.rs` | 10 | 0 | 9 | 0 | 1 | — |
+| `src/body.rs` | 10 | 0 | 10 | 0 | 0 | — |
 | `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
 | `src/fatigue.rs` | 19 | 1 | 0 | 0 | 0 | 20 (M4) |
@@ -25,18 +25,12 @@
 | `src/kinematics.rs` | 9 | 0 | 9 | 0 | 0 | — |
 | `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
 | `src/morphology.rs` | 11 | 0 | 11 | 0 | 0 | — |
-| `src/muscle.rs` | 22 | 0 | 0 | 0 | 0 | 22 (M4) |
+| `src/muscle.rs` | 22 | 0 | 22 | 0 | 0 | — |
 | `src/pose.rs` | 8 | 0 | 8 | 0 | 0 | — |
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
-| `tests/integration.rs` | 6 | 0 | 1 | 0 | 0 | 1 (M4), 4 (M5) |
-| **Total** | **242** | **2** | **108** | **0** | **1** | |
-
-## Due at a later part of their milestone
-
-| Rust test | Ported at |
-|---|---|
-| `src/body.rs` `add_joint_and_muscle` | M4 (muscle) |
+| `tests/integration.rs` | 6 | 0 | 2 | 0 | 0 | 4 (M5) |
+| **Total** | **242** | **2** | **132** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -56,6 +50,7 @@
 | `src/allometry.rs` `stride_frequency_decreases_with_mass` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `walking_speed_reasonable` | `tests/allometry.tcyr` `rates` |
 | `src/allometry.rs` `zero_mass_returns_zero` | `tests/allometry.tcyr` `invalid_masses` |
+| `src/body.rs` `add_joint_and_muscle` | `tests/body.tcyr` `joints_and_muscles` |
 | `src/body.rs` `bone_positions_match_fk` | `tests/body.tcyr` `positions` |
 | `src/body.rs` `com_is_weighted_average` | `tests/body.tcyr` `positions` |
 | `src/body.rs` `constrain_pose_clamps_violations` | `tests/body.tcyr` `constraints` |
@@ -123,6 +118,28 @@
 | `src/morphology.rs` `random_produces_variation` | `tests/morphology.tcyr` `randoms` |
 | `src/morphology.rs` `tall_increases_lengths` | `tests/morphology.tcyr` `builds` |
 | `src/morphology.rs` `zero_variance_is_identity` | `tests/morphology.tcyr` `randoms` |
+| `src/muscle.rs` `activation_clamps` | `tests/muscle.tcyr` `activation` |
+| `src/muscle.rs` `activation_dynamics_deactivation_slower` | `tests/muscle.tcyr` `activation` |
+| `src/muscle.rs` `activation_dynamics_reaches_excitation` | `tests/muscle.tcyr` `activation` |
+| `src/muscle.rs` `activation_dynamics_stable_large_dt` | `tests/muscle.tcyr` `activation` |
+| `src/muscle.rs` `active_force_decreases_when_stretched` | `tests/muscle.tcyr` `forces` |
+| `src/muscle.rs` `flexor_extensor_antagonist` | `tests/muscle.tcyr` `antagonists` |
+| `src/muscle.rs` `force_velocity_continuous_and_monotonic` | `tests/muscle.tcyr` `velocity` |
+| `src/muscle.rs` `force_velocity_lengthening_increases_force` | `tests/muscle.tcyr` `velocity` |
+| `src/muscle.rs` `force_velocity_never_negative` | `tests/muscle.tcyr` `velocity` |
+| `src/muscle.rs` `force_velocity_shortening_reduces_force` | `tests/muscle.tcyr` `velocity` |
+| `src/muscle.rs` `max_force_at_rest_length` | `tests/muscle.tcyr` `forces` |
+| `src/muscle.rs` `moment_arm_perpendicular` | `tests/muscle.tcyr` `geometry` |
+| `src/muscle.rs` `moment_arm_zero_when_aligned` | `tests/muscle.tcyr` `geometry` |
+| `src/muscle.rs` `nan_inputs_do_not_poison_state` | `tests/muscle.tcyr` `activation` |
+| `src/muscle.rs` `passive_tension_when_stretched` | `tests/muscle.tcyr` `forces` |
+| `src/muscle.rs` `pennation_reduces_force` | `tests/muscle.tcyr` `forces` |
+| `src/muscle.rs` `same_group_not_antagonist` | `tests/muscle.tcyr` `antagonists` |
+| `src/muscle.rs` `tendon_force_increases_with_stretch` | `tests/muscle.tcyr` `tendon` |
+| `src/muscle.rs` `tendon_force_linear_region_is_finite_and_continuous` | `tests/muscle.tcyr` `tendon` |
+| `src/muscle.rs` `tendon_force_slack` | `tests/muscle.tcyr` `tendon` |
+| `src/muscle.rs` `with_attachments_builder` | `tests/muscle.tcyr` `geometry` |
+| `src/muscle.rs` `zero_activation_no_force` | `tests/muscle.tcyr` `forces` |
 | `src/pose.rs` `auto_resize_on_set` | `tests/pose.tcyr` `joints` |
 | `src/pose.rs` `blend_endpoints` | `tests/pose.tcyr` `blending` |
 | `src/pose.rs` `blend_midpoint` | `tests/pose.tcyr` `blending` |
@@ -150,3 +167,4 @@
 | `src/skeleton.rs` `validate_accepts_well_formed` | `tests/skeleton.tcyr` `validation` |
 | `src/skeleton.rs` `validate_rejects_malformed` | `tests/skeleton.tcyr` `validation` |
 | `tests/integration.rs` `chain_to_root_traversal` | `tests/skeleton.tcyr` `integration_chain` |
+| `tests/integration.rs` `muscle_force_curve` | `tests/muscle.tcyr` `force_curve` |

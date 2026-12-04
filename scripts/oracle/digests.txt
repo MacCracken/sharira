@@ -1,18 +1,19 @@
 # sha256 of each generated golden file (D2: the corpus is not committed; gen.py --check requires these).
 # MPFR 4.2.2; regenerate after a reviewed change: python3 -I -B scripts/oracle/gen.py --digests .
 0c7f88044f5876bd67c222e211b85670d79f9ea44a1fad59181e4a39b04bb27f  tests/golden/allometry.tsv
-e279ff8bd315ab0f4a20de342c72bd44bb0ba13f05902895afbbe3f1e46f68fd  tests/golden/body.tsv
+db238bd08ba7a994852d8fb6b83383d53c51887277d3621a9cfc99e463166f2a  tests/golden/body.tsv
 99150c3e0837d7ad80bb8bee3edafef75bd5b62575d3822d6431a5c2d784dc5b  tests/golden/constants.tsv
-a155d349e96e346323bcd5d3dff9e9d10fea83cf832e6f89b64b556066c3c7f6  tests/golden/debug.tsv
+d6a14869e7653d0b2d40699f16f51486507c9ca02caa8bf0c347e8cd667a8763  tests/golden/debug.tsv
 8a87498fa71650de79d65bf4879abc75ff180ed536c65e0dc457c9f49a48d8f7  tests/golden/error.tsv
 d93f8b6fb29a11c9604f13ebba666f16575dbf342bbb93ca550e447374120209  tests/golden/ik.tsv
 117a43bafa457d91478561984b88d4d826b4c3f5cf564109b2cc689052024337  tests/golden/joint.tsv
-408f0d82fe862ffb82e13bc0c602320a66b91879df9e8fca37d38bb43a774a0e  tests/golden/json.tsv
+835b4268b0e0c874931de9f6b9b1df5e2c8bab40b61364c38e4608a3cf3a8543  tests/golden/json.tsv
 68dbb4a852be44a09d01e76913f9471a791eb797467fbbfdab525abb3fca9764  tests/golden/kinematics.tsv
 ea70adb47cb3235add4302164676ade3a554e3b1457607e11e96b7e23808b515  tests/golden/logging.tsv
 bc973d5dc7378a62c47987836bcadad6133ccfe5135f444cb97a5323976468e1  tests/golden/math.tsv
-85c518d09396af52dd725fd764d18d5b1e54f111b3a30d5922c8a603e4e22db3  tests/golden/modules.txt
+58fa1235a0c7a96d32a836924eb9c20687d42ce038b5cd4bc5a4248ca8d31e5c  tests/golden/modules.txt
 a6262a96cca2cf1356a2d43b6308735631a1512230f9b758979494ca0fcd1abb  tests/golden/morphology.tsv
+6bd1f4a0f22b1570b2f25ef74654152e3a71f259cf57fbba103475e4eddff505  tests/golden/muscle.tsv
 9ac730eaaf09af44bccc2aed05b1cb2ea7a715811a698387665a534f7ec1fa29  tests/golden/pose.tsv
 ea3d51c2483b5188bb5ef84e2c1f5bcc6b0f6dfdfdb3caf1bf30cf814b288662  tests/golden/preset.tsv
 006c4bd89a36a3ba714cb53ea59ef38f909bf08a65fac7f127bf39b1a6d3a001  tests/golden/skeleton.tsv

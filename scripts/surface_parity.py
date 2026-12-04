@@ -38,10 +38,10 @@ root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
-          "body", "ik"]
+          "body", "ik", "muscle"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "muscle": "M4", "fatigue": "M4", "bioenergetics": "M4",
+    "fatigue": "M4", "bioenergetics": "M4",
     "gait": "M5", "biomechanics": "M5",
     "bridge": "M6", "integration/soorat": "M6",
 }
@@ -71,6 +71,8 @@ TYPES = {
     "Body": ("SharBody", "body"),
     "IKChain": ("SharIKChain", "ik_chain"),
     "IKTarget": ("SharIKTarget", "ik_target"),
+    "MuscleGroup": ("SharMuscleGroup", "muscle_group"),
+    "Muscle": ("SharMuscle", "muscle"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.
@@ -94,8 +96,6 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
-    # Body.muscles holds M4's Muscle: add_muscle ports with muscles (port-parity.md §27).
-    "body::Body::add_muscle": "M4 (muscle)",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

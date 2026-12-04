@@ -410,11 +410,13 @@ MODULE_DATA = {
     "allometry": [("AllometricParams", "mammalian"), ("AllometricParams", "avian")],
     "morphology": [("BoneScale", "identity"), ("Morphology", "identity"), ("Morphology", "average"),
                    ("Morphology", "heavy"), ("Morphology", "lean"), ("Morphology", "tall"), ("Morphology", "compact")],
+    "muscle": [("Muscle", "new")],
 }
 # Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
 # too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
 MODULE_FIELDS = {
     "allometry": ["AllometricParams"],
+    "muscle": ["Muscle"],
 }
 FLOAT_LIT = re.compile(r"-?\d[\d_]*\.\d[\d_]*")
 
@@ -462,12 +464,15 @@ def flatten_value(src, path, v):
     """The data leaves of one field's value text, as (path, kind, value): a float literal ("f", its text); a
     `"text".into()` ("s", the text); an enum variant ("e", its index); `Some(x)` as x; a constructor call
     `T::c(a, b)` as each literal argument under its parameter's name; a struct literal `T { f: v, … }` as each field.
-    A field set from a parameter (`parent_bone: parent`) gives nothing, and so does `Vec::new()`. An arithmetic
-    expression of float literals (`1.15 * 1.15 * 1.15`) is ("x", its text)."""
+    A field set from a parameter (`parent_bone: parent`, `name.into()`, `rest_length * 0.5`: the code computes it) gives
+    nothing, and so do `Vec::new()` and glam's constants (`Vec3::ZERO`). An arithmetic expression of float literals
+    (`1.15 * 1.15 * 1.15`) is ("x", its text)."""
     v = " ".join(v.split())
     if FLOAT_LIT.fullmatch(v):
         return [(path, "f", v.replace("_", ""))]
-    if v == "Vec::new()":
+    if v == "Vec::new()" or re.fullmatch(r"[a-z_]\w*\.into\(\)", v) or re.fullmatch(r"(Vec2|Vec3|Vec4|Quat)::[A-Z_]+", v):
+        return []
+    if re.fullmatch(r"[a-z_]\w*(?: [*/+-] [-\d._]+)+", v):
         return []
     if re.fullmatch(r"[-\d._ ]+(?:[*/+-] [-\d._ ]+)+", v) and FLOAT_LIT.search(v):
         return [(path, "x", v)]
@@ -1547,6 +1552,7 @@ def json_rows():
     bp_json_rows(m)
     allometry_json_rows(m, Rng(0x616C6A73))  # "aljs"
     morphology_json_rows(m, Rng(0x6D6F6A73))  # "mojs"
+    muscle_json_rows(m, Rng(0x6D756A73))  # "mujs"
     return m
 
 
@@ -1740,6 +1746,7 @@ def debug_rows():
     kinematics_debug_rows(both, Rng(0x6B696462))  # "kidb"
     body_debug_rows(both, Rng(0x626F6462))  # "bodb"
     ik_debug_rows(both, Rng(0x696B6462))  # "ikdb"
+    muscle_debug_rows(both, Rng(0x6D756462))  # "mudb"
     return m
 
 
@@ -3907,11 +3914,13 @@ def kinematics_debug_rows(both, rng):
 # operations; a row gives what each one leaves observable.
 
 BODY_UPDATE, BODY_SET_POSE, BODY_SET_JOINT, BODY_ADD_JOINT, BODY_CONSTRAIN, BODY_VIOLATION, BODY_QUERY = range(1, 8)
+BODY_ADD_MUSCLE = 8  # M4 part 1
 
 
 def body_new(name, bones):
-    """`Body::new` (body.rs:34): a rest pose of the bone count's slots, no joints, nothing computed."""
-    return {"name": name, "bones": bones, "pose": [None] * len(bones), "joints": [], "wt": None, "com": None}
+    """`Body::new` (body.rs:34): a rest pose of the bone count's slots, no joints or muscles, nothing computed."""
+    return {"name": name, "bones": bones, "pose": [None] * len(bones), "joints": [], "muscles": [], "wt": None,
+            "com": None}
 
 
 def body_violation(T, P, b, j):
@@ -3934,6 +3943,11 @@ def body_step(T, P, b, op):
     elif k == BODY_ADD_JOINT:
         b["joints"].append(op[1])
         out.append(g.i(len(b["joints"])))
+    elif k == BODY_ADD_MUSCLE:
+        mu = list(op[1])
+        mu[2], mu[3] = max(0, min(65535, mu[2])), max(0, min(65535, mu[3]))
+        b["muscles"].append(mu)
+        out.append(g.i(len(b["muscles"])))
     elif k == BODY_CONSTRAIN:
         # `constrain_pose` (body.rs:118): each joint in order clamps its child's pose rotation when its violation
         # passes 1e-6 (a NaN does not), and any clamp invalidates.
@@ -3974,6 +3988,8 @@ def body_op_tokens(T, op):
         return [g.i(k), g.i(op[1])] + [T.tok(x) for x in op[2]]
     if k == BODY_ADD_JOINT:
         return [g.i(k)] + jt_joint_tokens(T, op[1])
+    if k == BODY_ADD_MUSCLE:
+        return [g.i(k)] + mu_tokens(T, op[1])
     if k == BODY_QUERY:
         return [g.i(k), g.i(op[1])]
     return [g.i(k)]
@@ -4052,7 +4068,48 @@ def body_rows():
                     ins += body_op_tokens(T, op)
                     outs += body_step(T, P, b, op)
                 m.row(f"Body{d}::script", "A", ins, outs)
+    body_muscle_rows(m, Rng(0x62646D75))  # "bdmu"
     return m
+
+
+def body_script_mu(T, rng, ops, k):
+    """ops with k muscles added at drawn places, the first with ids drawn past the BoneId range as well as inside it
+    (saturated on the way in)."""
+    ops = list(ops)
+    far = [-5, -1, 0, 65535, 65536, 70000]
+    for j in range(k):
+        mu = mu_draw(T, rng)
+        if j == 0:
+            mu[2], mu[3] = far[rng.int(0, 5)], far[rng.int(0, 5)]
+        ops.insert(rng.int(0, len(ops)), (BODY_ADD_MUSCLE, mu))
+    return ops
+
+
+def body_muscle_rows(m, rng):
+    """M4 part 1's body rows, both tiers (`Body::script` / `Body64::script`): body.rs's `add_joint_and_muscle` script
+    (a knee and a quad on the biped), and drawn scripts with muscles added among the other operations (each add's
+    output the muscle count, which nothing else changes)."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        name, bones = body_biped(T)
+        quad = mu_new(T, b"quad", 1, 2, 1, r(5000.0), r(0.3))
+        scripts = [[(BODY_ADD_JOINT, joint_preset(T, "human_knee", 1, 2)), (BODY_ADD_MUSCLE, quad)]]
+        skels = [body_biped(T), fk_chain(T, 5)] + [sk_random(T, rng, k % 5) for k in range(10)]
+        skels = [(n, bs) for n, bs in skels if len(bs) <= 30]
+        for sname, sbones in skels:
+            ops = body_script_mu(T, rng, body_script(T, P, rng, sbones, rng.int(3, 8)), rng.int(1, 4))
+            scripts.append((sname, sbones, ops))
+        for k, sc in enumerate(scripts):
+            sname, sbones, ops = (name, bones, sc) if k == 0 else sc
+            b = body_new(sname, sbones)
+            ins = sk_skeleton_tokens(T, sname, sbones) + [g.v(len(ops))]
+            outs = []
+            for op in ops:
+                ins += body_op_tokens(T, op)
+                outs += body_step(T, P, b, op)
+            m.row(f"Body{d}::script", "A", ins, outs)
 
 
 def body_debug_value(T, b):
@@ -4065,13 +4122,14 @@ def body_debug_value(T, b):
                                                                          [(kind, x) for x in b["com"]])])
     return ("struct", "Body", [("skeleton", skel), ("pose", pose_value(b["pose"], w)),
                                ("joints", ("list", [jt_joint_value(j, w) for j in b["joints"]])),
-                               ("muscles", ("list", [])), ("transforms", wt), ("center_of_mass", com)])
+                               ("muscles", ("list", [mu_value(x, w) for x in b["muscles"]])), ("transforms", wt),
+                               ("center_of_mass", com)])
 
 
 def body_debug_rows(both, rng):
-    """Body's derived Debug (M2c part 2), both tiers, after short scripts on body.rs's biped and small skeletons:
-    `Body { skeleton: …, pose: …, joints: […], muscles: [], transforms: None | Some(…), center_of_mass: … }`. Until M4
-    ports muscles, `muscles` is always `[]`, which is exact for every body that can exist."""
+    """Body's derived Debug (M2c part 2, muscles from M4 part 1), both tiers, after short scripts on body.rs's biped
+    and small skeletons: `Body { skeleton: …, pose: …, joints: […], muscles: […], transforms: None | Some(…),
+    center_of_mass: … }`."""
     for T in TIERS:
         P = gl.Prec(T.width)
         d = "" if T.width == 32 else "64"
@@ -4079,6 +4137,22 @@ def body_debug_rows(both, rng):
         for name, bones in skels:
             bones = [x for x in bones if x[0] < 6 and (x[2] is None or x[2] < 6)][:3]
             ops = [op for op in body_script(T, P, rng, bones, rng.int(1, 4)) if op[0] != BODY_SET_POSE]
+            b = body_new(name, bones)
+            for op in ops:
+                body_step(T, P, b, op)
+            if len(b["pose"]) > 6:
+                continue
+            both(f"Debug<Body{d}>", sk_skeleton_tokens(T, name, bones) + [g.v(len(ops))]
+                 + [t for op in ops for t in body_op_tokens(T, op)], body_debug_value(T, b))
+    # M4 part 1: bodies with muscles (on their own draws, after the rows above).
+    rng = Rng(0x62646D64)  # "bdmd"
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        for name, bones in [body_biped(T)] + [sk_random(T, rng, 0) for _ in range(3)]:
+            bones = [x for x in bones if x[0] < 6 and (x[2] is None or x[2] < 6)][:3]
+            ops = [op for op in body_script(T, P, rng, bones, rng.int(1, 3)) if op[0] != BODY_SET_POSE]
+            ops = body_script_mu(T, rng, ops, rng.int(1, 2))
             b = body_new(name, bones)
             for op in ops:
                 body_step(T, P, b, op)
@@ -4755,10 +4829,328 @@ def ik_debug_rows(both, rng):
                                          ("orientation", some(ori, q4)), ("pole_vector", some(pole, v3))]))
 
 
+# ── muscle (M4 part 1): rust-old/src/muscle.rs, transcribed ──
+# A muscle is a list in Muscle's field order: name, group, origin, insertion, max_force_n, rest_length, activation,
+# max_velocity, passive_strain, pennation_angle, origin_offset (3), insertion_offset (3), excitation, tau_activation,
+# tau_deactivation, tendon_slack_length, tendon_stiffness.
+
+MU_FIELDS = ["name", "group", "origin_bone", "insertion_bone", "max_force_n", "rest_length", "activation",
+             "max_velocity", "passive_strain", "pennation_angle", "origin_offset", "insertion_offset", "excitation",
+             "tau_activation", "tau_deactivation", "tendon_slack_length", "tendon_stiffness"]
+MU_ANTAGONISTS = {(0, 1), (1, 0), (2, 3), (3, 2)}   # (Flexor, Extensor), (Abductor, Adductor), both ways
+
+
+def mu_const(path, T):
+    """A constant of muscle.rs at the tier's width, as the generated constants hold it."""
+    for it, vals, _ in scalar_items():
+        if it["path"] == path:
+            return vals[T.width]
+    raise SystemExit(f"gen: no constant {path}")
+
+
+def mu_group_names():
+    body = rs.block(rs.module_src("muscle"), r"pub enum MuscleGroup\b[^{]*\{")
+    return re.findall(r"^\s*(\w+)\s*,", body[1:-1], re.M)
+
+
+def mu_new(T, name, origin, insertion, group, max_force, rest_length):
+    """`Muscle::new` (muscle.rs:46): the defaults from its literal (generated), the tendon's slack half the rest
+    length."""
+    d = {base.split("NEW_", 1)[1]: rs.decimal_to(val, T.width) for base, kind, val in preset_data("muscle", "Muscle", "new")
+         if kind == "f"}
+    sat = lambda x: max(0, min(65535, x))  # noqa: E731
+    return [name, group, sat(origin), sat(insertion), max_force, rest_length, d["ACTIVATION"], d["MAX_VELOCITY"],
+            d["PASSIVE_STRAIN"], d["PENNATION_ANGLE"], (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), d["EXCITATION"],
+            d["TAU_ACTIVATION"], d["TAU_DEACTIVATION"], T.rnd(rest_length * rs.decimal_to("0.5", T.width)),
+            d["TENDON_STIFFNESS"]]
+
+
+def mu_unit_clamp(x):
+    """muscle.rs's `unit_clamp`: NaN to 0, else clamped to [0, 1]."""
+    return 0.0 if x != x else rclamp(x, 0.0, 1.0)
+
+
+def mu_active_fl(T, x):
+    """`active_force_length`: exp(−(x − 1)² / 0.45), powi(2) one product."""
+    r = T.rnd
+    dd = r(x - 1.0)
+    return T.exp(r(-r(dd * dd) / rs.decimal_to("0.45", T.width)))
+
+
+def mu_passive_fl(T, x, strain):
+    """`passive_force_length`: 0 at or below rest length or for a non-positive strain; else
+    (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1)."""
+    r = T.rnd
+    if x <= 1.0 or strain <= 0.0:
+        return 0.0
+    k = 4.0
+    n = r(r(x - 1.0) / strain)
+    return r(r(T.exp(r(k * n)) - 1.0) / r(T.exp(k) - 1.0))
+
+
+def mu_fv(T, v, vmax):
+    """`force_velocity`: 1 for a NaN or non-positive max velocity or a NaN ratio; concentric (1 + v)/(1 − v/K) floored
+    at 0; eccentric 1 + (F_LEN − 1)·v/(v + C_ECC)."""
+    r = T.rnd
+    K = mu_const("muscle::force_velocity::K", T)
+    F_LEN = mu_const("muscle::force_velocity::F_LEN", T)
+    C = mu_const("muscle::force_velocity::C_ECC", T)
+    if vmax != vmax or vmax <= 0.0:
+        return 1.0
+    vn = r(v / vmax)
+    if vn != vn:
+        return 1.0
+    if vn <= 0.0:
+        return rmax(r(r(1.0 + vn) / r(1.0 - r(vn / K))), 0.0)
+    return r(1.0 + r(r(r(F_LEN - 1.0) * vn) / r(vn + C)))
+
+
+def mu_force_at(T, mu, length, velocity):
+    """`Muscle::force_at` (muscle.rs:147): 0 for a non-positive rest length; else
+    F_max · (activation · fl_active · fv + fl_passive) · cos(pennation), left to right."""
+    r = T.rnd
+    if mu[5] <= 0.0:
+        return 0.0
+    x = r(length / mu[5])
+    fla = mu_active_fl(T, x)
+    flp = mu_passive_fl(T, x, mu[8])
+    fv = mu_fv(T, velocity, mu[7])
+    pc = T.cos(mu[9])
+    return r(r(mu[4] * r(r(r(mu[6] * fla) * fv) + flp)) * pc)
+
+
+def mu_update_activation(T, mu, dt):
+    """`Muscle::update_activation` (muscle.rs:192), implicit Euler; returns the new activation."""
+    r = T.rnd
+    act, exc = mu[6], mu[12]
+    if dt != dt or dt <= 0.0:
+        return act
+    tau = mu[13] if exc > act else mu[14]
+    if tau != tau or tau <= 0.0:
+        return mu_unit_clamp(exc)
+    ratio = r(dt / tau)
+    return mu_unit_clamp(r(r(act + r(ratio * exc)) / r(1.0 + ratio)))
+
+
+def mu_tendon_force(T, mu, length):
+    """`Muscle::tendon_force` (muscle.rs:234): 0 when slack or degenerate; the exponential toe to 3.3% strain, then
+    the tangent line."""
+    r = T.rnd
+    eps0 = mu_const("muscle::tendon_force::EPS0", T)
+    slack = mu[15]
+    if slack != slack or slack <= 0.0 or length != length or length <= slack:
+        return 0.0
+    strain = r(r(length - slack) / slack)
+    k = mu[16]
+    norm = r(T.exp(r(k * eps0)) - 1.0)
+    if norm != norm or norm <= 0.0:
+        return 0.0
+    if strain <= eps0:
+        return r(r(mu[4] * r(T.exp(r(k * strain)) - 1.0)) / norm)
+    slope = r(r(k * T.exp(r(k * eps0))) / norm)
+    return r(mu[4] * r(1.0 + r(slope * r(strain - eps0))))
+
+
+def mu_moment_arm(P, joint, axis, origin, insertion):
+    """`Muscle::moment_arm` (muscle.rs:269): |(origin − joint) × dir(insertion − origin) · axis|."""
+    d = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, insertion, origin))
+    c = gl.vec3_cross(P, gl.vec3_sub(P, origin, joint), d)
+    return abs(gl.vec3_dot(P, c, axis))
+
+
+def mu_tokens(T, mu):
+    """A muscle as row tokens, its fields in order (each Vec3 as three floats)."""
+    out = [g.sb(mu[0]), g.i(mu[1]), g.i(mu[2]), g.i(mu[3])] + [T.tok(x) for x in mu[4:10]]
+    out += [T.tok(x) for x in mu[10]] + [T.tok(x) for x in mu[11]] + [T.tok(x) for x in mu[12:17]]
+    return out
+
+
+def mu_draw(T, rng):
+    """A muscle: Muscle::new's defaults, then fields drawn from a pool with zeros, negatives, NaN and ±∞."""
+    r = T.rnd
+    names = [b"biceps", b"quad", b"", "müscle".encode(), b'a "b"']
+    mu = mu_new(T, names[rng.int(0, 4)], rng.int(0, 9), rng.int(0, 9), rng.int(0, 5), r(rng.uniform(50, 3000)),
+                r(rng.uniform(0.05, 0.6)))
+    specials = [0.0, -1.0, NAN, INF, -0.0]
+    for k in (4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16):
+        if rng.int(0, 5) == 0:
+            mu[k] = specials[rng.int(0, 4)]
+        elif k in (6, 12):
+            mu[k] = r(rng.uniform(0, 1))
+        elif k == 9 and rng.int(0, 2) == 0:
+            mu[k] = r(rng.uniform(0, 0.6))
+    if rng.int(0, 2) == 0:
+        mu[10] = tuple(r(rng.uniform(-0.1, 0.1)) for _ in range(3))
+        mu[11] = tuple(r(rng.uniform(-0.1, 0.1)) for _ in range(3))
+    return mu
+
+
+def muscle_rows():
+    """muscle.rs (M4 part 1), both tiers (`Muscle::…` / `Muscle64::…`): new over names, groups, saturated ids and
+    every kind of force and rest length; force_at and current_force over length ratios across the force-length curves,
+    velocities across both force-velocity branches and past max velocity, with NaN and ±∞ anywhere; the activation
+    and excitation setters; update_activation sessions at many dt; the tendon over the toe and linear regions; moment
+    arms; antagonist pairs of every group (and none). Class A: exp and cos correctly rounded."""
+    m = g.Module("muscle")
+    rng = Rng(0x6D75736C)  # "musl"
+    n_groups = len(mu_group_names())
+    for a in range(-1, n_groups + 1):
+        for b in range(-1, n_groups + 1):
+            m.row("Muscle::is_antagonist", "A", [g.i(a), g.i(b)], [g.b((a, b) in MU_ANTAGONISTS)])
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        for nm, o, ins, grp, mf, rl in [(b"biceps", 0, 1, 0, 300.0, 0.3), (b"quad", 1, 2, 1, 5000.0, 0.3),
+                                        (b"", 70000, -1, 5, 0.0, -0.1), (b"x", 3, 3, 2, NAN, NAN), (b"y", 0, 0, 3, INF, 0.0)]:
+            mu = mu_new(T, nm, o, ins, grp, r(mf), r(rl))
+            m.row(f"Muscle{d}::new", "A", [g.sb(nm), g.i(o), g.i(ins), g.i(grp), T.tok(r(mf)), T.tok(r(rl))],
+                  mu_tokens(T, mu))
+        ratios = [0.0, 0.5, 0.8, 1.0, 1.2, 1.5, 1.6, 2.0, 3.0, -0.5, NAN, INF]
+        vels = [-20.0, -10.0, -5.0, -1.0, -0.0, 0.0, 0.5, 2.0, 10.0, 40.0, NAN, INF, -INF]
+        for k in range(40):
+            mu = mu_draw(T, rng)
+            rl = mu[5] if mu[5] == mu[5] and mu[5] > 0 else 0.3
+            for _ in range(15):
+                x = ratios[rng.int(0, len(ratios) - 1)] if rng.int(0, 2) else rng.uniform(0, 2.5)
+                length = r(x * rl) if x == x and abs(x) != INF else x
+                v = vels[rng.int(0, len(vels) - 1)] if rng.int(0, 2) else r(rng.uniform(-12, 12))
+                m.row(f"Muscle{d}::force_at", "A", mu_tokens(T, mu) + [T.tok(length), T.tok(r(v))],
+                      [T.tok(mu_force_at(T, mu, length, r(v)))])
+            length = r(rng.uniform(0, 2) * rl)
+            m.row(f"Muscle{d}::current_force", "A", mu_tokens(T, mu) + [T.tok(length)],
+                  [T.tok(mu_force_at(T, mu, length, 0.0))])
+            for level in [r(rng.uniform(-0.5, 1.5)), NAN, INF, -0.0]:
+                m.row(f"Muscle{d}::set_activation", "A", mu_tokens(T, mu) + [T.tok(level)],
+                      [T.tok(mu_unit_clamp(level))])
+                m.row(f"Muscle{d}::set_excitation", "A", mu_tokens(T, mu) + [T.tok(level)],
+                      [T.tok(mu_unit_clamp(level))])
+            # An activation session: steps of dt with the excitation held; every step's activation.
+            dt = [r(0.001), r(0.01), r(0.1), r(1.0), r(100.0), 0.0, r(-0.01), NAN, INF][rng.int(0, 8)]
+            steps = [1, 5, 20][rng.int(0, 2)]
+            st = list(mu)
+            out = []
+            for _ in range(steps):
+                st[6] = mu_update_activation(T, st, dt)
+                out.append(T.tok(st[6]))
+            m.row(f"Muscle{d}::update_activation", "A", mu_tokens(T, mu) + [T.tok(dt), g.i(steps)], out)
+            slack = mu[15]
+            base = slack if slack == slack and slack > 0 else r(0.15)
+            for f in [0.5, 1.0, 1.01, 1.02, 1.033, 1.034, 1.05, 1.5, 10.0]:
+                length = r(base * f)
+                m.row(f"Muscle{d}::tendon_force", "A", mu_tokens(T, mu) + [T.tok(length)],
+                      [T.tok(mu_tendon_force(T, mu, length))])
+            m.row(f"Muscle{d}::tendon_force", "A", mu_tokens(T, mu) + [T.tok(NAN)], [T.tok(mu_tendon_force(T, mu, NAN))])
+            o3, i3 = tuple(r(rng.uniform(-1, 1)) for _ in range(3)), tuple(r(rng.uniform(-1, 1)) for _ in range(3))
+            mu2 = list(mu)
+            mu2[10], mu2[11] = o3, i3
+            m.row(f"Muscle{d}::with_attachments", "A", mu_tokens(T, mu) + [T.tok(x) for x in o3 + i3], mu_tokens(T, mu2))
+        for _ in range(200):
+            vs = [tuple(r(rng.uniform(-1, 1)) for _ in range(3)) for _ in range(4)]
+            k = rng.int(0, 5)
+            if k == 0:
+                vs[3] = vs[2]
+            elif k == 1:
+                vs[1] = gl.vec3_normalize(P, gl.vec3_sub(P, vs[3], vs[2]))
+            elif k == 2:
+                vs[0] = (NAN, 0.0, 0.0)
+            if k != 1:
+                vs[1] = gl.vec3_normalize(P, vs[1])
+            m.row(f"Muscle{d}::moment_arm", "A", [T.tok(x) for v in vs for x in v],
+                  [T.tok(mu_moment_arm(P, *vs))])
+    return m
+
+
+def mu_json_text(mu, width):
+    f = rs.json_float
+    names = mu_group_names()
+    parts = [("name", json_str(rs.from_utf8_lossy(mu[0]))), ("group", f'"{names[mu[1]]}"'), ("origin_bone", str(mu[2])),
+             ("insertion_bone", str(mu[3]))]
+    parts += [(MU_FIELDS[k], f(mu[k], width)) for k in range(4, 10)]
+    parts += [(MU_FIELDS[k], "[" + ",".join(f(x, width) for x in mu[k]) + "]") for k in (10, 11)]
+    parts += [(MU_FIELDS[k], f(mu[k], width)) for k in range(12, 17)]
+    return parts
+
+
+def json_node_muscle(v, width):
+    """A Muscle from a node (serde derive's rules), or None: its name a UTF-8 string, its group a unit variant, its
+    bones u16s, its offsets glam arrays, the rest floats."""
+    nodes = serde_struct(v, MU_FIELDS)
+    if nodes is None:
+        return None
+    name = nodes[0].encode("utf-8") if isinstance(nodes[0], str) and is_utf8_text(nodes[0]) else None
+    grp = serde_unit(nodes[1], mu_group_names())
+    o, i = json_node_uint(nodes[2], 65535), json_node_uint(nodes[3], 65535)
+    floats = [json_node_float(nodes[k], width) for k in (4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16)]
+    offs = [json_node_floats(nodes[k], 3, width) for k in (10, 11)]
+    if name is None or grp is None or o is None or i is None or None in floats or None in offs:
+        return None
+    return [name, grp, o, i] + floats[:6] + offs + floats[6:]
+
+
+def muscle_json_rows(m, rng):
+    """MuscleGroup's JSON (shared) and Muscle's in both tiers (`json::Muscle::…` / `json::Muscle64::…`): the writer,
+    and the reader on each text written, reordered, as a sequence, with an unknown member, and refused (a missing or
+    null field, an unknown group, an id past u16, a short offset)."""
+    names = mu_group_names()
+    for k, nm in enumerate(names):
+        m.row("json::MuscleGroup::to_json", "A", [g.i(k)], [g.s(f'"{nm}"')])
+    docs = [f'"{nm}"'.encode() for nm in names] + [f'{{"{nm}":null}}'.encode() for nm in names]
+    docs += [b'"flexor"', b'"Bicep"', b"2", b"null", b'{"Rotator":1}', b"[]", b'""']
+    for doc in docs:
+        v = json_read_node(doc, lambda node, w: serde_unit(node, names), 32)
+        m.row("json::MuscleGroup::from_json", "A", [g.sb(doc)], [g.err("Deserialize") if v is None else g.i(v)])
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        for _ in range(30):
+            mu = mu_draw(T, rng)
+            parts = mu_json_text(mu, w)
+
+            def obj(ps):
+                return "{" + ",".join(f'"{k}":{v}' for k, v in ps) + "}"
+            text = obj(parts)
+            m.row(f"json::Muscle{d}::to_json", "A", mu_tokens(T, mu), [g.s(text)])
+            docs = [text, obj(parts[::-1]), "[" + ",".join(v for _, v in parts) + "]",
+                    obj(parts[:2] + [("x", "[1,{}]")] + parts[2:]), obj(parts[1:]),
+                    obj(parts[:1] + [("group", '"Biceps"')] + parts[2:]),
+                    obj(parts[:2] + [("origin_bone", "65536")] + parts[3:]),
+                    obj(parts[:10] + [("origin_offset", "[1,2]")] + parts[11:]),
+                    obj(parts[:12] + [("excitation", "null")] + parts[13:])]
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_muscle, w)
+                m.row(f"json::Muscle{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else mu_tokens(T, rr))
+
+
+def mu_value(mu, width):
+    kind = "f32" if width == 32 else "f64"
+    v3 = glam_name("Vec3", width)
+    names = mu_group_names()
+    fields = [("name", ("str", rs.from_utf8_lossy(mu[0]))), ("group", ("unit", names[mu[1]])),
+              ("origin_bone", ("tuple", "BoneId", [("int", mu[2])])), ("insertion_bone", ("tuple", "BoneId", [("int", mu[3])]))]
+    fields += [(MU_FIELDS[k], (kind, mu[k])) for k in range(4, 10)]
+    fields += [(MU_FIELDS[k], ("tuple", v3, [(kind, x) for x in mu[k]])) for k in (10, 11)]
+    fields += [(MU_FIELDS[k], (kind, mu[k])) for k in range(12, 17)]
+    return ("struct", "Muscle", fields)
+
+
+def muscle_debug_rows(both, rng):
+    """MuscleGroup's Debug names (shared) and Muscle's derived Debug in both tiers."""
+    for k, nm in enumerate(mu_group_names()):
+        both("Debug<MuscleGroup>", [g.i(k)], ("unit", nm))
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        for _ in range(8):
+            mu = mu_draw(T, rng)
+            both(f"Debug<Muscle{d}>", mu_tokens(T, mu), mu_value(mu, T.width))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
-           ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows)]
+           ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
+           ("muscle", muscle_rows)]
 
 
 def outputs():

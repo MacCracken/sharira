@@ -46,8 +46,25 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M3 part 1: the IK chain, the target, the chain geometry; the work-table pool | done 2026-12-03 |
 | M3 part 2: the two-bone solver, `ik_two_bone` | done 2026-12-03 |
 | M3 part 3: FABRIK, the two FABRIK twins | done 2026-12-03: **M3 complete** |
-| M4: muscle and energy (muscle, fatigue, bioenergetics; Body's muscles) | next |
+| M4 part 1: muscle (the Hill model, activation, the tendon, the text); Body's muscles | done 2026-12-03 |
+| M4 part 2: fatigue (the two-regime update, endurance, the doc test) | next |
+| M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | — |
 | M5–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M4 part 1, 2026-12-03** (`port-parity.md` §31):
+- **The muscle:** `SharMuscle` and `MuscleGroup` (shared), muscle.rs's Hill model in its operation order (the active
+  and passive force-length curves, Hill's force-velocity hyperbola and the eccentric branch, cos of pennation), the
+  activation setters (with `activation set` at TRACE) and implicit-Euler dynamics, Zajac's tendon, moment arms,
+  antagonists, `with_attachments`, JSON and Debug, both tiers.
+- **Body's muscles:** `shar_body_add_muscle`, `muscle_count`, `muscle_at`; names copied into the body's arena (now
+  `names`, shared with the joints), ids saturated; clone, drop and Debug carry them. Both ledgers' LATER lists are empty.
+- **Rows:** 4,035, all ok at 0 ulp on the first run (the corpus is 241,580); seventeen mutations fail 1 to 444 rows
+  each. muscle.rs's 22 tests, body.rs's `add_joint_and_muscle` and integration.rs's `muscle_force_curve` are ported
+  (132 of 244); `tests/muscle.tcyr` 79 and `tests/body.tcyr` 45 assertions per tier. Surface parity 25 of 25.
+- **Benches:** `muscle_current_force` 134 ns, `muscle_force_at_with_velocity` 131 ns, `muscle_activation_update` 22 ns
+  (f64: 101, 98, 23 ns), against Rust's 8, 6 and 12 ns.
+- **Tooling:** `gen_f64.py` refuses an `# f32` return marker on a wrapped signature.
+- **Gates:** every step exits 0 in 795 s under outside load (load average 4.5–5; coverage 464 of 464).
 
 **M3 part 3, 2026-12-03** (`port-parity.md` §30), **M3 complete**:
 - **FABRIK:** `shar_solve_fabrik`, 1.2.0's line by line (the reach with its tolerance floor, the passes, an orientation
@@ -508,19 +525,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** the shared math layer (`src/constants.cyr`, `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`,
-  `mathx.cyr`), `error.rs` (`src/error.cyr`, with rustc's str escape set `src/str_debug_data.cyr`) and `logging.rs`
-  (`src/logging.cyr`) in `[lib]`.
+- **Cyrius port:** `[lib]` lists 34 files: the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
+  `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the
+  vector layer (`vecmath`), and the ported modules with their shared and generated files: skeleton, joint, pose,
+  preset, allometry, morphology, kinematics, muscle, body, ik, and the layout helpers. `src/f64/` holds the f64 tier's
+  10 generated modules and its layout helpers.
 
 ## Tests
 
-The smoke suite has 2 assertions, `tests/error.tcyr` 73, `tests/logging.tcyr` 95, `tests/json.tcyr` 135, `tests/debug.tcyr` 34, the layout test 5,
-and the parity harness replays 87,390 golden rows; the fuzz harness runs 50,000 inputs. The Rust test ledger
-(`docs/development/rust-test-ledger.md`, generated) stands at 3 of 244 (236 unit, 6 integration, 2 doc): M1a's three.
+`cyrius test` runs 29 suites, warning-free: 18 in `tests/` (the parity harness among them) and their 11 transformed
+twins in `tests/f64/`. The parity harness replays 241,580 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the
+fuzz harness runs 50,000 inputs. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 132
+of 244 (242 unit and integration, 2 doc), with nothing due left unported.
 
 ## Dependencies
 
-- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, result, sakshi, log, bayan, freelist.
+- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, result, sakshi, log, bayan, freelist, atomic.
 - **optional**: rasayan 2.0.1 (`[deps.rasayan]`, `bioenergetics`).
 - **test stdlib**: assert, bench, overflow.
 
@@ -534,8 +554,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M4: muscle and energy (the plan's M4 row): muscle.rs's Hill model (force-length, force-velocity, the tendon,
-pennation) and activation dynamics; fatigue.rs's Xia & Frey-Law two-regime update and closed-form endurance;
-bioenergetics.rs's `MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`); and Body's `muscles` with `add_muscle` and the
-`add_joint_and_muscle` test listed for M4 at M2c. Both tiers, with the modules' 48 tests and the doc test, and the five
-bench twins. It starts with the plan's split into parts.
+M4 part 2: fatigue.rs (the plan's M4 row): the Xia & Frey-Law two-regime update and the closed-form endurance, with
+fatigue sessions at several `dt` (class T), its 19 tests and its doc test (`doc FatigueState::update`), and the
+`fatigue_update` and `fatigue_time_to_exhaustion` twins, both tiers. Then part 3: bioenergetics.rs's
+`MetabolicCoupling` on rasayan 2.0.1 (`[lib.bio]`) and its 7 tests.

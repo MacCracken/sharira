@@ -1,0 +1,540 @@
+# sharira — src/muscle.cyr: the Hill muscle (M4 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/muscle.tsv pins Muscle::new, the force over both force-length curves and both force-velocity branches,
+# the activation setters and dynamics, the tendon's toe and linear regions, moment arms and the antagonist pairs, in
+# both tiers with NaN and ±∞ anywhere; json.tsv and debug.tsv pin the text. This suite ports muscle.rs's 22 tests and
+# covers what the rows can't: the `activation set` event, a name buffer too small, a group that is no member, and the
+# private curves 1.2.0's tests call. body.rs's `add_joint_and_muscle` is in tests/body.tcyr. Comments here name no
+# precision: every test holds in both tiers.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# muscle.rs's test_muscle: biceps, bone 0 to bone 1, a flexor of 300 N with a rest length of 0.3 m.
+fn test_muscle(m: *SharMuscle) {
+    shar_muscle_new(m, "biceps", 6, 0, 1, SHAR_MUSCLE_GROUP_FLEXOR, f32_from(300.0), f32_from(0.3));
+    return 0;
+}
+
+# |a − b| / s.
+fn rel(a: f32, b: f32, s: f32) {
+    var d: f32 = a - b;
+    var ad: f32 = _shar_abs(d);
+    var r: f32 = ad / s;
+    return r;
+}
+
+# rust src/muscle.rs: zero_activation_no_force, max_force_at_rest_length, active_force_decreases_when_stretched
+# rust src/muscle.rs: passive_tension_when_stretched, pennation_reduces_force
+fn forces() {
+    test_group("muscle: the force-length curves and pennation");
+    var m: SharMuscle;
+    test_muscle(&m);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var rest: f32 = f32_from(0.3);
+    var f0: f32 = shar_muscle_current_force(&m, rest);
+    assert(f0 == zero, "no activation, no force at rest length");
+    m.activation = one;
+    var f1: f32 = shar_muscle_current_force(&m, rest);
+    var e1: f32 = rel(f1, f32_from(300.0), one);
+    assert(e1 < one, "max force at rest length");
+    var at_rest: f32 = _shar_muscle_active_fl(one);
+    var stretched: f32 = _shar_muscle_active_fl(f32_from(1.5));
+    assert(stretched < at_rest, "the active curve falls when stretched");
+    m.activation = zero;
+    var p0: f32 = shar_muscle_current_force(&m, rest);
+    var p1: f32 = shar_muscle_current_force(&m, f32_from(0.48));
+    assert(p0 == zero, "no passive force at rest length");
+    assert(p1 > zero, "passive tension engages past it");
+    var below: f32 = _shar_muscle_passive_fl(f32_from(0.9), f32_from(0.6));
+    var slack: f32 = _shar_muscle_passive_fl(f32_from(1.5), zero);
+    assert(below == zero && slack == zero, "none below rest length or for a non-positive strain");
+    m.activation = one;
+    var flat: f32 = shar_muscle_current_force(&m, rest);
+    m.pennation_angle = f32_from(0.5);
+    var pennate: f32 = shar_muscle_current_force(&m, rest);
+    assert(pennate < flat, "pennation reduces the force");
+    m.rest_length = zero;
+    var none: f32 = shar_muscle_force_at(&m, rest, zero);
+    assert(none == zero, "a zero rest length gives no force");
+    return 0;
+}
+
+# rust src/muscle.rs: force_velocity_shortening_reduces_force, force_velocity_lengthening_increases_force
+# rust src/muscle.rs: force_velocity_never_negative, force_velocity_continuous_and_monotonic
+fn velocity() {
+    test_group("muscle: force-velocity");
+    var m: SharMuscle;
+    test_muscle(&m);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var rest: f32 = f32_from(0.3);
+    m.activation = one;
+    var iso: f32 = shar_muscle_force_at(&m, rest, zero);
+    var short: f32 = shar_muscle_force_at(&m, rest, f32_from(-5.0));
+    var lengthening: f32 = shar_muscle_force_at(&m, rest, f32_from(2.0));
+    assert(short < iso, "shortening reduces the force");
+    assert(lengthening > iso, "lengthening increases it");
+    var inf: f32 = one / zero;
+    var ninf: f32 = -inf;
+    var f10: f32 = shar_muscle_force_at(&m, rest, f32_from(-10.0));
+    var f15: f32 = shar_muscle_force_at(&m, rest, f32_from(-15.0));
+    var f100: f32 = shar_muscle_force_at(&m, rest, f32_from(-100.0));
+    var finf: f32 = shar_muscle_force_at(&m, rest, ninf);
+    assert(f10 >= zero && f15 >= zero && f100 >= zero && finf >= zero, "never a pushing force, even past max velocity");
+    var a10: f32 = _shar_abs(f10);
+    assert(a10 < f32_from(0.001), "zero force at max velocity");
+    var ten: f32 = f32_from(10.0);
+    var tol: f32 = f32_from(0.001);
+    var below: f32 = _shar_muscle_force_velocity(f32_from(-0.0001), ten);
+    var above: f32 = _shar_muscle_force_velocity(f32_from(0.0001), ten);
+    var eb: f32 = rel(below, one, one);
+    var ea: f32 = rel(above, one, one);
+    assert(eb < tol && ea < tol, "continuous through isometric");
+    var h: f32 = f32_from(0.001);
+    var mh: f32 = -h;
+    var fz: f32 = _shar_muscle_force_velocity(zero, ten);
+    var fm: f32 = _shar_muscle_force_velocity(mh, ten);
+    var fp: f32 = _shar_muscle_force_velocity(h, ten);
+    var dc: f32 = fz - fm;
+    var conc: f32 = dc / h;
+    var de: f32 = fp - fz;
+    var ecc: f32 = de / h;
+    var ratio: f32 = ecc / conc;
+    var er: f32 = rel(ratio, f32_from(2.0), one);
+    assert(er < f32_from(0.1), "the eccentric slope twice the concentric one at isometric (Katz)");
+    var v: f32 = f32_from(-10.0);
+    var prev: f32 = _shar_muscle_force_velocity(v, ten);
+    var step: f32 = f32_from(0.05);
+    var top: f32 = f32_from(50.0);
+    var cap: f32 = f32_from(1.4);
+    var slack: f32 = f32_from(0.000001);
+    var bad = 0;
+    while (v <= top) {
+        var f: f32 = _shar_muscle_force_velocity(v, ten);
+        var lo: f32 = prev - slack;
+        if (f < lo || f >= cap) { bad = bad + 1; }
+        prev = f;
+        v = v + step;
+    }
+    assert_eq(bad, 0, "monotonic from −10 to 50 lengths/s, and below F_len");
+    var degenerate: f32 = _shar_muscle_force_velocity(one, zero);
+    var nan: f32 = zero / zero;
+    var nanv: f32 = _shar_muscle_force_velocity(nan, ten);
+    assert(degenerate == one && nanv == one, "a zero max velocity or a NaN velocity falls back to isometric");
+    return 0;
+}
+
+# rust src/muscle.rs: flexor_extensor_antagonist, same_group_not_antagonist
+fn antagonists() {
+    test_group("muscle: antagonists");
+    var flexor: SharMuscle;
+    var extensor: SharMuscle;
+    test_muscle(&flexor);
+    test_muscle(&extensor);
+    extensor.group = SHAR_MUSCLE_GROUP_EXTENSOR;
+    assert_eq(shar_muscle_is_antagonist(&flexor, &extensor), 1, "a flexor opposes an extensor");
+    assert_eq(shar_muscle_is_antagonist(&extensor, &flexor), 1, "and the other way round");
+    var m2: SharMuscle;
+    test_muscle(&m2);
+    assert_eq(shar_muscle_is_antagonist(&flexor, &m2), 0, "two flexors don't");
+    flexor.group = SHAR_MUSCLE_GROUP_ABDUCTOR;
+    extensor.group = SHAR_MUSCLE_GROUP_ADDUCTOR;
+    assert_eq(shar_muscle_is_antagonist(&flexor, &extensor), 1, "an abductor opposes an adductor");
+    flexor.group = SHAR_MUSCLE_GROUP_ROTATOR;
+    extensor.group = SHAR_MUSCLE_GROUP_SPHINCTER;
+    assert_eq(shar_muscle_is_antagonist(&flexor, &extensor), 0, "a rotator and a sphincter oppose nothing");
+    return 0;
+}
+
+# rust src/muscle.rs: activation_clamps, activation_dynamics_reaches_excitation
+# rust src/muscle.rs: activation_dynamics_deactivation_slower, activation_dynamics_stable_large_dt
+# rust src/muscle.rs: nan_inputs_do_not_poison_state
+fn activation() {
+    test_group("muscle: activation");
+    var m: SharMuscle;
+    test_muscle(&m);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    shar_muscle_set_activation(&m, f32_from(1.5));
+    var a1: f32 = m.activation;
+    assert(a1 == one, "clamped to 1");
+    shar_muscle_set_activation(&m, f32_from(-0.5));
+    var a0: f32 = m.activation;
+    assert(a0 == zero, "clamped to 0");
+    test_muscle(&m);
+    shar_muscle_set_excitation(&m, one);
+    var ms: f32 = f32_from(0.001);
+    var i = 0;
+    while (i < 200) {
+        shar_muscle_update_activation(&m, ms);
+        i = i + 1;
+    }
+    var reached: f32 = m.activation;
+    var er: f32 = rel(reached, one, one);
+    assert(er < f32_from(0.01), "activation reaches the excitation in 200 ms");
+    test_muscle(&m);
+    m.activation = one;
+    shar_muscle_set_excitation(&m, zero);
+    shar_muscle_update_activation(&m, f32_from(0.015));
+    var after: f32 = m.activation;
+    assert(after > f32_from(0.5), "deactivation is slow (τ = 50 ms)");
+    test_muscle(&m);
+    shar_muscle_set_excitation(&m, one);
+    shar_muscle_update_activation(&m, f32_from(100.0));
+    var big: f32 = m.activation;
+    assert(big >= zero && big <= one, "implicit Euler is stable at any dt");
+    test_muscle(&m);
+    var nan: f32 = zero / zero;
+    shar_muscle_set_activation(&m, nan);
+    var na: f32 = m.activation;
+    assert(na == zero, "a NaN activation is read as 0");
+    shar_muscle_set_excitation(&m, nan);
+    var ne: f32 = m.excitation;
+    assert(ne == zero, "a NaN excitation too");
+    shar_muscle_set_excitation(&m, one);
+    shar_muscle_update_activation(&m, nan);
+    var still: f32 = m.activation;
+    assert(still == zero, "a NaN dt is a no-op");
+    shar_muscle_update_activation(&m, f32_from(0.01));
+    var moved: f32 = m.activation;
+    var dm: f32 = moved - moved;
+    assert(moved > zero && dm == zero, "a step after it is finite and positive");
+    m.tau_activation = nan;
+    m.activation = zero;
+    shar_muscle_update_activation(&m, f32_from(0.01));
+    var jump: f32 = m.activation;
+    assert(jump == one, "a NaN τ jumps to the clamped excitation");
+    return 0;
+}
+
+# rust src/muscle.rs: tendon_force_slack, tendon_force_increases_with_stretch
+# rust src/muscle.rs: tendon_force_linear_region_is_finite_and_continuous
+fn tendon() {
+    test_group("muscle: the tendon");
+    var m: SharMuscle;
+    test_muscle(&m);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var slack: f32 = m.tendon_slack_length;
+    var half: f32 = f32_from(0.5);
+    var hs: f32 = slack * half;
+    var t0: f32 = shar_muscle_tendon_force(&m, zero);
+    var t1: f32 = shar_muscle_tendon_force(&m, hs);
+    assert(t0 == zero && t1 == zero, "no force below slack length");
+    var l1: f32 = slack * f32_from(1.01);
+    var l3: f32 = slack * f32_from(1.03);
+    var f1: f32 = shar_muscle_tendon_force(&m, l1);
+    var f3: f32 = shar_muscle_tendon_force(&m, l3);
+    assert(f1 > zero, "force above slack length");
+    assert(f3 > f1, "growing with the stretch");
+    var eps0: f32 = SHAR_MUSCLE_MUSCLE_TENDON_STRAIN_AT_MAX_FORCE;
+    var mf: f32 = m.max_force_n;
+    var s0: f32 = one + eps0;
+    var at0: f32 = slack * s0;
+    var fe: f32 = shar_muscle_tendon_force(&m, at0);
+    var ee: f32 = rel(fe, mf, mf);
+    assert(ee < f32_from(0.001), "max force at 3.3 % strain");
+    var tiny: f32 = f32_from(0.00001);
+    var sb: f32 = s0 - tiny;
+    var sa: f32 = s0 + tiny;
+    var lb: f32 = slack * sb;
+    var la: f32 = slack * sa;
+    var fb: f32 = shar_muscle_tendon_force(&m, lb);
+    var fa: f32 = shar_muscle_tendon_force(&m, la);
+    var ec: f32 = rel(fa, fb, mf);
+    assert(ec < f32_from(0.01), "continuous across the toe and the line");
+    var l5: f32 = slack * f32_from(5.0);
+    var huge: f32 = shar_muscle_tendon_force(&m, l5);
+    var hd: f32 = huge - huge;
+    assert(hd == zero && huge > mf, "finite and above max force at 5× slack length");
+    var g1: f32 = shar_muscle_tendon_force(&m, slack * f32_from(1.1));
+    var g2: f32 = shar_muscle_tendon_force(&m, slack * f32_from(1.2));
+    var g3: f32 = shar_muscle_tendon_force(&m, slack * f32_from(1.3));
+    var d32: f32 = g3 - g2;
+    var d21: f32 = g2 - g1;
+    var el: f32 = rel(d32, d21, d21);
+    assert(el < f32_from(0.001), "linear: equal strains, equal forces");
+    var nan: f32 = zero / zero;
+    var tn: f32 = shar_muscle_tendon_force(&m, nan);
+    assert(tn == zero, "no force at a NaN length");
+    m.tendon_stiffness = zero;
+    var stiff0: f32 = shar_muscle_tendon_force(&m, l3);
+    assert(stiff0 == zero, "none for a zero stiffness (its normaliser is 0)");
+    return 0;
+}
+
+# rust src/muscle.rs: moment_arm_perpendicular, moment_arm_zero_when_aligned, with_attachments_builder
+fn geometry() {
+    test_group("muscle: moment arms and attachments");
+    var origin: SharVec3;
+    var insertion: SharVec3;
+    var joint: SharVec3;
+    var axis: SharVec3;
+    shar_vec3_new(&origin, f32_from(0.05), f32_from(0.0), f32_from(0.0));
+    shar_vec3_new(&insertion, f32_from(0.05), f32_from(-0.3), f32_from(0.0));
+    shar_vec3_zero(&joint);
+    shar_vec3_new(&axis, f32_from(0.0), f32_from(0.0), f32_from(1.0));
+    var ma: f32 = shar_muscle_moment_arm(&joint, &axis, &origin, &insertion);
+    var one: f32 = f32_from(1.0);
+    var e: f32 = rel(ma, f32_from(0.05), one);
+    assert(e < f32_from(0.001), "5 cm about the Z axis");
+    shar_vec3_new(&origin, f32_from(0.0), f32_from(0.1), f32_from(0.0));
+    shar_vec3_new(&insertion, f32_from(0.0), f32_from(-0.1), f32_from(0.0));
+    shar_vec3_new(&axis, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+    var aligned: f32 = shar_muscle_moment_arm(&joint, &axis, &origin, &insertion);
+    assert(aligned < f32_from(0.001), "none when the muscle runs along the axis");
+    var same: f32 = shar_muscle_moment_arm(&joint, &axis, &origin, &origin);
+    assert(same == f32_from(0.0), "none for a zero-length muscle (its direction is zero)");
+    var m: SharMuscle;
+    shar_muscle_new(&m, "test", 4, 0, 1, SHAR_MUSCLE_GROUP_FLEXOR, f32_from(100.0), f32_from(0.2));
+    shar_vec3_new(&origin, f32_from(0.01), f32_from(0.0), f32_from(0.0));
+    shar_vec3_new(&insertion, f32_from(-0.01), f32_from(-0.2), f32_from(0.0));
+    shar_muscle_with_attachments(&m, &origin, &insertion);
+    var ox: f32 = m.origin_offset.x;
+    var iy: f32 = m.insertion_offset.y;
+    var eo: f32 = rel(ox, f32_from(0.01), one);
+    var ei: f32 = rel(iy, f32_from(-0.2), one);
+    var tol: f32 = f32_from(0.000001);
+    assert(eo < tol && ei < tol, "the builder sets both offsets");
+    return 0;
+}
+
+# rust tests/integration.rs: muscle_force_curve
+fn force_curve() {
+    test_group("muscle: the force curve (integration)");
+    var m: SharMuscle;
+    shar_muscle_new(&m, "test", 4, 0, 1, SHAR_MUSCLE_GROUP_FLEXOR, f32_from(1000.0), f32_from(0.2));
+    var zero: f32 = f32_from(0.0);
+    var f0: f32 = shar_muscle_current_force(&m, f32_from(0.2));
+    assert(f0 == zero, "no activation, no force");
+    shar_muscle_set_activation(&m, f32_from(1.0));
+    var rest: f32 = shar_muscle_current_force(&m, f32_from(0.2));
+    assert(rest > zero, "force at rest length");
+    var moderate: f32 = shar_muscle_current_force(&m, f32_from(0.25));
+    assert(moderate > zero, "force at a moderate stretch");
+    var far: f32 = shar_muscle_current_force(&m, f32_from(0.5));
+    assert(far > zero, "passive tension even at an extreme stretch");
+    return 0;
+}
+
+# Muscle::new's defaults and the saturated bone ids.
+fn building() {
+    test_group("muscle: new");
+    var m: SharMuscle;
+    shar_muscle_new(&m, "x", 1, 70000, -2, SHAR_MUSCLE_GROUP_ROTATOR, f32_from(10.0), f32_from(0.4));
+    assert(m.origin_bone == 65535 && m.insertion_bone == 0, "bone ids saturated into the u16 range");
+    assert_eq(m.group, SHAR_MUSCLE_GROUP_ROTATOR, "the group as given");
+    var vmax: f32 = m.max_velocity;
+    var strain: f32 = m.passive_strain;
+    var up: f32 = m.tau_activation;
+    var down: f32 = m.tau_deactivation;
+    var slack: f32 = m.tendon_slack_length;
+    var k: f32 = m.tendon_stiffness;
+    assert(vmax == f32_from(10.0) && strain == f32_from(0.6), "10 lengths/s, passive strain 0.6");
+    assert(up == f32_from(0.015) && down == f32_from(0.05), "τ 15 ms up, 50 ms down");
+    assert(slack == f32_from(0.2) && k == f32_from(35.0), "tendon slack half the rest length, stiffness 35");
+    var ox: f32 = m.origin_offset.x;
+    var act: f32 = m.activation;
+    var exc: f32 = m.excitation;
+    var zero: f32 = f32_from(0.0);
+    assert(ox == zero && act == zero && exc == zero, "zero offsets, activation and excitation");
+    return 0;
+}
+
+var _t_hdr[24];
+var _t_buf[4096];
+
+# A builder over the 4096-byte test buffer, filled with 0xAA first.
+fn sbuf() {
+    var k = 0;
+    while (k < 4096) {
+        store8(&_t_buf + k, 170);
+        k = k + 1;
+    }
+    return shar_sb_on(&_t_hdr, &_t_buf, 4096);
+}
+
+# 1 if the n bytes at p contain the C string want.
+fn has(p, n, want) {
+    var wl = strlen(want);
+    var i = 0;
+    while (i + wl <= n) {
+        if (memeq(p + i, want, wl) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# MuscleGroup's and Muscle's JSON and Debug: every variant, a round trip, the refusals, a buffer too small.
+fn text() {
+    test_group("muscle: JSON and Debug");
+    var sb = sbuf();
+    var n = shar_muscle_group_to_json(sb, SHAR_MUSCLE_GROUP_SPHINCTER);
+    assert(n == 11 && memeq(load64(sb), "\"Sphincter\"", 11) == 1, "a group as its name in quotes");
+    sb = sbuf();
+    assert_eq(shar_muscle_group_to_json(sb, SHAR_MUSCLE_GROUP_COUNT), 0 - 1, "a value that is no member: -1");
+    assert_eq(load64(sb + 8), 0, "writing nothing");
+    var t, g = shar_muscle_group_from_json("{\"Adductor\":null}", 17);
+    assert(is_ok(t) == 1 && g == SHAR_MUSCLE_GROUP_ADDUCTOR, "the tagged form reads");
+    var t2, e2 = shar_muscle_group_from_json("\"flexor\"", 8);
+    assert(is_ok(t2) == 0 && e2 == SHAR_ERR_DESERIALIZE, "a wrong case is refused");
+    sb = sbuf();
+    n = shar_muscle_group_debug(sb, SHAR_MUSCLE_GROUP_EXTENSOR);
+    assert(n == 8 && memeq(load64(sb), "Extensor", 8) == 1, "Debug writes the bare name");
+    var m: SharMuscle;
+    test_muscle(&m);
+    sb = sbuf();
+    n = shar_muscle_to_json(sb, &m);
+    var head = "{\"name\":\"biceps\",\"group\":\"Flexor\",\"origin_bone\":0,\"insertion_bone\":1,";
+    var hl = strlen(head);
+    var p = load64(sb);
+    assert(n > hl && memeq(p, head, hl) == 1, "the fields in Rust's order");
+    assert(has(p, n, "\"insertion_bone\":1,\"max_force_n\":300.0,\"rest_length\":0.3,") == 1, "the floats next");
+    assert(has(p, n, "\"origin_offset\":[0.0,0.0,0.0],\"insertion_offset\":[0.0,0.0,0.0],") == 1, "glam's arrays");
+    assert(has(p, n, ",\"tendon_slack_length\":0.15,\"tendon_stiffness\":35.0}") == 1, "the tendon last");
+    var r: SharMuscle;
+    var nb[64];
+    var t3, e3 = shar_muscle_from_json(p, n, &r, &nb, 64);
+    assert(is_ok(t3) == 1 && r.name == &nb && r.name_len == 6, "read back, its name in the caller's buffer");
+    var hdr2[24];
+    var buf2[1024];
+    var sb2 = shar_sb_on(&hdr2, &buf2, 1024);
+    var n2 = shar_muscle_to_json(sb2, &r);
+    assert(n2 == n && memeq(&buf2, p, n) == 1, "and written again, the same text");
+    var small[4];
+    var before: SharMuscle;
+    memcpy(&before, &r, sizeof(SharMuscle));
+    var t4, e4 = shar_muscle_from_json(p, n, &r, &small, 3);
+    assert(is_ok(t4) == 0 && e4 == SHAR_ERR_BUFFER_TOO_SMALL, "a name past the buffer");
+    assert(memeq(&r, &before, sizeof(SharMuscle)) == 1, "out untouched");
+    var t5, e5 = shar_muscle_from_json("{\"name\":\"x\"}", 12, &r, &nb, 64);
+    assert(is_ok(t5) == 0 && e5 == SHAR_ERR_DESERIALIZE, "a muscle missing its fields");
+    sb = sbuf();
+    n = shar_muscle_debug(sb, &m, 0, 0);
+    var dh = "Muscle { name: \"biceps\", group: Flexor, origin_bone: BoneId(0), insertion_bone: BoneId(1), ";
+    var dl = strlen(dh);
+    assert(memeq(load64(sb), dh, dl) == 1, "Debug: the derive's form");
+    var tail = "tendon_slack_length: 0.15, tendon_stiffness: 35.0 }";
+    var tl = strlen(tail);
+    assert(memeq(load64(sb) + n - tl, tail, tl) == 1, "ending with the tendon");
+    sb = sbuf();
+    n = shar_muscle_debug(sb, &m, 1, 0);
+    var ah = "Muscle {\n    name: \"biceps\",\n    group: Flexor,\n    origin_bone: BoneId(\n        0,\n    ),\n";
+    var al = strlen(ah);
+    assert(memeq(load64(sb), ah, al) == 1, "and the alternate form");
+    m.group = 9;
+    sb = sbuf();
+    var nj = shar_muscle_to_json(sb, &m);
+    var nd = shar_muscle_debug(sb, &m, 0, 0);
+    assert(nj == 0 - 1 && nd == 0 - 1, "no text for a non-member");
+    assert_eq(load64(sb + 8), 0, "writing nothing");
+    return 0;
+}
+
+# ── events ──
+
+var _ev_buf[512];
+var _ev_len = 0;
+var _ev_level = 0;
+var _ev_count = 0;
+
+# sakshi's emit hook: keeps the last event's message and level.
+fn _ev_hook(ts, level, category, msg, msg_len, extra) {
+    var n = msg_len;
+    if (n > 512) { n = 512; }
+    memcpy(&_ev_buf, msg, n);
+    _ev_len = msg_len;
+    _ev_level = level;
+    _ev_count = _ev_count + 1;
+    return 0;
+}
+
+# 1 if the last captured event's message is the C string want.
+fn _ev_is(want) {
+    var n = strlen(want);
+    if (_ev_len != n) { return 0; }
+    return memeq(&_ev_buf, want, n);
+}
+
+# _shar_log_install of a C string.
+fn inst(s) {
+    return _shar_log_install(s, strlen(s));
+}
+
+# set_activation's `activation set` at TRACE, with the clamped activation in Display form; set_excitation emits none.
+fn events() {
+    test_group("muscle: events");
+    sakshi_set_emit_hook(&_ev_hook);
+    inst("trace");
+    var m: SharMuscle;
+    test_muscle(&m);
+    shar_muscle_set_activation(&m, f32_from(1.5));
+    assert(_ev_is("sharira::muscle: activation set muscle=biceps activation=1") == 1, "activation set, clamped");
+    assert_eq(_ev_level, SK_TRACE, "at TRACE");
+    shar_muscle_set_activation(&m, f32_from(0.5));
+    assert(_ev_is("sharira::muscle: activation set muscle=biceps activation=0.5") == 1, "a half");
+    var before = _ev_count;
+    shar_muscle_set_excitation(&m, f32_from(0.5));
+    shar_muscle_update_activation(&m, f32_from(0.01));
+    assert_eq(_ev_count, before, "no event from the excitation or the dynamics");
+    inst("off");
+    shar_muscle_set_activation(&m, f32_from(0.25));
+    assert_eq(_ev_count, before, "none with logging off");
+    sakshi_clear_emit_hook();
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    forces();
+    velocity();
+    antagonists();
+    activation();
+    tendon();
+    geometry();
+    force_curve();
+    building();
+    text();
+    events();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

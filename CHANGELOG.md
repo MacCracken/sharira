@@ -34,6 +34,13 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
 - **layout.py** (M2a part 2a): an array helper whose name is already a field helper's takes `_item_at`
   (`_shar_joint_limits_item_at`); no earlier name changes. `scripts/surface_parity.py` drops ported modules from its
   schedule.
+- **gen_f64.py** (M4 part 1): an `# f32` return marker on a wrapped signature is refused (the transform rewrites the
+  return type only on a one-line signature, so it would have kept `: i64`); the self-test covers it. Every generated
+  file is unchanged.
+- **gen.py** (M4 part 1): preset data skips a field written as `x.into()`, a glam constant or an expression of a
+  parameter (`rest_length * 0.5`), and `MODULE_FIELDS` gains Muscle's 17 field names.
+- **Benches** (M4 part 1): `tests/allometry.bcyr` folds its f64 sum into a typed sink (it had added an f64 to an
+  integer, a warning).
 - **layout.py** (M3 part 1): `snake` ends an acronym where a capitalized word starts (`SharIKChain` → `ik_chain`, D4's
   name); every earlier helper is unchanged.
 - **gen.py** (M2b part 3): preset data skips `Vec::new()` fields and evaluates a field written as an expression of
@@ -55,6 +62,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **muscle** (M4 part 1), both tiers: `SharMuscle` and `MuscleGroup` (`src/muscle_shared.cyr`), 1.2.0's Hill model in
+  its operation order: `new`, `force_at` and `current_force` (Thelen's active curve, the passive curve, Hill's
+  force-velocity hyperbola floored at 0 and the eccentric branch, cos of pennation), `set_activation` (with its
+  `activation set` TRACE event), `set_excitation`, `update_activation` (implicit Euler), `tendon_force` (Zajac's toe,
+  then its tangent line), `moment_arm`, `is_antagonist`, `with_attachments`, and JSON and Debug for both types. Body
+  gains `muscles` (`shar_body_add_muscle`, `muscle_count`, `muscle_at`; names copied into the body's arena, now `names`
+  for joints and muscles both; clone, drop and Debug carry them). 4,035 rows, all ok at 0 ulp; seventeen mutations fail
+  1 to 444 rows each. muscle.rs's 22 tests, body.rs's `add_joint_and_muscle` and integration.rs's `muscle_force_curve`
+  are ported. The twins run at 134 / 131 / 22 ns (f32) and 101 / 98 / 23 ns (f64) against Rust's 8 / 6 / 12 ns: two
+  correctly rounded transcendentals a force.
 - **ik, FABRIK** (M3 part 3), both tiers: `shar_solve_fabrik`, 1.2.0's forward and backward passes with the reach's
   tolerance floor and an effector orientation, into a caller's reused pose, its positions on pool scratch. 4,475 rows,
   all ok on the first run, each solved row checked through FK; seven mutations fail 3,458. ik.rs's nine FABRIK tests

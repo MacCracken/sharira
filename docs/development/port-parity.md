@@ -1914,3 +1914,92 @@ and three `sin_cos` each) make most of it; the ten rounds of passes are arithmet
 
 **The gates:** every step exits 0 in 533 s, with the same parity line on all four runs (237,545 rows); coverage 429
 of 429.
+
+## 31. M4 part 1: the muscle, and Body's muscles (2026-12-03)
+
+**What.** muscle.rs in both tiers. `MuscleGroup` is shared (`src/muscle_shared.cyr`: the enum, the antagonist pairs,
+its text); `SharMuscle` holds Rust's 17 fields in Rust's order (`src/muscle.cyr`, the f64 twin generated). Body gains
+1.2.0's `muscles`: `shar_body_add_muscle`, `shar_body_muscle_count` and `shar_body_muscle_at`, each muscle's name copied
+into the body's arena (renamed `names`, the joints' and the muscles' both) and its bone ids saturated on the way in, as
+the joints' are; clone, drop and Debug carry them. Both ledgers' LATER lists, which held `add_muscle` and
+`add_joint_and_muscle` since M2c part 2, are empty.
+
+**The model** is muscle.rs's text in its operation order, every exp and cos correctly rounded:
+- the force, F_max · (activation · fl_active · fv + fl_passive) · cos(pennation), left to right, 0 for a rest length
+  that is not positive (a NaN one goes on, as in Rust);
+- the active curve exp(−(x − 1)² / 0.45), `powi(2)` one product; the passive curve 0 at or below rest length or for a
+  strain that is not positive, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1), with e⁴ computed per call as Rust's
+  `k_pe.exp()` is;
+- the force-velocity factor 1 for a NaN or non-positive max velocity or a NaN ratio; shortening, (1 + v)/(1 − v/K)
+  through `_shar_max` with 0, so the −∞ velocity's NaN quotient gives 0 as Rust's `max` does; lengthening,
+  1 + (F_len − 1)·v/(v + C_ecc), with F_len − 1 computed at run time and C_ecc the const expression evaluated at each
+  width (`rustsrc.eval_const`: 0.04 at binary32, 0.039999999999999994 at binary64);
+- `unit_clamp`, NaN to 0, then Rust's `clamp`, which keeps −0;
+- the implicit-Euler activation step, the tendon's toe and tangent line, and the moment arm's
+  |((origin − joint) × dir) · axis| in glam's order.
+
+`set_activation` emits `activation set` at TRACE with the name and the clamped activation (the f64 widening in Display
+form, as tracing records an f32 field).
+
+**Rows**, class A, both tiers, all ok at 0 ulp on the first parity run (the corpus is 241,580):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| `Muscle::new`: names, groups, ids past the u16 range, zero, NaN and ∞ forces and lengths | 5 | 5 |
+| `force_at`: 40 drawn muscles (fields from a pool with 0, −1, −0, NaN, ∞) at length ratios over both curves and velocities over both branches, past max velocity, ±∞, NaN | 600 | 600 |
+| `current_force` | 40 | 40 |
+| `set_activation`, `set_excitation` (levels below 0, past 1, NaN, ∞, −0) | 160 + 160 | 160 + 160 |
+| `update_activation`: sessions of 1, 5 or 20 steps at dt from 1 ms to 100 s, 0, negative, NaN, ∞, every step's activation | 40 (343 values) | 40 (312 values) |
+| `tendon_force`: slack, the toe, 3.3 % strain on both sides, the line, 10× slack, NaN | 400 | 400 |
+| `with_attachments` | 40 | 40 |
+| `moment_arm`: drawn, a zero-length muscle, a muscle along the axis, a NaN joint | 200 | 200 |
+| `Muscle::is_antagonist` (shared): every pair of groups and two values that are none | 64 | |
+| json: `MuscleGroup` (shared) 6 + 19; `Muscle` 30 written, 270 read (reordered, sequence, unknown member, a missing field, an unknown group, an id past u16, a short offset, a null) | 300 | 300 |
+| debug: `MuscleGroup` (shared) 6; `Muscle` 8, both forms | 8 | 8 |
+| body: scripts with muscles added among the other operations, and body.rs's `add_joint_and_muscle`; `Debug<Body>` with muscles, the first one's ids past the BoneId range | 13 + 4 | 13 + 4 |
+
+**It bites.** Seventeen mutations, one at a time, replaying json, debug, body and muscle:
+
+| Mutation | Rows that fail |
+|---|---|
+| the concentric factor not floored at 0 | 69 |
+| the tendon's slope without e^(k·0.033) | 202 |
+| `unit_clamp` passing NaN through | 172 |
+| the moment arm without its `abs` | 119 |
+| `new`'s tendon slack the whole rest length | 6 |
+| the active curve's sign lost | 444 |
+| the passive denominator e⁴ | 235 |
+| a NaN τ keeping the activation | 7 |
+| a zero rest length not refused | 113 |
+| τ chosen the other way round | 39 |
+| the force without fv | 427 |
+| a NaN dt not a no-op | 10 |
+| the tendon's normaliser guard removed | 70 |
+| an antagonist pair dropped | 1 |
+| the excitation missing from the JSON | 60 |
+| Body not saturating a muscle's origin id | 5 |
+| Body's Debug without its muscles | 8 |
+
+The Body saturation mutation first survived: the script rows only report the muscle count, and no Debug row had drawn
+an id outside the range. The Debug rows' first muscle now takes its ids from −5, −1, 0, 65535, 65536 and 70000, and
+the mutation fails 5 rows.
+
+**Tests.** `tests/muscle.tcyr` (79 assertions per tier) ports muscle.rs's 22 tests and integration.rs's
+`muscle_force_curve`. It calls the private curves as 1.2.0's tests do, and covers the event, a name buffer too small, a
+group that is no member, and `new`'s defaults and saturated ids. `tests/body.tcyr` (45 per tier) ports
+`add_joint_and_muscle`, with a name copied in, ids saturated, a clone's own muscles and the muscles in Debug. The
+ledger stands at 132 of 244.
+
+**Benches.** `muscle_current_force` 134 ns, `muscle_force_at_with_velocity` 131 ns and `muscle_activation_update`
+22 ns in the f32 tier; 101, 98 and 23 ns in the f64 tier, against Rust's 8, 6 and 12 ns (minimum of three runs, with
+`fk_biped_20` alongside as a control, 3% above its quiet figure). A force is an `exp` and a `cos`, both correctly
+rounded (P9: 72–162 ns each at binary32); the binary32 primitives' midpoint test on top of the binary64 value is why
+the f32 tier is the slower one. The activation step is arithmetic.
+
+**Tooling.** `gen_f64.py` rewrites a function's return type only when its `# f32` marker ends a one-line signature. A
+wrapped signature (here `moment_arm`'s, before it was shortened) kept `: i64` in the f64 tier without a word. The
+transform now refuses the marker on any other line, and its self-test covers that.
+
+**The gates:** every step exits 0 in 795 s under outside load (load average 4.5–5), with the same parity line on all
+four runs (241,580 rows); coverage 464 of 464. A first run stopped only at `cyrius distlib --check`: the bundle had
+not been regenerated with the new modules (`cyrius distlib --all`).

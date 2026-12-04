@@ -309,13 +309,36 @@ fn _shar_world_transforms_index_at(p): *SharArray {
     return p + 32;
 }
 
-# SharBody: 252 bytes.
+# SharMuscle: 108 bytes.
+
+# The address of record i of a strided SharMuscle array at base (D8).
+#must_use
+#pure
+fn _shar_muscle_at(base, i): *SharMuscle {
+    return base + i * 108;
+}
+
+# The address of `origin_offset` (SharVec3) in the SharMuscle at p: p + 64.
+#must_use
+#pure
+fn _shar_muscle_origin_offset_at(p): *SharVec3 {
+    return p + 64;
+}
+
+# The address of `insertion_offset` (SharVec3) in the SharMuscle at p: p + 76.
+#must_use
+#pure
+fn _shar_muscle_insertion_offset_at(p): *SharVec3 {
+    return p + 76;
+}
+
+# SharBody: 284 bytes.
 
 # The address of record i of a strided SharBody array at base (D8).
 #must_use
 #pure
 fn _shar_body_at(base, i): *SharBody {
-    return base + i * 252;
+    return base + i * 284;
 }
 
 # The address of `skeleton` (SharSkeleton) in the SharBody at p: p + 0.
@@ -339,25 +362,32 @@ fn _shar_body_joints_at(p): *SharArray {
     return p + 104;
 }
 
-# The address of `joint_names` (SharArena) in the SharBody at p: p + 136.
+# The address of `muscles` (SharArray) in the SharBody at p: p + 136.
 #must_use
 #pure
-fn _shar_body_joint_names_at(p): *SharArena {
+fn _shar_body_muscles_at(p): *SharArray {
     return p + 136;
 }
 
-# The address of `transforms` (SharWorldTransforms) in the SharBody at p: p + 168.
+# The address of `names` (SharArena) in the SharBody at p: p + 168.
 #must_use
 #pure
-fn _shar_body_transforms_at(p): *SharWorldTransforms {
+fn _shar_body_names_at(p): *SharArena {
     return p + 168;
 }
 
-# The address of `center_of_mass` (SharVec3) in the SharBody at p: p + 240.
+# The address of `transforms` (SharWorldTransforms) in the SharBody at p: p + 200.
+#must_use
+#pure
+fn _shar_body_transforms_at(p): *SharWorldTransforms {
+    return p + 200;
+}
+
+# The address of `center_of_mass` (SharVec3) in the SharBody at p: p + 272.
 #must_use
 #pure
 fn _shar_body_center_of_mass_at(p): *SharVec3 {
-    return p + 240;
+    return p + 272;
 }
 
 # SharIKChain: 88 bytes.

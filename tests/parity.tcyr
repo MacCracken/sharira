@@ -81,6 +81,9 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
@@ -92,6 +95,7 @@ include "src/f64/pose.cyr"
 include "src/f64/allometry.cyr"
 include "src/f64/morphology.cyr"
 include "src/f64/kinematics.cyr"
+include "src/f64/muscle.cyr"
 include "src/f64/body.cyr"
 include "src/f64/ik.cyr"
 include "src/f64/layout_data.cyr"
@@ -576,6 +580,24 @@ fn _par_json(fp, fl): i64 {
         if ((mk % 100) % 2 == 0) { return rmo; }
         return _par_text(sb, rmo);
     }
+    if (_par_eq(fp, fl, "json::MuscleGroup::to_json") == 1) {
+        return _par_text(sb, shar_muscle_group_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "json::MuscleGroup::from_json") == 1) {
+        var lmg[8];
+        var mgp = _par_in_bytes(0, &lmg);
+        if (mgp == 0) { return 0 - 1; }
+        var tg, vg = shar_muscle_group_from_json(mgp, load64(&lmg));
+        if (tg == Err) { _par_got_err(vg); } else { _par_got_i(vg); }
+        return 1;
+    }
+    var muk = _par_mutext_kind(fp, fl);
+    if (muk > 0) {
+        var rmu = 0;
+        if (muk > 100) { rmu = _par_mutext64(sb, muk - 100, 0); } else { rmu = _par_mutext32(sb, muk, 0); }
+        if (muk % 100 == 2) { return rmu; }
+        return _par_text(sb, rmu);
+    }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 0) {
         var ra = 0;
@@ -654,6 +676,10 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var mdk = _par_motext_kind(fp, fl);
     if (mdk > 100) { return _par_motext64(sb, mdk - 100, alt); }
     if (mdk > 0) { return _par_motext32(sb, mdk, alt); }
+    if (_par_eq(fp, fl, "Debug<MuscleGroup>") == 1) { return shar_muscle_group_debug(sb, _par_in(0)); }
+    var mud = _par_mutext_kind(fp, fl);
+    if (mud > 100) { return _par_mutext64(sb, mud - 100, alt); }
+    if (mud > 0) { return _par_mutext32(sb, mud, alt); }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
     if (ak > 0) { return _par_altext32(sb, ak, alt); }
@@ -3617,8 +3643,8 @@ fn _par_kinematics(fp, fl): i64 {
 # ── body rows (M2c part 2: src/body.cyr and its generated twin) ───────────────────────────────────
 
 # Builds the body a row's inputs give into b (its skeleton, then a script of operations: 1 update, 2 set_pose, 3 a
-# joint set through pose_mut, 4 add_joint, 5 constrain_pose, 6 total_violation, 7 a query) and runs the script,
-# appending each operation's outputs when emit is 1. Returns 1, or -1 for an unusable row.
+# joint set through pose_mut, 4 add_joint, 5 constrain_pose, 6 total_violation, 7 a query, 8 add_muscle) and runs the
+# script, appending each operation's outputs when emit is 1. Returns 1, or -1 for an unusable row.
 fn _par_body32(b: *SharBody, emit): i64 {
     var s: SharSkeleton;
     var k = _par_skel32(&s);
@@ -3662,6 +3688,14 @@ fn _par_body32(b: *SharBody, emit): i64 {
             var t4, e4 = shar_body_add_joint(b, &j);
             if (t4 == Err) { return 0 - 1; }
             if (emit == 1) { _par_got_i(shar_body_joint_count(b)); }
+        }
+        if (op == 8) {
+            var mu: SharMuscle;
+            if (_par_mu32_at(&mu, k) < 0) { return 0 - 1; }
+            k = k + 21;
+            var t8, e8 = shar_body_add_muscle(b, &mu);
+            if (t8 == Err) { return 0 - 1; }
+            if (emit == 1) { _par_got_i(shar_body_muscle_count(b)); }
         }
         if (op == 5) {
             var t5, c5 = shar_body_constrain_pose(b);
@@ -3710,8 +3744,8 @@ fn _par_bodyrow32(which, sb): i64 {
 }
 
 # Builds the body a row's inputs give into b (its skeleton, then a script of operations: 1 update, 2 set_pose, 3 a
-# joint set through pose_mut, 4 add_joint, 5 constrain_pose, 6 total_violation, 7 a query) and runs the script,
-# appending each operation's outputs when emit is 1. Returns 1, or -1 for an unusable row.
+# joint set through pose_mut, 4 add_joint, 5 constrain_pose, 6 total_violation, 7 a query, 8 add_muscle) and runs the
+# script, appending each operation's outputs when emit is 1. Returns 1, or -1 for an unusable row.
 fn _par_body64(b: *Shar64Body, emit): i64 {
     var s: Shar64Skeleton;
     var k = _par_skel64(&s);
@@ -3755,6 +3789,14 @@ fn _par_body64(b: *Shar64Body, emit): i64 {
             var t4, e4 = shar64_body_add_joint(b, &j);
             if (t4 == Err) { return 0 - 1; }
             if (emit == 1) { _par_got_i(shar64_body_joint_count(b)); }
+        }
+        if (op == 8) {
+            var mu: Shar64Muscle;
+            if (_par_mu64_at(&mu, k) < 0) { return 0 - 1; }
+            k = k + 21;
+            var t8, e8 = shar64_body_add_muscle(b, &mu);
+            if (t8 == Err) { return 0 - 1; }
+            if (emit == 1) { _par_got_i(shar64_body_muscle_count(b)); }
         }
         if (op == 5) {
             var t5, c5 = shar64_body_constrain_pose(b);
@@ -3812,6 +3854,382 @@ fn _par_body(fp, fl): i64 {
     sakshi_set_level(SK_FATAL - 1);
     var r = 0;
     if (which == 101) { r = _par_bodyrow64(1, 0); } else { r = _par_bodyrow32(1, 0); }
+    sakshi_set_level(level);
+    return r;
+}
+
+# ── muscle rows (M4 part 1: src/muscle.cyr and its generated twin) ────────────────────────────────
+
+# Builds the muscle whose inputs start at k0 into m (21 of them: name, group, origin, insertion, max force, rest
+# length, activation, max velocity, passive strain, pennation, the two offsets, excitation, the two τ, tendon slack and
+# stiffness); its name is a fresh copy of the input. 1, or -1.
+fn _par_mu32_at(m: *SharMuscle, k0): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k0, &lw);
+    if (np == 0) { return 0 - 1; }
+    m.name = np;
+    m.name_len = load64(&lw);
+    m.group = _par_in(k0 + 1);
+    m.origin_bone = _par_in(k0 + 2);
+    m.insertion_bone = _par_in(k0 + 3);
+    var mf: f32 = _par_in(k0 + 4);
+    var rest: f32 = _par_in(k0 + 5);
+    var act: f32 = _par_in(k0 + 6);
+    var vmax: f32 = _par_in(k0 + 7);
+    var strain: f32 = _par_in(k0 + 8);
+    var pen: f32 = _par_in(k0 + 9);
+    m.max_force_n = mf;
+    m.rest_length = rest;
+    m.activation = act;
+    m.max_velocity = vmax;
+    m.passive_strain = strain;
+    m.pennation_angle = pen;
+    _par_vin(_shar_muscle_origin_offset_at(m), k0 + 10, 3);
+    _par_vin(_shar_muscle_insertion_offset_at(m), k0 + 13, 3);
+    var exc: f32 = _par_in(k0 + 16);
+    var up: f32 = _par_in(k0 + 17);
+    var down: f32 = _par_in(k0 + 18);
+    var slack: f32 = _par_in(k0 + 19);
+    var k: f32 = _par_in(k0 + 20);
+    m.excitation = exc;
+    m.tau_activation = up;
+    m.tau_deactivation = down;
+    m.tendon_slack_length = slack;
+    m.tendon_stiffness = k;
+    return 1;
+}
+
+# Appends the muscle's fields to the got list, in the inputs' order.
+fn _par_mu32_out(m: *SharMuscle) {
+    _par_got_text(m.name, m.name_len);
+    _par_got_i(m.group);
+    _par_got_i(m.origin_bone);
+    _par_got_i(m.insertion_bone);
+    var mf: f32 = m.max_force_n;
+    var rest: f32 = m.rest_length;
+    var act: f32 = m.activation;
+    var vmax: f32 = m.max_velocity;
+    var strain: f32 = m.passive_strain;
+    var pen: f32 = m.pennation_angle;
+    _par_got_g(load32(&mf));
+    _par_got_g(load32(&rest));
+    _par_got_g(load32(&act));
+    _par_got_g(load32(&vmax));
+    _par_got_g(load32(&strain));
+    _par_got_g(load32(&pen));
+    _par_vout(_shar_muscle_origin_offset_at(m), 3);
+    _par_vout(_shar_muscle_insertion_offset_at(m), 3);
+    var exc: f32 = m.excitation;
+    var up: f32 = m.tau_activation;
+    var down: f32 = m.tau_deactivation;
+    var slack: f32 = m.tendon_slack_length;
+    var k: f32 = m.tendon_stiffness;
+    _par_got_g(load32(&exc));
+    _par_got_g(load32(&up));
+    _par_got_g(load32(&down));
+    _par_got_g(load32(&slack));
+    _par_got_g(load32(&k));
+    return 0;
+}
+
+# One f32-tier muscle row (`Muscle::…`); 0 for another.
+fn _par_mu32(fp, fl): i64 {
+    var m: SharMuscle;
+    if (_par_eq(fp, fl, "Muscle::new") == 1) {
+        var lw[8];
+        var np = _par_in_bytes(0, &lw);
+        if (np == 0) { return 0 - 1; }
+        var mf: f32 = _par_in(4);
+        var rest: f32 = _par_in(5);
+        shar_muscle_new(&m, np, load64(&lw), _par_in(1), _par_in(2), _par_in(3), mf, rest);
+        _par_mu32_out(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Muscle::moment_arm") == 1) {
+        var jp: SharVec3;
+        var ax: SharVec3;
+        var o: SharVec3;
+        var ins: SharVec3;
+        _par_vin(&jp, 0, 3);
+        _par_vin(&ax, 3, 3);
+        _par_vin(&o, 6, 3);
+        _par_vin(&ins, 9, 3);
+        var a: f32 = shar_muscle_moment_arm(&jp, &ax, &o, &ins);
+        _par_got_g(load32(&a));
+        return 1;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "Muscle::force_at") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "Muscle::current_force") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "Muscle::set_activation") == 1) { which = 3; }
+    if (_par_eq(fp, fl, "Muscle::set_excitation") == 1) { which = 4; }
+    if (_par_eq(fp, fl, "Muscle::update_activation") == 1) { which = 5; }
+    if (_par_eq(fp, fl, "Muscle::tendon_force") == 1) { which = 6; }
+    if (_par_eq(fp, fl, "Muscle::with_attachments") == 1) { which = 7; }
+    if (which == 0) { return 0; }
+    if (_par_mu32_at(&m, 0) < 0) { return 0 - 1; }
+    var x: f32 = _par_in(21);
+    if (which == 1) {
+        var v: f32 = _par_in(22);
+        var f: f32 = shar_muscle_force_at(&m, x, v);
+        _par_got_g(load32(&f));
+    }
+    if (which == 2) {
+        var c: f32 = shar_muscle_current_force(&m, x);
+        _par_got_g(load32(&c));
+    }
+    if (which == 3) {
+        shar_muscle_set_activation(&m, x);
+        var act: f32 = m.activation;
+        _par_got_g(load32(&act));
+    }
+    if (which == 4) {
+        shar_muscle_set_excitation(&m, x);
+        var exc: f32 = m.excitation;
+        _par_got_g(load32(&exc));
+    }
+    if (which == 5) {
+        var i = 0;
+        while (i < _par_in(22)) {
+            shar_muscle_update_activation(&m, x);
+            var st: f32 = m.activation;
+            _par_got_g(load32(&st));
+            i = i + 1;
+        }
+    }
+    if (which == 6) {
+        var t: f32 = shar_muscle_tendon_force(&m, x);
+        _par_got_g(load32(&t));
+    }
+    if (which == 7) {
+        var o2: SharVec3;
+        var i2: SharVec3;
+        _par_vin(&o2, 21, 3);
+        _par_vin(&i2, 24, 3);
+        shar_muscle_with_attachments(&m, &o2, &i2);
+        _par_mu32_out(&m);
+    }
+    return 1;
+}
+
+# One f32-tier muscle text row: which 1 / 2 a Muscle's writer / reader, 3 its Debug in the form alt. A writer's
+# length, -1 for an unusable row; a reader's 1.
+fn _par_mutext32(sb, which, alt): i64 {
+    if (which == 1 || which == 3) {
+        var m: SharMuscle;
+        if (_par_mu32_at(&m, 0) < 0) { return 0 - 1; }
+        if (which == 1) { return shar_muscle_to_json(sb, &m); }
+        return shar_muscle_debug(sb, &m, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var rm: SharMuscle;
+    var nb[256];
+    var t, e = shar_muscle_from_json(dp, load64(&lw), &rm, &nb, 256);
+    if (t == Err) { _par_got_err(e); } else { _par_mu32_out(&rm); }
+    return 1;
+}
+
+# Builds the muscle whose inputs start at k0 into m (21 of them: name, group, origin, insertion, max force, rest
+# length, activation, max velocity, passive strain, pennation, the two offsets, excitation, the two τ, tendon slack and
+# stiffness); its name is a fresh copy of the input. 1, or -1.
+fn _par_mu64_at(m: *Shar64Muscle, k0): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k0, &lw);
+    if (np == 0) { return 0 - 1; }
+    m.name = np;
+    m.name_len = load64(&lw);
+    m.group = _par_in(k0 + 1);
+    m.origin_bone = _par_in(k0 + 2);
+    m.insertion_bone = _par_in(k0 + 3);
+    var mf: f64 = _par_in(k0 + 4);
+    var rest: f64 = _par_in(k0 + 5);
+    var act: f64 = _par_in(k0 + 6);
+    var vmax: f64 = _par_in(k0 + 7);
+    var strain: f64 = _par_in(k0 + 8);
+    var pen: f64 = _par_in(k0 + 9);
+    m.max_force_n = mf;
+    m.rest_length = rest;
+    m.activation = act;
+    m.max_velocity = vmax;
+    m.passive_strain = strain;
+    m.pennation_angle = pen;
+    _par_vin64(_shar64_muscle_origin_offset_at(m), k0 + 10, 3);
+    _par_vin64(_shar64_muscle_insertion_offset_at(m), k0 + 13, 3);
+    var exc: f64 = _par_in(k0 + 16);
+    var up: f64 = _par_in(k0 + 17);
+    var down: f64 = _par_in(k0 + 18);
+    var slack: f64 = _par_in(k0 + 19);
+    var k: f64 = _par_in(k0 + 20);
+    m.excitation = exc;
+    m.tau_activation = up;
+    m.tau_deactivation = down;
+    m.tendon_slack_length = slack;
+    m.tendon_stiffness = k;
+    return 1;
+}
+
+# Appends the muscle's fields to the got list, in the inputs' order.
+fn _par_mu64_out(m: *Shar64Muscle) {
+    _par_got_text(m.name, m.name_len);
+    _par_got_i(m.group);
+    _par_got_i(m.origin_bone);
+    _par_got_i(m.insertion_bone);
+    var mf: f64 = m.max_force_n;
+    var rest: f64 = m.rest_length;
+    var act: f64 = m.activation;
+    var vmax: f64 = m.max_velocity;
+    var strain: f64 = m.passive_strain;
+    var pen: f64 = m.pennation_angle;
+    _par_got_f(load64(&mf));
+    _par_got_f(load64(&rest));
+    _par_got_f(load64(&act));
+    _par_got_f(load64(&vmax));
+    _par_got_f(load64(&strain));
+    _par_got_f(load64(&pen));
+    _par_vout64(_shar64_muscle_origin_offset_at(m), 3);
+    _par_vout64(_shar64_muscle_insertion_offset_at(m), 3);
+    var exc: f64 = m.excitation;
+    var up: f64 = m.tau_activation;
+    var down: f64 = m.tau_deactivation;
+    var slack: f64 = m.tendon_slack_length;
+    var k: f64 = m.tendon_stiffness;
+    _par_got_f(load64(&exc));
+    _par_got_f(load64(&up));
+    _par_got_f(load64(&down));
+    _par_got_f(load64(&slack));
+    _par_got_f(load64(&k));
+    return 0;
+}
+
+# One f64-tier muscle row (`Muscle::…`); 0 for another.
+fn _par_mu64(fp, fl): i64 {
+    var m: Shar64Muscle;
+    if (_par_eq(fp, fl, "Muscle64::new") == 1) {
+        var lw[8];
+        var np = _par_in_bytes(0, &lw);
+        if (np == 0) { return 0 - 1; }
+        var mf: f64 = _par_in(4);
+        var rest: f64 = _par_in(5);
+        shar64_muscle_new(&m, np, load64(&lw), _par_in(1), _par_in(2), _par_in(3), mf, rest);
+        _par_mu64_out(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Muscle64::moment_arm") == 1) {
+        var jp: Shar64Vec3;
+        var ax: Shar64Vec3;
+        var o: Shar64Vec3;
+        var ins: Shar64Vec3;
+        _par_vin64(&jp, 0, 3);
+        _par_vin64(&ax, 3, 3);
+        _par_vin64(&o, 6, 3);
+        _par_vin64(&ins, 9, 3);
+        var a: f64 = shar64_muscle_moment_arm(&jp, &ax, &o, &ins);
+        _par_got_f(load64(&a));
+        return 1;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "Muscle64::force_at") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "Muscle64::current_force") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "Muscle64::set_activation") == 1) { which = 3; }
+    if (_par_eq(fp, fl, "Muscle64::set_excitation") == 1) { which = 4; }
+    if (_par_eq(fp, fl, "Muscle64::update_activation") == 1) { which = 5; }
+    if (_par_eq(fp, fl, "Muscle64::tendon_force") == 1) { which = 6; }
+    if (_par_eq(fp, fl, "Muscle64::with_attachments") == 1) { which = 7; }
+    if (which == 0) { return 0; }
+    if (_par_mu64_at(&m, 0) < 0) { return 0 - 1; }
+    var x: f64 = _par_in(21);
+    if (which == 1) {
+        var v: f64 = _par_in(22);
+        var f: f64 = shar64_muscle_force_at(&m, x, v);
+        _par_got_f(load64(&f));
+    }
+    if (which == 2) {
+        var c: f64 = shar64_muscle_current_force(&m, x);
+        _par_got_f(load64(&c));
+    }
+    if (which == 3) {
+        shar64_muscle_set_activation(&m, x);
+        var act: f64 = m.activation;
+        _par_got_f(load64(&act));
+    }
+    if (which == 4) {
+        shar64_muscle_set_excitation(&m, x);
+        var exc: f64 = m.excitation;
+        _par_got_f(load64(&exc));
+    }
+    if (which == 5) {
+        var i = 0;
+        while (i < _par_in(22)) {
+            shar64_muscle_update_activation(&m, x);
+            var st: f64 = m.activation;
+            _par_got_f(load64(&st));
+            i = i + 1;
+        }
+    }
+    if (which == 6) {
+        var t: f64 = shar64_muscle_tendon_force(&m, x);
+        _par_got_f(load64(&t));
+    }
+    if (which == 7) {
+        var o2: Shar64Vec3;
+        var i2: Shar64Vec3;
+        _par_vin64(&o2, 21, 3);
+        _par_vin64(&i2, 24, 3);
+        shar64_muscle_with_attachments(&m, &o2, &i2);
+        _par_mu64_out(&m);
+    }
+    return 1;
+}
+
+# One f64-tier muscle text row: which 1 / 2 a Muscle's writer / reader, 3 its Debug in the form alt. A writer's
+# length, -1 for an unusable row; a reader's 1.
+fn _par_mutext64(sb, which, alt): i64 {
+    if (which == 1 || which == 3) {
+        var m: Shar64Muscle;
+        if (_par_mu64_at(&m, 0) < 0) { return 0 - 1; }
+        if (which == 1) { return shar64_muscle_to_json(sb, &m); }
+        return shar64_muscle_debug(sb, &m, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var rm: Shar64Muscle;
+    var nb[256];
+    var t, e = shar64_muscle_from_json(dp, load64(&lw), &rm, &nb, 256);
+    if (t == Err) { _par_got_err(e); } else { _par_mu64_out(&rm); }
+    return 1;
+}
+
+# The muscle text row fp names: 1 / 2 a Muscle's writer / reader, 3 its Debug, plus 100 for the f64 tier's
+# (`json::Muscle64::…`, `Debug<Muscle64>`); 0 for another row.
+fn _par_mutext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::Muscle::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::Muscle::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "Debug<Muscle>") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::Muscle64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::Muscle64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "Debug<Muscle64>") == 1) { return 103; }
+    return 0;
+}
+
+# One `muscle` row, its events silenced as the skeleton rows' are: `Muscle::is_antagonist` on two muscles of the
+# given groups (members or not), else a tier's row.
+fn _par_muscle(fp, fl): i64 {
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
+    var r = 0;
+    if (_par_eq(fp, fl, "Muscle::is_antagonist") == 1) {
+        var a: SharMuscle;
+        var b: SharMuscle;
+        shar_muscle_new(&a, "a", 1, 0, 1, _par_in(0), f32_from(100.0), f32_from(0.2));
+        shar_muscle_new(&b, "b", 1, 0, 1, _par_in(1), f32_from(100.0), f32_from(0.2));
+        _par_got_i(shar_muscle_is_antagonist(&a, &b));
+        r = 1;
+    }
+    if (r == 0) { r = _par_mu32(fp, fl); }
+    if (r == 0) { r = _par_mu64(fp, fl); }
     sakshi_set_level(level);
     return r;
 }
@@ -4538,6 +4956,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "kinematics") == 1) { return _par_kinematics(fp, fl); }
     if (_par_eq(mp, ml, "body") == 1) { return _par_body(fp, fl); }
     if (_par_eq(mp, ml, "ik") == 1) { return _par_ik(fp, fl); }
+    if (_par_eq(mp, ml, "muscle") == 1) { return _par_muscle(fp, fl); }
     return 0;
 }
 

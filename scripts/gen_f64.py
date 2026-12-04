@@ -124,14 +124,20 @@ def shared_names(root):
     return {n for n in names if not n.startswith(("_shar64_", "shar64_", "Shar64")) and twin(n) not in names}
 
 
+RETURN_MARKED = re.compile(r"\s*fn \w+\(.*\): i64 \{\s*$")
+
+
 def violations(text):
-    """[(line number, what)] of every convention break in an f32-tier module (comments ignored)."""
+    """[(line number, what)] of every convention break in an f32-tier module (comments ignored, but for the `# f32`
+    return marker, which must end a whole one-line signature: on a wrapped one the transform would keep `: i64`)."""
     out = []
     for n, line in enumerate(text.split("\n"), 1):
-        code = line.split("#", 1)[0]
+        code, _, comment = line.partition("#")
         for pat, what in FORBIDDEN:
             if pat.search(code):
                 out.append((n, what))
+        if comment.strip() == "f32" and not RETURN_MARKED.match(code):
+            out.append((n, "an `# f32` return marker off a one-line `fn …(…): i64 {` signature"))
     return out
 
 
@@ -316,6 +322,9 @@ def self_test():
         return 1
     if not violations("fn f(x: f32): f64 { var d: f64 = f32_to(x); return d; }"):
         print("gen_f64 --self-test: a widening outside _shar_widen was not refused")
+        return 1
+    if not violations("fn f(a: *SharVec3,\n  b: *SharVec3): i64 {  # f32\n    return 0;\n}"):
+        print("gen_f64 --self-test: a return marker on a wrapped signature was not refused")
         return 1
     # The shared files' names, as this checkout defines them: precision-free ones kept, those with twins renamed.
     keep = shared_names(ROOT)

@@ -197,7 +197,8 @@ time, with logs in `build/gates/`.
 - **f32 conventions** (they keep the transform mechanical; port plan §0.3):
   - every float literal is `f32_from(<decimal>)`, a typed `f32` local or global, or a generated bit pattern (D9);
   - every f32 result is returned as its bits in an `i64` (Cyrius refuses `: f32` return types), and every caller binds
-    it with `var r: f32 = …`;
+    it with `var r: f32 = …`. The `# f32` marker ends a one-line signature (`fn …(…): i64 {  # f32`), which the
+    transform rewrites to `: f64`; it refuses the marker on a wrapped signature, so shorten the parameters instead;
   - every transcendental goes through `_shar_cr_<fn>f` (`src/crf32.cyr`);
   - widen only with `f32_to`, and only inside the math shims: an f32 assigned or passed to an f64 copies the bits
     silently;

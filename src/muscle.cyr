@@ -1,0 +1,493 @@
+# muscle.cyr — the Hill muscle: sharira 1.2.0's `muscle.rs` (M4 part 1).
+#
+# **The record.** A `SharMuscle` holds Rust's fields in Rust's order: the name (`name`, `name_len`, borrowed: an owner
+# copies a name it keeps, as a body does), `group` (a SHAR_MUSCLE_GROUP_* member, src/muscle_shared.cyr),
+# `origin_bone` and `insertion_bone` (BoneIds, 0 … 65535), the contractile parameters (`max_force_n`, `rest_length`,
+# `activation`, `max_velocity`, `passive_strain`, `pennation_angle`), the attachment offsets (`origin_offset`,
+# `insertion_offset`), the activation dynamics (`excitation`, `tau_activation`, `tau_deactivation`) and the tendon
+# (`tendon_slack_length`, `tendon_stiffness`). Muscles are plain values; nothing here allocates.
+#
+# **The model** is transcribed in 1.2.0's operation order: the force is F_max · (activation · fl_active · fv +
+# fl_passive) · cos(pennation), left to right; the active force-length curve is Thelen's Gaussian exp(−(x − 1)² /
+# 0.45) (`powi(2)` one product); the passive curve (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1) past rest length; the
+# force-velocity factor Hill's hyperbola (1 + v)/(1 − v/K) floored at 0 when shortening and 1 + (F_len − 1)·v/(v +
+# C_ecc) when lengthening; activation follows excitation by implicit Euler; the tendon is Zajac's exponential toe to
+# 3.3 % strain, then its tangent line. Every exp and cos is correctly rounded (`_shar_cr_*`). The constants come from
+# src/constants.cyr and Muscle::new's literals from src/muscle_data.cyr, both generated from muscle.rs's text.
+#
+# The f64 tier (`shar64_muscle_*`, `Shar64Muscle`) is generated from this file by scripts/gen_f64.py.
+
+struct SharMuscle {
+    name;
+    name_len;
+    group;
+    origin_bone;
+    insertion_bone;
+    max_force_n: f32;
+    rest_length: f32;
+    activation: f32;
+    max_velocity: f32;
+    passive_strain: f32;
+    pennation_angle: f32;
+    origin_offset: SharVec3;
+    insertion_offset: SharVec3;
+    excitation: f32;
+    tau_activation: f32;
+    tau_deactivation: f32;
+    tendon_slack_length: f32;
+    tendon_stiffness: f32;
+}
+
+# ── building ──
+
+# Writes a muscle to out with Muscle::new's dynamics: the name (the name_len bytes at name, borrowed), its bones
+# (saturated into 0 … 65535), its group (stored as given), max_force_n and rest_length; activation and excitation 0,
+# max velocity 10 lengths/s, passive strain 0.6, no pennation, both offsets zero, τ 0.015 s up and 0.05 s down,
+# tendon slack half the rest length and tendon stiffness 35 (src/muscle_data.cyr). Mirrors `Muscle::new`.
+fn shar_muscle_new(out: *SharMuscle, name, name_len, origin_bone, insertion_bone, group, max_force_n: f32,
+  rest_length: f32) {
+    out.name = name;
+    out.name_len = name_len;
+    out.group = group;
+    out.origin_bone = _shar_bone_id_sat(origin_bone);
+    out.insertion_bone = _shar_bone_id_sat(insertion_bone);
+    out.max_force_n = max_force_n;
+    out.rest_length = rest_length;
+    var act: f32 = SHAR_MUSCLE_NEW_ACTIVATION;
+    var vmax: f32 = SHAR_MUSCLE_NEW_MAX_VELOCITY;
+    var strain: f32 = SHAR_MUSCLE_NEW_PASSIVE_STRAIN;
+    var pen: f32 = SHAR_MUSCLE_NEW_PENNATION_ANGLE;
+    out.activation = act;
+    out.max_velocity = vmax;
+    out.passive_strain = strain;
+    out.pennation_angle = pen;
+    shar_vec3_zero(_shar_muscle_origin_offset_at(out));
+    shar_vec3_zero(_shar_muscle_insertion_offset_at(out));
+    var exc: f32 = SHAR_MUSCLE_NEW_EXCITATION;
+    var up: f32 = SHAR_MUSCLE_NEW_TAU_ACTIVATION;
+    var down: f32 = SHAR_MUSCLE_NEW_TAU_DEACTIVATION;
+    var half: f32 = f32_from(0.5);
+    var slack: f32 = rest_length * half;
+    var k: f32 = SHAR_MUSCLE_NEW_TENDON_STIFFNESS;
+    out.excitation = exc;
+    out.tau_activation = up;
+    out.tau_deactivation = down;
+    out.tendon_slack_length = slack;
+    out.tendon_stiffness = k;
+    return 0;
+}
+
+# Sets the muscle's attachment offsets (each relative to its bone, metres) to *origin_offset and *insertion_offset.
+# Mirrors `Muscle::with_attachments` (which takes the muscle and returns it).
+fn shar_muscle_with_attachments(m: *SharMuscle, origin_offset: *SharVec3, insertion_offset: *SharVec3) {
+    var o: SharVec3;
+    var i: SharVec3;
+    memcpy(&o, origin_offset, sizeof(SharVec3));
+    memcpy(&i, insertion_offset, sizeof(SharVec3));
+    memcpy(_shar_muscle_origin_offset_at(m), &o, sizeof(SharVec3));
+    memcpy(_shar_muscle_insertion_offset_at(m), &i, sizeof(SharVec3));
+    return 0;
+}
+
+# ── the force ──
+
+# x clamped to [0, 1], a NaN read as 0 (Rust's `f32::clamp` would pass it through): Rust's
+# `if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }`. Returns the bits. Mirrors 1.2.0's private `unit_clamp`.
+#must_use
+fn _shar_muscle_unit_clamp(x: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    if (x != x) { return zero; }
+    var one: f32 = f32_from(1.0);
+    var r: f32 = _shar_clamp(x, zero, one);
+    return r;
+}
+
+# The active force-length factor at length ratio x: Thelen's Gaussian exp(−(x − 1)² / 0.45), the square one product
+# (Rust's `powi(2)`). Returns the bits. Mirrors 1.2.0's private `Muscle::active_force_length`.
+#must_use
+fn _shar_muscle_active_fl(x: f32): i64 {  # f32
+    var one: f32 = f32_from(1.0);
+    var d: f32 = x - one;
+    var sq: f32 = d * d;
+    var n: f32 = -sq;
+    var width: f32 = f32_from(0.45);
+    var a: f32 = n / width;
+    var r: f32 = _shar_cr_expf(a);
+    return r;
+}
+
+# The passive force-length factor at length ratio x for the strain at which it reaches max force: 0 at or below rest
+# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1). Returns the bits. Mirrors 1.2.0's
+# private `Muscle::passive_force_length`.
+#must_use
+fn _shar_muscle_passive_fl(x: f32, strain: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    if (x <= one || strain <= zero) { return zero; }
+    var k: f32 = f32_from(4.0);
+    var d: f32 = x - one;
+    var n: f32 = d / strain;
+    var kn: f32 = k * n;
+    var e: f32 = _shar_cr_expf(kn);
+    var num: f32 = e - one;
+    var ek: f32 = _shar_cr_expf(k);
+    var den: f32 = ek - one;
+    var r: f32 = num / den;
+    return r;
+}
+
+# The force-velocity factor at velocity v (rest lengths per second, negative shortening) for max velocity vmax: 1 for
+# a NaN or non-positive vmax or a NaN ratio; shortening, Hill's (1 + v)/(1 − v/K) of v = v/vmax, floored at 0;
+# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. Returns the bits. Mirrors 1.2.0's private
+# `Muscle::force_velocity`.
+#must_use
+fn _shar_muscle_force_velocity(v: f32, vmax: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    if (vmax != vmax || vmax <= zero) { return one; }
+    var vn: f32 = v / vmax;
+    if (vn != vn) { return one; }
+    if (vn <= zero) {
+        var k: f32 = SHAR_MUSCLE_FORCE_VELOCITY_K;
+        var a: f32 = one + vn;
+        var q: f32 = vn / k;
+        var b: f32 = one - q;
+        var c: f32 = a / b;
+        var r: f32 = _shar_max(c, zero);
+        return r;
+    }
+    var flen: f32 = SHAR_MUSCLE_FORCE_VELOCITY_F_LEN;
+    var cecc: f32 = SHAR_MUSCLE_FORCE_VELOCITY_C_ECC;
+    var s: f32 = flen - one;
+    var p: f32 = s * vn;
+    var den: f32 = vn + cecc;
+    var f: f32 = p / den;
+    var r2: f32 = one + f;
+    return r2;
+}
+
+# The muscle's force (N) at current_length (m) and velocity (rest lengths per second, negative shortening), the full
+# Hill model: F_max · (activation · fl_active · fv + fl_passive) · cos(pennation); 0 for a non-positive rest length.
+# Returns the bits. Mirrors `Muscle::force_at`.
+#must_use
+fn shar_muscle_force_at(m: *SharMuscle, current_length: f32, velocity: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var rest: f32 = m.rest_length;
+    if (rest <= zero) { return zero; }
+    var x: f32 = current_length / rest;
+    var fla: f32 = _shar_muscle_active_fl(x);
+    var strain: f32 = m.passive_strain;
+    var flp: f32 = _shar_muscle_passive_fl(x, strain);
+    var vmax: f32 = m.max_velocity;
+    var fv: f32 = _shar_muscle_force_velocity(velocity, vmax);
+    var pen: f32 = m.pennation_angle;
+    var pc: f32 = _shar_cr_cosf(pen);
+    var act: f32 = m.activation;
+    var a: f32 = act * fla;
+    var b: f32 = a * fv;
+    var c: f32 = b + flp;
+    var mf: f32 = m.max_force_n;
+    var d: f32 = mf * c;
+    var r: f32 = d * pc;
+    return r;
+}
+
+# The isometric force (N) at current_length: shar_muscle_force_at at velocity 0. Returns the bits. Mirrors
+# `Muscle::current_force`.
+#must_use
+fn shar_muscle_current_force(m: *SharMuscle, current_length: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var r: f32 = shar_muscle_force_at(m, current_length, zero);
+    return r;
+}
+
+# ── activation ──
+
+# Sets the activation to level clamped into [0, 1] (NaN read as 0), then emits `activation set` at TRACE with the
+# muscle's name and the activation set. Mirrors `Muscle::set_activation`.
+fn shar_muscle_set_activation(m: *SharMuscle, level: f32) {
+    var a: f32 = _shar_muscle_unit_clamp(level);
+    m.activation = a;
+    if (_shar_trace_on() == 1) {
+        var h[24];
+        var buf[_SHAR_EV_CAP];
+        var ev = _shar_ev(&h, &buf, _SHAR_EV_CAP, "sharira::muscle", "activation set");
+        _shar_ev_s(ev, "muscle", m.name, m.name_len);
+        _shar_ev_f32(ev, "activation", a);
+        _shar_trace(ev);
+    }
+    return 0;
+}
+
+# Sets the excitation (neural drive) to level clamped into [0, 1] (NaN read as 0). Mirrors `Muscle::set_excitation`.
+fn shar_muscle_set_excitation(m: *SharMuscle, level: f32) {
+    var e: f32 = _shar_muscle_unit_clamp(level);
+    m.excitation = e;
+    return 0;
+}
+
+# Steps the activation toward the excitation over dt seconds by implicit Euler, stable at any dt: with τ the
+# activation constant while the excitation exceeds the activation, else the deactivation one, activation =
+# clamp((activation + (dt/τ)·excitation) / (1 + dt/τ)). A NaN or non-positive dt changes nothing; a NaN or
+# non-positive τ sets the activation to the clamped excitation at once. Mirrors `Muscle::update_activation`.
+fn shar_muscle_update_activation(m: *SharMuscle, dt: f32) {
+    var zero: f32 = f32_from(0.0);
+    if (dt != dt || dt <= zero) { return 0; }
+    var exc: f32 = m.excitation;
+    var act: f32 = m.activation;
+    var tau: f32 = m.tau_deactivation;
+    if (exc > act) { tau = m.tau_activation; }
+    if (tau != tau || tau <= zero) {
+        var u: f32 = _shar_muscle_unit_clamp(exc);
+        m.activation = u;
+        return 0;
+    }
+    var one: f32 = f32_from(1.0);
+    var ratio: f32 = dt / tau;
+    var re: f32 = ratio * exc;
+    var num: f32 = act + re;
+    var den: f32 = one + ratio;
+    var q: f32 = num / den;
+    var r: f32 = _shar_muscle_unit_clamp(q);
+    m.activation = r;
+    return 0;
+}
+
+# 1 when the two muscles' groups oppose (flexor and extensor, abductor and adductor, either way round), else 0.
+# Mirrors `Muscle::is_antagonist`.
+#must_use
+fn shar_muscle_is_antagonist(a: *SharMuscle, b: *SharMuscle): i64 {
+    return _shar_muscle_groups_antagonist(a.group, b.group);
+}
+
+# ── the tendon and the moment arm ──
+
+# The tendon's force (N) at tendon_length (m): 0 at or below slack length, for a NaN or non-positive slack length or
+# a NaN length, and when the stiffness makes the normaliser e^(k·0.033) − 1 NaN or non-positive; up to 3.3 % strain
+# Zajac's toe F_max · (e^(k·strain) − 1) / (e^(k·0.033) − 1), past it the tangent line F_max · (1 + slope · (strain −
+# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). Returns the bits. Mirrors `Muscle::tendon_force`.
+#must_use
+fn shar_muscle_tendon_force(m: *SharMuscle, tendon_length: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var slack: f32 = m.tendon_slack_length;
+    if (slack != slack || slack <= zero || tendon_length != tendon_length || tendon_length <= slack) {
+        return zero;
+    }
+    var eps0: f32 = SHAR_MUSCLE_TENDON_FORCE_EPS0;
+    var one: f32 = f32_from(1.0);
+    var d: f32 = tendon_length - slack;
+    var strain: f32 = d / slack;
+    var k: f32 = m.tendon_stiffness;
+    var ke: f32 = k * eps0;
+    var eke: f32 = _shar_cr_expf(ke);
+    var norm: f32 = eke - one;
+    if (norm != norm || norm <= zero) { return zero; }
+    var mf: f32 = m.max_force_n;
+    if (strain <= eps0) {
+        var ks: f32 = k * strain;
+        var es: f32 = _shar_cr_expf(ks);
+        var t: f32 = es - one;
+        var p: f32 = mf * t;
+        var r: f32 = p / norm;
+        return r;
+    }
+    var kk: f32 = k * eke;
+    var slope: f32 = kk / norm;
+    var over: f32 = strain - eps0;
+    var lin: f32 = slope * over;
+    var f: f32 = one + lin;
+    var r2: f32 = mf * f;
+    return r2;
+}
+
+# The moment arm (m) of a muscle line about a joint (Rust's joint_pos, joint_axis, origin_world, insertion_world):
+# |((origin − joint) × dir(insertion − origin)) · axis|, the direction normalized or zero, all points in world space
+# and the axis normalized. Returns the bits. Mirrors `Muscle::moment_arm`.
+#must_use
+fn shar_muscle_moment_arm(joint: *SharVec3, axis: *SharVec3, origin: *SharVec3, insertion: *SharVec3): i64 {  # f32
+    var d: SharVec3;
+    var dir: SharVec3;
+    var r: SharVec3;
+    var c: SharVec3;
+    shar_vec3_sub(&d, insertion, origin);
+    shar_vec3_normalize_or_zero(&dir, &d);
+    shar_vec3_sub(&r, origin, joint);
+    shar_vec3_cross(&c, &r, &dir);
+    var dot: f32 = shar_vec3_dot(&c, axis);
+    var a: f32 = _shar_abs(dot);
+    return a;
+}
+
+# ── text: serde's derive and Rust's derived Debug ──
+# JSON as serde_json writes and reads 1.2.0's derives (D6, ADR 004): `{"name":"biceps","group":"Flexor",
+# "origin_bone":0,"insertion_bone":1,"max_force_n":300.0,…,"origin_offset":[0.0,0.0,0.0],…,"tendon_stiffness":35.0}`,
+# the offsets in glam's array shape. The reader takes serde's map form (any order, unknown members skipped, a repeated
+# or missing field refused) or its sequence form, and validates nothing past serde's types (ADR 004 point 4). Debug is
+# the derive's: `Muscle { name: "biceps", group: Flexor, origin_bone: BoneId(0), …, origin_offset: Vec3(0.0, 0.0,
+# 0.0), … }`.
+
+# Appends `,"key":x` (the key's own separator, then the number as serde_json writes it). Returns its length.
+fn _shar_muscle_jw(sb, key, x: f32): i64 {
+    var w = _shar_jw_key(sb, key, 0);
+    return w + _shar_jw_num(sb, x);
+}
+
+# Appends the muscle as serde_json writes a Muscle. Returns its length; -1, writing nothing, when its group is no
+# MuscleGroup member (no Rust value has one). Rust: `serde_json::to_string(&muscle)`.
+fn shar_muscle_to_json(sb, m: *SharMuscle): i64 {
+    if (_shar_name_at(_SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, m.group) == 0) { return 0 - 1; }
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "name", 1);
+    w = w + _shar_jw_str(sb, m.name, m.name_len);
+    w = w + _shar_jw_key(sb, "group", 0);
+    w = w + shar_muscle_group_to_json(sb, m.group);
+    w = w + _shar_jw_key(sb, "origin_bone", 0);
+    w = w + _shar_jw_u64(sb, m.origin_bone);
+    w = w + _shar_jw_key(sb, "insertion_bone", 0);
+    w = w + _shar_jw_u64(sb, m.insertion_bone);
+    w = w + _shar_muscle_jw(sb, "max_force_n", m.max_force_n);
+    w = w + _shar_muscle_jw(sb, "rest_length", m.rest_length);
+    w = w + _shar_muscle_jw(sb, "activation", m.activation);
+    w = w + _shar_muscle_jw(sb, "max_velocity", m.max_velocity);
+    w = w + _shar_muscle_jw(sb, "passive_strain", m.passive_strain);
+    w = w + _shar_muscle_jw(sb, "pennation_angle", m.pennation_angle);
+    w = w + _shar_jw_key(sb, "origin_offset", 0);
+    w = w + shar_vec3_to_json(sb, _shar_muscle_origin_offset_at(m));
+    w = w + _shar_jw_key(sb, "insertion_offset", 0);
+    w = w + shar_vec3_to_json(sb, _shar_muscle_insertion_offset_at(m));
+    w = w + _shar_muscle_jw(sb, "excitation", m.excitation);
+    w = w + _shar_muscle_jw(sb, "tau_activation", m.tau_activation);
+    w = w + _shar_muscle_jw(sb, "tau_deactivation", m.tau_deactivation);
+    w = w + _shar_muscle_jw(sb, "tendon_slack_length", m.tendon_slack_length);
+    w = w + _shar_muscle_jw(sb, "tendon_stiffness", m.tendon_stiffness);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a Muscle node of an open document into *out, every field before any is stored; its name's bytes (still in the
+# document's tree) go to *np and *nn, and out.name is left for the caller to set. 1, or 0 with *out untouched.
+#must_use
+fn _shar_muscle_read(doc, v, out: *SharMuscle, np, nn): i64 {
+    var slots[136];
+    if (_shar_jr_struct(v, &_SHAR_MUSCLE_FIELDS, _SHAR_MUSCLE_NFIELDS, &slots) == 0) { return 0; }
+    var rec: SharMuscle;
+    var group[8];
+    var origin[8];
+    var insertion[8];
+    var mf: f32 = f32_from(0.0);
+    var rest: f32 = f32_from(0.0);
+    var act: f32 = f32_from(0.0);
+    var vmax: f32 = f32_from(0.0);
+    var strain: f32 = f32_from(0.0);
+    var pen: f32 = f32_from(0.0);
+    var exc: f32 = f32_from(0.0);
+    var up: f32 = f32_from(0.0);
+    var down: f32 = f32_from(0.0);
+    var slack: f32 = f32_from(0.0);
+    var k: f32 = f32_from(0.0);
+    if (_shar_jr_str(load64(&slots), np, nn) == 0) { return 0; }
+    if (_shar_jr_unit(load64(&slots + 8), _SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, &group) == 0) { return 0; }
+    if (_shar_jr_uint(load64(&slots + 16), SHAR_BONE_ID_MAX, &origin) == 0) { return 0; }
+    if (_shar_jr_uint(load64(&slots + 24), SHAR_BONE_ID_MAX, &insertion) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 32), &mf) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 40), &rest) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 48), &act) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 56), &vmax) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 64), &strain) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 72), &pen) == 0) { return 0; }
+    if (_shar_jr_nums(doc, load64(&slots + 80), _shar_muscle_origin_offset_at(&rec), 3) == 0) { return 0; }
+    if (_shar_jr_nums(doc, load64(&slots + 88), _shar_muscle_insertion_offset_at(&rec), 3) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 96), &exc) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 104), &up) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 112), &down) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 120), &slack) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 128), &k) == 0) { return 0; }
+    rec.name = 0;
+    rec.name_len = 0;
+    rec.group = load64(&group);
+    rec.origin_bone = load64(&origin);
+    rec.insertion_bone = load64(&insertion);
+    rec.max_force_n = mf;
+    rec.rest_length = rest;
+    rec.activation = act;
+    rec.max_velocity = vmax;
+    rec.passive_strain = strain;
+    rec.pennation_angle = pen;
+    rec.excitation = exc;
+    rec.tau_activation = up;
+    rec.tau_deactivation = down;
+    rec.tendon_slack_length = slack;
+    rec.tendon_stiffness = k;
+    memcpy(out, &rec, sizeof(SharMuscle));
+    return 1;
+}
+
+# Reads a Muscle document, the n bytes at text, into *out, its name decoded into the caller's buffer (cap bytes at
+# buf, which out.name then points into: Rust's String, owned by the caller here): Ok(0); Err(SHAR_ERR_DESERIALIZE) for
+# a document serde refuses, Err(SHAR_ERR_BUFFER_TOO_SMALL) for a name longer than cap, Err(SHAR_ERR_OUT_OF_MEMORY)
+# when the tree can't be had; *out and buf are then untouched. Rust: `serde_json::from_slice::<Muscle>(text)`.
+fn shar_muscle_from_json(text, n, out: *SharMuscle, buf, cap): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharMuscle;
+    var np[8];
+    var nn[8];
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_muscle_read(&doc, _shar_json_root(&doc), &rec, &np, &nn) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    if (e == SHAR_ERR_NONE && load64(&nn) > cap) { e = SHAR_ERR_BUFFER_TOO_SMALL; }
+    if (e == SHAR_ERR_NONE) {
+        memcpy(buf, load64(&np), load64(&nn));
+        rec.name = buf;
+        rec.name_len = load64(&nn);
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharMuscle));
+    return Ok(0);
+}
+
+# Appends `key: x` and the field's end (a float field of the Debug derive at depth). Returns its length.
+fn _shar_muscle_dbg(sb, alt, depth, key, x: f32): i64 {
+    var w = _shar_dbg_field(sb, alt, depth, key, 0);
+    w = w + _shar_dbg_num(sb, x);
+    return w + _shar_dbg_next(sb, alt);
+}
+
+# Appends the derived Debug of the muscle at depth: `Muscle { name: "biceps", group: Flexor, origin_bone: BoneId(0),
+# insertion_bone: BoneId(1), max_force_n: 300.0, …, origin_offset: Vec3(0.0, 0.0, 0.0), …, tendon_stiffness: 35.0 }`;
+# alternate, each field on its own lines. Returns its length; -1, writing nothing, when its group is no member. Rust:
+# `format!("{:?}", muscle)`.
+fn shar_muscle_debug(sb, m: *SharMuscle, alt, depth): i64 {
+    if (_shar_name_at(_SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, m.group) == 0) { return 0 - 1; }
+    var w = _shar_dbg_text(sb, "Muscle");
+    w = w + _shar_dbg_field(sb, alt, depth, "name", 1);
+    w = w + _shar_debug_str(sb, m.name, m.name_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "group", 0);
+    w = w + shar_muscle_group_debug(sb, m.group);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "origin_bone", 0);
+    w = w + shar_bone_id_debug(sb, m.origin_bone, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "insertion_bone", 0);
+    w = w + shar_bone_id_debug(sb, m.insertion_bone, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "max_force_n", m.max_force_n);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "rest_length", m.rest_length);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "activation", m.activation);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "max_velocity", m.max_velocity);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "passive_strain", m.passive_strain);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "pennation_angle", m.pennation_angle);
+    w = w + _shar_dbg_field(sb, alt, depth, "origin_offset", 0);
+    w = w + shar_vec3_debug(sb, _shar_muscle_origin_offset_at(m), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "insertion_offset", 0);
+    w = w + shar_vec3_debug(sb, _shar_muscle_insertion_offset_at(m), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "excitation", m.excitation);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "tau_activation", m.tau_activation);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "tau_deactivation", m.tau_deactivation);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "tendon_slack_length", m.tendon_slack_length);
+    w = w + _shar_muscle_dbg(sb, alt, depth, "tendon_stiffness", m.tendon_stiffness);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 17);
+}

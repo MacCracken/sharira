@@ -23,9 +23,9 @@ and IK skeletons before their modules existed.
 | skeleton_get_bone_100 | 0 | 12 | 12 | skeleton (M2a) |
 | skeleton_validate_100 | 513 | 6,249 | 6,338 | skeleton (M2a) |
 | skeleton_bone_direction_100 | 55 | 627 | 626 | skeleton (M2a) |
-| muscle_current_force | 8 | — | — | muscle (M4) |
-| muscle_force_at_with_velocity | 6 | — | — | muscle (M4) |
-| muscle_activation_update | 12 | — | — | muscle (M4) |
+| muscle_current_force | 8 | 134 | 101 | muscle (M4) |
+| muscle_force_at_with_velocity | 6 | 131 | 98 | muscle (M4) |
+| muscle_activation_update | 12 | 22 | 23 | muscle (M4) |
 | center_of_mass_100 | 138 | — | — | biomechanics (M5) |
 | ground_reaction_force | 1 | — | — | biomechanics (M5) |
 | support_polygon_4 | 45 | — | — | biomechanics (M5) |
@@ -103,6 +103,14 @@ into one reused pose, its positions and geometry on pool scratch. It covers the 
 with an orientation `rot_z(−0.8)`. Of the 9–10×, the five `to_pose` aims and clamps (an `acos`, a `sin_cos`, two
 `atan2`, an `asin` and three `sin_cos` each, all correctly rounded) are most; the passes themselves are arithmetic.
 Measured with `fk_biped_20` alongside as a control, 2.4% above its quiet figure.
+
+**The muscle (M4 part 1, 2026-12-03).** `tests/muscle.bcyr` builds 1.2.0's bench muscle (a 1000 N flexor of rest
+length 0.3 m) and times the same calls: the force at 0.25 m at activation 0.8, isometric and shortening at
+2 lengths/s, and the activation stepped by 1 ms toward an excitation of 0.8 (minimum of three runs, `fk_biped_20`
+alongside as a control, 3% above its quiet figure). A force is an `exp` and a `cos`, both correctly rounded, where
+Rust's libm takes a few ns for each; that is nearly all of the 134 ns. The f32 tier is the slower one because a binary32
+primitive tests the binary64 value for a midpoint before it rounds (P9). The activation step is a division and four
+operations, 22 ns, about 2× Rust's 12 ns. No speedup is claimed.
 
 ## Cyrius only: the allometric predictors (M2b)
 

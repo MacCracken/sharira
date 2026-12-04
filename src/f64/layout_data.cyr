@@ -309,13 +309,36 @@ fn _shar64_world_transforms_index_at(p): *SharArray {
     return p + 32;
 }
 
-# Shar64Body: 264 bytes.
+# Shar64Muscle: 176 bytes.
+
+# The address of record i of a strided Shar64Muscle array at base (D8).
+#must_use
+#pure
+fn _shar64_muscle_at(base, i): *Shar64Muscle {
+    return base + i * 176;
+}
+
+# The address of `origin_offset` (Shar64Vec3) in the Shar64Muscle at p: p + 88.
+#must_use
+#pure
+fn _shar64_muscle_origin_offset_at(p): *Shar64Vec3 {
+    return p + 88;
+}
+
+# The address of `insertion_offset` (Shar64Vec3) in the Shar64Muscle at p: p + 112.
+#must_use
+#pure
+fn _shar64_muscle_insertion_offset_at(p): *Shar64Vec3 {
+    return p + 112;
+}
+
+# Shar64Body: 296 bytes.
 
 # The address of record i of a strided Shar64Body array at base (D8).
 #must_use
 #pure
 fn _shar64_body_at(base, i): *Shar64Body {
-    return base + i * 264;
+    return base + i * 296;
 }
 
 # The address of `skeleton` (Shar64Skeleton) in the Shar64Body at p: p + 0.
@@ -339,25 +362,32 @@ fn _shar64_body_joints_at(p): *SharArray {
     return p + 104;
 }
 
-# The address of `joint_names` (SharArena) in the Shar64Body at p: p + 136.
+# The address of `muscles` (SharArray) in the Shar64Body at p: p + 136.
 #must_use
 #pure
-fn _shar64_body_joint_names_at(p): *SharArena {
+fn _shar64_body_muscles_at(p): *SharArray {
     return p + 136;
 }
 
-# The address of `transforms` (Shar64WorldTransforms) in the Shar64Body at p: p + 168.
+# The address of `names` (SharArena) in the Shar64Body at p: p + 168.
 #must_use
 #pure
-fn _shar64_body_transforms_at(p): *Shar64WorldTransforms {
+fn _shar64_body_names_at(p): *SharArena {
     return p + 168;
 }
 
-# The address of `center_of_mass` (Shar64Vec3) in the Shar64Body at p: p + 240.
+# The address of `transforms` (Shar64WorldTransforms) in the Shar64Body at p: p + 200.
+#must_use
+#pure
+fn _shar64_body_transforms_at(p): *Shar64WorldTransforms {
+    return p + 200;
+}
+
+# The address of `center_of_mass` (Shar64Vec3) in the Shar64Body at p: p + 272.
 #must_use
 #pure
 fn _shar64_body_center_of_mass_at(p): *Shar64Vec3 {
-    return p + 240;
+    return p + 272;
 }
 
 # Shar64IKChain: 88 bytes.

@@ -1,11 +1,11 @@
 # sharira — src/body.cyr: the body (M2c part 2)
 # Stdlib auto-included via cyrius.cyml
 #
-# tests/golden/body.tsv pins scripts of updates, pose changes, joints, constraints, violations and queries on many
-# skeletons, in both tiers, and tests/golden/debug.tsv the Debug text. This suite ports body.rs's tests but
-# `add_joint_and_muscle`, which needs M4's muscles and ports with them, and covers what the rows can't: the moves of
-# `new` and `set_pose` (the caller's record left empty), a joint's name copied in, a clone outliving its source, a
-# double drop, the empty sum's −0, and the text. Comments here name no precision: every test holds in both tiers.
+# tests/golden/body.tsv pins scripts of updates, pose changes, joints, muscles, constraints, violations and queries on
+# many skeletons, in both tiers, and tests/golden/debug.tsv the Debug text. This suite ports body.rs's tests (M2c part
+# 2; `add_joint_and_muscle` with M4 part 1's muscles) and covers what the rows can't: the moves of `new` and
+# `set_pose` (the caller's record left empty), a joint's and a muscle's name copied in, a clone outliving its source,
+# a double drop, the empty sum's −0, and the text. Comments here name no precision: every test holds in both tiers.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -34,6 +34,9 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
@@ -236,7 +239,7 @@ fn ownership() {
 var _t_hdr[24];
 var _t_buf[4096];
 
-# Debug: the fields in Rust's order, `muscles: []` until M4, `None` before an update.
+# Debug: the fields in Rust's order, an empty body's `muscles: []`, `None` before an update.
 fn text() {
     test_group("body: Debug");
     var b: SharBody;
@@ -261,6 +264,57 @@ fn text() {
     return 0;
 }
 
+# rust src/body.rs: add_joint_and_muscle
+# And a muscle's name copied in, its ids saturated, a clone's own muscles, and the muscles in Debug.
+fn joints_and_muscles() {
+    test_group("body: joints and muscles");
+    var b: SharBody;
+    var ok = new_biped(&b);
+    var j: SharJoint;
+    shar_joint_human_knee(&j, 1, 2);
+    var t, e = shar_body_add_joint(&b, &j);
+    var name[8];
+    memcpy(&name, "quad", 4);
+    var m: SharMuscle;
+    shar_muscle_new(&m, &name, 4, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(5000.0), f32_from(0.3));
+    var t2, e2 = shar_body_add_muscle(&b, &m);
+    assert(ok == 1 && is_ok(t) == 1 && is_ok(t2) == 1, "a knee and a quad added");
+    assert_eq(shar_body_joint_count(&b), 1, "one joint");
+    assert_eq(shar_body_muscle_count(&b), 1, "one muscle");
+    memcpy(&name, "zzzz", 4);
+    var bm: *SharMuscle = shar_body_muscle_at(&b, 0);
+    assert(bm.name != &name && bm.name_len == 4 && memeq(bm.name, "quad", 4) == 1, "its name copied into the body");
+    assert(shar_body_muscle_at(&b, 1) == 0 && shar_body_muscle_at(&b, 0 - 1) == 0, "no muscle past the end");
+    shar_muscle_set_activation(bm, f32_from(0.5));
+    m.origin_bone = 70000;
+    m.insertion_bone = 0 - 3;
+    var t3, e3 = shar_body_add_muscle(&b, &m);
+    var m1: *SharMuscle = shar_body_muscle_at(&b, 1);
+    assert(is_ok(t3) == 1 && m1.origin_bone == 65535 && m1.insertion_bone == 0, "bone ids saturated on the way in");
+    var c: SharBody;
+    var tc, ec = shar_body_clone(&c, &b);
+    shar_body_drop(&b);
+    var cm: *SharMuscle = shar_body_muscle_at(&c, 0);
+    var act: f32 = cm.activation;
+    assert(is_ok(tc) == 1 && shar_body_muscle_count(&c) == 2, "a clone has both muscles");
+    assert(memeq(cm.name, "quad", 4) == 1 && act == f32_from(0.5), "its own copies, outliving the source");
+    var sb = shar_sb_on(&_t_hdr, &_t_buf, 4096);
+    var n = shar_body_debug(sb, &c, 0, 0);
+    var want = "muscles: [Muscle { name: \"quad\", group: Extensor, origin_bone: BoneId(1), insertion_bone: BoneId(2)";
+    var wl = strlen(want);
+    var found = 0;
+    var i = 0;
+    while (i + wl <= n) {
+        if (memeq(load64(sb) + i, want, wl) == 1) { found = 1; }
+        i = i + 1;
+    }
+    assert(found == 1, "Debug lists the muscles");
+    shar_body_drop(&c);
+    shar_body_drop(&c);
+    assert_eq(shar_body_muscle_count(&c), 0, "dropped twice, harmlessly");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -268,6 +322,7 @@ fn main() {
     positions();
     constraints();
     ownership();
+    joints_and_muscles();
     text();
     return assert_summary();
 }

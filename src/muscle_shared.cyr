@@ -1,0 +1,51 @@
+# muscle_shared.cyr — the muscle's precision-free part, shared by both tiers (scripts/gen_f64.py never transforms it):
+# `MuscleGroup`, its antagonist pairs and its text (M4 part 1).
+
+# Rust's `MuscleGroup` (`#[non_exhaustive]`): append-only members, never renumbered (ADR 002 row 15).
+enum SharMuscleGroup {
+    SHAR_MUSCLE_GROUP_FLEXOR = 0;
+    SHAR_MUSCLE_GROUP_EXTENSOR = 1;
+    SHAR_MUSCLE_GROUP_ABDUCTOR = 2;
+    SHAR_MUSCLE_GROUP_ADDUCTOR = 3;
+    SHAR_MUSCLE_GROUP_ROTATOR = 4;
+    SHAR_MUSCLE_GROUP_SPHINCTER = 5;
+}
+
+# The number of MuscleGroup members: every member is in 0 … SHAR_MUSCLE_GROUP_COUNT − 1.
+const SHAR_MUSCLE_GROUP_COUNT = 6;
+
+# 1 when muscle groups a and b oppose each other: flexor and extensor, abductor and adductor, either way round; else 0
+# (a value that is no member opposes nothing). The pairs of `Muscle::is_antagonist`'s `matches!`.
+#must_use
+#pure
+fn _shar_muscle_groups_antagonist(a, b): i64 {
+    if (a == SHAR_MUSCLE_GROUP_FLEXOR && b == SHAR_MUSCLE_GROUP_EXTENSOR) { return 1; }
+    if (a == SHAR_MUSCLE_GROUP_EXTENSOR && b == SHAR_MUSCLE_GROUP_FLEXOR) { return 1; }
+    if (a == SHAR_MUSCLE_GROUP_ABDUCTOR && b == SHAR_MUSCLE_GROUP_ADDUCTOR) { return 1; }
+    if (a == SHAR_MUSCLE_GROUP_ADDUCTOR && b == SHAR_MUSCLE_GROUP_ABDUCTOR) { return 1; }
+    return 0;
+}
+
+# ── text: MuscleGroup ──
+
+# MuscleGroup's variant names in declaration order (serde's and Debug's).
+var _SHAR_MUSCLE_GROUP_NAMES = "Flexor\0Extensor\0Abductor\0Adductor\0Rotator\0Sphincter\0";
+
+# Appends muscle group k as serde_json writes a unit variant: its name in quotes (`"Flexor"`). Returns its length; -1,
+# writing nothing, for a value that is no member. Rust: `serde_json::to_string(&MuscleGroup::Flexor)`.
+fn shar_muscle_group_to_json(sb, k): i64 {
+    return _shar_jw_variant(sb, _SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, k);
+}
+
+# Reads a MuscleGroup document, the n bytes at text: `"Flexor"` or `{"Flexor":null}` (serde's external tagging), as
+# Ok(the member); Err(SHAR_ERR_DESERIALIZE) for anything else (an unknown name, a number, a wrong case),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had. Rust: `serde_json::from_slice::<MuscleGroup>(text)`.
+fn shar_muscle_group_from_json(text, n): Result {
+    return _shar_variant_from_json(text, n, _SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT);
+}
+
+# Appends muscle group k's derived Debug: its name (`Flexor`), in both forms. Returns its length; -1, writing nothing,
+# for a value that is no member. Rust: `format!("{:?}", MuscleGroup::Flexor)`.
+fn shar_muscle_group_debug(sb, k): i64 {
+    return _shar_dbg_variant(sb, _SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, k);
+}

@@ -33,12 +33,16 @@ include "src/morphology_shared.cyr"
 include "src/morphology_data.cyr"
 include "src/morphology.cyr"
 include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 
 var bench_sink = 0;
+var bench_fsink: f64 = 0.0;
 
 # allometry_predict_8.
 fn bench_predict(p: *SharAllometricParams, n) {
@@ -60,7 +64,7 @@ fn bench_predict(p: *SharAllometricParams, n) {
         i = i + 1;
     }
     bench_batch_stop(bn, n);
-    bench_sink = bench_sink + acc;
+    bench_fsink = bench_fsink + acc;
     bench_report(bn);
     return 0;
 }
