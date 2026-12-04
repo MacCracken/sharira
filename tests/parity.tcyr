@@ -89,6 +89,9 @@ include "src/fatigue_data.cyr"
 include "src/fatigue.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/bioenergetics_data.cyr"
@@ -105,6 +108,7 @@ include "src/f64/muscle.cyr"
 include "src/f64/fatigue.cyr"
 include "src/f64/body.cyr"
 include "src/f64/ik.cyr"
+include "src/f64/gait.cyr"
 include "src/f64/layout_data.cyr"
 include "src/f64/bioenergetics.cyr"
 include "src/f64/layout_bio_data.cyr"
@@ -620,6 +624,13 @@ fn _par_json(fp, fl): i64 {
         if (mck % 100 == 2) { return rmc; }
         return _par_text(sb, rmc);
     }
+    var gk = _par_gatext_kind(fp, fl);
+    if (gk > 0) {
+        var rga = 0;
+        if (gk > 100) { rga = _par_gatext64(sb, gk - 100, 0); } else { rga = _par_gatext32(sb, gk, 0); }
+        if ((gk % 100) % 2 == 0) { return rga; }
+        return _par_text(sb, rga);
+    }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 0) {
         var ra = 0;
@@ -707,6 +718,9 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     if (fsd > 0) { return _par_fstext32(sb, fsd, alt); }
     var mcd = _par_mctext_kind(fp, fl);
     if (mcd > 0) { return _par_mctext(sb, mcd, alt); }
+    var gd = _par_gatext_kind(fp, fl);
+    if (gd > 100) { return _par_gatext64(sb, gd - 100, alt); }
+    if (gd > 0) { return _par_gatext32(sb, gd, alt); }
     var ak = _par_altext_kind(fp, fl);
     if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
     if (ak > 0) { return _par_altext32(sb, ak, alt); }
@@ -4659,6 +4673,590 @@ fn _par_bioenergetics(fp, fl): i64 {
     return r;
 }
 
+# ── gait rows (M5 part 1: src/gait.cyr and its generated twin) ───────────────────────────────────────────
+
+# The placements one row's call writes into: room for 16 records in either tier.
+var _par_ga_place[1024];
+
+# Reads a cycle's tokens at k (type, duration, duty factor, stride, offset count, offsets) into c, a new cycle that owns
+# its offsets: the index after them, or -1.
+fn _par_gc32_in(c: *SharGaitCycle, k): i64 {
+    var d: f32 = _par_in(k + 1);
+    var u: f32 = _par_in(k + 2);
+    var s: f32 = _par_in(k + 3);
+    var n = _par_in(k + 4);
+    shar_gait_cycle_new(c, _par_in(k), d, u, s);
+    var i = 0;
+    while (i < n) {
+        var o: f32 = _par_in(k + 5 + i);
+        var t, e = shar_gait_cycle_push_offset(c, o);
+        if (t == Err) {
+            shar_gait_cycle_drop(c);
+            return 0 - 1;
+        }
+        i = i + 1;
+    }
+    return k + 5 + n;
+}
+
+# Reads a gait's tokens at k (name, type, speed range, cycle) into g, a new gait: the index after them, or -1.
+fn _par_ga32_in(g: *SharGait, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var lo: f32 = _par_in(k + 2);
+    var hi: f32 = _par_in(k + 3);
+    var c: SharGaitCycle;
+    var at = _par_gc32_in(&c, k + 4);
+    if (at < 0) { return 0 - 1; }
+    var t, e = shar_gait_new(g, np, load64(&lw), _par_in(k + 1), lo, hi, &c);
+    shar_gait_cycle_drop(&c);
+    if (t == Err) { return 0 - 1; }
+    return at;
+}
+
+# Appends a cycle: its type, three floats, offset count and offsets.
+fn _par_gc32_out(c: *SharGaitCycle) {
+    _par_got_i(c.gait_type);
+    var d: f32 = c.cycle_duration_s;
+    var u: f32 = c.duty_factor;
+    var s: f32 = c.stride_length_m;
+    _par_got_g(load32(&d));
+    _par_got_g(load32(&u));
+    _par_got_g(load32(&s));
+    var n = shar_gait_cycle_offset_count(c);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var rec: *SharPhaseOffset = shar_gait_cycle_offset_at(c, i);
+        var o: f32 = rec.offset;
+        _par_got_g(load32(&o));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends a gait: its name, type, speed range and cycle.
+fn _par_ga32_out(g: *SharGait) {
+    _par_got_text(g.name, g.name_len);
+    _par_got_i(g.gait_type);
+    var lo: f32 = g.speed_range_min;
+    var hi: f32 = g.speed_range_max;
+    _par_got_g(load32(&lo));
+    _par_got_g(load32(&hi));
+    _par_gc32_out(shar_gait_cycle(g));
+    return 0;
+}
+
+# Appends a placement: its limb index, ground position, contact normal and phase.
+fn _par_fp32_out(p: *SharFootPlacement) {
+    _par_got_i(p.limb_index);
+    _par_vout(_shar_foot_placement_ground_position_at(p), 3);
+    _par_vout(_shar_foot_placement_contact_normal_at(p), 3);
+    _par_got_i(p.phase);
+    return 0;
+}
+
+# Reads a placement's tokens at k into p.
+fn _par_fp32_in(p: *SharFootPlacement, k) {
+    p.limb_index = _par_in(k);
+    _par_vin(_shar_foot_placement_ground_position_at(p), k + 1, 3);
+    _par_vin(_shar_foot_placement_contact_normal_at(p), k + 4, 3);
+    p.phase = _par_in(k + 7);
+    return 0;
+}
+
+# Builds the preset fp names into g: 1, or 0 for another name.
+fn _par_ga32_preset(fp, fl, g: *SharGait): i64 {
+    if (_par_eq(fp, fl, "Gait::human_walk") == 1) {
+        var t1, e1 = shar_gait_human_walk(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::human_run") == 1) {
+        var t2, e2 = shar_gait_human_run(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::quadruped_walk") == 1) {
+        var t3, e3 = shar_gait_quadruped_walk(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::quadruped_trot") == 1) {
+        var t4, e4 = shar_gait_quadruped_trot(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::quadruped_canter") == 1) {
+        var t5, e5 = shar_gait_quadruped_canter(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::quadruped_gallop") == 1) {
+        var t6, e6 = shar_gait_quadruped_gallop(g);
+        return 1;
+    }
+    return 0;
+}
+
+# One f32-tier gait row: fp, fl name the function.
+fn _par_ga32(fp, fl): i64 {
+    var g: SharGait;
+    if (_par_ga32_preset(fp, fl, &g) == 1) {
+        _par_ga32_out(&g);
+        shar_gait_drop(&g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "GaitCycle::speed") == 1) {
+        var c: SharGaitCycle;
+        if (_par_gc32_in(&c, 0) != _par_in_n) { return 0 - 1; }
+        var cs: f32 = shar_gait_cycle_speed(&c);
+        _par_got_g(load32(&cs));
+        shar_gait_cycle_drop(&c);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::shortest_arc") == 1) {
+        var a: f32 = _par_in(0);
+        var b: f32 = _par_in(1);
+        var arc: f32 = _shar_gait_shortest_arc(a, b);
+        _par_got_g(load32(&arc));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait::wrap_unit") == 1) {
+        var x: f32 = _par_in(0);
+        var w: f32 = _shar_gait_wrap_unit(x);
+        _par_got_g(load32(&w));
+        return 1;
+    }
+    var known = 0;
+    if (_par_eq(fp, fl, "Gait::speed") == 1 || _par_eq(fp, fl, "Gait::limb_phase") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "Gait::limb_cycle_position") == 1 || _par_eq(fp, fl, "Gait::blend") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "Gait::foot_placements") == 1) { known = 1; }
+    if (known == 0) { return 0; }
+    var at = _par_ga32_in(&g, 0);
+    if (at < 0) { return 0 - 1; }
+    var r = 0;
+    if (_par_eq(fp, fl, "Gait::speed") == 1 && at == _par_in_n) {
+        var gs: f32 = shar_gait_speed(&g);
+        _par_got_g(load32(&gs));
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait::limb_phase") == 1 && at + 2 == _par_in_n) {
+        var t: f32 = _par_in(at + 1);
+        _par_got_i(shar_gait_limb_phase(&g, _par_in(at), t));
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait::limb_cycle_position") == 1 && at + 2 == _par_in_n) {
+        var tp: f32 = _par_in(at + 1);
+        var pos: f32 = _shar_gait_limb_cycle_position(&g, _par_in(at), tp);
+        if (pos < f32_from(0.0)) { _par_got_none(); } else { _par_got_g(load32(&pos)); }
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait::foot_placements") == 1 && at + 7 == _par_in_n) {
+        var tf: f32 = _par_in(at);
+        var org: SharVec3;
+        var hd: SharVec3;
+        _par_vin(&org, at + 1, 3);
+        _par_vin(&hd, at + 4, 3);
+        var n = shar_gait_foot_placements(&g, tf, &org, &hd, &_par_ga_place, 16);
+        _par_got_seq(n);
+        var i = 0;
+        while (i < n && i < 16) {
+            _par_fp32_out(_shar_foot_placement_at(&_par_ga_place, i));
+            i = i + 1;
+        }
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait::blend") == 1) {
+        var b2: SharGait;
+        var at2 = _par_ga32_in(&b2, at);
+        if (at2 >= 0 && at2 + 1 == _par_in_n) {
+            var tb: f32 = _par_in(at2);
+            var o: SharGait;
+            var t7, e7 = shar_gait_blend(&o, &g, &b2, tb);
+            if (t7 == Ok) {
+                _par_ga32_out(&o);
+                shar_gait_drop(&o);
+                r = 1;
+            }
+        }
+        if (at2 >= 0) { shar_gait_drop(&b2); }
+    }
+    shar_gait_drop(&g);
+    if (r == 0) { return 0 - 1; }
+    return r;
+}
+
+# One f32-tier gait text row: which 1 / 2 a GaitCycle's writer / reader, 3 / 4 a Gait's, 5 / 6 a FootPlacement's,
+# 21 / 22 / 23 their Debug; 11 / 12 GaitPhase's writer / reader, 13 / 14 GaitType's, 24 / 25 their Debug (one form
+# for both tiers); in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
+fn _par_gatext32(sb, which, alt): i64 {
+    if (which == 11) { return shar_gait_phase_to_json(sb, _par_in(0)); }
+    if (which == 13) { return shar_gait_type_to_json(sb, _par_in(0)); }
+    if (which == 24) { return shar_gait_phase_debug(sb, _par_in(0)); }
+    if (which == 25) { return shar_gait_type_debug(sb, _par_in(0)); }
+    if (which == 1 || which == 21) {
+        var c: SharGaitCycle;
+        if (_par_gc32_in(&c, 0) != _par_in_n) { return 0 - 1; }
+        var rc = 0;
+        if (which == 1) { rc = shar_gait_cycle_to_json(sb, &c); } else { rc = shar_gait_cycle_debug(sb, &c, alt, 0); }
+        shar_gait_cycle_drop(&c);
+        return rc;
+    }
+    if (which == 3 || which == 22) {
+        var g: SharGait;
+        if (_par_ga32_in(&g, 0) != _par_in_n) { return 0 - 1; }
+        var rg = 0;
+        if (which == 3) { rg = shar_gait_to_json(sb, &g); } else { rg = shar_gait_debug(sb, &g, alt, 0); }
+        shar_gait_drop(&g);
+        return rg;
+    }
+    if (which == 5 || which == 23) {
+        var p: SharFootPlacement;
+        _par_fp32_in(&p, 0);
+        if (which == 5) { return shar_foot_placement_to_json(sb, &p); }
+        return shar_foot_placement_debug(sb, &p, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var n = load64(&lw);
+    if (which == 12 || which == 14) {
+        var tk = 0;
+        var k = 0;
+        if (which == 12) {
+            var t1, k1 = shar_gait_phase_from_json(dp, n);
+            tk = t1;
+            k = k1;
+        } else {
+            var t2, k2 = shar_gait_type_from_json(dp, n);
+            tk = t2;
+            k = k2;
+        }
+        if (tk == Err) { _par_got_err(k); } else { _par_got_i(k); }
+        return 1;
+    }
+    if (which == 2) {
+        var rc2: SharGaitCycle;
+        var t3, e3 = shar_gait_cycle_from_json(dp, n, &rc2);
+        if (t3 == Err) {
+            _par_got_err(e3);
+            return 1;
+        }
+        _par_gc32_out(&rc2);
+        shar_gait_cycle_drop(&rc2);
+        return 1;
+    }
+    if (which == 4) {
+        var rg2: SharGait;
+        var t4, e4 = shar_gait_from_json(dp, n, &rg2);
+        if (t4 == Err) {
+            _par_got_err(e4);
+            return 1;
+        }
+        _par_ga32_out(&rg2);
+        shar_gait_drop(&rg2);
+        return 1;
+    }
+    var rp: SharFootPlacement;
+    var t5, e5 = shar_foot_placement_from_json(dp, n, &rp);
+    if (t5 == Err) { _par_got_err(e5); } else { _par_fp32_out(&rp); }
+    return 1;
+}
+
+# Reads a cycle's tokens at k into c, a new f64-tier cycle: the index after them, or -1.
+fn _par_gc64_in(c: *Shar64GaitCycle, k): i64 {
+    var d: f64 = _par_in(k + 1);
+    var u: f64 = _par_in(k + 2);
+    var s: f64 = _par_in(k + 3);
+    var n = _par_in(k + 4);
+    shar64_gait_cycle_new(c, _par_in(k), d, u, s);
+    var i = 0;
+    while (i < n) {
+        var o: f64 = _par_in(k + 5 + i);
+        var t, e = shar64_gait_cycle_push_offset(c, o);
+        if (t == Err) {
+            shar64_gait_cycle_drop(c);
+            return 0 - 1;
+        }
+        i = i + 1;
+    }
+    return k + 5 + n;
+}
+
+# Reads a gait's tokens at k into g, a new f64-tier gait: the index after them, or -1.
+fn _par_ga64_in(g: *Shar64Gait, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var lo: f64 = _par_in(k + 2);
+    var hi: f64 = _par_in(k + 3);
+    var c: Shar64GaitCycle;
+    var at = _par_gc64_in(&c, k + 4);
+    if (at < 0) { return 0 - 1; }
+    var t, e = shar64_gait_new(g, np, load64(&lw), _par_in(k + 1), lo, hi, &c);
+    shar64_gait_cycle_drop(&c);
+    if (t == Err) { return 0 - 1; }
+    return at;
+}
+
+# Appends an f64-tier cycle.
+fn _par_gc64_out(c: *Shar64GaitCycle) {
+    _par_got_i(c.gait_type);
+    var d: f64 = c.cycle_duration_s;
+    var u: f64 = c.duty_factor;
+    var s: f64 = c.stride_length_m;
+    _par_got_f(d);
+    _par_got_f(u);
+    _par_got_f(s);
+    var n = shar64_gait_cycle_offset_count(c);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var rec: *Shar64PhaseOffset = shar64_gait_cycle_offset_at(c, i);
+        var o: f64 = rec.offset;
+        _par_got_f(o);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends an f64-tier gait.
+fn _par_ga64_out(g: *Shar64Gait) {
+    _par_got_text(g.name, g.name_len);
+    _par_got_i(g.gait_type);
+    var lo: f64 = g.speed_range_min;
+    var hi: f64 = g.speed_range_max;
+    _par_got_f(lo);
+    _par_got_f(hi);
+    _par_gc64_out(shar64_gait_cycle(g));
+    return 0;
+}
+
+# Appends an f64-tier placement.
+fn _par_fp64_out(p: *Shar64FootPlacement) {
+    _par_got_i(p.limb_index);
+    _par_vout64(_shar64_foot_placement_ground_position_at(p), 3);
+    _par_vout64(_shar64_foot_placement_contact_normal_at(p), 3);
+    _par_got_i(p.phase);
+    return 0;
+}
+
+# Reads an f64-tier placement's tokens at k into p.
+fn _par_fp64_in(p: *Shar64FootPlacement, k) {
+    p.limb_index = _par_in(k);
+    _par_vin64(_shar64_foot_placement_ground_position_at(p), k + 1, 3);
+    _par_vin64(_shar64_foot_placement_contact_normal_at(p), k + 4, 3);
+    p.phase = _par_in(k + 7);
+    return 0;
+}
+
+# Builds the f64-tier preset fp names into g: 1, or 0 for another name.
+fn _par_ga64_preset(fp, fl, g: *Shar64Gait): i64 {
+    if (_par_eq(fp, fl, "Gait64::human_walk") == 1) {
+        var t1, e1 = shar64_gait_human_walk(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::human_run") == 1) {
+        var t2, e2 = shar64_gait_human_run(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::quadruped_walk") == 1) {
+        var t3, e3 = shar64_gait_quadruped_walk(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::quadruped_trot") == 1) {
+        var t4, e4 = shar64_gait_quadruped_trot(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::quadruped_canter") == 1) {
+        var t5, e5 = shar64_gait_quadruped_canter(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::quadruped_gallop") == 1) {
+        var t6, e6 = shar64_gait_quadruped_gallop(g);
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier gait row (`Gait64::…`, `GaitCycle64::…`).
+fn _par_ga64(fp, fl): i64 {
+    var g: Shar64Gait;
+    if (_par_ga64_preset(fp, fl, &g) == 1) {
+        _par_ga64_out(&g);
+        shar64_gait_drop(&g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "GaitCycle64::speed") == 1) {
+        var c: Shar64GaitCycle;
+        if (_par_gc64_in(&c, 0) != _par_in_n) { return 0 - 1; }
+        var cs: f64 = shar64_gait_cycle_speed(&c);
+        _par_got_f(cs);
+        shar64_gait_cycle_drop(&c);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::shortest_arc") == 1) {
+        var a: f64 = _par_in(0);
+        var b: f64 = _par_in(1);
+        var arc: f64 = _shar64_gait_shortest_arc(a, b);
+        _par_got_f(arc);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::wrap_unit") == 1) {
+        var x: f64 = _par_in(0);
+        var w: f64 = _shar64_gait_wrap_unit(x);
+        _par_got_f(w);
+        return 1;
+    }
+    var known = 0;
+    if (_par_eq(fp, fl, "Gait64::speed") == 1 || _par_eq(fp, fl, "Gait64::limb_phase") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "Gait64::limb_cycle_position") == 1 || _par_eq(fp, fl, "Gait64::blend") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "Gait64::foot_placements") == 1) { known = 1; }
+    if (known == 0) { return 0; }
+    var at = _par_ga64_in(&g, 0);
+    if (at < 0) { return 0 - 1; }
+    var r = 0;
+    if (_par_eq(fp, fl, "Gait64::speed") == 1 && at == _par_in_n) {
+        var gs: f64 = shar64_gait_speed(&g);
+        _par_got_f(gs);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::limb_phase") == 1 && at + 2 == _par_in_n) {
+        var t: f64 = _par_in(at + 1);
+        _par_got_i(shar64_gait_limb_phase(&g, _par_in(at), t));
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::limb_cycle_position") == 1 && at + 2 == _par_in_n) {
+        var tp: f64 = _par_in(at + 1);
+        var pos: f64 = _shar64_gait_limb_cycle_position(&g, _par_in(at), tp);
+        if (pos < 0.0) { _par_got_none(); } else { _par_got_f(pos); }
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::foot_placements") == 1 && at + 7 == _par_in_n) {
+        var tf: f64 = _par_in(at);
+        var org: Shar64Vec3;
+        var hd: Shar64Vec3;
+        _par_vin64(&org, at + 1, 3);
+        _par_vin64(&hd, at + 4, 3);
+        var n = shar64_gait_foot_placements(&g, tf, &org, &hd, &_par_ga_place, 16);
+        _par_got_seq(n);
+        var i = 0;
+        while (i < n && i < 16) {
+            _par_fp64_out(_shar64_foot_placement_at(&_par_ga_place, i));
+            i = i + 1;
+        }
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "Gait64::blend") == 1) {
+        var b2: Shar64Gait;
+        var at2 = _par_ga64_in(&b2, at);
+        if (at2 >= 0 && at2 + 1 == _par_in_n) {
+            var tb: f64 = _par_in(at2);
+            var o: Shar64Gait;
+            var t7, e7 = shar64_gait_blend(&o, &g, &b2, tb);
+            if (t7 == Ok) {
+                _par_ga64_out(&o);
+                shar64_gait_drop(&o);
+                r = 1;
+            }
+        }
+        if (at2 >= 0) { shar64_gait_drop(&b2); }
+    }
+    shar64_gait_drop(&g);
+    if (r == 0) { return 0 - 1; }
+    return r;
+}
+
+# One f64-tier gait text row: which as _par_gatext32's (1 … 6, 21 … 23).
+fn _par_gatext64(sb, which, alt): i64 {
+    if (which == 1 || which == 21) {
+        var c: Shar64GaitCycle;
+        if (_par_gc64_in(&c, 0) != _par_in_n) { return 0 - 1; }
+        var rc = 0;
+        if (which == 1) { rc = shar64_gait_cycle_to_json(sb, &c); }
+        if (which == 21) { rc = shar64_gait_cycle_debug(sb, &c, alt, 0); }
+        shar64_gait_cycle_drop(&c);
+        return rc;
+    }
+    if (which == 3 || which == 22) {
+        var g: Shar64Gait;
+        if (_par_ga64_in(&g, 0) != _par_in_n) { return 0 - 1; }
+        var rg = 0;
+        if (which == 3) { rg = shar64_gait_to_json(sb, &g); } else { rg = shar64_gait_debug(sb, &g, alt, 0); }
+        shar64_gait_drop(&g);
+        return rg;
+    }
+    if (which == 5 || which == 23) {
+        var p: Shar64FootPlacement;
+        _par_fp64_in(&p, 0);
+        if (which == 5) { return shar64_foot_placement_to_json(sb, &p); }
+        return shar64_foot_placement_debug(sb, &p, alt, 0);
+    }
+    var lw[8];
+    var dp = _par_in_bytes(0, &lw);
+    if (dp == 0) { return 0 - 1; }
+    var n = load64(&lw);
+    if (which == 2) {
+        var rc2: Shar64GaitCycle;
+        var t3, e3 = shar64_gait_cycle_from_json(dp, n, &rc2);
+        if (t3 == Err) {
+            _par_got_err(e3);
+            return 1;
+        }
+        _par_gc64_out(&rc2);
+        shar64_gait_cycle_drop(&rc2);
+        return 1;
+    }
+    if (which == 4) {
+        var rg2: Shar64Gait;
+        var t4, e4 = shar64_gait_from_json(dp, n, &rg2);
+        if (t4 == Err) {
+            _par_got_err(e4);
+            return 1;
+        }
+        _par_ga64_out(&rg2);
+        shar64_gait_drop(&rg2);
+        return 1;
+    }
+    var rp: Shar64FootPlacement;
+    var t5, e5 = shar64_foot_placement_from_json(dp, n, &rp);
+    if (t5 == Err) { _par_got_err(e5); } else { _par_fp64_out(&rp); }
+    return 1;
+}
+
+# The gait text row fp names (_par_gatext32's numbering), plus 100 for the f64 tier's; 0 for another row.
+fn _par_gatext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::GaitCycle::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::GaitCycle::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "json::Gait::to_json") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::Gait::from_json") == 1) { return 4; }
+    if (_par_eq(fp, fl, "json::FootPlacement::to_json") == 1) { return 5; }
+    if (_par_eq(fp, fl, "json::FootPlacement::from_json") == 1) { return 6; }
+    if (_par_eq(fp, fl, "json::GaitPhase::to_json") == 1) { return 11; }
+    if (_par_eq(fp, fl, "json::GaitPhase::from_json") == 1) { return 12; }
+    if (_par_eq(fp, fl, "json::GaitType::to_json") == 1) { return 13; }
+    if (_par_eq(fp, fl, "json::GaitType::from_json") == 1) { return 14; }
+    if (_par_eq(fp, fl, "Debug<GaitCycle>") == 1) { return 21; }
+    if (_par_eq(fp, fl, "Debug<Gait>") == 1) { return 22; }
+    if (_par_eq(fp, fl, "Debug<FootPlacement>") == 1) { return 23; }
+    if (_par_eq(fp, fl, "Debug<GaitPhase>") == 1) { return 24; }
+    if (_par_eq(fp, fl, "Debug<GaitType>") == 1) { return 25; }
+    if (_par_eq(fp, fl, "json::GaitCycle64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::GaitCycle64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "json::Gait64::to_json") == 1) { return 103; }
+    if (_par_eq(fp, fl, "json::Gait64::from_json") == 1) { return 104; }
+    if (_par_eq(fp, fl, "json::FootPlacement64::to_json") == 1) { return 105; }
+    if (_par_eq(fp, fl, "json::FootPlacement64::from_json") == 1) { return 106; }
+    if (_par_eq(fp, fl, "Debug<GaitCycle64>") == 1) { return 121; }
+    if (_par_eq(fp, fl, "Debug<Gait64>") == 1) { return 122; }
+    if (_par_eq(fp, fl, "Debug<FootPlacement64>") == 1) { return 123; }
+    return 0;
+}
+
+# One `gait` row.
+fn _par_gait(fp, fl): i64 {
+    var r = _par_ga32(fp, fl);
+    if (r == 0) { r = _par_ga64(fp, fl); }
+    return r;
+}
+
 # ── ik rows (M3: src/ik.cyr and its generated twin) ───────────────────────────────────────────────
 
 # Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
@@ -5384,6 +5982,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "muscle") == 1) { return _par_muscle(fp, fl); }
     if (_par_eq(mp, ml, "fatigue") == 1) { return _par_fatigue(fp, fl); }
     if (_par_eq(mp, ml, "bioenergetics") == 1) { return _par_bioenergetics(fp, fl); }
+    if (_par_eq(mp, ml, "gait") == 1) { return _par_gait(fp, fl); }
     return 0;
 }
 

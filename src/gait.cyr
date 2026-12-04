@@ -1,0 +1,887 @@
+# gait.cyr — locomotion gaits: sharira 1.2.0's `gait.rs` (M5 part 1: the cycles, the presets, the limb phases, foot
+# placements and the circular blend), on the owned storage of src/owned.cyr (D8, ADR 007).
+#
+# **Records.** A `SharGaitCycle` holds Rust's fields in Rust's order: its gait type (a SharGaitType member), the cycle
+# duration (s), the duty factor and the stride length (m), then `limb_phase_offsets`, an owned array of
+# `SharPhaseOffset` records (one f32 each, so the array's data is the Vec<f32>'s elements, contiguous). A `SharGait`
+# holds the name (`name`, `name_len`, copied into its own arena), its gait type, `speed_range` as two consecutive f32
+# fields (`speed_range_min`, `speed_range_max`: the tuple's .0 and .1) and its cycle. Both are built into the
+# caller's storage and released with their `_drop`; a builder that can fail to allocate returns a Result and leaves
+# its target untouched on Err. A `SharFootPlacement` owns nothing.
+#
+# **Returns.** `foot_placements` writes its placements into the caller's array and returns the limb count (ADR 002
+# row 7), allocating nothing. `blend` builds a new gait into caller storage (its name `blend(a,b)` and its offsets are
+# its own).
+#
+# **Order.** Every operation is 1.2.0's, in its order: `rem_euclid` through the exact `_shar_rem_euclid` (UPSTREAM(L2)),
+# `floor` and `ceil` exact, glam's `try_normalize`, scale and add for the placements (D15). The presets' literals come
+# from src/gait_data.cyr, generated from gait.rs's text.
+#
+# **Part 2** adds the gait controller, whose `new` sorts its gaits by speed with a stable insertion sort on
+# `total_cmp`'s order: a local stand-in, UPSTREAM(L11), the stdlib having no stable sort (`vec_sort_by` is introsort).
+#
+# The f64 tier (`shar64_gait_*`, `Shar64Gait`) is generated from this file by scripts/gen_f64.py.
+
+struct SharPhaseOffset { offset: f32; }
+
+struct SharGaitCycle {
+    gait_type;
+    cycle_duration_s: f32;
+    duty_factor: f32;
+    stride_length_m: f32;
+    limb_phase_offsets: SharArray;
+}
+
+struct SharGait {
+    name;
+    name_len;
+    gait_type;
+    speed_range_min: f32;
+    speed_range_max: f32;
+    cycle: SharGaitCycle;
+    names: SharArena;
+}
+
+struct SharFootPlacement {
+    limb_index;
+    ground_position: SharVec3;
+    contact_normal: SharVec3;
+    phase;
+}
+
+# ── GaitCycle: building, dropping, copying ──
+
+# Writes a gait cycle of gait_type (stored as given), cycle duration (s), duty factor (the fraction of the cycle a
+# foot is on the ground) and stride length (m) into out, with no limbs: add each limb's offset with
+# shar_gait_cycle_push_offset. Allocates nothing. Rust: the `GaitCycle { … }` literal, its offsets pushed after.
+fn shar_gait_cycle_new(out: *SharGaitCycle, gait_type, cycle_duration_s: f32, duty_factor: f32,
+    stride_length_m: f32) {
+    out.gait_type = gait_type;
+    out.cycle_duration_s = cycle_duration_s;
+    out.duty_factor = duty_factor;
+    out.stride_length_m = stride_length_m;
+    _shar_arr_init(_shar_gait_cycle_limb_phase_offsets_at(out), sizeof(SharPhaseOffset));
+    return 0;
+}
+
+# Appends the k offset records at offs (k consecutive f32 values; not inside the cycle) to the cycle's offsets:
+# SHAR_ERR_NONE, or SHAR_ERR_OUT_OF_MEMORY with the cycle unchanged.
+#must_use
+fn _shar_gait_cycle_put(c: *SharGaitCycle, offs, k): i64 {
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    if (k <= 0) { return SHAR_ERR_NONE; }
+    var e = _shar_arr_reserve(a, a.len + k);
+    if (e != SHAR_ERR_NONE) { return e; }
+    memcpy(a.data + a.len * a.stride, offs, k * a.stride);
+    a.len = a.len + k;
+    return SHAR_ERR_NONE;
+}
+
+# Appends a limb whose footfall (touchdown) comes at `offset` of the cycle (Hildebrand's convention; quadrupeds in the
+# order LF, RF, LH, RH): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the cycle unchanged. Every offset pointer taken before is
+# stale. Rust: `cycle.limb_phase_offsets.push(offset)`.
+fn shar_gait_cycle_push_offset(c: *SharGaitCycle, offset: f32): Result {
+    var rec: SharPhaseOffset;
+    rec.offset = offset;
+    if (_shar_gait_cycle_put(c, &rec, 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# Frees the cycle's offsets and leaves it with no limbs, so it can be dropped again. Every offset pointer taken from
+# it is stale.
+fn shar_gait_cycle_drop(c: *SharGaitCycle) {
+    _shar_arr_drop(_shar_gait_cycle_limb_phase_offsets_at(c));
+    return 0;
+}
+
+# Builds a copy of the cycle (its own offsets) into out: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors
+# the derived `Clone`.
+fn shar_gait_cycle_clone(out: *SharGaitCycle, c: *SharGaitCycle): Result {
+    var n: SharGaitCycle;
+    var d: f32 = c.cycle_duration_s;
+    var u: f32 = c.duty_factor;
+    var s: f32 = c.stride_length_m;
+    shar_gait_cycle_new(&n, c.gait_type, d, u, s);
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    if (_shar_gait_cycle_put(&n, a.data, a.len) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    memcpy(out, &n, sizeof(SharGaitCycle));
+    return Ok(0);
+}
+
+# ── GaitCycle: queries (none allocates) ──
+
+# The number of limbs (offsets). Rust: `cycle.limb_phase_offsets.len()`.
+#must_use
+fn shar_gait_cycle_offset_count(c: *SharGaitCycle): i64 {
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    return a.len;
+}
+
+# The offsets' address, the count's f32 values consecutive, or 0 with no limbs. Valid until the next call that adds to
+# or drops the cycle. Rust: `&cycle.limb_phase_offsets[..]`.
+#must_use
+fn shar_gait_cycle_offsets(c: *SharGaitCycle): i64 {
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    if (a.len == 0) { return 0; }
+    return a.data;
+}
+
+# Limb i's offset record (0 ≤ i < count), to read or edit in place; 0 for any other i. Valid until the next call that
+# adds to or drops the cycle. Rust: `&mut cycle.limb_phase_offsets[i]`, the public field.
+#must_use
+fn shar_gait_cycle_offset_at(c: *SharGaitCycle, i): *SharPhaseOffset {
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _shar_phase_offset_at(a.data, i);
+}
+
+# The cycle's speed in m/s: stride length / cycle duration; +0 for a duration ≤ 0 (a NaN duration gives NaN). Mirrors
+# `GaitCycle::speed`. Returns the bits.
+#must_use
+fn shar_gait_cycle_speed(c: *SharGaitCycle): i64 {  # f32
+    var d: f32 = c.cycle_duration_s;
+    var zero: f32 = f32_from(0.0);
+    if (d <= zero) { return zero; }
+    var s: f32 = c.stride_length_m;
+    var v: f32 = s / d;
+    return v;
+}
+
+# ── Gait: building, dropping, copying ──
+
+# Builds a gait into out: the n bytes at name (copied into its arena), gait_type, the speed range, and cycle's type,
+# duration, duty factor and stride with the k offset records at offs: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out
+# untouched and nothing kept. Everything is read before out is written.
+fn _shar_gait_build(out: *SharGait, name, n, gait_type, lo: f32, hi: f32, cycle: *SharGaitCycle, offs,
+    k): Result {
+    var c: SharGait;
+    _shar_arena_init(_shar_gait_names_at(&c));
+    var p = _shar_arena_copy(_shar_gait_names_at(&c), name, n);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var into: *SharGaitCycle = _shar_gait_cycle_at(&c);
+    var d: f32 = cycle.cycle_duration_s;
+    var u: f32 = cycle.duty_factor;
+    var s: f32 = cycle.stride_length_m;
+    shar_gait_cycle_new(into, cycle.gait_type, d, u, s);
+    if (_shar_gait_cycle_put(into, offs, k) != SHAR_ERR_NONE) {
+        _shar_arena_drop(_shar_gait_names_at(&c));
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    c.name = p;
+    c.name_len = n;
+    c.gait_type = gait_type;
+    c.speed_range_min = lo;
+    c.speed_range_max = hi;
+    memcpy(out, &c, sizeof(SharGait));
+    return Ok(0);
+}
+
+# Builds a gait named by the n bytes at name (copied), of gait_type (stored as given), with speed range (speed_min,
+# speed_max) m/s, into out, moving cycle in: the gait takes the cycle's offsets and the caller's cycle is left with
+# none, so dropping it again is harmless (ADR 002 row 19). The gait owns its name and offsets (shar_gait_drop). Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out and cycle untouched. Rust: the `Gait { name, gait_type, speed_range, cycle }`
+# literal.
+fn shar_gait_new(out: *SharGait, name, n, gait_type, speed_min: f32, speed_max: f32,
+    cycle: *SharGaitCycle): Result {
+    var c: SharGait;
+    _shar_arena_init(_shar_gait_names_at(&c));
+    var p = _shar_arena_copy(_shar_gait_names_at(&c), name, n);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    memcpy(_shar_gait_cycle_at(&c), cycle, sizeof(SharGaitCycle));
+    _shar_arr_init(_shar_gait_cycle_limb_phase_offsets_at(cycle), sizeof(SharPhaseOffset));
+    c.name = p;
+    c.name_len = n;
+    c.gait_type = gait_type;
+    c.speed_range_min = speed_min;
+    c.speed_range_max = speed_max;
+    memcpy(out, &c, sizeof(SharGait));
+    return Ok(0);
+}
+
+# Frees everything the gait owns (its name and offsets) and leaves it nameless with no limbs, so it can be dropped
+# again. Every offset pointer taken from it is stale.
+fn shar_gait_drop(g: *SharGait) {
+    shar_gait_cycle_drop(_shar_gait_cycle_at(g));
+    _shar_arena_drop(_shar_gait_names_at(g));
+    g.name = &_shar_empty_text;
+    g.name_len = 0;
+    return 0;
+}
+
+# Builds a copy of the gait into out (its own name and offsets): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched.
+# Mirrors the derived `Clone`.
+fn shar_gait_clone(out: *SharGait, g: *SharGait): Result {
+    var lo: f32 = g.speed_range_min;
+    var hi: f32 = g.speed_range_max;
+    var cycle: *SharGaitCycle = _shar_gait_cycle_at(g);
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(cycle);
+    return _shar_gait_build(out, g.name, g.name_len, g.gait_type, lo, hi, cycle, a.data, a.len);
+}
+
+# The gait's cycle, to read or edit in place (Rust's public field `gait.cycle`). Valid as long as the gait.
+#must_use
+fn shar_gait_cycle(g: *SharGait): *SharGaitCycle {
+    return _shar_gait_cycle_at(g);
+}
+
+# ── Gait: the presets (src/gait_data.cyr: each literal, the offsets one generated array) ──
+
+# Builds the human walk (~1.4 m/s, duty factor 0.6; left and right half a cycle apart) into out. Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors `Gait::human_walk`.
+fn shar_gait_human_walk(out: *SharGait): Result {
+    var lo: f32 = SHAR_GAIT_HUMAN_WALK_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_HUMAN_WALK_SPEED_RANGE_1;
+    var d: f32 = SHAR_GAIT_HUMAN_WALK_CYCLE_CYCLE_DURATION_S;
+    var u: f32 = SHAR_GAIT_HUMAN_WALK_CYCLE_DUTY_FACTOR;
+    var s: f32 = SHAR_GAIT_HUMAN_WALK_CYCLE_STRIDE_LENGTH_M;
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_HUMAN_WALK_CYCLE_GAIT_TYPE, d, u, s);
+    var offs = &SHAR_GAIT_HUMAN_WALK_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_HUMAN_WALK_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_HUMAN_WALK_NAME;
+    var gt = SHAR_GAIT_HUMAN_WALK_GAIT_TYPE;
+    return _shar_gait_build(out, nm, _SHAR_GAIT_HUMAN_WALK_NAME_LEN, gt, lo, hi, &c, offs, k);
+}
+
+# Builds the human run (~3.6 m/s, duty factor 0.35, with a flight phase) into out. Mirrors `Gait::human_run`.
+fn shar_gait_human_run(out: *SharGait): Result {
+    var lo: f32 = SHAR_GAIT_HUMAN_RUN_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_HUMAN_RUN_SPEED_RANGE_1;
+    var d: f32 = SHAR_GAIT_HUMAN_RUN_CYCLE_CYCLE_DURATION_S;
+    var u: f32 = SHAR_GAIT_HUMAN_RUN_CYCLE_DUTY_FACTOR;
+    var s: f32 = SHAR_GAIT_HUMAN_RUN_CYCLE_STRIDE_LENGTH_M;
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_HUMAN_RUN_CYCLE_GAIT_TYPE, d, u, s);
+    var offs = &SHAR_GAIT_HUMAN_RUN_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_HUMAN_RUN_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_HUMAN_RUN_NAME;
+    var gt = SHAR_GAIT_HUMAN_RUN_GAIT_TYPE;
+    return _shar_gait_build(out, nm, _SHAR_GAIT_HUMAN_RUN_NAME_LEN, gt, lo, hi, &c, offs, k);
+}
+
+# Builds the quadruped walk (a horse's lateral-sequence walk, LH → LF → RH → RF a quarter cycle apart, duty factor
+# 0.75) into out. Mirrors `Gait::quadruped_walk`.
+fn shar_gait_quadruped_walk(out: *SharGait): Result {
+    var lo: f32 = SHAR_GAIT_QUADRUPED_WALK_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_QUADRUPED_WALK_SPEED_RANGE_1;
+    var d: f32 = SHAR_GAIT_QUADRUPED_WALK_CYCLE_CYCLE_DURATION_S;
+    var u: f32 = SHAR_GAIT_QUADRUPED_WALK_CYCLE_DUTY_FACTOR;
+    var s: f32 = SHAR_GAIT_QUADRUPED_WALK_CYCLE_STRIDE_LENGTH_M;
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_QUADRUPED_WALK_CYCLE_GAIT_TYPE, d, u, s);
+    var offs = &SHAR_GAIT_QUADRUPED_WALK_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_QUADRUPED_WALK_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_QUADRUPED_WALK_NAME;
+    var gt = SHAR_GAIT_QUADRUPED_WALK_GAIT_TYPE;
+    return _shar_gait_build(out, nm, _SHAR_GAIT_QUADRUPED_WALK_NAME_LEN, gt, lo, hi, &c, offs, k);
+}
+
+# Builds the quadruped trot (diagonal pairs together, duty factor 0.5) into out. Mirrors `Gait::quadruped_trot`.
+fn shar_gait_quadruped_trot(out: *SharGait): Result {
+    var lo: f32 = SHAR_GAIT_QUADRUPED_TROT_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_QUADRUPED_TROT_SPEED_RANGE_1;
+    var d: f32 = SHAR_GAIT_QUADRUPED_TROT_CYCLE_CYCLE_DURATION_S;
+    var u: f32 = SHAR_GAIT_QUADRUPED_TROT_CYCLE_DUTY_FACTOR;
+    var s: f32 = SHAR_GAIT_QUADRUPED_TROT_CYCLE_STRIDE_LENGTH_M;
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_QUADRUPED_TROT_CYCLE_GAIT_TYPE, d, u, s);
+    var offs = &SHAR_GAIT_QUADRUPED_TROT_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_QUADRUPED_TROT_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_QUADRUPED_TROT_NAME;
+    var gt = SHAR_GAIT_QUADRUPED_TROT_GAIT_TYPE;
+    return _shar_gait_build(out, nm, _SHAR_GAIT_QUADRUPED_TROT_NAME_LEN, gt, lo, hi, &c, offs, k);
+}
+
+# Builds the quadruped canter (3-beat, right lead: LH → RH + LF → RF → suspension; 4–8 m/s) into out. Mirrors
+# `Gait::quadruped_canter`.
+fn shar_gait_quadruped_canter(out: *SharGait): Result {
+    var lo: f32 = SHAR_GAIT_QUADRUPED_CANTER_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_QUADRUPED_CANTER_SPEED_RANGE_1;
+    var d: f32 = SHAR_GAIT_QUADRUPED_CANTER_CYCLE_CYCLE_DURATION_S;
+    var u: f32 = SHAR_GAIT_QUADRUPED_CANTER_CYCLE_DUTY_FACTOR;
+    var s: f32 = SHAR_GAIT_QUADRUPED_CANTER_CYCLE_STRIDE_LENGTH_M;
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_QUADRUPED_CANTER_CYCLE_GAIT_TYPE, d, u, s);
+    var offs = &SHAR_GAIT_QUADRUPED_CANTER_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_QUADRUPED_CANTER_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_QUADRUPED_CANTER_NAME;
+    var gt = SHAR_GAIT_QUADRUPED_CANTER_GAIT_TYPE;
+    return _shar_gait_build(out, nm, _SHAR_GAIT_QUADRUPED_CANTER_NAME_LEN, gt, lo, hi, &c, offs, k);
+}
+
+# Builds the quadruped gallop (4-beat transverse, left lead: RH → LH → RF → LF → suspension; duty factor 0.3,
+# 8–15 m/s) into out. Mirrors `Gait::quadruped_gallop`.
+fn shar_gait_quadruped_gallop(out: *SharGait): Result {
+    var lo: f32 = SHAR_GAIT_QUADRUPED_GALLOP_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_QUADRUPED_GALLOP_SPEED_RANGE_1;
+    var d: f32 = SHAR_GAIT_QUADRUPED_GALLOP_CYCLE_CYCLE_DURATION_S;
+    var u: f32 = SHAR_GAIT_QUADRUPED_GALLOP_CYCLE_DUTY_FACTOR;
+    var s: f32 = SHAR_GAIT_QUADRUPED_GALLOP_CYCLE_STRIDE_LENGTH_M;
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_QUADRUPED_GALLOP_CYCLE_GAIT_TYPE, d, u, s);
+    var offs = &SHAR_GAIT_QUADRUPED_GALLOP_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_QUADRUPED_GALLOP_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_QUADRUPED_GALLOP_NAME;
+    var gt = SHAR_GAIT_QUADRUPED_GALLOP_GAIT_TYPE;
+    return _shar_gait_build(out, nm, _SHAR_GAIT_QUADRUPED_GALLOP_NAME_LEN, gt, lo, hi, &c, offs, k);
+}
+
+# ── Gait: queries (none allocates) ──
+
+# The gait's speed in m/s: its cycle's stride length / duration; +0 for a duration ≤ 0. Mirrors `Gait::speed`.
+# Returns the bits.
+#must_use
+fn shar_gait_speed(g: *SharGait): i64 {  # f32
+    return shar_gait_cycle_speed(_shar_gait_cycle_at(g));
+}
+
+# Rust's private `limb_cycle_position`: limb's position within its own step cycle at time_s (any sign: the cycle is
+# periodic), 0 at touchdown and duty_factor at lift-off: `(time_s / duration − offset).rem_euclid(1)`, a result that
+# rounds up to 1 read as 0. It lies in [0, 1), or is −0 or NaN (a time over the duration that overflows). None, for a
+# limb past the offsets (or negative), a duration that is not finite and > 0, or a time that is not finite, is −1,
+# which no position is. Returns the bits.
+#must_use
+fn _shar_gait_limb_cycle_position(g: *SharGait, limb, time_s: f32): i64 {  # f32
+    var none: f32 = f32_from(-1.0);
+    var c: *SharGaitCycle = _shar_gait_cycle_at(g);
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    if (limb < 0 || limb >= a.len) { return none; }
+    var rec: *SharPhaseOffset = _shar_phase_offset_at(a.data, limb);
+    var offset: f32 = rec.offset;
+    var duration: f32 = c.cycle_duration_s;
+    var zero: f32 = f32_from(0.0);
+    if (_shar_is_finite(duration) == 0 || duration <= zero || _shar_is_finite(time_s) == 0) { return none; }
+    var one: f32 = f32_from(1.0);
+    var cycle_pos: f32 = time_s / duration;
+    var diff: f32 = cycle_pos - offset;
+    var pos: f32 = _shar_rem_euclid(diff, one);
+    if (pos >= one) { return zero; }
+    return pos;
+}
+
+# The phase a cycle position (_shar_gait_limb_cycle_position's: −1 for None) gives at the duty factor: Swing for
+# Some(pos) with pos ≥ duty, else Stance (None, a NaN position, a position below the duty factor). limb_phase's match.
+#must_use
+fn _shar_gait_phase_at(pos: f32, duty: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    if (pos < zero) { return SHAR_GAIT_PHASE_STANCE; }
+    if (pos >= duty) { return SHAR_GAIT_PHASE_SWING; }
+    return SHAR_GAIT_PHASE_STANCE;
+}
+
+# Limb's phase at time_s (seconds, any sign): SHAR_GAIT_PHASE_SWING once its cycle position reaches the duty factor,
+# else SHAR_GAIT_PHASE_STANCE; Stance too for a limb past the offsets or a duration that is not finite and > 0.
+# Mirrors `Gait::limb_phase`.
+#must_use
+fn shar_gait_limb_phase(g: *SharGait, limb, time_s: f32): i64 {
+    var pos: f32 = _shar_gait_limb_cycle_position(g, limb, time_s);
+    var c: *SharGaitCycle = _shar_gait_cycle_at(g);
+    var duty: f32 = c.duty_factor;
+    return _shar_gait_phase_at(pos, duty);
+}
+
+# Writes each limb's FootPlacement at time_s into out[0 … cap) and returns the limb count, so a count past cap says
+# how many did not fit; allocates nothing. stride_origin is the stride center (world space); heading is projected onto
+# the XZ ground plane and normalized (+X when it has no horizontal part). A stance foot slides back along the stride,
+# a swing foot moves forward on a parabolic arc 5 cm high at midswing; even limbs sit 10 cm to one side, odd ones to
+# the other; every contact normal is +Y. With no position (an invalid cycle) a foot is planted at the stride center.
+# Every input is read before its placement is written. Mirrors `Gait::foot_placements` (ADR 002 row 7: a caller
+# buffer and a count for the Vec); where 1.2.0 computes each limb's cycle position twice (once inside limb_phase),
+# the port computes it once and takes the phase from it, the same pure function of the same inputs.
+fn shar_gait_foot_placements(g: *SharGait, time_s: f32, stride_origin: *SharVec3, heading: *SharVec3, out,
+    cap): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var hx: f32 = heading.x;
+    var hz: f32 = heading.z;
+    var flat: SharVec3;
+    shar_vec3_new(&flat, hx, zero, hz);
+    var hn: SharVec3;
+    if (shar_vec3_try_normalize(&hn, &flat) == 0) { shar_vec3_new(&hn, one, zero, zero); }
+    var hnx: f32 = hn.x;
+    var hnz: f32 = hn.z;
+    var lateral: SharVec3;
+    shar_vec3_new(&lateral, -hnz, zero, hnx);
+    var ox: f32 = stride_origin.x;
+    var oy: f32 = stride_origin.y;
+    var oz: f32 = stride_origin.z;
+    var org: SharVec3;
+    shar_vec3_new(&org, ox, oy, oz);
+    var c: *SharGaitCycle = _shar_gait_cycle_at(g);
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    var count = a.len;
+    var stride: f32 = c.stride_length_m;
+    var half_stride: f32 = stride * half;
+    var spread: f32 = f32_from(0.1);
+    var i = 0;
+    while (i < count && i < cap) {
+        var pos: f32 = _shar_gait_limb_cycle_position(g, i, time_s);
+        var duty_now: f32 = c.duty_factor;
+        var phase = _shar_gait_phase_at(pos, duty_now);
+        var fp: *SharFootPlacement = _shar_foot_placement_at(out, i);
+        var ground: SharVec3;
+        if (pos < zero) {
+            shar_vec3_new(&ground, ox, oy, oz);
+        } else {
+            var duty: f32 = c.duty_factor;
+            var forward_t: f32 = zero;
+            if (pos < duty) {
+                var q: f32 = pos / duty;
+                var m: f32 = q - half;
+                forward_t = -m;
+            } else {
+                var num: f32 = pos - duty;
+                var den: f32 = one - duty;
+                var st: f32 = num / den;
+                forward_t = st - half;
+            }
+            var fs: f32 = forward_t * half_stride;
+            var fwd: SharVec3;
+            shar_vec3_scale(&fwd, &hn, fs);
+            var side: f32 = one;
+            if (i % 2 == 0) { side = f32_from(-1.0); }
+            var ls: f32 = side * spread;
+            var lat: SharVec3;
+            shar_vec3_scale(&lat, &lateral, ls);
+            var height: f32 = zero;
+            if (phase != SHAR_GAIT_PHASE_STANCE) {
+                var num2: f32 = pos - duty;
+                var den2: f32 = one - duty;
+                var sw: f32 = num2 / den2;
+                var arc: f32 = f32_from(0.05);
+                var four: f32 = f32_from(4.0);
+                var k: f32 = arc * four;
+                var h1: f32 = k * sw;
+                var rest: f32 = one - sw;
+                height = h1 * rest;
+            }
+            var up: SharVec3;
+            shar_vec3_new(&up, zero, height, zero);
+            shar_vec3_add(&ground, &org, &fwd);
+            shar_vec3_add(&ground, &ground, &lat);
+            shar_vec3_add(&ground, &ground, &up);
+        }
+        fp.limb_index = i;
+        memcpy(_shar_foot_placement_ground_position_at(fp), &ground, sizeof(SharVec3));
+        shar_vec3_new(_shar_foot_placement_contact_normal_at(fp), zero, one, zero);
+        fp.phase = phase;
+        i = i + 1;
+    }
+    return count;
+}
+
+# ── blending ──
+
+# Rust's private `shortest_arc`: the signed shortest arc (cycles) from phase a to phase b, in (−0.5, 0.5], a tie
+# (exactly half a cycle) going forward: d = b − a when −0.5 < d ≤ 0.5, else d − ⌈d − 0.5⌉. Returns the bits.
+#must_use
+#pure
+fn _shar_gait_shortest_arc(a: f32, b: f32): i64 {  # f32
+    var d: f32 = b - a;
+    var half: f32 = f32_from(0.5);
+    var mhalf: f32 = -half;
+    if (d > mhalf && d <= half) { return d; }
+    var e: f32 = d - half;
+    var ce: f32 = _shar_ceil(e);
+    var r: f32 = d - ce;
+    return r;
+}
+
+# Rust's private `wrap_unit`: x itself when 0 ≤ x < 1 (−0 kept), else x − ⌊x⌋, a result that rounds up to 1 read as
+# +0 (NaN and ±∞ give NaN). Returns the bits.
+#must_use
+#pure
+fn _shar_gait_wrap_unit(x: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    if (zero <= x && x < one) { return x; }
+    var fl: f32 = _shar_floor(x);
+    var w: f32 = x - fl;
+    if (w >= one) { return zero; }
+    return w;
+}
+
+# Builds the blend of gaits a and b at t into out: t NaN reads 0, else t clamped to [0, 1]; every cycle parameter and
+# the speed range interpolate linearly (`(1 − t)·a + t·b`), each limb's offset moves along the shorter way round the
+# cycle (`wrap_unit(a + t·shortest_arc(a, b))`, a limb missing from one gait read as 0), the gait type is a's below
+# t = 0.5 and b's from it, and the name is `blend(<a>,<b>)`. t = 0 gives a's values and t = 1 b's. Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. a and b are read before out is written, but out receives new storage:
+# naming a or b as out leaks that gait's. Mirrors `Gait::blend`.
+fn shar_gait_blend(out: *SharGait, a: *SharGait, b: *SharGait, t: f32): Result {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var tt: f32 = zero;
+    if (_shar_is_nan(t) == 0) { tt = _shar_clamp(t, zero, one); }
+    var inv: f32 = one - tt;
+    var ca: *SharGaitCycle = _shar_gait_cycle_at(a);
+    var cb: *SharGaitCycle = _shar_gait_cycle_at(b);
+    var oa: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(ca);
+    var ob: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(cb);
+    var n = oa.len;
+    if (ob.len > n) { n = ob.len; }
+    var gait_type = b.gait_type;
+    if (tt < half) { gait_type = a.gait_type; }
+    var c: SharGait;
+    var names: *SharArena = _shar_gait_names_at(&c);
+    _shar_arena_init(names);
+    var la = a.name_len;
+    var lb = b.name_len;
+    var p = _shar_arena_take(names, 8 + la + lb);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    memcpy(p, "blend(", 6);
+    memcpy(p + 6, a.name, la);
+    store8(p + 6 + la, 44);
+    memcpy(p + 7 + la, b.name, lb);
+    store8(p + 7 + la + lb, 41);
+    var a0: f32 = a.speed_range_min;
+    var b0: f32 = b.speed_range_min;
+    var a1: f32 = a.speed_range_max;
+    var b1: f32 = b.speed_range_max;
+    var x0: f32 = inv * a0;
+    var y0: f32 = tt * b0;
+    var x1: f32 = inv * a1;
+    var y1: f32 = tt * b1;
+    var lo: f32 = x0 + y0;
+    var hi: f32 = x1 + y1;
+    var da: f32 = ca.cycle_duration_s;
+    var db: f32 = cb.cycle_duration_s;
+    var ua: f32 = ca.duty_factor;
+    var ub: f32 = cb.duty_factor;
+    var sa: f32 = ca.stride_length_m;
+    var sb2: f32 = cb.stride_length_m;
+    var xd: f32 = inv * da;
+    var yd: f32 = tt * db;
+    var xu: f32 = inv * ua;
+    var yu: f32 = tt * ub;
+    var xs: f32 = inv * sa;
+    var ys: f32 = tt * sb2;
+    var dur: f32 = xd + yd;
+    var duty: f32 = xu + yu;
+    var stride: f32 = xs + ys;
+    var into: *SharGaitCycle = _shar_gait_cycle_at(&c);
+    shar_gait_cycle_new(into, gait_type, dur, duty, stride);
+    var arr: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(into);
+    if (_shar_arr_reserve(arr, n) != SHAR_ERR_NONE) {
+        _shar_arena_drop(names);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    var i = 0;
+    while (i < n) {
+        var av: f32 = zero;
+        var bv: f32 = zero;
+        if (i < oa.len) {
+            var ra: *SharPhaseOffset = _shar_phase_offset_at(oa.data, i);
+            av = ra.offset;
+        }
+        if (i < ob.len) {
+            var rb: *SharPhaseOffset = _shar_phase_offset_at(ob.data, i);
+            bv = rb.offset;
+        }
+        var arc: f32 = _shar_gait_shortest_arc(av, bv);
+        var step: f32 = tt * arc;
+        var sum: f32 = av + step;
+        var w: f32 = _shar_gait_wrap_unit(sum);
+        var rec: *SharPhaseOffset = _shar_phase_offset_at(arr.data, i);
+        rec.offset = w;
+        i = i + 1;
+    }
+    arr.len = n;
+    c.name = p;
+    c.name_len = 8 + la + lb;
+    c.gait_type = gait_type;
+    c.speed_range_min = lo;
+    c.speed_range_max = hi;
+    memcpy(out, &c, sizeof(SharGait));
+    return Ok(0);
+}
+
+# ── text: GaitCycle ──
+
+# Appends the cycle as serde_json writes a GaitCycle: `{"gait_type":"Walk","cycle_duration_s":1.0,"duty_factor":0.6,
+# "stride_length_m":1.4,"limb_phase_offsets":[0.0,0.5]}`. Returns its length; -1, writing nothing, for a gait type
+# that is no member. Rust: `serde_json::to_string(&cycle)`.
+fn shar_gait_cycle_to_json(sb, c: *SharGaitCycle): i64 {
+    if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, c.gait_type) == 0) { return 0 - 1; }
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "gait_type", 1);
+    w = w + shar_gait_type_to_json(sb, c.gait_type);
+    w = w + _shar_jw_key(sb, "cycle_duration_s", 0);
+    var d: f32 = c.cycle_duration_s;
+    w = w + _shar_jw_num(sb, d);
+    w = w + _shar_jw_key(sb, "duty_factor", 0);
+    var u: f32 = c.duty_factor;
+    w = w + _shar_jw_num(sb, u);
+    w = w + _shar_jw_key(sb, "stride_length_m", 0);
+    var s: f32 = c.stride_length_m;
+    w = w + _shar_jw_num(sb, s);
+    w = w + _shar_jw_key(sb, "limb_phase_offsets", 0);
+    w = w + _shar_jw_nums(sb, a.data, a.len);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the GaitCycle node v into out as a new cycle that owns its offsets: SHAR_ERR_NONE; SHAR_ERR_DESERIALIZE for a
+# node serde refuses (a missing or null field, an unknown gait type, an offset that is no number),
+# SHAR_ERR_OUT_OF_MEMORY when the offsets can't be stored; out is then untouched and nothing is kept.
+#must_use
+fn _shar_gait_cycle_read(doc, v, out: *SharGaitCycle): i64 {
+    var slots[40];
+    if (_shar_jr_struct(v, &_SHAR_GAIT_CYCLE_FIELDS, _SHAR_GAIT_CYCLE_NFIELDS, &slots) == 0) {
+        return SHAR_ERR_DESERIALIZE;
+    }
+    var kind = 0;
+    if (_shar_jr_unit(load64(&slots), _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, &kind) == 0) {
+        return SHAR_ERR_DESERIALIZE;
+    }
+    var d: f32 = f32_from(0.0);
+    var u: f32 = f32_from(0.0);
+    var s: f32 = f32_from(0.0);
+    if (_shar_jr_num(doc, load64(&slots + 8), &d) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, load64(&slots + 16), &u) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, load64(&slots + 24), &s) == 0) { return SHAR_ERR_DESERIALIZE; }
+    var list = load64(&slots + 32);
+    var n = _shar_jr_len(list);
+    if (n < 0) { return SHAR_ERR_DESERIALIZE; }
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, kind, d, u, s);
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(&c);
+    if (_shar_arr_reserve(a, n) != SHAR_ERR_NONE) { return SHAR_ERR_OUT_OF_MEMORY; }
+    if (_shar_jr_nums(doc, list, a.data, n) == 0) {
+        _shar_arr_drop(a);
+        return SHAR_ERR_DESERIALIZE;
+    }
+    a.len = n;
+    memcpy(out, &c, sizeof(SharGaitCycle));
+    return SHAR_ERR_NONE;
+}
+
+# Reads a GaitCycle document, the n bytes at text, into out as a new cycle that owns its offsets (dropped with
+# shar_gait_cycle_drop): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses,
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had; out is then untouched. Rust:
+# `serde_json::from_slice::<GaitCycle>(text)`.
+fn shar_gait_cycle_from_json(text, n, out: *SharGaitCycle): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharGaitCycle;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) { e = _shar_gait_cycle_read(&doc, _shar_json_root(&doc), &c); }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &c, sizeof(SharGaitCycle));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the cycle at depth: `GaitCycle { gait_type: Walk, cycle_duration_s: 1.0, duty_factor:
+# 0.6, stride_length_m: 1.4, limb_phase_offsets: [0.0, 0.5] }`; alternate, each field and each offset on its own
+# lines. Returns its length; -1, writing nothing, for a gait type that is no member. Rust: `format!("{:?}", cycle)`.
+fn shar_gait_cycle_debug(sb, c: *SharGaitCycle, alt, depth): i64 {
+    if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, c.gait_type) == 0) { return 0 - 1; }
+    var a: *SharArray = _shar_gait_cycle_limb_phase_offsets_at(c);
+    var w = _shar_dbg_text(sb, "GaitCycle");
+    w = w + _shar_dbg_field(sb, alt, depth, "gait_type", 1);
+    w = w + shar_gait_type_debug(sb, c.gait_type);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "cycle_duration_s", 0);
+    var d: f32 = c.cycle_duration_s;
+    w = w + _shar_dbg_num(sb, d);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "duty_factor", 0);
+    var u: f32 = c.duty_factor;
+    w = w + _shar_dbg_num(sb, u);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "stride_length_m", 0);
+    var s: f32 = c.stride_length_m;
+    w = w + _shar_dbg_num(sb, s);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "limb_phase_offsets", 0);
+    w = w + _shar_dbg_nums(sb, alt, depth + 1, a.data, a.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 5);
+}
+
+# ── text: Gait ──
+
+# Appends the gait as serde_json writes a Gait: `{"name":"walk","gait_type":"Walk","speed_range":[0.5,2.0],
+# "cycle":{…}}`, the tuple an array. Returns its length; -1, writing nothing, for a gait type (the gait's or its
+# cycle's) that is no member. Rust: `serde_json::to_string(&gait)`.
+fn shar_gait_to_json(sb, g: *SharGait): i64 {
+    var c: *SharGaitCycle = _shar_gait_cycle_at(g);
+    if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, g.gait_type) == 0) { return 0 - 1; }
+    if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, c.gait_type) == 0) { return 0 - 1; }
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "name", 1);
+    w = w + _shar_jw_str(sb, g.name, g.name_len);
+    w = w + _shar_jw_key(sb, "gait_type", 0);
+    w = w + shar_gait_type_to_json(sb, g.gait_type);
+    w = w + _shar_jw_key(sb, "speed_range", 0);
+    var lo: f32 = g.speed_range_min;
+    var hi: f32 = g.speed_range_max;
+    w = w + _shar_sb_byte(sb, 91);
+    w = w + _shar_jw_num(sb, lo);
+    w = w + _shar_sb_byte(sb, 44);
+    w = w + _shar_jw_num(sb, hi);
+    w = w + _shar_sb_byte(sb, 93);
+    w = w + _shar_jw_key(sb, "cycle", 0);
+    w = w + shar_gait_cycle_to_json(sb, c);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a Gait document, the n bytes at text, into out as a new gait that owns its name and offsets (dropped with
+# shar_gait_drop): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses (`speed_range` must be an array of
+# exactly two numbers), Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had; out is then untouched
+# and nothing is kept. Rust: `serde_json::from_slice::<Gait>(text)`.
+fn shar_gait_from_json(text, n, out: *SharGait): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharGait;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) {
+        var slots[32];
+        var np[8];
+        var nn[8];
+        var kind = 0;
+        var lo: f32 = f32_from(0.0);
+        var hi: f32 = f32_from(0.0);
+        if (_shar_jr_struct(_shar_json_root(&doc), &_SHAR_GAIT_FIELDS, _SHAR_GAIT_NFIELDS, &slots) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var pair = load64(&slots + 16);
+            if (_shar_jr_str(load64(&slots), &np, &nn) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE) {
+                if (_shar_jr_unit(load64(&slots + 8), _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, &kind) == 0) {
+                    e = SHAR_ERR_DESERIALIZE;
+                }
+            }
+            if (e == SHAR_ERR_NONE && _shar_jr_len(pair) != 2) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, bayan_json_v_arr_get(pair, 0), &lo) == 0) {
+                e = SHAR_ERR_DESERIALIZE;
+            }
+            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, bayan_json_v_arr_get(pair, 1), &hi) == 0) {
+                e = SHAR_ERR_DESERIALIZE;
+            }
+        }
+        if (e == SHAR_ERR_NONE) {
+            var cy: SharGaitCycle;
+            e = _shar_gait_cycle_read(&doc, load64(&slots + 24), &cy);
+            if (e == SHAR_ERR_NONE) {
+                var t, te = shar_gait_new(&c, load64(&np), load64(&nn), kind, lo, hi, &cy);
+                shar_gait_cycle_drop(&cy);
+                if (t == Err) { e = te; }
+            }
+        }
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &c, sizeof(SharGait));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the gait at depth: `Gait { name: "walk", gait_type: Walk, speed_range: (0.5, 2.0),
+# cycle: GaitCycle { … } }`; alternate, each field, the tuple's values and the cycle's fields on their own lines.
+# Returns its length; -1, writing nothing, for a gait type that is no member. Rust: `format!("{:?}", gait)`.
+fn shar_gait_debug(sb, g: *SharGait, alt, depth): i64 {
+    var c: *SharGaitCycle = _shar_gait_cycle_at(g);
+    if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, g.gait_type) == 0) { return 0 - 1; }
+    if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, c.gait_type) == 0) { return 0 - 1; }
+    var w = _shar_dbg_text(sb, "Gait");
+    w = w + _shar_dbg_field(sb, alt, depth, "name", 1);
+    w = w + _shar_debug_str(sb, g.name, g.name_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "gait_type", 0);
+    w = w + shar_gait_type_debug(sb, g.gait_type);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "speed_range", 0);
+    var lo: f32 = g.speed_range_min;
+    var hi: f32 = g.speed_range_max;
+    w = w + _shar_dbg_tfield(sb, alt, depth + 1, 1);
+    w = w + _shar_dbg_num(sb, lo);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_tfield(sb, alt, depth + 1, 0);
+    w = w + _shar_dbg_num(sb, hi);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_tuple_end(sb, alt, depth + 1, 2);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "cycle", 0);
+    w = w + shar_gait_cycle_debug(sb, c, alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 4);
+}
+
+# ── text: FootPlacement ──
+
+# Appends the placement as serde_json writes a FootPlacement: `{"limb_index":0,"ground_position":[…],
+# "contact_normal":[0.0,1.0,0.0],"phase":"Stance"}`, glam's arrays. Returns its length; -1, writing nothing, for a
+# phase that is no member. Rust: `serde_json::to_string(&placement)`.
+fn shar_foot_placement_to_json(sb, p: *SharFootPlacement): i64 {
+    if (_shar_name_at(_SHAR_GAIT_PHASE_NAMES, SHAR_GAIT_PHASE_COUNT, p.phase) == 0) { return 0 - 1; }
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "limb_index", 1);
+    w = w + _shar_jw_u64(sb, p.limb_index);
+    w = w + _shar_jw_key(sb, "ground_position", 0);
+    w = w + shar_vec3_to_json(sb, _shar_foot_placement_ground_position_at(p));
+    w = w + _shar_jw_key(sb, "contact_normal", 0);
+    w = w + shar_vec3_to_json(sb, _shar_foot_placement_contact_normal_at(p));
+    w = w + _shar_jw_key(sb, "phase", 0);
+    w = w + shar_gait_phase_to_json(sb, p.phase);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a FootPlacement document, the n bytes at text, into out: Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses (a limb index that is no u64, a vector that is not three numbers, an unknown phase),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had; out is then untouched. Rust:
+# `serde_json::from_slice::<FootPlacement>(text)`.
+fn shar_foot_placement_from_json(text, n, out: *SharFootPlacement): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharFootPlacement;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) {
+        var slots[32];
+        var idx = 0;
+        var ph = 0;
+        var root = _shar_json_root(&doc);
+        var names = &_SHAR_FOOT_PLACEMENT_FIELDS;
+        if (_shar_jr_struct(root, names, _SHAR_FOOT_PLACEMENT_NFIELDS, &slots) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var gp = _shar_foot_placement_ground_position_at(&rec);
+            var cn = _shar_foot_placement_contact_normal_at(&rec);
+            if (_shar_jr_uint(load64(&slots), 0 - 1, &idx) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            var vg = load64(&slots + 8);
+            var vc = load64(&slots + 16);
+            if (e == SHAR_ERR_NONE && _shar_jr_nums(&doc, vg, gp, 3) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE && _shar_jr_nums(&doc, vc, cn, 3) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE) {
+                if (_shar_jr_unit(load64(&slots + 24), _SHAR_GAIT_PHASE_NAMES, SHAR_GAIT_PHASE_COUNT, &ph) == 0) {
+                    e = SHAR_ERR_DESERIALIZE;
+                }
+            }
+        }
+        rec.limb_index = idx;
+        rec.phase = ph;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharFootPlacement));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the placement at depth: `FootPlacement { limb_index: 0, ground_position: Vec3(0.35,
+# 0.0, -0.1), contact_normal: Vec3(0.0, 1.0, 0.0), phase: Stance }`; alternate, each field and each component on its
+# own lines. Returns its length; -1, writing nothing, for a phase that is no member. Rust: `format!("{:?}", placement)`.
+fn shar_foot_placement_debug(sb, p: *SharFootPlacement, alt, depth): i64 {
+    if (_shar_name_at(_SHAR_GAIT_PHASE_NAMES, SHAR_GAIT_PHASE_COUNT, p.phase) == 0) { return 0 - 1; }
+    var w = _shar_dbg_text(sb, "FootPlacement");
+    w = w + _shar_dbg_field(sb, alt, depth, "limb_index", 1);
+    w = w + _shar_dbg_u64(sb, p.limb_index);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "ground_position", 0);
+    w = w + shar_vec3_debug(sb, _shar_foot_placement_ground_position_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "contact_normal", 0);
+    w = w + shar_vec3_debug(sb, _shar_foot_placement_contact_normal_at(p), alt, depth + 1);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "phase", 0);
+    w = w + shar_gait_phase_debug(sb, p.phase);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 4);
+}

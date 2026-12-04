@@ -57,6 +57,11 @@ length.
 name into the caller's buffer (`shar_bone_from_json(text, n, out, buf, cap)`, `SHAR_ERR_BUFFER_TOO_SMALL` past `cap`);
 an owner's reader copies names straight into its arena, and a refused document keeps nothing.)*
 
+*(As built, M5 part 1: a `Vec<f32>` (a gait cycle's `limb_phase_offsets`) is a record array of one-float records
+(`SharPhaseOffset`), so its data is the floats, contiguous, as the text helpers and a generated `f32[N]` preset array
+lay them out. A name composed from parts (the blend's `blend(a,b)`) takes its room with `_shar_arena_take` and is
+filled in place; `_shar_arena_copy` is that plus the copy.)*
+
 **Queries allocate nothing.** `validate`'s set of seen IDs, a `Vec<bool>` in Rust, is a bit set on the stack over
 the 65,536 possible IDs, cleared only up to the largest ID present, as Rust sizes its vector.
 

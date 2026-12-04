@@ -32,11 +32,11 @@ and IK skeletons before their modules existed.
 | zero_moment_point | 14 | — | — | biomechanics (M5) |
 | stability_margin | 14 | — | — | biomechanics (M5) |
 | balance_margin_1d | 1 | — | — | biomechanics (M5) |
-| gait_limb_phase | 4 | — | — | gait (M5) |
-| gait_speed | 0 | — | — | gait (M5) |
-| gait_blend | 61 | — | — | gait (M5) |
+| gait_limb_phase | 4 | 43 | 46 | gait (M5) |
+| gait_speed | 0 | 9 | 10 | gait (M5) |
+| gait_blend | 61 | 395 | 435 | gait (M5) |
 | gait_controller_update | 0 | — | — | gait (M5) |
-| foot_placements_4_limbs | 48 | — | — | gait (M5) |
+| foot_placements_4_limbs | 48 | 586 | 674 | gait (M5) |
 | fk_biped_20 | 317 | 4,247 | 4,299 | kinematics (M2c) |
 | fk_chain_100 | 1,431 | 20,905 | 21,133 | kinematics (M2c) |
 | pose_blend_20 | 422 | 10,590 | 12,517 | pose (M2a) |
@@ -120,6 +120,17 @@ on top of the first regime's. The step is 5× Rust's 29 ns: each of the five `no
 `_shar_max` as well, and every operation goes through memory. The endurance time is one correctly rounded `ln`
 (binary32 at 72–162 ns, P9), nearly all of its 126 ns; the f64 tier's `ln` is cheaper, as P9 found. No speedup is
 claimed.
+
+**The gaits (M5 part 1, 2026-12-04).** `tests/gait.bcyr` times 1.2.0's four gait benches: the human walk's limb 0 at
+0.75 s, the walk's speed, the walk blended with the run at 0.5 (a new gait each call, dropped after, as Rust's is), and
+the trot's four placements at 0.5 s from the origin heading +X, into the caller's array where Rust collects a Vec
+(minimum of three runs, quiet: `fk_biped_20` alongside at 4.36 µs, 2.6% above its quiet figure). The phase is 11×
+Rust's 4 ns, close to FK's 13×: the cycle position's exact `rem_euclid` (UPSTREAM(L2)) is near half of it. `speed` is
+one division; Rust's inlines to nothing measurable. The blend's 6.5× is mostly its two allocations and frees from
+the freelist (the arena's 1,024-byte chunk for `blend(walk,run)` and the offsets), where Rust's allocator serves a
+String and a Vec. The placements, 12×, compute each limb's position once where 1.2.0 computes it twice (the same pure
+function, every bit the same), which took the bench from 1,595 to 1,276 ns measured under the same outside load. No
+other speedup is claimed.
 
 ## Cyrius only: the bioenergetics coupling (M4)
 

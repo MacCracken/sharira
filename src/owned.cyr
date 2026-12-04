@@ -90,10 +90,11 @@ fn _shar_arena_init(ar: *SharArena) {
     return 0;
 }
 
-# Copies the n bytes at p into the arena: the copy's address, stable until the arena is dropped; or 0 when a new
-# chunk can't be had, *ar unchanged. n = 0 needs no room.
+# Takes room for n bytes in the arena, for the caller to fill (a name composed from parts: the blend's
+# `blend(a,b)`): their address, stable until the arena is dropped; or 0 when a new chunk can't be had, *ar unchanged.
+# n = 0 needs no room.
 #must_use
-fn _shar_arena_copy(ar: *SharArena, p, n): i64 {
+fn _shar_arena_take(ar: *SharArena, n): i64 {
     if (n <= 0) { return &_shar_empty_text; }
     if (n > _SHAR_ARR_MAX_BYTES) { return 0; }
     if (ar.head == 0 || ar.used + n > ar.size) {
@@ -107,8 +108,16 @@ fn _shar_arena_copy(ar: *SharArena, p, n): i64 {
         ar.size = size;
     }
     var q = ar.head + ar.used;
-    memcpy(q, p, n);
     ar.used = ar.used + n;
+    return q;
+}
+
+# Copies the n bytes at p into the arena: the copy's address, stable until the arena is dropped; or 0 when a new
+# chunk can't be had, *ar unchanged. n = 0 needs no room.
+#must_use
+fn _shar_arena_copy(ar: *SharArena, p, n): i64 {
+    var q = _shar_arena_take(ar, n);
+    if (q != 0 && n > 0) { memcpy(q, p, n); }
     return q;
 }
 

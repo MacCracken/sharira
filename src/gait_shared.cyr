@@ -1,0 +1,74 @@
+# gait_shared.cyr — the gait's precision-free part, shared by both tiers (scripts/gen_f64.py never transforms it):
+# `GaitPhase` and `GaitType`, and their text (M5 part 1).
+
+# Rust's `GaitPhase` (`#[non_exhaustive]`): append-only members, never renumbered (ADR 002 row 15). 1.2.0's
+# `limb_phase` only ever gives Stance or Swing; DoubleSupport and Flight exist for consumers.
+enum SharGaitPhase {
+    SHAR_GAIT_PHASE_STANCE = 0;
+    SHAR_GAIT_PHASE_SWING = 1;
+    SHAR_GAIT_PHASE_DOUBLE_SUPPORT = 2;
+    SHAR_GAIT_PHASE_FLIGHT = 3;
+}
+
+# The number of GaitPhase members: every member is in 0 … SHAR_GAIT_PHASE_COUNT − 1.
+const SHAR_GAIT_PHASE_COUNT = 4;
+
+# Rust's `GaitType` (`#[non_exhaustive]`): append-only members, never renumbered (ADR 002 row 15). bhava matches on
+# all ten.
+enum SharGaitType {
+    SHAR_GAIT_TYPE_WALK = 0;
+    SHAR_GAIT_TYPE_RUN = 1;
+    SHAR_GAIT_TYPE_TROT = 2;
+    SHAR_GAIT_TYPE_CANTER = 3;
+    SHAR_GAIT_TYPE_GALLOP = 4;
+    SHAR_GAIT_TYPE_CRAWL = 5;
+    SHAR_GAIT_TYPE_SLITHER = 6;
+    SHAR_GAIT_TYPE_HOP = 7;
+    SHAR_GAIT_TYPE_FLY = 8;
+    SHAR_GAIT_TYPE_SWIM = 9;
+}
+
+# The number of GaitType members: every member is in 0 … SHAR_GAIT_TYPE_COUNT − 1.
+const SHAR_GAIT_TYPE_COUNT = 10;
+
+# The variant names in declaration order (serde's and Debug's).
+var _SHAR_GAIT_PHASE_NAMES = "Stance\0Swing\0DoubleSupport\0Flight\0";
+var _SHAR_GAIT_TYPE_NAMES = "Walk\0Run\0Trot\0Canter\0Gallop\0Crawl\0Slither\0Hop\0Fly\0Swim\0";
+
+# Appends gait phase k as serde_json writes a unit variant: its name in quotes (`"Swing"`). Returns its length; -1,
+# writing nothing, for a value that is no member. Rust: `serde_json::to_string(&GaitPhase::Swing)`.
+fn shar_gait_phase_to_json(sb, k): i64 {
+    return _shar_jw_variant(sb, _SHAR_GAIT_PHASE_NAMES, SHAR_GAIT_PHASE_COUNT, k);
+}
+
+# Reads a GaitPhase document, the n bytes at text: `"Swing"` or `{"Swing":null}` (serde's external tagging), as
+# Ok(the member); Err(SHAR_ERR_DESERIALIZE) for anything else, Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had.
+# Rust: `serde_json::from_slice::<GaitPhase>(text)`.
+fn shar_gait_phase_from_json(text, n): Result {
+    return _shar_variant_from_json(text, n, _SHAR_GAIT_PHASE_NAMES, SHAR_GAIT_PHASE_COUNT);
+}
+
+# Appends gait phase k's derived Debug: its name (`DoubleSupport`), in both forms. Returns its length; -1, writing
+# nothing, for a value that is no member. Rust: `format!("{:?}", GaitPhase::DoubleSupport)`.
+fn shar_gait_phase_debug(sb, k): i64 {
+    return _shar_dbg_variant(sb, _SHAR_GAIT_PHASE_NAMES, SHAR_GAIT_PHASE_COUNT, k);
+}
+
+# Appends gait type k as serde_json writes a unit variant (`"Gallop"`). Returns its length; -1, writing nothing, for a
+# value that is no member. Rust: `serde_json::to_string(&GaitType::Gallop)`.
+fn shar_gait_type_to_json(sb, k): i64 {
+    return _shar_jw_variant(sb, _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, k);
+}
+
+# Reads a GaitType document, the n bytes at text: `"Gallop"` or `{"Gallop":null}`, as Ok(the member);
+# Err(SHAR_ERR_DESERIALIZE) for anything else, Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had. Rust:
+# `serde_json::from_slice::<GaitType>(text)`.
+fn shar_gait_type_from_json(text, n): Result {
+    return _shar_variant_from_json(text, n, _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT);
+}
+
+# Appends gait type k's derived Debug: its name (`Slither`), in both forms. Returns its length; -1, writing nothing,
+# for a value that is no member. Rust: `format!("{:?}", GaitType::Slither)`.
+fn shar_gait_type_debug(sb, k): i64 {
+    return _shar_dbg_variant(sb, _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, k);
+}

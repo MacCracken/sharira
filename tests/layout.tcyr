@@ -37,6 +37,9 @@ include "src/fatigue_data.cyr"
 include "src/fatigue.cyr"
 include "src/body.cyr"
 include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/bioenergetics_data.cyr"
@@ -860,6 +863,112 @@ fn main() {
     assert_eq(_shar_ik_geometry_parent_rotation_at(m_SharIKGeometry), m_SharIKGeometry + 24,
       "_shar_ik_geometry_parent_rotation_at");
     assert_eq(_shar_ik_geometry_at(m_SharIKGeometry, 3), m_SharIKGeometry + 120, "_shar_ik_geometry_at(base, 3)");
+    assert_eq(sizeof(SharPhaseOffset), 4, "sizeof(SharPhaseOffset)");
+    var m_SharPhaseOffset = alloc(12);
+    var p_SharPhaseOffset: *SharPhaseOffset = _shar_phase_offset_at(m_SharPhaseOffset, 0);
+    var vSharPhaseOffset1: f32 = f32_from(1.5);
+    p_SharPhaseOffset.offset = vSharPhaseOffset1;
+    assert_eq(load32(m_SharPhaseOffset + 0), f32_from(1.5), "SharPhaseOffset.offset at 0");
+    assert_eq(_shar_phase_offset_at(m_SharPhaseOffset, 3), m_SharPhaseOffset + 12, "_shar_phase_offset_at(base, 3)");
+    assert_eq(sizeof(SharGaitCycle), 52, "sizeof(SharGaitCycle)");
+    var m_SharGaitCycle = alloc(60);
+    var p_SharGaitCycle: *SharGaitCycle = _shar_gait_cycle_item_at(m_SharGaitCycle, 0);
+    p_SharGaitCycle.gait_type = 91;
+    assert_eq(load64(m_SharGaitCycle + 0), 91, "SharGaitCycle.gait_type at 0");
+    var vSharGaitCycle2: f32 = f32_from(2.5);
+    p_SharGaitCycle.cycle_duration_s = vSharGaitCycle2;
+    assert_eq(load32(m_SharGaitCycle + 8), f32_from(2.5), "SharGaitCycle.cycle_duration_s at 8");
+    var vSharGaitCycle3: f32 = f32_from(3.5);
+    p_SharGaitCycle.duty_factor = vSharGaitCycle3;
+    assert_eq(load32(m_SharGaitCycle + 12), f32_from(3.5), "SharGaitCycle.duty_factor at 12");
+    var vSharGaitCycle4: f32 = f32_from(4.5);
+    p_SharGaitCycle.stride_length_m = vSharGaitCycle4;
+    assert_eq(load32(m_SharGaitCycle + 16), f32_from(4.5), "SharGaitCycle.stride_length_m at 16");
+    p_SharGaitCycle.limb_phase_offsets.data = 95;
+    assert_eq(load64(m_SharGaitCycle + 20), 95, "SharGaitCycle.limb_phase_offsets.data at 20");
+    p_SharGaitCycle.limb_phase_offsets.len = 96;
+    assert_eq(load64(m_SharGaitCycle + 28), 96, "SharGaitCycle.limb_phase_offsets.len at 28");
+    p_SharGaitCycle.limb_phase_offsets.cap = 97;
+    assert_eq(load64(m_SharGaitCycle + 36), 97, "SharGaitCycle.limb_phase_offsets.cap at 36");
+    p_SharGaitCycle.limb_phase_offsets.stride = 98;
+    assert_eq(load64(m_SharGaitCycle + 44), 98, "SharGaitCycle.limb_phase_offsets.stride at 44");
+    assert_eq(_shar_gait_cycle_limb_phase_offsets_at(m_SharGaitCycle), m_SharGaitCycle + 20,
+      "_shar_gait_cycle_limb_phase_offsets_at");
+    assert_eq(_shar_gait_cycle_item_at(m_SharGaitCycle, 3), m_SharGaitCycle + 156, "_shar_gait_cycle_item_at(base, 3)");
+    assert_eq(sizeof(SharGait), 108, "sizeof(SharGait)");
+    var m_SharGait = alloc(116);
+    var p_SharGait: *SharGait = _shar_gait_at(m_SharGait, 0);
+    p_SharGait.name = 91;
+    assert_eq(load64(m_SharGait + 0), 91, "SharGait.name at 0");
+    p_SharGait.name_len = 92;
+    assert_eq(load64(m_SharGait + 8), 92, "SharGait.name_len at 8");
+    p_SharGait.gait_type = 93;
+    assert_eq(load64(m_SharGait + 16), 93, "SharGait.gait_type at 16");
+    var vSharGait4: f32 = f32_from(4.5);
+    p_SharGait.speed_range_min = vSharGait4;
+    assert_eq(load32(m_SharGait + 24), f32_from(4.5), "SharGait.speed_range_min at 24");
+    var vSharGait5: f32 = f32_from(5.5);
+    p_SharGait.speed_range_max = vSharGait5;
+    assert_eq(load32(m_SharGait + 28), f32_from(5.5), "SharGait.speed_range_max at 28");
+    p_SharGait.cycle.gait_type = 96;
+    assert_eq(load64(m_SharGait + 32), 96, "SharGait.cycle.gait_type at 32");
+    var vSharGait7: f32 = f32_from(7.5);
+    p_SharGait.cycle.cycle_duration_s = vSharGait7;
+    assert_eq(load32(m_SharGait + 40), f32_from(7.5), "SharGait.cycle.cycle_duration_s at 40");
+    var vSharGait8: f32 = f32_from(8.5);
+    p_SharGait.cycle.duty_factor = vSharGait8;
+    assert_eq(load32(m_SharGait + 44), f32_from(8.5), "SharGait.cycle.duty_factor at 44");
+    var vSharGait9: f32 = f32_from(9.5);
+    p_SharGait.cycle.stride_length_m = vSharGait9;
+    assert_eq(load32(m_SharGait + 48), f32_from(9.5), "SharGait.cycle.stride_length_m at 48");
+    p_SharGait.cycle.limb_phase_offsets.data = 100;
+    assert_eq(load64(m_SharGait + 52), 100, "SharGait.cycle.limb_phase_offsets.data at 52");
+    p_SharGait.cycle.limb_phase_offsets.len = 101;
+    assert_eq(load64(m_SharGait + 60), 101, "SharGait.cycle.limb_phase_offsets.len at 60");
+    p_SharGait.cycle.limb_phase_offsets.cap = 102;
+    assert_eq(load64(m_SharGait + 68), 102, "SharGait.cycle.limb_phase_offsets.cap at 68");
+    p_SharGait.cycle.limb_phase_offsets.stride = 103;
+    assert_eq(load64(m_SharGait + 76), 103, "SharGait.cycle.limb_phase_offsets.stride at 76");
+    p_SharGait.names.head = 104;
+    assert_eq(load64(m_SharGait + 84), 104, "SharGait.names.head at 84");
+    p_SharGait.names.used = 105;
+    assert_eq(load64(m_SharGait + 92), 105, "SharGait.names.used at 92");
+    p_SharGait.names.size = 106;
+    assert_eq(load64(m_SharGait + 100), 106, "SharGait.names.size at 100");
+    assert_eq(_shar_gait_cycle_at(m_SharGait), m_SharGait + 32, "_shar_gait_cycle_at");
+    assert_eq(_shar_gait_names_at(m_SharGait), m_SharGait + 84, "_shar_gait_names_at");
+    assert_eq(_shar_gait_at(m_SharGait, 3), m_SharGait + 324, "_shar_gait_at(base, 3)");
+    assert_eq(sizeof(SharFootPlacement), 40, "sizeof(SharFootPlacement)");
+    var m_SharFootPlacement = alloc(48);
+    var p_SharFootPlacement: *SharFootPlacement = _shar_foot_placement_at(m_SharFootPlacement, 0);
+    p_SharFootPlacement.limb_index = 91;
+    assert_eq(load64(m_SharFootPlacement + 0), 91, "SharFootPlacement.limb_index at 0");
+    var vSharFootPlacement2: f32 = f32_from(2.5);
+    p_SharFootPlacement.ground_position.x = vSharFootPlacement2;
+    assert_eq(load32(m_SharFootPlacement + 8), f32_from(2.5), "SharFootPlacement.ground_position.x at 8");
+    var vSharFootPlacement3: f32 = f32_from(3.5);
+    p_SharFootPlacement.ground_position.y = vSharFootPlacement3;
+    assert_eq(load32(m_SharFootPlacement + 12), f32_from(3.5), "SharFootPlacement.ground_position.y at 12");
+    var vSharFootPlacement4: f32 = f32_from(4.5);
+    p_SharFootPlacement.ground_position.z = vSharFootPlacement4;
+    assert_eq(load32(m_SharFootPlacement + 16), f32_from(4.5), "SharFootPlacement.ground_position.z at 16");
+    var vSharFootPlacement5: f32 = f32_from(5.5);
+    p_SharFootPlacement.contact_normal.x = vSharFootPlacement5;
+    assert_eq(load32(m_SharFootPlacement + 20), f32_from(5.5), "SharFootPlacement.contact_normal.x at 20");
+    var vSharFootPlacement6: f32 = f32_from(6.5);
+    p_SharFootPlacement.contact_normal.y = vSharFootPlacement6;
+    assert_eq(load32(m_SharFootPlacement + 24), f32_from(6.5), "SharFootPlacement.contact_normal.y at 24");
+    var vSharFootPlacement7: f32 = f32_from(7.5);
+    p_SharFootPlacement.contact_normal.z = vSharFootPlacement7;
+    assert_eq(load32(m_SharFootPlacement + 28), f32_from(7.5), "SharFootPlacement.contact_normal.z at 28");
+    p_SharFootPlacement.phase = 98;
+    assert_eq(load64(m_SharFootPlacement + 32), 98, "SharFootPlacement.phase at 32");
+    assert_eq(_shar_foot_placement_ground_position_at(m_SharFootPlacement), m_SharFootPlacement + 8,
+      "_shar_foot_placement_ground_position_at");
+    assert_eq(_shar_foot_placement_contact_normal_at(m_SharFootPlacement), m_SharFootPlacement + 20,
+      "_shar_foot_placement_contact_normal_at");
+    assert_eq(_shar_foot_placement_at(m_SharFootPlacement, 3), m_SharFootPlacement + 120,
+      "_shar_foot_placement_at(base, 3)");
     assert_eq(sizeof(SharBioenergyState), 32, "sizeof(SharBioenergyState)");
     var m_SharBioenergyState = alloc(40);
     var p_SharBioenergyState: *SharBioenergyState = _shar_bioenergy_state_at(m_SharBioenergyState, 0);

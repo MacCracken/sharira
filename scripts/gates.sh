@@ -33,10 +33,10 @@ KNOWN='^warning:lib/'
 # The compiler's whole-program advisory past 131,072 bytes of static data. sharira's [lib] (88.7 KB, 68.4 KB of it
 # kimiya's and pravash's vendored tables) stays under it, and its build below must not print it; rasayan 2.0.1's bundle
 # carries its own copy of kimiya's exp and ln tables, so a compile that takes both can cross it: [lib.bio]'s suites and
-# benches, the layout tests and the parity harness. How far over depends on the target (the layout tests are 132,168
-# bytes on ELF, 131,672 on aarch64 and under the line on PE), so the rule is by suite, not by count: every advisory
-# must come from a suite or bench on rasayan's bundle, at most one per suite, and the line is left out of the
-# cross-target diff (M4 part 3; port plan §10, "Also filed").
+# benches, the layout tests and the parity harness. How far over depends on the target (at M4 part 3 the layout tests
+# were 132,168 bytes on ELF, 131,672 on aarch64 and under the line on PE), so the rule is by suite, not by count:
+# every advisory must come from a suite or bench on rasayan's bundle, at most one per suite, and the line is left out
+# of the cross-target diff (M4 part 3; port plan §10, "Also filed").
 ADVISORY='^warning: large static data \('
 # The suites and benches on rasayan's bundle, by name (a tier's pair shares one).
 RY_SUITES=$(grep -l 'include "lib/rasayan.cyr"' tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/f64/*.bcyr \

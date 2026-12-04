@@ -310,8 +310,10 @@ build may ever print it. The benches compile warning-free too.
 
 - **Constants and tables are generated, never typed by hand.** They come from rust-old's source text: every `const`,
   every `Default`, preset and literal-built constructor, and the preset skeletons' bone tables. `gen.py` writes them,
-  and `--check` proves them current. A field-name list too long for one line is a generated `u8[N]` array in the
-  module's data file (`gen.py`'s `MODULE_FIELDS`): Cyrius joins no adjacent string literals.
+  and `--check` proves them current. A preset's `vec!` of float literals is one generated array per tier
+  (`SHAR_…: f32[N]`, `SHAR64_…: f64[N]`, `_SHAR_…_LEN`), copied into its records whole. A field-name list too long
+  for one line is a generated `u8[N]` array in the module's data file (`gen.py`'s `MODULE_FIELDS`): Cyrius joins no
+  adjacent string literals.
 - **Names.** Public names carry a written prefix (D4): `shar_*` fns, `Shar*` structs, `SHAR_*` constants, enum
   members and error codes; `_shar_` for private helpers. The f64 tier uses `shar64_` / `Shar64` / `SHAR64_` /
   `_shar64_`. Never `sr_` (soorat's) or `shr_` (shravan's).

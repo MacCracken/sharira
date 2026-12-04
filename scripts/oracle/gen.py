@@ -415,6 +415,8 @@ MODULE_DATA = {
     "muscle": [("Muscle", "new")],
     "fatigue": [("FatigueState", "with_rates")],
     "bioenergetics": [("MetabolicCoupling", "default")],
+    "gait": [("Gait", "human_walk"), ("Gait", "human_run"), ("Gait", "quadruped_walk"), ("Gait", "quadruped_trot"),
+             ("Gait", "quadruped_canter"), ("Gait", "quadruped_gallop")],
 }
 # Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
 # too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
@@ -423,6 +425,7 @@ MODULE_FIELDS = {
     "muscle": ["Muscle"],
     "fatigue": ["FatigueState"],
     "bioenergetics": ["MetabolicCoupling"],
+    "gait": ["GaitCycle", "Gait", "FootPlacement"],
 }
 # Field names of another crate's type a module's codecs write (MetabolicCoupling's `energy`, rasayan's BioenergyState):
 # the model's transcription (ry_energy.FIELDS), checked against the dependency's declaration in lib/ (`struct
@@ -498,6 +501,20 @@ def flatten_value(src, path, v):
     m = re.fullmatch(r"Some\((.*)\)", v)
     if m:
         return flatten_value(src, path, m.group(1))
+    # `vec![0.0, 0.5]` of float literals: one array per tier ("v", the literals' texts).
+    m = re.fullmatch(r"vec!\[(.*)\]", v)
+    if m:
+        items = split_args(m.group(1))
+        if not items or not all(FLOAT_LIT.fullmatch(x) for x in items):
+            raise SystemExit(f"gen: no data form for `{v}` (a vec! of float literals only)")
+        return [(path, "v", [x.replace("_", "") for x in items])]
+    # A tuple `(0.5, 2.0)`: each element under its index (`SPEED_RANGE_0`, `SPEED_RANGE_1`).
+    m = re.fullmatch(r"\((.*)\)", v)
+    if m and len(split_args(m.group(1))) >= 2:
+        out = []
+        for k, a in enumerate(split_args(m.group(1))):
+            out += flatten_value(src, path + [str(k)], a)
+        return out
     m = re.fullmatch(r"([A-Z]\w*)::([A-Z]\w*)", v)
     if m:
         return [(path, "e", enum_index(src, m.group(1), m.group(2)))]
@@ -575,6 +592,7 @@ def module_data(module):
         out.append("};")
         out.append(f"const _SHAR_{upper_snake(ty)}_NFIELDS = {len(names)};")
         out.append("")
+    said_vec = False
     for ty, ctor in MODULE_DATA[module]:
         out.append(f"# Rust: sharira::{module}::{ty}::{ctor}()")
         for base, kind, val in preset_data(module, ty, ctor):
@@ -591,6 +609,15 @@ def module_data(module):
                 out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(v64)};")
             elif kind == "e":
                 out.append(f"const SHAR_{base} = {val};")
+            elif kind == "v":
+                if not said_vec:
+                    out.append("# A vec! of float literals: one array per tier, each element as a float above, and its length.")
+                    said_vec = True
+                v32 = ", ".join(f32_literal(f32(rs.decimal_to(x, 32))) for x in val)
+                v64 = ", ".join(rs.positional_literal(rs.decimal_to(x, 64)) for x in val)
+                out.append(f"var SHAR_{base}: f32[{len(val)}] = {{ {v32} }};")
+                out.append(f"var SHAR64_{base}: f64[{len(val)}] = {{ {v64} }};")
+                out.append(f"const _SHAR_{base}_LEN = {len(val)};")
             else:
                 out.append(f'var _SHAR_{base} = "{val}";')
                 out.append(f"const _SHAR_{base}_LEN = {len(val.encode())};")
@@ -1579,6 +1606,7 @@ def json_rows():
     muscle_json_rows(m, Rng(0x6D756A73))  # "mujs"
     fatigue_json_rows(m, Rng(0x66616A73))  # "fajs"
     bioenergetics_json_rows(m, Rng(0x62696A73))  # "bijs"
+    gait_json_rows(m, Rng(0x67616A73))  # "gajs"
     return m
 
 
@@ -1775,6 +1803,7 @@ def debug_rows():
     muscle_debug_rows(both, Rng(0x6D756462))  # "mudb"
     fatigue_debug_rows(both, Rng(0x66616462))  # "fadb"
     bioenergetics_debug_rows(both, Rng(0x62696462))  # "bidb"
+    gait_debug_rows(both, Rng(0x67616462))  # "gadb"
     return m
 
 
@@ -5721,11 +5750,440 @@ def bioenergetics_debug_rows(both, rng):
             both(f"Debug<MetabolicCoupling{d}>", mc_tokens(c), mc_value(c))
 
 
+# ── gait (M5 part 1): rust-old/src/gait.rs, transcribed ──
+# A cycle is (gait_type, cycle_duration_s, duty_factor, stride_length_m, [limb_phase_offsets]) and a gait is (name bytes,
+# gait_type, speed_range.0, speed_range.1, cycle), floats at the tier's width. Every operation rounds to the tier as
+# gait.rs's does, in its order: `rem_euclid` exact (rem_euclid above), `floor` / `ceil` exact, glam's scalar
+# `try_normalize`, scale and add (glam.py, D15).
+
+GAIT_PRESETS = ["human_walk", "human_run", "quadruped_walk", "quadruped_trot", "quadruped_canter", "quadruped_gallop"]
+GA_CYCLE_FIELDS = ["gait_type", "cycle_duration_s", "duty_factor", "stride_length_m", "limb_phase_offsets"]
+GA_FIELDS = ["name", "gait_type", "speed_range", "cycle"]
+FP_FIELDS = ["limb_index", "ground_position", "contact_normal", "phase"]
+U64_MAX = (1 << 64) - 1
+
+
+def gait_enum_names(ty):
+    """`GaitType`'s or `GaitPhase`'s variant names in declaration order, read from gait.rs."""
+    body = rs.block(rs.module_src("gait"), rf"pub enum {ty}\b[^{{]*\{{")
+    return re.findall(r"^\s*(\w+)\s*,", body[1:-1], re.M)
+
+
+def ga_preset(T, ctor):
+    """`Gait::<ctor>()` at tier T, from its literal: the name, the types, the speed range and the cycle, each float the
+    nearest at the tier's width of its text."""
+    src = rs.module_src("gait")
+    vals = dict(ctor_literal(src, "Gait", ctor))
+
+    def num(text):
+        return rs.eval_const(text, lambda n: None, T.width)
+    name = re.fullmatch(r'"([^"]*)"\.into\(\)', vals["name"]).group(1).encode()
+    gt = enum_index(src, "GaitType", vals["gait_type"].split("::")[1])
+    lo, hi = [num(x) for x in split_args(vals["speed_range"].strip()[1:-1])]
+    cyc = dict(rs.struct_fields(rs.block(vals["cycle"], r"GaitCycle \{")))
+    offs = [num(x) for x in split_args(re.fullmatch(r"vec!\[(.*)\]", cyc["limb_phase_offsets"]).group(1))]
+    cgt = enum_index(src, "GaitType", cyc["gait_type"].split("::")[1])
+    return (name, gt, lo, hi, (cgt, num(cyc["cycle_duration_s"]), num(cyc["duty_factor"]),
+                               num(cyc["stride_length_m"]), offs))
+
+
+def ga_cycle_speed(T, c):
+    """`GaitCycle::speed` / `Gait::speed` (gait.rs:48, 206): 0 for a duration ≤ 0, else stride / duration."""
+    if c[1] <= 0.0:
+        return 0.0
+    return T.rnd(gl._div(c[3], c[1]))
+
+
+def ga_pos(T, gt, limb, t):
+    """The private `limb_cycle_position` (gait.rs:151), or None."""
+    c = gt[4]
+    if limb < 0 or limb >= len(c[4]):
+        return None
+    dur = c[1]
+    if not (math.isfinite(dur) and dur > 0.0 and math.isfinite(t)):
+        return None
+    cp = T.rnd(gl._div(t, dur))
+    pos = rem_euclid(T, T.rnd(cp - c[4][limb]), 1.0)
+    return 0.0 if pos >= 1.0 else pos
+
+
+def ga_phase(T, gt, limb, t):
+    """`Gait::limb_phase` (gait.rs:141): 1 (Swing) once the position reaches the duty factor, else 0 (Stance)."""
+    pos = ga_pos(T, gt, limb, t)
+    return 1 if pos is not None and pos >= gt[4][2] else 0
+
+
+def ga_place(T, gt, t, origin, heading):
+    """`Gait::foot_placements` (gait.rs:223): per limb (index, ground position, contact normal, phase)."""
+    P = gl.Prec(T.width)
+    r = T.rnd
+    hn = gl.vec3_try_normalize(P, (heading[0], 0.0, heading[2]))
+    if hn is None:
+        hn = (1.0, 0.0, 0.0)
+    lateral = (-hn[2], 0.0, hn[0])
+    c = gt[4]
+    half_stride = r(c[3] * 0.5)
+    out = []
+    for i in range(len(c[4])):
+        phase = ga_phase(T, gt, i, t)
+        pos = ga_pos(T, gt, i, t)
+        if pos is None:
+            out.append((i, tuple(origin), (0.0, 1.0, 0.0), phase))
+            continue
+        duty = c[2]
+        if pos < duty:
+            ft = -r(r(gl._div(pos, duty)) - 0.5)
+        else:
+            ft = r(r(gl._div(r(pos - duty), r(1.0 - duty))) - 0.5)
+        fwd = gl.vec3_scale(P, hn, r(ft * half_stride))
+        side = -1.0 if i % 2 == 0 else 1.0
+        lat = gl.vec3_scale(P, lateral, r(side * r(0.1)))
+        if phase == 0:
+            height = 0.0
+        else:
+            sw = r(gl._div(r(pos - duty), r(1.0 - duty)))
+            height = r(r(r(r(0.05) * 4.0) * sw) * r(1.0 - sw))
+        ground = gl.vec3_add(P, gl.vec3_add(P, gl.vec3_add(P, tuple(origin), fwd), lat), (0.0, height, 0.0))
+        out.append((i, ground, (0.0, 1.0, 0.0), phase))
+    return out
+
+
+def ga_arc(T, a, b):
+    """The private `shortest_arc` (gait.rs:339)."""
+    d = T.rnd(b - a)
+    if d > -0.5 and d <= 0.5:
+        return d
+    return T.rnd(d - rceil(T.rnd(d - 0.5)))
+
+
+def ga_wrap(T, x):
+    """The private `wrap_unit` (gait.rs:350): `(0.0..1.0).contains(&x)` keeps x (−0 too)."""
+    if 0.0 <= x < 1.0:
+        return x
+    w = T.rnd(x - rfloor(x))
+    return 0.0 if w >= 1.0 else w
+
+
+def ga_blend(T, a, b, t):
+    """`Gait::blend` (gait.rs:299)."""
+    r = T.rnd
+    t = 0.0 if t != t else rclamp(t, 0.0, 1.0)
+    inv = r(1.0 - t)
+    oa, ob = a[4][4], b[4][4]
+    offs = []
+    for i in range(max(len(oa), len(ob))):
+        av = oa[i] if i < len(oa) else 0.0
+        bv = ob[i] if i < len(ob) else 0.0
+        offs.append(ga_wrap(T, r(av + r(t * ga_arc(T, av, bv)))))
+    gt = a[1] if t < 0.5 else b[1]
+
+    def lerp(x, y):
+        return r(r(inv * x) + r(t * y))
+    return (b"blend(" + a[0] + b"," + b[0] + b")", gt, lerp(a[2], b[2]), lerp(a[3], b[3]),
+            (gt, lerp(a[4][1], b[4][1]), lerp(a[4][2], b[4][2]), lerp(a[4][3], b[4][3]), offs))
+
+
+def ga_cycle_tokens(T, c):
+    return [g.i(c[0]), T.tok(c[1]), T.tok(c[2]), T.tok(c[3]), g.v(len(c[4]))] + [T.tok(o) for o in c[4]]
+
+
+def ga_tokens(T, gt):
+    """A gait as row tokens: its name, type, speed range, then its cycle's type, three floats, offset count and
+    offsets."""
+    return [g.sb(gt[0]), g.i(gt[1]), T.tok(gt[2]), T.tok(gt[3])] + ga_cycle_tokens(T, gt[4])
+
+
+def ga_signed(n):
+    """A usize as the harness's integer token: a value at or past 2^63 as its negative word."""
+    return n - (1 << 64) if n >= 1 << 63 else n
+
+
+def fp_tokens(T, p):
+    return [g.i(ga_signed(p[0]))] + [T.tok(x) for x in p[1]] + [T.tok(x) for x in p[2]] + [g.i(p[3])]
+
+
+GA_POOL = [1.0, 0.5, 0.7, 0.45, 0.0, -0.0, -1.0, NAN, INF, -INF, 1e-30, 1e30, 0.6, 0.35, 0.999, 1.5, 2.25, -0.25]
+
+
+def ga_draw(T, rng, nmax=5):
+    """A gait from pools with zeros, negatives, NaN, ±∞, tiny and huge values, offsets in and out of [0, 1)."""
+    def pick(lo, hi):
+        return T.rnd(GA_POOL[rng.int(0, len(GA_POOL) - 1)] if rng.int(0, 2) == 0 else rng.uniform(lo, hi))
+    offs = [pick(0.0, 1.0) for _ in range(rng.int(0, nmax))]
+    name = [b"g", b"", b"walk", "é中".encode(), b"a_b"][rng.int(0, 4)]
+    cycle = (rng.int(0, 9), pick(0.2, 2.0), pick(0.05, 0.95), pick(0.1, 6.0), offs)
+    return (name, rng.int(0, 9), pick(0.0, 5.0), pick(2.0, 15.0), cycle)
+
+
+def ga_times(T, gt, rng):
+    """Times for a gait: whole cycles and each limb's touchdown and lift-off over several cycles, each ±1 ulp; drawn
+    ones; ±0, NaN, ±∞, tiny and huge."""
+    c = gt[4]
+    r = T.rnd
+    out = [0.0, -0.0, NAN, INF, -INF, T.sub, -T.sub, r(1e30), r(-1e30), r(1e-30)]
+    dur = c[1] if math.isfinite(c[1]) and c[1] > 0 else 1.0
+    for k in (-3, -1, 0, 1, 2, 7):
+        for edge in [0.0] + [o for o in c[4][:2]] + [r(o + c[2]) for o in c[4][:1]]:
+            x = r(r(k + edge) * dur) if math.isfinite(edge) else r(k * dur)
+            out += [x, T.next_up(x), T.next_down(x)]
+    out += [r(rng.uniform(-5.0, 5.0) * dur) for _ in range(6)]
+    return out
+
+
+def gait_rows():
+    """gait.rs (M5 part 1), both tiers (`Gait::…` / `Gait64::…`, `GaitCycle…`): the six presets; speed over every kind
+    of duration and stride; limb_phase and the private limb_cycle_position at whole cycles, touchdowns and lift-offs
+    ±1 ulp, negative, drawn and non-finite times, for every limb, a negative one and ones past the end, on the presets
+    and drawn gaits (non-finite and non-positive durations and duty factors, offsets out of [0, 1)); foot_placements
+    under axis, diagonal, tilted, vertical, zero, tiny and non-finite headings; blend of every pair of presets and of
+    drawn gaits at t inside, at and past [0, 1], ±0 and NaN; the private shortest_arc and wrap_unit over a grid with the
+    ties and wraps. Class A."""
+    m = g.Module("gait")
+    rng = Rng(0x67616974)  # "gait"
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        presets = [ga_preset(T, p) for p in GAIT_PRESETS]
+        for ctor, gt in zip(GAIT_PRESETS, presets):
+            m.row(f"Gait{d}::{ctor}", "A", [], ga_tokens(T, gt))
+        cycles = [gt[4] for gt in presets]
+        vals = [1.0, 0.0, -0.0, -1.0, NAN, INF, -INF, T.sub, T.max, 0.7, 1e-30]
+        for dur in vals:
+            for st in [1.4, 0.0, -0.0, NAN, INF, T.max, 2.5]:
+                cycles.append((rng.int(0, 9), r(dur), r(0.5), r(st), [0.0]))
+        for c in cycles:
+            m.row(f"GaitCycle{d}::speed", "A", ga_cycle_tokens(T, c), [T.tok(ga_cycle_speed(T, c))])
+        gaits = presets + [ga_draw(T, rng) for _ in range(40)]
+        for gt in gaits[:10]:
+            m.row(f"Gait{d}::speed", "A", ga_tokens(T, gt), [T.tok(ga_cycle_speed(T, gt[4]))])
+        for k, gt in enumerate(gaits):
+            n = len(gt[4][4])
+            times = ga_times(T, gt, rng) if k < len(presets) else ga_times(T, gt, rng)[::6]
+            for limb in list(range(n)) + [-1, n, n + 3]:
+                for t in times:
+                    ins = ga_tokens(T, gt) + [g.i(limb), T.tok(t)]
+                    m.row(f"Gait{d}::limb_phase", "A", ins, [g.i(ga_phase(T, gt, limb, t))])
+                    pos = ga_pos(T, gt, limb, t)
+                    m.row(f"Gait{d}::limb_cycle_position", "A", ins, [g.NONE] if pos is None else [T.tok(pos)])
+        headings = [(1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), (1.0, 0.0, 1.0), (1.0, 0.8, 0.0),
+                    (0.0, 1.0, 0.0), (0.0, 0.0, 0.0), (NAN, 0.0, 1.0), (INF, 0.0, 0.0), (T.sub, 0.0, T.sub),
+                    (3.0, -2.0, -4.0), (T.max, 0.0, T.max)]
+        origins = [(0.0, 0.0, 0.0), (1.5, 0.25, -2.0), (NAN, 0.0, 0.0)]
+        for k, gt in enumerate(gaits):
+            times = ga_times(T, gt, rng)[1::4] if k < len(presets) else ga_times(T, gt, rng)[::12]
+            for t in times:
+                for hd in headings[:3] if k >= len(presets) else headings:
+                    for org in origins[:1] if k >= len(presets) else origins[:2]:
+                        h3 = tuple(r(x) for x in hd)
+                        o3 = tuple(r(x) for x in org)
+                        ps = ga_place(T, gt, t, o3, h3)
+                        ins = ga_tokens(T, gt) + [T.tok(t)] + [T.tok(x) for x in o3] + [T.tok(x) for x in h3]
+                        out = [g.v(len(ps))]
+                        for p in ps:
+                            out += fp_tokens(T, p)
+                        m.row(f"Gait{d}::foot_placements", "A", ins, out)
+        ts = [0.0, 1.0, 0.5, 0.25, 0.75, -0.0, -0.5, 1.5, NAN, INF, -INF, T.sub, T.next_down(0.5), 0.3]
+        for a in presets:
+            for b in presets:
+                for t in ts[:6] if a is not b else ts[:2]:
+                    m.row(f"Gait{d}::blend", "A", ga_tokens(T, a) + ga_tokens(T, b) + [T.tok(r(t))],
+                          ga_tokens(T, ga_blend(T, a, b, r(t))))
+        for _ in range(60):
+            a, b = ga_draw(T, rng), ga_draw(T, rng)
+            t = r(ts[rng.int(0, len(ts) - 1)] if rng.int(0, 1) else rng.uniform(-0.2, 1.2))
+            m.row(f"Gait{d}::blend", "A", ga_tokens(T, a) + ga_tokens(T, b) + [T.tok(t)], ga_tokens(T, ga_blend(T, a, b, t)))
+        phases = [0.0, 0.25, 0.5, 0.75, 0.1, 0.3, 0.999, 1.0, -0.0, -0.25, -0.5, 2.25, -1e-9, 0.42, 0.12, NAN, INF, -INF,
+                  T.next_down(1.0), T.sub, 1e30, -3.5]
+        for a in phases:
+            for b in phases:
+                m.row(f"Gait{d}::shortest_arc", "A", [T.tok(r(a)), T.tok(r(b))], [T.tok(ga_arc(T, r(a), r(b)))])
+        for x in phases + [r(rng.uniform(-10.0, 10.0)) for _ in range(30)] + [T.next_up(-T.sub), r(-1e-30)]:
+            m.row(f"Gait{d}::wrap_unit", "A", [T.tok(r(x))], [T.tok(ga_wrap(T, r(x)))])
+    return m
+
+
+def ga_cycle_json(c, width):
+    f = rs.json_float
+    return ('{"gait_type":"' + gait_enum_names("GaitType")[c[0]] + '","cycle_duration_s":' + f(c[1], width)
+            + ',"duty_factor":' + f(c[2], width) + ',"stride_length_m":' + f(c[3], width)
+            + ',"limb_phase_offsets":[' + ",".join(f(o, width) for o in c[4]) + "]}")
+
+
+def ga_json(gt, width):
+    f = rs.json_float
+    return ('{"name":' + json_str(rs.from_utf8_lossy(gt[0])) + ',"gait_type":"' + gait_enum_names("GaitType")[gt[1]]
+            + '","speed_range":[' + f(gt[2], width) + "," + f(gt[3], width) + '],"cycle":' + ga_cycle_json(gt[4], width)
+            + "}")
+
+
+def fp_json(p, width):
+    f = rs.json_float
+    return ('{"limb_index":' + str(p[0]) + ',"ground_position":[' + ",".join(f(x, width) for x in p[1])
+            + '],"contact_normal":[' + ",".join(f(x, width) for x in p[2]) + '],"phase":"'
+            + gait_enum_names("GaitPhase")[p[3]] + '"}')
+
+
+def json_node_ga_cycle(v, width):
+    """A GaitCycle from a node (serde derive's rules), or None."""
+    f = serde_struct(v, GA_CYCLE_FIELDS)
+    if f is None or not isinstance(f[4], list):
+        return None
+    kind = serde_unit(f[0], gait_enum_names("GaitType"))
+    nums = [json_node_float(x, width) for x in f[1:4]]
+    offs = [json_node_float(x, width) for x in f[4]]
+    if kind is None or any(x is None for x in nums + offs):
+        return None
+    return (kind, *nums, offs)
+
+
+def json_node_ga(v, width):
+    """A Gait from a node, or None: a UTF-8 name, a unit variant, `speed_range` exactly two numbers, a GaitCycle."""
+    f = serde_struct(v, GA_FIELDS)
+    if f is None or not isinstance(f[0], str) or not is_utf8_text(f[0]):
+        return None
+    kind = serde_unit(f[1], gait_enum_names("GaitType"))
+    rng_ = json_node_floats(f[2], 2, width)
+    cyc = json_node_ga_cycle(f[3], width)
+    if kind is None or rng_ is None or cyc is None:
+        return None
+    return (f[0].encode("utf-8"), kind, rng_[0], rng_[1], cyc)
+
+
+def json_node_fp(v, width):
+    """A FootPlacement from a node, or None: a u64 limb index, two glam vectors, a unit variant."""
+    f = serde_struct(v, FP_FIELDS)
+    if f is None:
+        return None
+    idx = json_node_uint(f[0], U64_MAX)
+    gp, cn = json_node_floats(f[1], 3, width), json_node_floats(f[2], 3, width)
+    ph = serde_unit(f[3], gait_enum_names("GaitPhase"))
+    if idx is None or gp is None or cn is None or ph is None:
+        return None
+    return (idx, tuple(gp), tuple(cn), ph)
+
+
+def gait_json_rows(m, rng):
+    """gait's JSON (M5 part 1): GaitPhase and GaitType (both tiers share them), and in both tiers GaitCycle, Gait and
+    FootPlacement (`json::Gait::…` / `json::Gait64::…`): the writers, and the readers on each text written, reordered,
+    as a sequence, with an unknown member, and refused (a missing or null field, an unknown variant, a speed range of
+    one or three numbers, an offset that is no number, a negative or fractional limb index)."""
+    for ty in ("GaitPhase", "GaitType"):
+        names = gait_enum_names(ty)
+        for k, nm in enumerate(names):
+            m.row(f"json::{ty}::to_json", "A", [g.i(k)], [g.s(f'"{nm}"')])
+        for doc in [f'"{nm}"' for nm in names] + ['{"' + names[1] + '":null}', '"' + names[0].lower() + '"', "1",
+                                                   "null", '{"' + names[0] + '":1}', '"Amble"', "[]"]:
+            k = json_read_node(doc.encode(), lambda v, w: serde_unit(v, names), 32)
+            m.row(f"json::{ty}::from_json", "A", [g.sb(doc.encode())], [g.err("Deserialize")] if k is None else [g.i(k)])
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        gaits = [ga_preset(T, p) for p in GAIT_PRESETS] + [ga_draw(T, rng, 4) for _ in range(30)]
+        for gt in gaits:
+            c = gt[4]
+            text = ga_cycle_json(c, w)
+            m.row(f"json::GaitCycle{d}::to_json", "A", ga_cycle_tokens(T, c), [g.s(text)])
+            parts = [text[1:-1].split(",", 4)[k] for k in range(4)]
+            offs = text[1:-1].split(",", 4)[4]
+            docs = [text, "{" + offs + "," + ",".join(parts[::-1]) + "}",
+                    "[" + ",".join(p.split(":", 1)[1] for p in parts) + "," + offs.split(":", 1)[1] + "]",
+                    "{" + ",".join(parts) + "}", "{" + ",".join(parts[:3]) + ',"z":{},' + parts[3] + "," + offs + "}",
+                    "{" + ",".join(parts) + ',"limb_phase_offsets":[0.5,"x"]}',
+                    "{" + ",".join(parts) + ',"limb_phase_offsets":null}',
+                    '{"gait_type":"Amble",' + ",".join(parts[1:]) + "," + offs + "}"]
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_ga_cycle, w)
+                m.row(f"json::GaitCycle{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else ga_cycle_tokens(T, rr))
+            text = ga_json(gt, w)
+            m.row(f"json::Gait{d}::to_json", "A", ga_tokens(T, gt), [g.s(text)])
+            name = json_str(rs.from_utf8_lossy(gt[0]))
+            ty = '"' + gait_enum_names("GaitType")[gt[1]] + '"'
+            f = rs.json_float
+            sr = "[" + f(gt[2], w) + "," + f(gt[3], w) + "]"
+            cy = ga_cycle_json(c, w)
+            docs = [text, f'{{"cycle":{cy},"speed_range":{sr},"gait_type":{ty},"name":{name}}}',
+                    f"[{name},{ty},{sr},{cy}]", f'{{"name":{name},"gait_type":{ty},"speed_range":{sr}}}',
+                    f'{{"name":{name},"gait_type":{ty},"speed_range":[1.0],"cycle":{cy}}}',
+                    f'{{"name":{name},"gait_type":{ty},"speed_range":[1.0,2.0,3.0],"cycle":{cy}}}',
+                    f'{{"name":{name},"gait_type":{ty},"speed_range":{{"0":1.0,"1":2.0}},"cycle":{cy}}}',
+                    f'{{"name":7,"gait_type":{ty},"speed_range":{sr},"cycle":{cy}}}',
+                    f'{{"q":null,"name":{name},"gait_type":{ty},"speed_range":[0,1e1],"cycle":{cy}}}']
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_ga, w)
+                m.row(f"json::Gait{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else ga_tokens(T, rr))
+        for k in range(30):
+            gt = gaits[k % len(gaits)]
+            t = T.rnd(rng.uniform(-2.0, 2.0))
+            for p in ga_place(T, gt, t, (T.rnd(0.5), 0.0, T.rnd(-1.25)), (1.0, 0.0, T.rnd(0.3)))[:2]:
+                text = fp_json(p, w)
+                m.row(f"json::FootPlacement{d}::to_json", "A", fp_tokens(T, p), [g.s(text)])
+                head, rest = text[1:-1].split(",", 1)
+                vec = ",".join(f(x, w) for x in p[1])
+                docs = [text, "{" + rest + "," + head + "}",
+                        "[" + str(p[0]) + ",[" + vec + "],[0.0,1.0,0.0]," + text.rsplit(":", 1)[1][:-1] + "]",
+                        '{"limb_index":-1,' + rest + "}", '{"limb_index":1.0,' + rest + "}",
+                        '{"limb_index":18446744073709551615,' + rest + "}", '{"limb_index":18446744073709551616,' + rest + "}",
+                        "{" + head + ',"ground_position":[1,2],' + rest.split(",", 3)[3] + "}",
+                        "{" + head + "," + rest.rsplit(",", 1)[0] + ',"phase":"Flight"}',
+                        "{" + head + "," + rest.rsplit(",", 1)[0] + ',"phase":"Hover"}']
+                for doc in docs:
+                    rr = json_read_node(doc.encode(), json_node_fp, w)
+                    m.row(f"json::FootPlacement{d}::from_json", "A", [g.sb(doc.encode())],
+                          [g.err("Deserialize")] if rr is None else fp_tokens(T, rr))
+
+
+def ga_cycle_value(c, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "GaitCycle", [("gait_type", ("unit", gait_enum_names("GaitType")[c[0]])),
+                                    ("cycle_duration_s", (kind, c[1])), ("duty_factor", (kind, c[2])),
+                                    ("stride_length_m", (kind, c[3])),
+                                    ("limb_phase_offsets", ("list", [(kind, o) for o in c[4]]))])
+
+
+def ga_value(gt, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "Gait", [("name", ("str", rs.from_utf8_lossy(gt[0]))),
+                               ("gait_type", ("unit", gait_enum_names("GaitType")[gt[1]])),
+                               ("speed_range", ("tuple", "", [(kind, gt[2]), (kind, gt[3])])),
+                               ("cycle", ga_cycle_value(gt[4], width))])
+
+
+def fp_value(p, width):
+    kind, vec = ("f32", "Vec3") if width == 32 else ("f64", "DVec3")
+    return ("struct", "FootPlacement", [("limb_index", ("int", p[0])),
+                                        ("ground_position", ("tuple", vec, [(kind, x) for x in p[1]])),
+                                        ("contact_normal", ("tuple", vec, [(kind, x) for x in p[2]])),
+                                        ("phase", ("unit", gait_enum_names("GaitPhase")[p[3]]))])
+
+
+def gait_debug_rows(both, rng):
+    """gait's Debug (M5 part 1): `GaitPhase` and `GaitType` (both tiers share them), and in both tiers `GaitCycle { … }`,
+    `Gait { name: …, speed_range: (lo, hi), cycle: GaitCycle { … } }` and `FootPlacement { … }` (glam's `Vec3` /
+    `DVec3`)."""
+    for ty in ("GaitPhase", "GaitType"):
+        for k, nm in enumerate(gait_enum_names(ty)):
+            both(f"Debug<{ty}>", [g.i(k)], ("unit", nm))
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        gaits = [ga_preset(T, p) for p in GAIT_PRESETS] + [ga_draw(T, rng, 3) for _ in range(8)]
+        for gt in gaits:
+            both(f"Debug<GaitCycle{d}>", ga_cycle_tokens(T, gt[4]), ga_cycle_value(gt[4], T.width))
+            both(f"Debug<Gait{d}>", ga_tokens(T, gt), ga_value(gt, T.width))
+        for gt in gaits[:4]:
+            for p in ga_place(T, gt, T.rnd(0.3), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0)):
+                both(f"Debug<FootPlacement{d}>", fp_tokens(T, p), fp_value(p, T.width))
+        p = (U64_MAX, (NAN, -0.0, INF), (0.0, 1.0, 0.0), 3)
+        both(f"Debug<FootPlacement{d}>", fp_tokens(T, p), fp_value(p, T.width))
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
            ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
-           ("muscle", muscle_rows), ("fatigue", fatigue_rows), ("bioenergetics", bioenergetics_rows)]
+           ("muscle", muscle_rows), ("fatigue", fatigue_rows), ("bioenergetics", bioenergetics_rows),
+           ("gait", gait_rows)]
 
 
 def outputs():

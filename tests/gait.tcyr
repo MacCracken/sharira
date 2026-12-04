@@ -1,0 +1,807 @@
+# sharira — src/gait.cyr: gait cycles, the presets, limb phases, foot placements and the circular blend (M5 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/gait.tsv pins the presets, speed, limb_phase and the cycle position over whole cycles and their
+# neighbours, foot placements under every heading, and the blend and its two phase helpers, in both tiers with NaN
+# and ±∞ anywhere; json.tsv and debug.tsv pin the text. This suite ports gait.rs's 24 tests of the gaits (the
+# controller's 9 come with it in part 2) and the crate's two gait integration tests, and covers what the rows can't:
+# building, copying and dropping, a caller array shorter than the limbs, and the readers' refusals leaving out
+# untouched. Comments here name no precision: every test holds in both tiers.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# The gait.rs tests' quadruped limb order.
+const LF = 0;
+const RF = 1;
+const LH = 2;
+const RH = 3;
+
+# 1 when |a − b| < tol, else 0.
+fn near(a: f32, b: f32, tol: f32) {
+    var d: f32 = a - b;
+    var ad: f32 = _shar_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The placement buffer: room for 4 records in either tier.
+var _t_place[256];
+
+# Limb i's offset.
+fn off(g: *SharGait, i) {
+    var p: *SharPhaseOffset = shar_gait_cycle_offset_at(shar_gait_cycle(g), i);
+    var o: f32 = p.offset;
+    return o;
+}
+
+# The cycle's duration.
+fn dur(g: *SharGait) {
+    var c: *SharGaitCycle = shar_gait_cycle(g);
+    var d: f32 = c.cycle_duration_s;
+    return d;
+}
+
+# The cycle's duty factor.
+fn duty(g: *SharGait) {
+    var c: *SharGaitCycle = shar_gait_cycle(g);
+    var d: f32 = c.duty_factor;
+    return d;
+}
+
+# The cycle's stride length.
+fn stride(g: *SharGait) {
+    var c: *SharGaitCycle = shar_gait_cycle(g);
+    var d: f32 = c.stride_length_m;
+    return d;
+}
+
+# The number of limbs.
+fn limbs(g: *SharGait) {
+    return shar_gait_cycle_offset_count(shar_gait_cycle(g));
+}
+
+# k / steps · period, gait.rs's scan time, each step rounded as Rust's `k as f32 / steps as f32 * period`.
+fn scan_time(k, steps, period: f32) {
+    var kf: f32 = _shar_of_u64(k);
+    var sf: f32 = _shar_of_u64(steps);
+    var q: f32 = kf / sf;
+    var t: f32 = q * period;
+    return t;
+}
+
+# (k − 1) / steps · period: `(k as f32 - 1.0) / steps as f32 * period`.
+fn scan_prev(k, steps, period: f32) {
+    var kf: f32 = _shar_of_u64(k);
+    var one: f32 = f32_from(1.0);
+    var km: f32 = kf - one;
+    var sf: f32 = _shar_of_u64(steps);
+    var q: f32 = km / sf;
+    var t: f32 = q * period;
+    return t;
+}
+
+# gait.rs's `touchdowns`, one limb: the fraction of the cycle at which it first goes Swing → Stance over 1000 steps,
+# or NaN.
+fn touchdown(g: *SharGait, limb) {
+    var period: f32 = dur(g);
+    var k = 0;
+    while (k < 1000) {
+        var t0: f32 = scan_prev(k, 1000, period);
+        var t1: f32 = scan_time(k, 1000, period);
+        var p0 = shar_gait_limb_phase(g, limb, t0);
+        var p1 = shar_gait_limb_phase(g, limb, t1);
+        if (p0 == SHAR_GAIT_PHASE_SWING && p1 == SHAR_GAIT_PHASE_STANCE) {
+            var kf: f32 = _shar_of_u64(k);
+            var sf: f32 = _shar_of_u64(1000);
+            var r: f32 = kf / sf;
+            return r;
+        }
+        k = k + 1;
+    }
+    var z: f32 = f32_from(0.0);
+    var nan: f32 = z / z;
+    return nan;
+}
+
+# gait.rs's `flight_fraction`: the fraction of 1000 steps with every limb in Swing.
+fn flight_fraction(g: *SharGait) {
+    var period: f32 = dur(g);
+    var n = limbs(g);
+    var air = 0;
+    var k = 0;
+    while (k < 1000) {
+        var t: f32 = scan_time(k, 1000, period);
+        var all = 1;
+        var limb = 0;
+        while (limb < n) {
+            if (shar_gait_limb_phase(g, limb, t) != SHAR_GAIT_PHASE_SWING) { all = 0; }
+            limb = limb + 1;
+        }
+        air = air + all;
+        k = k + 1;
+    }
+    var af: f32 = _shar_of_u64(air);
+    var sf: f32 = _shar_of_u64(1000);
+    var r: f32 = af / sf;
+    return r;
+}
+
+# gait.rs's `lag`: (td_b − td_a).rem_euclid(1).
+fn lag(a: f32, b: f32) {
+    var d: f32 = b - a;
+    var one: f32 = f32_from(1.0);
+    var r: f32 = _shar_rem_euclid(d, one);
+    return r;
+}
+
+# ── the presets ──
+
+# rust src/gait.rs: human_walk_speed, run_faster_than_walk, quadruped_four_limbs, trot_diagonal_pairs, canter_speed
+# rust src/gait.rs: gallop_faster_than_canter, gallop_four_beat, all_presets_valid
+fn presets() {
+    test_group("gait: the presets");
+    var w: SharGait;
+    var r: SharGait;
+    var t: SharGait;
+    var c: SharGait;
+    var g: SharGait;
+    var q: SharGait;
+    var t1, e1 = shar_gait_human_walk(&w);
+    var t2, e2 = shar_gait_human_run(&r);
+    var t3, e3 = shar_gait_quadruped_trot(&t);
+    var t4, e4 = shar_gait_quadruped_canter(&c);
+    var t5, e5 = shar_gait_quadruped_gallop(&g);
+    var t6, e6 = shar_gait_quadruped_walk(&q);
+    assert(is_ok(t1) + is_ok(t2) + is_ok(t3) + is_ok(t4) + is_ok(t5) + is_ok(t6) == 6, "all six build");
+    var ws: f32 = shar_gait_speed(&w);
+    assert(near(ws, f32_from(1.4), f32_from(0.01)) == 1, "the walk is ~1.4 m/s");
+    var rs: f32 = shar_gait_speed(&r);
+    assert(rs > ws, "the run is faster than the walk");
+    assert_eq(limbs(&t), 4, "the trot has four limbs");
+    var o0: f32 = off(&t, 0);
+    var o3: f32 = off(&t, 3);
+    var o1: f32 = off(&t, 1);
+    var o2: f32 = off(&t, 2);
+    assert(o0 == o3 && o1 == o2, "the trot's diagonal pairs share their offsets");
+    var cs: f32 = shar_gait_speed(&c);
+    assert(cs > f32_from(4.0) && cs < f32_from(8.0) && limbs(&c) == 4, "the canter: 4 to 8 m/s on four limbs");
+    var gs: f32 = shar_gait_speed(&g);
+    assert(gs > cs, "the gallop is faster than the canter");
+    var four = 1;
+    var i = 0;
+    while (i < 4) {
+        var j = i + 1;
+        while (j < 4) {
+            var a: f32 = off(&g, i);
+            var b: f32 = off(&g, j);
+            var d: f32 = a - b;
+            var ad: f32 = _shar_abs(d);
+            if (ad <= f32_from(0.01)) { four = 0; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(four, 1, "the gallop is 4-beat: no two limbs share a phase");
+    var all = 1;
+    var k = 0;
+    while (k < 6) {
+        var p: *SharGait = &w;
+        if (k == 1) { p = &r; }
+        if (k == 2) { p = &q; }
+        if (k == 3) { p = &t; }
+        if (k == 4) { p = &c; }
+        if (k == 5) { p = &g; }
+        var zero: f32 = f32_from(0.0);
+        var sp: f32 = shar_gait_speed(p);
+        var lo: f32 = p.speed_range_min;
+        var hi: f32 = p.speed_range_max;
+        var pd: f32 = dur(p);
+        var pu: f32 = duty(p);
+        var ps: f32 = stride(p);
+        if (pd <= zero || pu <= zero || ps <= zero || sp <= zero || lo >= hi) { all = 0; }
+        k = k + 1;
+    }
+    assert_eq(all, 1, "every preset: positive duration, duty, stride and speed; an ordered speed range");
+    assert(w.gait_type == SHAR_GAIT_TYPE_WALK && g.gait_type == SHAR_GAIT_TYPE_GALLOP, "the presets' types");
+    assert(w.name_len == 4 && memeq(w.name, "walk", 4) == 1, "the walk is named walk");
+    shar_gait_drop(&w);
+    shar_gait_drop(&r);
+    shar_gait_drop(&t);
+    shar_gait_drop(&c);
+    shar_gait_drop(&g);
+    shar_gait_drop(&q);
+    return 0;
+}
+
+# ── limb phases ──
+
+# rust src/gait.rs: stance_and_swing_alternate, left_right_offset, limb_phase_handles_negative_time_and_bad_duration
+fn phases() {
+    test_group("gait: limb phases");
+    var w: SharGait;
+    var t, e = shar_gait_human_walk(&w);
+    assert_eq(shar_gait_limb_phase(&w, 0, f32_from(0.0)), SHAR_GAIT_PHASE_STANCE, "the left foot stands at t = 0");
+    assert_eq(shar_gait_limb_phase(&w, 0, f32_from(0.8)), SHAR_GAIT_PHASE_SWING, "and swings past the duty factor");
+    assert_eq(shar_gait_limb_phase(&w, 1, f32_from(0.0)), SHAR_GAIT_PHASE_STANCE, "the right foot too: double support");
+    var same = 1;
+    var k = 0;
+    while (k < 3) {
+        var tm: f32 = f32_from(-0.2);
+        if (k == 1) { tm = f32_from(-0.75); }
+        if (k == 2) { tm = f32_from(-3.1); }
+        var one: f32 = f32_from(1.0);
+        var two: f32 = f32_from(2.0);
+        var t1: f32 = tm + one;
+        var t2: f32 = tm + two;
+        if (shar_gait_limb_phase(&w, 0, tm) != shar_gait_limb_phase(&w, 0, t1)) { same = 0; }
+        if (shar_gait_limb_phase(&w, 1, tm) != shar_gait_limb_phase(&w, 1, t2)) { same = 0; }
+        k = k + 1;
+    }
+    assert_eq(same, 1, "a negative time wraps like a positive one");
+    assert_eq(shar_gait_limb_phase(&w, 2, f32_from(0.9)), SHAR_GAIT_PHASE_STANCE, "an unknown limb stands");
+    assert_eq(shar_gait_limb_phase(&w, 0 - 1, f32_from(0.9)), SHAR_GAIT_PHASE_STANCE, "a negative limb too");
+    var broken: SharGait;
+    var tb, eb = shar_gait_clone(&broken, &w);
+    var bc: *SharGaitCycle = shar_gait_cycle(&broken);
+    var z0: f32 = f32_from(0.0);
+    bc.cycle_duration_s = z0;
+    assert_eq(shar_gait_limb_phase(&broken, 0, f32_from(1.0)), SHAR_GAIT_PHASE_STANCE, "a zero duration stands");
+    var place = &_t_place;
+    var origin: SharVec3;
+    shar_vec3_zero(&origin);
+    var x: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    var n = shar_gait_foot_placements(&broken, f32_from(1.0), &origin, &x, place, 4);
+    var p0: *SharFootPlacement = _shar_foot_placement_at(place, 0);
+    var p1: *SharFootPlacement = _shar_foot_placement_at(place, 1);
+    var fin = shar_vec3_is_finite(_shar_foot_placement_ground_position_at(p0));
+    fin = fin + shar_vec3_is_finite(_shar_foot_placement_ground_position_at(p1));
+    assert(n == 2 && fin == 2, "an invalid cycle plants finite feet");
+    n = shar_gait_foot_placements(&w, f32_from(-0.3), &origin, &x, place, 4);
+    fin = shar_vec3_is_finite(_shar_foot_placement_ground_position_at(p0));
+    fin = fin + shar_vec3_is_finite(_shar_foot_placement_ground_position_at(p1));
+    assert(n == 2 && fin == 2, "a negative time places finite feet");
+    shar_gait_drop(&broken);
+    shar_gait_drop(&w);
+    return 0;
+}
+
+# ── footfall sequences ──
+
+# rust src/gait.rs: offsets_are_touchdown_times, quadruped_walk_is_lateral_sequence, canter_right_lead_sequence
+# rust src/gait.rs: gallop_transverse_sequence
+fn footfalls() {
+    test_group("gait: footfall sequences");
+    var g: SharGait;
+    var t, e = shar_gait_quadruped_gallop(&g);
+    var ok = 1;
+    var limb = 0;
+    while (limb < 4) {
+        var td: f32 = touchdown(&g, limb);
+        var o: f32 = off(&g, limb);
+        if (near(td, o, f32_from(0.002)) == 0) { ok = 0; }
+        limb = limb + 1;
+    }
+    assert_eq(ok, 1, "an offset is its limb's touchdown time");
+    var q: SharGait;
+    var tq, e7 = shar_gait_quadruped_walk(&q);
+    var lf: f32 = touchdown(&q, LF);
+    var rf: f32 = touchdown(&q, RF);
+    var lh: f32 = touchdown(&q, LH);
+    var rh: f32 = touchdown(&q, RH);
+    var quarter: f32 = f32_from(0.25);
+    var tol: f32 = f32_from(0.01);
+    var l1: f32 = lag(lh, lf);
+    var l2: f32 = lag(lf, rh);
+    var l3: f32 = lag(rh, rf);
+    var seq = near(l1, quarter, tol) + near(l2, quarter, tol) + near(l3, quarter, tol);
+    assert_eq(seq, 3, "the horse walk: LH → LF → RH → RF a quarter cycle apart");
+    var fq: f32 = flight_fraction(&q);
+    assert(fq == f32_from(0.0), "and never airborne");
+    var c: SharGait;
+    var tc, ec = shar_gait_quadruped_canter(&c);
+    lf = touchdown(&c, LF);
+    rf = touchdown(&c, RF);
+    lh = touchdown(&c, LH);
+    rh = touchdown(&c, RH);
+    var d1: f32 = lag(rh, lf);
+    var d2: f32 = lag(lf, rh);
+    var dmin: f32 = _shar_min(d1, d2);
+    assert(dmin < tol, "the canter's diagonal pair lands together");
+    var a1: f32 = lag(lh, rh);
+    var a2: f32 = lag(lh, rf);
+    assert(a1 > f32_from(0.0) && a1 < a2, "the canter: LH, then the pair, then the lead fore");
+    var fc: f32 = flight_fraction(&c);
+    assert(fc > f32_from(0.05), "the canter has a suspension phase");
+    lf = touchdown(&g, LF);
+    rf = touchdown(&g, RF);
+    lh = touchdown(&g, LH);
+    rh = touchdown(&g, RH);
+    var glh: f32 = lag(rh, lh);
+    var grf: f32 = lag(rh, rf);
+    var glf: f32 = lag(rh, lf);
+    assert(f32_from(0.0) < glh && glh < grf && grf < glf, "the gallop: RH → LH → RF → LF");
+    var fg: f32 = flight_fraction(&g);
+    assert(fg > f32_from(0.1), "the gallop has a suspension phase");
+    var du: f32 = duty(&g);
+    var lift: f32 = lf + du;
+    var past: f32 = lift + f32_from(0.02);
+    var wrapped: f32 = _shar_rem_euclid(past, f32_from(1.0));
+    var period: f32 = dur(&g);
+    var tt: f32 = wrapped * period;
+    var air = 1;
+    limb = 0;
+    while (limb < 4) {
+        if (shar_gait_limb_phase(&g, limb, tt) != SHAR_GAIT_PHASE_SWING) { air = 0; }
+        limb = limb + 1;
+    }
+    assert_eq(air, 1, "the suspension follows the lead fore's lift-off");
+    shar_gait_drop(&g);
+    shar_gait_drop(&q);
+    shar_gait_drop(&c);
+    return 0;
+}
+
+# ── foot placements ──
+
+# rust src/gait.rs: foot_placements_count, foot_placements_stance_on_ground, foot_placements_swing_elevated
+# rust src/gait.rs: foot_placements_stay_on_ground_plane_for_tilted_heading
+fn placements() {
+    test_group("gait: foot placements");
+    var w: SharGait;
+    var tr: SharGait;
+    var t1, e1 = shar_gait_human_walk(&w);
+    var t2, e2 = shar_gait_quadruped_trot(&tr);
+    var place = &_t_place;
+    var origin: SharVec3;
+    shar_vec3_zero(&origin);
+    var x: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    assert_eq(shar_gait_foot_placements(&w, f32_from(0.0), &origin, &x, place, 4), 2, "a biped places two feet");
+    assert_eq(shar_gait_foot_placements(&tr, f32_from(0.0), &origin, &x, place, 4), 4, "a quadruped four");
+    var n = shar_gait_foot_placements(&w, f32_from(0.0), &origin, &x, place, 4);
+    var flat = 1;
+    var i = 0;
+    while (i < n) {
+        var p: *SharFootPlacement = _shar_foot_placement_at(place, i);
+        var gp: *SharVec3 = _shar_foot_placement_ground_position_at(p);
+        var y: f32 = gp.y;
+        var ay: f32 = _shar_abs(y);
+        if (p.phase == SHAR_GAIT_PHASE_STANCE && !(ay < f32_from(0.001))) { flat = 0; }
+        if (p.limb_index != i) { flat = 0; }
+        i = i + 1;
+    }
+    assert_eq(flat, 1, "a stance foot is on the ground");
+    n = shar_gait_foot_placements(&w, f32_from(0.75), &origin, &x, place, 4);
+    var up = 1;
+    var swings = 0;
+    i = 0;
+    while (i < n) {
+        var p2: *SharFootPlacement = _shar_foot_placement_at(place, i);
+        var gp2: *SharVec3 = _shar_foot_placement_ground_position_at(p2);
+        var y2: f32 = gp2.y;
+        if (p2.phase == SHAR_GAIT_PHASE_SWING) {
+            swings = swings + 1;
+            if (!(y2 > f32_from(0.0))) { up = 0; }
+        }
+        i = i + 1;
+    }
+    assert(up == 1 && swings > 0, "a swing foot is in the air");
+    var tilted: SharVec3;
+    shar_vec3_new(&tilted, f32_from(1.0), f32_from(0.8), f32_from(0.0));
+    n = shar_gait_foot_placements(&w, f32_from(0.1), &origin, &tilted, place, 4);
+    var plane = 1;
+    i = 0;
+    while (i < n) {
+        var p3: *SharFootPlacement = _shar_foot_placement_at(place, i);
+        var gp3: *SharVec3 = _shar_foot_placement_ground_position_at(p3);
+        var y3: f32 = gp3.y;
+        var ay3: f32 = _shar_abs(y3);
+        if (p3.phase == SHAR_GAIT_PHASE_STANCE && !(ay3 < f32_from(0.000001))) { plane = 0; }
+        i = i + 1;
+    }
+    assert_eq(plane, 1, "a tilted heading keeps stance feet on the ground plane");
+    # Cyrius: a caller array shorter than the limbs gets what fits, and the count says how many there are.
+    var p4: *SharFootPlacement = _shar_foot_placement_at(place, 1);
+    p4.limb_index = 99;
+    assert_eq(shar_gait_foot_placements(&tr, f32_from(0.0), &origin, &x, place, 1), 4, "the full count past cap");
+    assert_eq(p4.limb_index, 99, "and nothing past cap is written");
+    assert_eq(shar_gait_foot_placements(&tr, f32_from(0.0), &origin, &x, 0, 0), 4, "a count query writes nothing");
+    var p5: *SharFootPlacement = _shar_foot_placement_at(place, 0);
+    var cn: *SharVec3 = _shar_foot_placement_contact_normal_at(p5);
+    var ny: f32 = cn.y;
+    assert(ny == f32_from(1.0), "every contact normal is +Y");
+    shar_gait_drop(&w);
+    shar_gait_drop(&tr);
+    return 0;
+}
+
+# ── blending ──
+
+# rust src/gait.rs: blend_endpoints, blend_midpoint, blend_different_limb_counts
+# rust src/gait.rs: blend_phase_offsets_take_shortest_arc, phase_helpers_wrap_any_input
+fn blending() {
+    test_group("gait: blending");
+    var a: SharGait;
+    var b: SharGait;
+    var t1, e1 = shar_gait_human_walk(&a);
+    var t2, e2 = shar_gait_human_run(&b);
+    var at0: SharGait;
+    var at1: SharGait;
+    var mid: SharGait;
+    var ta, ea = shar_gait_blend(&at0, &a, &b, f32_from(0.0));
+    var tb, eb = shar_gait_blend(&at1, &a, &b, f32_from(1.0));
+    var tm, em = shar_gait_blend(&mid, &a, &b, f32_from(0.5));
+    var tol: f32 = f32_from(0.000001);
+    var e0 = near(dur(&at0), dur(&a), tol) + near(duty(&at0), duty(&a), tol) + near(stride(&at0), stride(&a), tol);
+    assert_eq(e0, 3, "t = 0 gives a");
+    var e9 = near(dur(&at1), dur(&b), tol) + near(duty(&at1), duty(&b), tol) + near(stride(&at1), stride(&b), tol);
+    assert_eq(e9, 3, "t = 1 gives b");
+    var two: f32 = f32_from(2.0);
+    var da: f32 = dur(&a);
+    var ua: f32 = duty(&a);
+    var sa: f32 = stride(&a);
+    var db: f32 = dur(&b);
+    var ub: f32 = duty(&b);
+    var sb3: f32 = stride(&b);
+    var sd: f32 = da + db;
+    var su: f32 = ua + ub;
+    var ss: f32 = sa + sb3;
+    var hd: f32 = sd / two;
+    var hu: f32 = su / two;
+    var hs: f32 = ss / two;
+    var em2 = near(dur(&mid), hd, tol) + near(duty(&mid), hu, tol) + near(stride(&mid), hs, tol);
+    assert_eq(em2, 3, "t = 0.5 gives the midpoint");
+    assert(mid.name_len == 15 && memeq(mid.name, "blend(walk,run)", 15) == 1, "named blend(a,b)");
+    assert(at0.gait_type == SHAR_GAIT_TYPE_WALK && mid.gait_type == SHAR_GAIT_TYPE_RUN, "a's type, then b's at 0.5");
+    var nan: SharGait;
+    var z: f32 = f32_from(0.0);
+    var zz: f32 = z / z;
+    var tn, en = shar_gait_blend(&nan, &a, &b, zz);
+    assert_eq(near(dur(&nan), dur(&a), tol), 1, "t NaN reads 0");
+    var q: SharGait;
+    var tr: SharGait;
+    var t3, e3 = shar_gait_quadruped_trot(&tr);
+    var mixed: SharGait;
+    var tx, ex = shar_gait_blend(&mixed, &a, &tr, f32_from(0.5));
+    var m2: f32 = off(&mixed, 2);
+    assert(limbs(&mixed) == 4 && near(m2, f32_from(0.25), tol) == 1, "a missing limb reads 0: halfway to 0.5 is 0.25");
+    var t4, e4 = shar_gait_quadruped_walk(&q);
+    var qm: SharGait;
+    var tq, e8 = shar_gait_blend(&qm, &q, &tr, f32_from(0.5));
+    var arcs = 1;
+    var limb = 0;
+    while (limb < 4) {
+        var av: f32 = off(&q, limb);
+        var bv: f32 = off(&tr, limb);
+        var one: f32 = f32_from(1.0);
+        var half: f32 = f32_from(0.5);
+        var dd: f32 = bv - av;
+        var d: f32 = _shar_rem_euclid(dd, one);
+        if (d > half) { d = d - one; }
+        var hd2: f32 = half * d;
+        var sum: f32 = av + hd2;
+        var want: f32 = _shar_rem_euclid(sum, one);
+        var got: f32 = off(&qm, limb);
+        if (near(got, want, tol) == 0) { arcs = 0; }
+        if (got < f32_from(0.0) || got >= one) { arcs = 0; }
+        limb = limb + 1;
+    }
+    assert_eq(arcs, 1, "offsets move the short way round the cycle");
+    var aa: f32 = _shar_gait_shortest_arc(f32_from(0.75), f32_from(0.0));
+    var ab: f32 = _shar_gait_shortest_arc(f32_from(0.0), f32_from(0.75));
+    var ac: f32 = _shar_gait_shortest_arc(f32_from(0.0), f32_from(0.5));
+    var ad: f32 = _shar_gait_shortest_arc(f32_from(0.5), f32_from(0.0));
+    var ae: f32 = _shar_gait_shortest_arc(f32_from(0.1), f32_from(0.3));
+    var af: f32 = _shar_gait_shortest_arc(f32_from(2.25), f32_from(-0.5));
+    var arcs1 = near(aa, f32_from(0.25), tol) + near(ab, f32_from(-0.25), tol) + near(ac, f32_from(0.5), tol);
+    assert_eq(arcs1, 3, "shortest_arc: 0.75 → 0 is +0.25, 0 → 0.75 is −0.25, a half cycle goes forward");
+    var arcs2 = near(ad, f32_from(0.5), tol) + near(ae, f32_from(0.2), tol) + near(af, f32_from(0.25), tol);
+    assert_eq(arcs2, 3, "and from 0.5, inside the fast path, and out of range");
+    var wa: f32 = _shar_gait_wrap_unit(f32_from(0.25));
+    var wb: f32 = _shar_gait_wrap_unit(f32_from(1.0));
+    var wc: f32 = _shar_gait_wrap_unit(f32_from(-0.25));
+    var wd: f32 = _shar_gait_wrap_unit(f32_from(3.5));
+    var wraps = near(wa, f32_from(0.25), tol) + near(wb, z, tol) + near(wc, f32_from(0.75), tol);
+    assert_eq(wraps, 3, "wrap_unit: 0.25, 1 → 0, −0.25 → 0.75");
+    assert_eq(near(wd, f32_from(0.5), tol), 1, "and 3.5 → 0.5");
+    var tiny: f32 = f32_from(-0.000000001);
+    var we: f32 = _shar_gait_wrap_unit(tiny);
+    assert(we >= z && we < f32_from(1.0), "a tiny negative wraps into [0, 1)");
+    shar_gait_drop(&a);
+    shar_gait_drop(&b);
+    shar_gait_drop(&at0);
+    shar_gait_drop(&at1);
+    shar_gait_drop(&mid);
+    shar_gait_drop(&nan);
+    shar_gait_drop(&q);
+    shar_gait_drop(&tr);
+    shar_gait_drop(&mixed);
+    shar_gait_drop(&qm);
+    return 0;
+}
+
+# ── building, copying, dropping (Cyrius) ──
+
+# Building a cycle and a gait by hand, the move into the gait, clone and drop, an empty gait.
+fn owning() {
+    test_group("gait: building, copying, dropping");
+    var c: SharGaitCycle;
+    shar_gait_cycle_new(&c, SHAR_GAIT_TYPE_HOP, f32_from(0.5), f32_from(0.4), f32_from(0.8));
+    assert(shar_gait_cycle_offset_count(&c) == 0 && shar_gait_cycle_offsets(&c) == 0, "a new cycle has no limbs");
+    var k = 0;
+    var oks = 0;
+    while (k < 20) {
+        var kf: f32 = _shar_of_u64(k);
+        var o: f32 = kf / f32_from(20.0);
+        var t, e = shar_gait_cycle_push_offset(&c, o);
+        oks = oks + is_ok(t);
+        k = k + 1;
+    }
+    assert(oks == 20 && shar_gait_cycle_offset_count(&c) == 20, "twenty limbs pushed, past the first growth");
+    var last: *SharPhaseOffset = shar_gait_cycle_offset_at(&c, 19);
+    var lv: f32 = last.offset;
+    assert(lv == f32_from(0.95), "in order");
+    var past = shar_gait_cycle_offset_at(&c, 20);
+    var before = shar_gait_cycle_offset_at(&c, 0 - 1);
+    assert(past == 0 && before == 0, "0 past either end");
+    var cs: f32 = shar_gait_cycle_speed(&c);
+    assert(cs == f32_from(1.6), "the cycle's own speed");
+    var cc: SharGaitCycle;
+    var tcc, ecc = shar_gait_cycle_clone(&cc, &c);
+    var cco: *SharPhaseOffset = shar_gait_cycle_offset_at(&cc, 19);
+    cco.offset = f32_from(0.5);
+    var co: *SharPhaseOffset = shar_gait_cycle_offset_at(&c, 19);
+    var cov: f32 = co.offset;
+    var ccd: f32 = cc.duty_factor;
+    var cok = is_ok(tcc) == 1 && shar_gait_cycle_offset_count(&cc) == 20 && cc.gait_type == SHAR_GAIT_TYPE_HOP;
+    assert(cok == 1 && ccd == f32_from(0.4) && cov == f32_from(0.95), "a cloned cycle owns its offsets");
+    shar_gait_cycle_drop(&cc);
+    var g: SharGait;
+    var tg, eg = shar_gait_new(&g, "hopper", 6, SHAR_GAIT_TYPE_HOP, f32_from(0.5), f32_from(3.0), &c);
+    assert(is_ok(tg) == 1 && limbs(&g) == 20, "a gait takes its cycle's limbs");
+    assert_eq(shar_gait_cycle_offset_count(&c), 0, "and leaves the caller's cycle with none (moved)");
+    shar_gait_cycle_drop(&c);
+    shar_gait_cycle_drop(&c);
+    assert_eq(limbs(&g), 20, "so dropping it is harmless");
+    var h: SharGait;
+    var th, eh = shar_gait_clone(&h, &g);
+    var ho: *SharPhaseOffset = shar_gait_cycle_offset_at(shar_gait_cycle(&h), 3);
+    ho.offset = f32_from(0.5);
+    var go: f32 = off(&g, 3);
+    assert(is_ok(th) == 1 && go == f32_from(0.15), "a clone owns its offsets");
+    assert(h.name != g.name && h.name_len == 6 && memeq(h.name, "hopper", 6) == 1, "and its name");
+    var zero: f32 = f32_from(0.0);
+    var gc: *SharGaitCycle = shar_gait_cycle(&g);
+    gc.cycle_duration_s = zero;
+    var gs: f32 = shar_gait_speed(&g);
+    assert(gs == zero, "a zero duration's speed is 0");
+    shar_gait_drop(&g);
+    assert(g.name_len == 0 && limbs(&g) == 0, "a dropped gait is empty");
+    shar_gait_drop(&g);
+    shar_gait_drop(&h);
+    var eg2: SharGait;
+    var empty: SharGaitCycle;
+    shar_gait_cycle_new(&empty, SHAR_GAIT_TYPE_SWIM, f32_from(1.0), f32_from(0.5), f32_from(1.0));
+    var te, ee = shar_gait_new(&eg2, "", 0, SHAR_GAIT_TYPE_SWIM, zero, zero, &empty);
+    var place = &_t_place;
+    var origin: SharVec3;
+    shar_vec3_zero(&origin);
+    var none = shar_gait_foot_placements(&eg2, zero, &origin, &origin, place, 1);
+    assert(is_ok(te) == 1 && none == 0, "a gait with no limbs and no name");
+    shar_gait_drop(&eg2);
+    return 0;
+}
+
+# ── text ──
+
+var _t_hdr[24];
+var _t_buf[4096];
+
+# A builder over the 4096-byte test buffer, filled with 0xAA first.
+fn sbuf() {
+    var k = 0;
+    while (k < 4096) {
+        store8(&_t_buf + k, 170);
+        k = k + 1;
+    }
+    return shar_sb_on(&_t_hdr, &_t_buf, 4096);
+}
+
+# 1 when the builder's text is the C string want.
+fn is_text(sb, n, want) {
+    var wl = strlen(want);
+    if (n == wl && memeq(load64(sb), want, wl) == 1) { return 1; }
+    return 0;
+}
+
+# Every type's JSON and Debug (gait.rs has no serde test of its own; integration() ports the crate's).
+fn text() {
+    test_group("gait: JSON and Debug");
+    var w: SharGait;
+    var t, e = shar_gait_human_walk(&w);
+    var sb = sbuf();
+    var n = shar_gait_to_json(sb, &w);
+    var cyc = "\"cycle\":{\"gait_type\":\"Walk\",\"cycle_duration_s\":1.0,\"duty_factor\":0.6,\"stride_length_m\":1.4,";
+    var tail = "\"limb_phase_offsets\":[0.0,0.5]}}";
+    var head = "{\"name\":\"walk\",\"gait_type\":\"Walk\",\"speed_range\":[0.5,2.0],";
+    var hl = strlen(head);
+    var cl = strlen(cyc);
+    var tl = strlen(tail);
+    var ok = n == hl + cl + tl && memeq(load64(sb), head, hl) == 1 && memeq(load64(sb) + hl, cyc, cl) == 1;
+    assert(ok == 1 && memeq(load64(sb) + hl + cl, tail, tl) == 1, "the walk's JSON");
+    var r: SharGait;
+    var tr, er = shar_gait_from_json(load64(sb), n, &r);
+    var sb2 = sbuf();
+    var n2 = shar_gait_to_json(sb2, &r);
+    assert(is_ok(tr) == 1 && n2 == n && r.name != w.name, "reads back into its own storage");
+    var before: SharGait;
+    memcpy(&before, &r, sizeof(SharGait));
+    var bad = "{\"name\":\"x\",\"gait_type\":\"Walk\",\"speed_range\":[1.0],\"cycle\":{}}";
+    var tb, eb = shar_gait_from_json(bad, strlen(bad), &r);
+    assert(is_ok(tb) == 0 && eb == SHAR_ERR_DESERIALIZE, "a one-number speed range is refused");
+    assert(memeq(&r, &before, sizeof(SharGait)) == 1, "out untouched");
+    var bad2 = "{\"name\":\"x\",\"gait_type\":\"Amble\",\"speed_range\":[1.0,2.0],\"cycle\":{}}";
+    var tb2, eb2 = shar_gait_from_json(bad2, strlen(bad2), &r);
+    assert(is_ok(tb2) == 0 && eb2 == SHAR_ERR_DESERIALIZE, "an unknown gait type is refused");
+    shar_gait_drop(&r);
+    sb = sbuf();
+    n = shar_gait_debug(sb, &w, 0, 0);
+    var dh = "Gait { name: \"walk\", gait_type: Walk, speed_range: (0.5, 2.0), cycle: GaitCycle { gait_type: Walk, ";
+    var dt = "cycle_duration_s: 1.0, duty_factor: 0.6, stride_length_m: 1.4, limb_phase_offsets: [0.0, 0.5] } }";
+    var dhl = strlen(dh);
+    var dtl = strlen(dt);
+    var dok = n == dhl + dtl && memeq(load64(sb), dh, dhl) == 1;
+    assert(dok == 1 && memeq(load64(sb) + dhl, dt, dtl) == 1, "Debug: the derive's form");
+    sb = sbuf();
+    n = shar_gait_debug(sb, &w, 1, 0);
+    var ah = "Gait {\n    name: \"walk\",\n    gait_type: Walk,\n";
+    var ahl = strlen(ah);
+    var am = "    speed_range: (\n        0.5,\n        2.0,\n    ),\n    cycle: GaitCycle {\n";
+    var aml = strlen(am);
+    var at = "        limb_phase_offsets: [\n            0.0,\n            0.5,\n        ],\n    },\n}";
+    var atl = strlen(at);
+    var aok = memeq(load64(sb), ah, ahl) == 1 && memeq(load64(sb) + ahl, am, aml) == 1;
+    assert(aok == 1 && memeq(load64(sb) + n - atl, at, atl) == 1, "and the alternate form");
+    var place = &_t_place;
+    var origin: SharVec3;
+    shar_vec3_zero(&origin);
+    var x: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    var np = shar_gait_foot_placements(&w, f32_from(0.0), &origin, &x, place, 2);
+    var p0: *SharFootPlacement = _shar_foot_placement_at(place, 0);
+    sb = sbuf();
+    n = shar_foot_placement_to_json(sb, p0);
+    var fw = "{\"limb_index\":0,\"ground_position\":[0.35,0.0,-0.1],";
+    var fwl = strlen(fw);
+    var fx = "\"contact_normal\":[0.0,1.0,0.0],\"phase\":\"Stance\"}";
+    var fxl = strlen(fx);
+    var fok = n == fwl + fxl && memeq(load64(sb), fw, fwl) == 1;
+    assert(np == 2 && fok == 1 && memeq(load64(sb) + fwl, fx, fxl) == 1, "a placement's JSON");
+    var rp: SharFootPlacement;
+    var tp, ep = shar_foot_placement_from_json(load64(sb), n, &rp);
+    assert(is_ok(tp) == 1 && memeq(&rp, p0, sizeof(SharFootPlacement)) == 1, "reads back bit for bit");
+    sb = sbuf();
+    n = shar_foot_placement_debug(sb, p0, 0, 0);
+    # glam's vector names its precision (`Vec3` / `DVec3`); debug.tsv pins the whole text in each tier.
+    var fd = "FootPlacement { limb_index: 0, ground_position: ";
+    var fdl = strlen(fd);
+    var ft = ", phase: Stance }";
+    var ftl = strlen(ft);
+    assert(memeq(load64(sb), fd, fdl) == 1 && memeq(load64(sb) + n - ftl, ft, ftl) == 1, "its Debug");
+    sb = sbuf();
+    n = shar_gait_type_to_json(sb, SHAR_GAIT_TYPE_SLITHER);
+    assert(is_text(sb, n, "\"Slither\"") == 1, "GaitType's JSON");
+    var tk, k = shar_gait_type_from_json("{\"Swim\":null}", 13);
+    assert(is_ok(tk) == 1 && k == SHAR_GAIT_TYPE_SWIM, "serde's tagged form reads");
+    sb = sbuf();
+    n = shar_gait_phase_debug(sb, SHAR_GAIT_PHASE_DOUBLE_SUPPORT);
+    assert(is_text(sb, n, "DoubleSupport") == 1, "GaitPhase's Debug");
+    sb = sbuf();
+    assert(shar_gait_type_to_json(sb, 10) == 0 - 1 && shar_gait_phase_debug(sb, 4) == 0 - 1, "no member, no text");
+    var wc: *SharGaitCycle = shar_gait_cycle(&w);
+    wc.gait_type = 99;
+    var jw = shar_gait_to_json(sb, &w);
+    var dw = shar_gait_debug(sb, &w, 0, 0);
+    assert(jw == 0 - 1 && dw == 0 - 1, "nor for a gait holding one");
+    shar_gait_drop(&w);
+    return 0;
+}
+
+# ── the crate's integration tests ──
+
+# rust tests/integration.rs: gait_presets_valid, serde_roundtrip
+fn integration() {
+    test_group("gait: the integration tests");
+    var ok = 1;
+    var k = 0;
+    while (k < 4) {
+        var g: SharGait;
+        if (k == 0) { var t0, e0 = shar_gait_human_walk(&g); }
+        if (k == 1) { var t1, e1 = shar_gait_human_run(&g); }
+        if (k == 2) { var t2, e2 = shar_gait_quadruped_walk(&g); }
+        if (k == 3) { var t3, e3 = shar_gait_quadruped_trot(&g); }
+        var zero: f32 = f32_from(0.0);
+        var one: f32 = f32_from(1.0);
+        var gd: f32 = dur(&g);
+        var gu: f32 = duty(&g);
+        var gs: f32 = stride(&g);
+        var sp: f32 = shar_gait_speed(&g);
+        var lo: f32 = g.speed_range_min;
+        var hi: f32 = g.speed_range_max;
+        if (gd <= zero || gu <= zero || gu > one || gs <= zero || sp <= zero || lo >= hi) { ok = 0; }
+        shar_gait_drop(&g);
+        k = k + 1;
+    }
+    assert_eq(ok, 1, "the four presets: positive duration, duty in (0, 1], positive stride and speed, ordered range");
+    var w: SharGait;
+    var tw, ew = shar_gait_human_walk(&w);
+    var sb = sbuf();
+    var n = shar_gait_to_json(sb, &w);
+    var r: SharGait;
+    var tr, er = shar_gait_from_json(load64(sb), n, &r);
+    assert(is_ok(tr) == 1 && r.name_len == w.name_len && memeq(r.name, w.name, w.name_len) == 1, "the name survives");
+    assert_eq(r.gait_type, w.gait_type, "and the gait type");
+    var rs: f32 = shar_gait_speed(&r);
+    var ws: f32 = shar_gait_speed(&w);
+    assert_eq(near(rs, ws, f32_from(0.001)), 1, "and the speed");
+    shar_gait_drop(&r);
+    shar_gait_drop(&w);
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    presets();
+    phases();
+    footfalls();
+    placements();
+    blending();
+    owning();
+    text();
+    integration();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

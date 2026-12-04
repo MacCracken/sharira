@@ -83,7 +83,7 @@ FORBIDDEN = [
 
 def float_constants(root):
     """The f32 float constants' base names: `var SHAR_<NAME>: f32` lines of src/constants.cyr and of the generated
-    src/<module>_data.cyr files."""
+    src/<module>_data.cyr files, an array of them (`: f32[N]`, a preset's `vec!` of literals) among them."""
     src = os.path.join(root, "src")
     names = set()
     if not os.path.isdir(src):
@@ -91,7 +91,7 @@ def float_constants(root):
     for f in sorted(os.listdir(src)):
         if f == "constants.cyr" or f.endswith("_data.cyr"):
             with open(os.path.join(src, f), encoding="utf-8") as fh:
-                names |= set(re.findall(r"^var SHAR_(\w+): f32 =", fh.read(), re.M))
+                names |= set(re.findall(r"^var SHAR_(\w+): f32(?:\[\d+\])? =", fh.read(), re.M))
     return names
 
 

@@ -2195,3 +2195,90 @@ read no warnings; the bench sinks through a comparison now, and the bench step f
 
 **The gates:** every step exits 0 in 1,393 s under outside load (load average 12–16), with the same parity line on all
 four runs (252,843 rows); coverage 502 of 502.
+
+## 34. M5 part 1: the gaits (2026-12-04)
+
+**What.** gait.rs's gaits in both tiers (the controller is part 2): `src/gait_shared.cyr` holds `GaitPhase` and
+`GaitType` and their text, shared; `src/gait.cyr` holds `SharGaitCycle`, `SharGait` and `SharFootPlacement`, built on
+`src/owned.cyr`'s record arrays and name arenas (ADR 007). `limb_phase_offsets`, a `Vec<f32>`, is an owned array of
+`SharPhaseOffset` records, one float each, so its data is the elements, contiguous, as the vector-text helpers read
+them. `speed_range`, a tuple, is two consecutive fields. `foot_placements` writes into the caller's array and returns
+the limb count (ADR 002 row 7), allocating nothing; `shar_gait_new` moves its cycle in, as `shar_body_new` moves
+its skeleton (row 19); `blend` builds a new gait, its name `blend(a,b)` composed in its
+own arena through `owned.cyr`'s new `_shar_arena_take`.
+
+**The presets' literals** are generated as every module's are, from gait.rs's text. Two forms are new: a tuple
+(`speed_range: (0.5, 2.0)`, each element under its index) and a `vec!` of float literals (`limb_phase_offsets`), which
+becomes one typed array per tier (`SHAR_GAIT_HUMAN_WALK_CYCLE_LIMB_PHASE_OFFSETS: f32[2]` and its `SHAR64_` twin; a probe confirmed the
+compiler initializes and indexes both, warning-free) and a length. A preset copies the array into its records with one `memcpy`, the same code in both tiers. `gen_f64.py` first
+missed the arrays (it recognized `var SHAR_X: f32 =` only), so the f64 tier copied the f32 tier's four-byte values into
+its eight-byte records: twelve of the f64 suite's 78 assertions failed, and the transform now takes `: f32[N]` too.
+
+**The model** in `gen.py` reads each preset from its literal (as morphology's does) and transcribes the rest in
+gait.rs's order: the cycle position as `(t / duration − offset).rem_euclid(1)` with a result rounding up to 1 read as
+0; the phase from it; the placements on glam's scalar `try_normalize`, scale and add; `shortest_arc` and `wrap_unit`
+with their ties, `ceil` and `floor` exact; and `blend`. Where 1.2.0 computes each limb's position twice inside
+`foot_placements` (once through `limb_phase`), the port computes it once and takes the phase from it: the same pure
+function of the same inputs, so no bit changes, and the bench drops from 1,595 to 1,276 ns (both under the same
+outside load). The phase rule is one
+helper for both, and it reads None (encoded −1) before the duty factor, since a negative duty factor would otherwise
+make None a swing.
+
+**Rows**, class A, both tiers, all ok at 0 ulp on the first parity run (the corpus is 290,244):
+
+| Rows | f32 tier | f64 tier |
+|---|---|---|
+| the six presets | 6 | 6 |
+| `GaitCycle::speed` over the presets and 77 cycles of edge durations × strides (±0, negative, NaN, ±∞, the smallest subnormal, MAX) | 83 | 83 |
+| `Gait::speed` | 10 | 10 |
+| `limb_phase` and the private `limb_cycle_position`, each limb and −1, n, n + 3, at whole cycles and each limb's touchdown and lift-off over −3 … 7 cycles, each ±1 ulp, at ±0, NaN, ±∞, ±subnormal, ±1e30 and drawn times, on the presets and 40 drawn gaits (non-finite and non-positive durations and duty factors, offsets out of [0, 1) and NaN) | 6,485 + 6,485 | 6,110 + 6,110 |
+| `foot_placements` under 12 headings (the axes, a diagonal, tilted, vertical, zero, NaN, ∞, subnormal, MAX) and three origins (one NaN) on the presets; three headings on the drawn gaits | 3,966 | 3,927 |
+| `blend` of every pair of presets at t = 0, 1, 0.5, 0.25, 0.75, −0 and of 60 drawn pairs at t inside, at and past [0, 1], NaN, ±∞ | 252 | 252 |
+| the private `shortest_arc` over a 22 × 22 grid (the ties ±0.5, out-of-range and non-finite phases) and `wrap_unit` over 54 values (−1e-9, 1 − ulp, −0, ±subnormal, huge) | 484 + 54 | 484 + 54 |
+| json: GaitPhase 4 / 11 and GaitType 10 / 17 written / read (shared); GaitCycle 36 / 288, Gait 36 / 324 (reordered, sequence, unknown members, a missing cycle, a speed range of one or three numbers or an object, a number for the name), FootPlacement 47 / 470 (a negative, fractional, u64::MAX and 2^64 limb index; a two-number vector; Flight; an unknown phase) | 1,201 + 42 | 1,201 |
+| debug: GaitPhase 4, GaitType 10 (shared); GaitCycle, Gait 14 each, FootPlacement 13 (`Vec3` / `DVec3`; a u64::MAX index), both forms | 41 + 14 | 41 |
+
+Every old row of the corpus is unchanged and in its place, checked against HEAD's generator run in a scratch tree; the
+new text rows follow bioenergetics' at the end of json.tsv and debug.tsv.
+
+**It bites.** Seventeen mutations, one at a time, replaying the whole corpus and the gait suite:
+
+| Mutation | Rows that fail | Suite assertions that fail |
+|---|---|---|
+| a position rounding up to 1 kept (`>` for `>=`) | 291 | 0 |
+| a zero duration accepted | 123 | 1 |
+| a non-finite time accepted | 120 | 0 |
+| a tie at −0.5 going backward | 41 | 1 |
+| `wrap_unit` sending −0 through the slow path | 4 | 0 |
+| the blend's type switching after 0.5, not at it | 58 | 1 |
+| t not clamped | 35 | 0 |
+| the sides swapped | 7,398 | 1 |
+| the lateral axis's sign | 1,938 | 0 |
+| the arc's height regrouped | 1,143 | 0 |
+| the fallback heading +Z | 3,168 | 0 |
+| a zero duration's speed computed | 28 | 1 |
+| a speed range of three numbers read | 57 | 0 |
+| a limb index capped at u16 | 86 | 0 |
+| the blend's name separator | 504 | 1 |
+| Swing only past the duty factor | 1,409 | 0 |
+| the upper tie `d ≤ 0.5` made `<` | 0 | 0 |
+
+The last is equivalent: at d = 0.5 the slow path gives 0.5 − ⌈0⌉ = 0.5, as the fast path does, so the tie's real test
+is the lower bound, the −0.5 row above.
+
+**Tests.** `tests/gait.tcyr` ports gait.rs's 24 tests of the gaits (the controller's 9 come in part 2, listed as such in
+both ledgers) and integration.rs's `gait_presets_valid` and `serde_roundtrip`, 84 assertions per tier: the footfall
+sequences scanned over 1,000 steps as Rust's helpers scan them, building, copying and dropping, a caller array shorter
+than the limbs, the readers' refusals leaving out untouched. The placement's Debug names its tier's vector (`Vec3` /
+`DVec3`), so the suite checks the text around it and debug.tsv the whole. Rust test ledger 185 of 244; surface parity
+45 of 57 for gait, the controller's 12 items listed for part 2.
+
+**Benches.** `gait_limb_phase` 43 ns, `gait_speed` 9 ns, `gait_blend` 395 ns, `foot_placements_4_limbs` 586 ns (f64: 46,
+10, 435, 674 ns), against Rust's 4, 0, 61 and 48 ns (minimum of three runs, quiet: `fk_biped_20` alongside at 4.36 µs).
+The ratios are FK's, about 11–13×, but the blend's 6.5×; the record has the
+detail (docs/benchmarks-rust-v-cyrius.md).
+
+**The gates:** every step exits 0 in 917 s (load average 4–6), with the same parity line on all four runs (290,244
+rows) and the static-data advisory five times on each (gait's 1.1 KB of data takes the layout tests over the line on PE
+too); coverage 570 of 570. The audit failed that run on three suite helpers without doc comments (`duty`, `stride`,
+`owning`); with them added it exits 0, rerun alone.

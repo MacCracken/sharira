@@ -49,7 +49,29 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M4 part 1: muscle (the Hill model, activation, the tendon, the text); Body's muscles | done 2026-12-03 |
 | M4 part 2: fatigue (the two-regime update, endurance, the doc test) | done 2026-12-03 |
 | M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | done 2026-12-03: **M4 complete** |
+| M5 part 1: gait (the cycles, presets, limb phases, foot placements, the circular blend) | done 2026-12-04 |
 | M5–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M5 part 1, 2026-12-04** (`port-parity.md` §34):
+- **Gaits:** `src/gait_shared.cyr` (`GaitPhase`, `GaitType` and their text, shared) and `src/gait.cyr`: `SharGaitCycle`
+  (its offsets an owned array of `SharPhaseOffset` records), `SharGait` (name in its arena, `speed_range` as two
+  fields), `SharFootPlacement`; the six presets from generated literals (a `vec!` becomes one typed array per tier),
+  both speeds, `limb_phase` and the cycle position (`rem_euclid` exact), `foot_placements` into a caller array (the
+  count returned, nothing allocated), the circular `blend`, clone and drop, JSON and Debug, both tiers.
+- **Rows:** 37,401 (gait 34,861, json 2,444, debug 96), all ok at 0 ulp on the first run (the corpus is 290,244);
+  of seventeen mutations, sixteen fail 4 to 7,398 rows each and one is equivalent (the upper tie, alike on both paths).
+  gait.rs's 24 gait tests and integration.rs's two gait tests are ported (185 of 244), the controller's 9 listed for
+  part 2; `tests/gait.tcyr` 84 assertions per tier. Surface parity 45 of 57 for gait, 12 for part 2.
+- **Fixes on the way:** `gen_f64.py` missed array constants (`: f32[N]`), so the f64 tier copied f32 values; it takes
+  them now. `foot_placements` computes each limb's position once where 1.2.0 computes it twice (the same pure
+  function), 1,595 → 1,276 ns under the same outside load.
+- **Benches:** `gait_limb_phase` 43 ns, `gait_speed` 9 ns, `gait_blend` 395 ns, `foot_placements_4_limbs` 586 ns (f64:
+  46, 10, 435, 674 ns), against Rust's 4, 0, 61 and 48 ns (minimum of three runs, quiet: `fk_biped_20` alongside at 4.36
+  µs).
+- **Gates:** every step exits 0 in 917 s (load average 4–6), one parity line (290,244 rows) on all four runs, the
+  static-data advisory only from rasayan's suites (five on each: gait's 1.1 KB takes the layout tests over the line on
+  PE too); coverage 570 of 570. The audit failed that run on three suite helpers without doc comments; with them it
+  exits 0, rerun alone.
 
 **M4 part 3, 2026-12-03** (`port-parity.md` §33), **M4 complete**:
 - **Bioenergetics:** `SharMetabolicCoupling` (an f64 island) in the new `[lib.bio]` bundle (`dist/sharira-bio.cyr`,
@@ -562,21 +584,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** `[lib]` lists 36 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
+- **Cyrius port:** `[lib]` lists 39 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
   helpers): the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
   `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the
   vector layer (`vecmath`), and the ported modules with their shared and generated files: skeleton, joint, pose,
-  preset, allometry, morphology, kinematics, muscle, fatigue, body, ik, and the layout helpers. `src/f64/` holds the
-  f64 tier's 12 generated modules (bioenergetics among them) and its layout helpers.
+  preset, allometry, morphology, kinematics, muscle, fatigue, body, ik, gait, and the layout helpers. `src/f64/` holds
+  the f64 tier's 13 generated modules (bioenergetics among them) and its layout helpers.
 
 ## Tests
 
-`cyrius test` runs 33 suites: 20 in `tests/` (the parity harness among them) and their 13 transformed twins in
-`tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (five
-on ELF and aarch64, three on PE, where the layout tests stay under the line). The parity harness
-replays 252,843 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
-test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 159 of 244 (242 unit and integration, 2 doc),
-with nothing due left unported.
+`cyrius test` runs 35 suites: 21 in `tests/` (the parity harness among them) and their 14 transformed twins in
+`tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
+five on every target since M5 part 1; at M4 part 3 the layout tests stayed under the line on PE). The parity harness
+replays 290,244 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
+test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 185 of 244 (242 unit and integration, 2 doc),
+with nothing due left unported but the gait controller's 9, listed for M5 part 2.
 
 ## Dependencies
 
@@ -594,7 +616,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M5, locomotion and balance (the plan's M5 row; M6's soorat needs its gaits): gait.rs (the gaits and presets,
-`limb_phase` and the cycle position, foot placements, the circular `blend`, the controller's stable sort and
-transitions; L11's insertion sort) and biomechanics.rs (GRF, CoT, ZMP, the transcribed hull and stability margin, D11),
-52 Rust tests and 11 benches, in parts sized as M2–M4's.
+M5 part 2, the gait controller: `GaitController` (its gaits an owned array sorted by L11's stable insertion sort on
+`total_cmp`'s order, `bipedal_default` with its idle gait and `quadrupedal_default`, `set_speed`, `update`,
+`is_transitioning`, `speed`, and `current_gait` as a pointer to the gait or a blend into caller storage, ADR 002 row
+12), its JSON and Debug, speed-ramp trajectories (class T), the 9 controller tests and `gait_controller_update`. Then
+part 3, biomechanics.rs (GRF, CoT, ZMP, the transcribed hull and stability margin, D11).

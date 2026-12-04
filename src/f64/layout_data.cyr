@@ -497,3 +497,74 @@ fn _shar64_ik_geometry_at(base, i): *Shar64IKGeometry {
 fn _shar64_ik_geometry_parent_rotation_at(p): *Shar64Quat {
     return p + 24;
 }
+
+# Shar64PhaseOffset: 8 bytes.
+
+# The address of record i of a strided Shar64PhaseOffset array at base (D8).
+#must_use
+#pure
+fn _shar64_phase_offset_at(base, i): *Shar64PhaseOffset {
+    return base + i * 8;
+}
+
+# Shar64GaitCycle: 64 bytes.
+
+# The address of record i of a strided Shar64GaitCycle array at base (D8).
+#must_use
+#pure
+fn _shar64_gait_cycle_item_at(base, i): *Shar64GaitCycle {
+    return base + i * 64;
+}
+
+# The address of `limb_phase_offsets` (SharArray) in the Shar64GaitCycle at p: p + 32.
+#must_use
+#pure
+fn _shar64_gait_cycle_limb_phase_offsets_at(p): *SharArray {
+    return p + 32;
+}
+
+# Shar64Gait: 128 bytes.
+
+# The address of record i of a strided Shar64Gait array at base (D8).
+#must_use
+#pure
+fn _shar64_gait_at(base, i): *Shar64Gait {
+    return base + i * 128;
+}
+
+# The address of `cycle` (Shar64GaitCycle) in the Shar64Gait at p: p + 40.
+#must_use
+#pure
+fn _shar64_gait_cycle_at(p): *Shar64GaitCycle {
+    return p + 40;
+}
+
+# The address of `names` (SharArena) in the Shar64Gait at p: p + 104.
+#must_use
+#pure
+fn _shar64_gait_names_at(p): *SharArena {
+    return p + 104;
+}
+
+# Shar64FootPlacement: 64 bytes.
+
+# The address of record i of a strided Shar64FootPlacement array at base (D8).
+#must_use
+#pure
+fn _shar64_foot_placement_at(base, i): *Shar64FootPlacement {
+    return base + i * 64;
+}
+
+# The address of `ground_position` (Shar64Vec3) in the Shar64FootPlacement at p: p + 8.
+#must_use
+#pure
+fn _shar64_foot_placement_ground_position_at(p): *Shar64Vec3 {
+    return p + 8;
+}
+
+# The address of `contact_normal` (Shar64Vec3) in the Shar64FootPlacement at p: p + 32.
+#must_use
+#pure
+fn _shar64_foot_placement_contact_normal_at(p): *Shar64Vec3 {
+    return p + 32;
+}

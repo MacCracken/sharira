@@ -53,6 +53,11 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M5 part 1): preset data takes a tuple (each element under its index) and a `vec!` of float literals (one
+  typed array per tier, `SHAR_…: f32[N]` and `SHAR64_…: f64[N]`, and `_SHAR_…_LEN`); `MODULE_DATA` gains the six gait
+  presets and `MODULE_FIELDS` GaitCycle, Gait and FootPlacement. Every earlier generated file and row is unchanged.
+- **gen_f64.py** (M5 part 1): a generated float array (`var SHAR_X: f32[N]`) is a float constant, renamed to its
+  `SHAR64_` twin; it had been left with the f32 name, so the f64 tier read the f32 tier's values.
 - **gen.py** (M4 part 2): `MODULE_DATA` and `MODULE_FIELDS` gain FatigueState (`src/fatigue_data.cyr`: with_rates'
   pools and the five field names); every earlier generated file and row is unchanged.
 - **Benches** (M4 part 1): `tests/allometry.bcyr` folds its f64 sum into a typed sink (it had added an f64 to an
@@ -78,6 +83,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **gait** (M5 part 1), both tiers: `GaitPhase` and `GaitType` (shared, with their text); `SharGaitCycle` (its
+  `limb_phase_offsets` an owned array of one-float `SharPhaseOffset` records) with `new`, `push_offset`, the offset
+  queries, `speed`, clone and drop; `SharGait` (its name in its own arena, `speed_range` as two fields, its cycle)
+  with `new` (moving the cycle in, ADR 002 row 19), the six presets (human walk and run; quadruped walk, trot, canter and gallop), `speed`, `limb_phase`,
+  `foot_placements` (into the caller's array, the limb count returned, nothing allocated: ADR 002 row 7), the circular
+  `blend` (offsets the short way round, `blend(a,b)` names), clone and drop; `SharFootPlacement`; JSON and Debug for
+  all five. gait.rs's 24 gait tests and integration.rs's `gait_presets_valid` and `serde_roundtrip` ported (the
+  controller and its 9 tests are part 2). 37,401 rows, all at 0 ulp; the corpus is 290,244.
+- **owned** (M5 part 1): `_shar_arena_take`, room in a name arena for a name composed from parts (the blend's);
+  `_shar_arena_copy` is it plus the copy.
 - **bioenergetics** (M4 part 3), both tiers, in the new `[lib.bio]` bundle (`dist/sharira-bio.cyr`: `[lib]` plus
   bioenergetics, on rasayan 2.0.1, which its consumer declares): `SharMetabolicCoupling` (an f64 island) with
   `default`, `with_mass`, `atp_demand`, `met_from_activity`, `tick` (rasayan's exertion and tick, then fatigue's rates

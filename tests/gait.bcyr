@@ -1,0 +1,172 @@
+# sharira — src/gait.cyr's benches, the twins of sharira 1.2.0's `gait_limb_phase`, `gait_speed`, `gait_blend` and
+# `foot_placements_4_limbs` (M5 part 1), as rust-old/benches/benchmarks.rs builds them: the human walk's limb 0 at
+# 0.75 s, the walk's speed, the walk blended with the run at 0.5 (a new gait each call, dropped after, as Rust's is),
+# and the trot's four placements at 0.5 s from the origin heading +X (into the caller's array, where Rust collects a
+# Vec). Each result is folded into a sum so nothing is dropped unread; the floor is the same loop with no call.
+# scripts/gen_f64.py transforms this file into tests/f64/; comments here name no precision. Results go to
+# docs/benchmarks-rust-v-cyrius.md.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+var bench_sink: f32 = 0.0;
+
+# The placements: room for 4 records in either tier.
+var _b_place[256];
+
+# The floor: the loop and the sum, no call.
+fn bench_floor(n) {
+    var bn = bench_new("gait loop only, the floor (f32)");
+    var x: f32 = f32_from(0.75);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        acc = acc + x;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# gait_limb_phase.
+fn bench_limb_phase(g: *SharGait, n) {
+    var t: f32 = f32_from(0.75);
+    var swings = 0;
+    var bn = bench_new("gait_limb_phase (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        swings = swings + shar_gait_limb_phase(g, 0, t);
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    if (swings > 0) { bench_sink = bench_sink + f32_from(1.0); }
+    bench_report(bn);
+    return 0;
+}
+
+# gait_speed.
+fn bench_speed(g: *SharGait, n) {
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("gait_speed (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var s: f32 = shar_gait_speed(g);
+        acc = acc + s;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# gait_blend: a new gait each call, dropped after.
+fn bench_blend(a: *SharGait, b: *SharGait, n) {
+    var t: f32 = f32_from(0.5);
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("gait_blend (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var o: SharGait;
+        var r, e = shar_gait_blend(&o, a, b, t);
+        var d: f32 = o.speed_range_max;
+        acc = acc + d;
+        shar_gait_drop(&o);
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# foot_placements_4_limbs.
+fn bench_placements(g: *SharGait, n) {
+    var t: f32 = f32_from(0.5);
+    var origin: SharVec3;
+    shar_vec3_zero(&origin);
+    var x: SharVec3;
+    shar_vec3_new(&x, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("foot_placements_4_limbs (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var k = shar_gait_foot_placements(g, t, &origin, &x, &_b_place, 4);
+        var p: *SharFootPlacement = _shar_foot_placement_at(&_b_place, k - 1);
+        var gp: *SharVec3 = _shar_foot_placement_ground_position_at(p);
+        var y: f32 = gp.x;
+        acc = acc + y;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# Runs the benches.
+fn main() {
+    alloc_init();
+    var walk: SharGait;
+    var run: SharGait;
+    var trot: SharGait;
+    var t1, e1 = shar_gait_human_walk(&walk);
+    var t2, e2 = shar_gait_human_run(&run);
+    var t3, e3 = shar_gait_quadruped_trot(&trot);
+    bench_floor(1000000);
+    bench_limb_phase(&walk, 1000000);
+    bench_speed(&walk, 1000000);
+    bench_blend(&walk, &run, 1000000);
+    bench_placements(&trot, 1000000);
+    shar_gait_drop(&walk);
+    shar_gait_drop(&run);
+    shar_gait_drop(&trot);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -38,10 +38,10 @@ root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
-          "body", "ik", "muscle", "fatigue", "bioenergetics"]
+          "body", "ik", "muscle", "fatigue", "bioenergetics", "gait"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "gait": "M5", "biomechanics": "M5",
+    "biomechanics": "M5",
     "bridge": "M6", "integration/soorat": "M6",
 }
 WIRING = {
@@ -74,6 +74,12 @@ TYPES = {
     "Muscle": ("SharMuscle", "muscle"),
     "FatigueState": ("SharFatigueState", "fatigue_state"),
     "MetabolicCoupling": ("SharMetabolicCoupling", "metabolic_coupling"),
+    "GaitPhase": ("SharGaitPhase", "gait_phase"),
+    "GaitType": ("SharGaitType", "gait_type"),
+    "GaitCycle": ("SharGaitCycle", "gait_cycle"),
+    "Gait": ("SharGait", "gait"),
+    "GaitController": ("SharGaitController", "gait_controller"),
+    "FootPlacement": ("SharFootPlacement", "foot_placement"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.
@@ -97,6 +103,19 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
+    # The gait controller (its stable sort, L11; transitions; current_gait, ADR 002 row 12).
+    "gait::struct GaitController": "M5 part 2",
+    "gait::GaitController: Serialize": "M5 part 2",
+    "gait::GaitController: Deserialize": "M5 part 2",
+    "gait::GaitController: Debug": "M5 part 2",
+    "gait::GaitController::new": "M5 part 2",
+    "gait::GaitController::bipedal_default": "M5 part 2",
+    "gait::GaitController::quadrupedal_default": "M5 part 2",
+    "gait::GaitController::set_speed": "M5 part 2",
+    "gait::GaitController::update": "M5 part 2",
+    "gait::GaitController::current_gait": "M5 part 2",
+    "gait::GaitController::is_transitioning": "M5 part 2",
+    "gait::GaitController::speed": "M5 part 2",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")
