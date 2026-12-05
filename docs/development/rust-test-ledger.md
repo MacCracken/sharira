@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 185 ported, 9 at a later part of their milestone; 21 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 194 ported; 21 at M5, 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -18,7 +18,7 @@
 | `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
 | `src/fatigue.rs` | 19 | 1 | 20 | 0 | 0 | — |
-| `src/gait.rs` | 33 | 0 | 24 | 0 | 9 | — |
+| `src/gait.rs` | 33 | 0 | 33 | 0 | 0 | — |
 | `src/ik.rs` | 21 | 0 | 21 | 0 | 0 | — |
 | `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
 | `src/joint.rs` | 14 | 0 | 14 | 0 | 0 | — |
@@ -30,21 +30,7 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 4 | 0 | 0 | 2 (M5) |
-| **Total** | **242** | **2** | **185** | **0** | **9** | |
-
-## Due at a later part of their milestone
-
-| Rust test | Ported at |
-|---|---|
-| `src/gait.rs` `bipedal_default_preset` | M5 part 2 |
-| `src/gait.rs` `controller_current_gait_blended` | M5 part 2 |
-| `src/gait.rs` `controller_ignores_invalid_dt` | M5 part 2 |
-| `src/gait.rs` `controller_selects_run_at_high_speed` | M5 part 2 |
-| `src/gait.rs` `controller_selects_walk_at_low_speed` | M5 part 2 |
-| `src/gait.rs` `controller_transitions_smoothly` | M5 part 2 |
-| `src/gait.rs` `controller_update_completes_transition` | M5 part 2 |
-| `src/gait.rs` `controller_zero_duration_switches_instantly` | M5 part 2 |
-| `src/gait.rs` `quadrupedal_default_preset` | M5 part 2 |
+| **Total** | **242** | **2** | **194** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -103,12 +89,20 @@
 | `src/fatigue.rs` `time_to_exhaustion_zero_demand` | `tests/fatigue.tcyr` `endurance` |
 | `src/fatigue.rs` `zero_dt_no_change` | `tests/fatigue.tcyr` `stepping` |
 | `src/gait.rs` `all_presets_valid` | `tests/gait.tcyr` `presets` |
+| `src/gait.rs` `bipedal_default_preset` | `tests/gait.tcyr` `presetting` |
 | `src/gait.rs` `blend_different_limb_counts` | `tests/gait.tcyr` `blending` |
 | `src/gait.rs` `blend_endpoints` | `tests/gait.tcyr` `blending` |
 | `src/gait.rs` `blend_midpoint` | `tests/gait.tcyr` `blending` |
 | `src/gait.rs` `blend_phase_offsets_take_shortest_arc` | `tests/gait.tcyr` `blending` |
 | `src/gait.rs` `canter_right_lead_sequence` | `tests/gait.tcyr` `footfalls` |
 | `src/gait.rs` `canter_speed` | `tests/gait.tcyr` `presets` |
+| `src/gait.rs` `controller_current_gait_blended` | `tests/gait.tcyr` `controlling` |
+| `src/gait.rs` `controller_ignores_invalid_dt` | `tests/gait.tcyr` `presetting` |
+| `src/gait.rs` `controller_selects_run_at_high_speed` | `tests/gait.tcyr` `controlling` |
+| `src/gait.rs` `controller_selects_walk_at_low_speed` | `tests/gait.tcyr` `controlling` |
+| `src/gait.rs` `controller_transitions_smoothly` | `tests/gait.tcyr` `controlling` |
+| `src/gait.rs` `controller_update_completes_transition` | `tests/gait.tcyr` `controlling` |
+| `src/gait.rs` `controller_zero_duration_switches_instantly` | `tests/gait.tcyr` `presetting` |
 | `src/gait.rs` `foot_placements_count` | `tests/gait.tcyr` `placements` |
 | `src/gait.rs` `foot_placements_stance_on_ground` | `tests/gait.tcyr` `placements` |
 | `src/gait.rs` `foot_placements_stay_on_ground_plane_for_tilted_heading` | `tests/gait.tcyr` `placements` |
@@ -123,6 +117,7 @@
 | `src/gait.rs` `phase_helpers_wrap_any_input` | `tests/gait.tcyr` `blending` |
 | `src/gait.rs` `quadruped_four_limbs` | `tests/gait.tcyr` `presets` |
 | `src/gait.rs` `quadruped_walk_is_lateral_sequence` | `tests/gait.tcyr` `footfalls` |
+| `src/gait.rs` `quadrupedal_default_preset` | `tests/gait.tcyr` `presetting` |
 | `src/gait.rs` `run_faster_than_walk` | `tests/gait.tcyr` `presets` |
 | `src/gait.rs` `stance_and_swing_alternate` | `tests/gait.tcyr` `phases` |
 | `src/gait.rs` `trot_diagonal_pairs` | `tests/gait.tcyr` `presets` |

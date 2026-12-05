@@ -53,6 +53,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M5 part 2): a constructor written as `Self::new(vec![(speed, gait), …], duration)` from literals is preset
+  data too (`MODULE_FN_DATA`): each local `let x = Gait { … }` literal under its name, the speeds as one array per
+  tier, the duration; `MODULE_FIELDS` gains GaitController. Every earlier generated file and row is unchanged.
 - **gen.py** (M5 part 1): preset data takes a tuple (each element under its index) and a `vec!` of float literals (one
   typed array per tier, `SHAR_…: f32[N]` and `SHAR64_…: f64[N]`, and `_SHAR_…_LEN`); `MODULE_DATA` gains the six gait
   presets and `MODULE_FIELDS` GaitCycle, Gait and FootPlacement. Every earlier generated file and row is unchanged.
@@ -83,6 +86,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **gait: the controller** (M5 part 2), both tiers: `SharGaitController` (its gaits an owned array of
+  `SharGaitEntry` records, Rust's `(f32, Gait)` pairs) with `new` and `add` (each pair moved in at its place in a
+  stable insertion sort on `total_cmp`'s key, the order 1.2.0's `sort_by` gives: ADR 002 row 20, UPSTREAM(L11)), the
+  bipedal and quadrupedal defaults from generated literals, `set_speed`, `update`, `current_gait` (the controller's
+  own gait, or a blend or the human walk in the caller's scratch gait: ADR 002 row 12; an index past the gaits, which
+  only a document can hold, is `Err(InvalidGait)` where 1.2.0 panics: row 21), `is_transitioning`, `speed`, the
+  entry queries, clone and drop, JSON and Debug. gait.rs's 9 controller tests ported (194 of 244). 3,122 rows, all at
+  0 ulp; the corpus is 293,366.
+- **mathx** (M5 part 2): `_shar_total_key` and its `_shar64_` twin, `total_cmp`'s key (UPSTREAM(L3)).
 - **gait** (M5 part 1), both tiers: `GaitPhase` and `GaitType` (shared, with their text); `SharGaitCycle` (its
   `limb_phase_offsets` an owned array of one-float `SharPhaseOffset` records) with `new`, `push_offset`, the offset
   queries, `speed`, clone and drop; `SharGait` (its name in its own arena, `speed_range` as two fields, its cycle)

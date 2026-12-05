@@ -17,8 +17,13 @@
 # `floor` and `ceil` exact, glam's `try_normalize`, scale and add for the placements (D15). The presets' literals come
 # from src/gait_data.cyr, generated from gait.rs's text.
 #
-# **Part 2** adds the gait controller, whose `new` sorts its gaits by speed with a stable insertion sort on
-# `total_cmp`'s order: a local stand-in, UPSTREAM(L11), the stdlib having no stable sort (`vec_sort_by` is introsort).
+# **The controller** (M5 part 2). A `SharGaitController` holds Rust's fields in Rust's order: its gaits, an owned array
+# of `SharGaitEntry` records (Rust's `(f32, Gait)` tuple: the bracket's max speed and the gait, moved in), the current
+# speed, the transition's progress and duration, and the previous and current gait indices. Rust's `new` takes the
+# Vec and sorts it; here `shar_gait_controller_new` makes the empty controller and `shar_gait_controller_add` moves
+# each pair in, in the Vec's order, at its place in a stable insertion sort on `total_cmp`'s order, which ends in the
+# same order as 1.2.0's `sort_by` (a local stand-in, UPSTREAM(L11): the stdlib has no stable sort; ADR 002 row 20).
+# `current_gait` gives the controller's own gait or builds into the caller's scratch gait (ADR 002 row 12).
 #
 # The f64 tier (`shar64_gait_*`, `Shar64Gait`) is generated from this file by scripts/gen_f64.py.
 
@@ -47,6 +52,17 @@ struct SharFootPlacement {
     ground_position: SharVec3;
     contact_normal: SharVec3;
     phase;
+}
+
+struct SharGaitEntry { max_speed: f32; gait: SharGait; }
+
+struct SharGaitController {
+    gaits: SharArray;
+    current_speed: f32;
+    transition_progress: f32;
+    transition_duration: f32;
+    previous_gait_index;
+    current_gait_index;
 }
 
 # ── GaitCycle: building, dropping, copying ──
@@ -597,6 +613,342 @@ fn shar_gait_blend(out: *SharGait, a: *SharGait, b: *SharGait, t: f32): Result {
     return Ok(0);
 }
 
+# ── GaitController (M5 part 2): building, dropping, copying ──
+
+# Writes an empty gait into g, owning nothing: no name, type Walk, speed range (0, 0), an empty cycle. Dropping it is
+# harmless.
+fn _shar_gait_empty(g: *SharGait) {
+    var zero: f32 = f32_from(0.0);
+    _shar_arena_init(_shar_gait_names_at(g));
+    g.name = &_shar_empty_text;
+    g.name_len = 0;
+    g.gait_type = SHAR_GAIT_TYPE_WALK;
+    g.speed_range_min = zero;
+    g.speed_range_max = zero;
+    shar_gait_cycle_new(_shar_gait_cycle_at(g), SHAR_GAIT_TYPE_WALK, zero, zero, zero);
+    return 0;
+}
+
+# Writes an empty controller into out: no gaits, speed 0, no transition running (progress 1), both indices 0, and the
+# transition duration (s; zero, negative or NaN switches gaits instantly). Allocates nothing. Add the gaits with
+# shar_gait_controller_add in the order Rust's Vec lists them. Rust: `GaitController::new(gaits,
+# transition_duration)`, its gaits added after (ADR 002 row 20).
+fn shar_gait_controller_new(out: *SharGaitController, transition_duration: f32) {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    _shar_arr_init(_shar_gait_controller_gaits_at(out), sizeof(SharGaitEntry));
+    out.current_speed = zero;
+    out.transition_progress = one;
+    out.transition_duration = transition_duration;
+    out.previous_gait_index = 0;
+    out.current_gait_index = 0;
+    return 0;
+}
+
+# Moves gait (not one of the controller's) into the controller as the bracket up to max_speed (m/s), keeping the gaits
+# sorted by speed: it goes after every gait whose max speed is ≤ its own in `total_cmp`'s order (−NaN first, +NaN
+# last, −0 before +0), so adding a Vec's pairs in their order gives the stable sort 1.2.0's `new` does (`sort_by(|a,
+# b| a.0.total_cmp(&b.0))`): an insertion sort, UPSTREAM(L11). The caller's gait is left nameless with no limbs, so
+# dropping it again is harmless (ADR 002 row 19). Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the controller and the gait
+# unchanged. Add every gait before the first set_speed: the indices count in the sorted list. Every gait pointer
+# taken from the controller before is stale.
+fn shar_gait_controller_add(c: *SharGaitController, max_speed: f32, gait: *SharGait): Result {
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    if (_shar_arr_reserve(a, a.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var key = _shar_total_key(max_speed);
+    var at = a.len;
+    while (at > 0) {
+        var prev: *SharGaitEntry = _shar_gait_entry_at(a.data, at - 1);
+        var ps: f32 = prev.max_speed;
+        if (_shar_total_key(ps) <= key) { break; }
+        at = at - 1;
+    }
+    var k = a.len;
+    while (k > at) {
+        memcpy(_shar_gait_entry_at(a.data, k), _shar_gait_entry_at(a.data, k - 1), sizeof(SharGaitEntry));
+        k = k - 1;
+    }
+    var e: *SharGaitEntry = _shar_gait_entry_at(a.data, at);
+    e.max_speed = max_speed;
+    memcpy(_shar_gait_entry_gait_at(e), gait, sizeof(SharGait));
+    a.len = a.len + 1;
+    _shar_gait_empty(gait);
+    return Ok(0);
+}
+
+# Adds the gait g that its builder made (made: the builder's Result tag) at max_speed: 1; or 0, g dropped, when the
+# builder or the add failed.
+fn _shar_gait_controller_put(c: *SharGaitController, max_speed: f32, g: *SharGait, made): i64 {
+    if (made == Err) { return 0; }
+    var t, e = shar_gait_controller_add(c, max_speed, g);
+    if (t == Err) {
+        shar_gait_drop(g);
+        return 0;
+    }
+    return 1;
+}
+
+# Frees every gait and the array, and leaves the controller with no gaits, so it can be dropped again. Every gait
+# pointer taken from it is stale.
+fn shar_gait_controller_drop(c: *SharGaitController) {
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var i = 0;
+    while (i < a.len) {
+        shar_gait_drop(_shar_gait_entry_gait_at(_shar_gait_entry_at(a.data, i)));
+        i = i + 1;
+    }
+    _shar_arr_drop(a);
+    return 0;
+}
+
+# Builds a copy of the controller into out: its own gaits in the same order, the same speed, transition and indices.
+# Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched and nothing kept. Mirrors the derived `Clone`.
+fn shar_gait_controller_clone(out: *SharGaitController, c: *SharGaitController): Result {
+    var n: SharGaitController;
+    var d: f32 = c.transition_duration;
+    shar_gait_controller_new(&n, d);
+    var from: *SharArray = _shar_gait_controller_gaits_at(c);
+    var into: *SharArray = _shar_gait_controller_gaits_at(&n);
+    if (_shar_arr_reserve(into, from.len) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var i = 0;
+    while (i < from.len) {
+        var src: *SharGaitEntry = _shar_gait_entry_at(from.data, i);
+        var dst: *SharGaitEntry = _shar_gait_entry_at(into.data, i);
+        var t, e = shar_gait_clone(_shar_gait_entry_gait_at(dst), _shar_gait_entry_gait_at(src));
+        if (t == Err) {
+            shar_gait_controller_drop(&n);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        var ms: f32 = src.max_speed;
+        dst.max_speed = ms;
+        into.len = i + 1;
+        i = i + 1;
+    }
+    var s: f32 = c.current_speed;
+    var p: f32 = c.transition_progress;
+    n.current_speed = s;
+    n.transition_progress = p;
+    n.previous_gait_index = c.previous_gait_index;
+    n.current_gait_index = c.current_gait_index;
+    memcpy(out, &n, sizeof(SharGaitController));
+    return Ok(0);
+}
+
+# Builds the bipedal default into out: idle (its literal: standing, duty factor 1) up to 0.5 m/s, the human walk up
+# to 2, the human run up to 10, 0.3 s transitions (src/gait_data.cyr). Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out
+# untouched. Mirrors `GaitController::bipedal_default`.
+fn shar_gait_controller_bipedal_default(out: *SharGaitController): Result {
+    var c: SharGaitController;
+    var d: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_TRANSITION_DURATION;
+    shar_gait_controller_new(&c, d);
+    var s0: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_MAX_SPEEDS[0];
+    var s1: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_MAX_SPEEDS[1];
+    var s2: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_MAX_SPEEDS[2];
+    var lo: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_SPEED_RANGE_0;
+    var hi: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_SPEED_RANGE_1;
+    var cd: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_CYCLE_CYCLE_DURATION_S;
+    var cu: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_CYCLE_DUTY_FACTOR;
+    var cs: f32 = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_CYCLE_STRIDE_LENGTH_M;
+    var cy: SharGaitCycle;
+    shar_gait_cycle_new(&cy, SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_CYCLE_GAIT_TYPE, cd, cu, cs);
+    var offs = &SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_CYCLE_LIMB_PHASE_OFFSETS;
+    var k = _SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_CYCLE_LIMB_PHASE_OFFSETS_LEN;
+    var nm = _SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_NAME;
+    var nl = _SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_NAME_LEN;
+    var gt = SHAR_GAIT_CONTROLLER_BIPEDAL_DEFAULT_IDLE_GAIT_TYPE;
+    var g: SharGait;
+    var ok = 1;
+    var t0, e0 = _shar_gait_build(&g, nm, nl, gt, lo, hi, &cy, offs, k);
+    if (_shar_gait_controller_put(&c, s0, &g, t0) == 0) { ok = 0; }
+    if (ok == 1) {
+        var t1, e1 = shar_gait_human_walk(&g);
+        if (_shar_gait_controller_put(&c, s1, &g, t1) == 0) { ok = 0; }
+    }
+    if (ok == 1) {
+        var t2, e2 = shar_gait_human_run(&g);
+        if (_shar_gait_controller_put(&c, s2, &g, t2) == 0) { ok = 0; }
+    }
+    if (ok == 0) {
+        shar_gait_controller_drop(&c);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    memcpy(out, &c, sizeof(SharGaitController));
+    return Ok(0);
+}
+
+# Builds the quadrupedal default into out: the quadruped walk up to 2 m/s, trot up to 5, canter up to 8, gallop up to
+# 15, 0.3 s transitions. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors
+# `GaitController::quadrupedal_default`.
+fn shar_gait_controller_quadrupedal_default(out: *SharGaitController): Result {
+    var c: SharGaitController;
+    var d: f32 = SHAR_GAIT_CONTROLLER_QUADRUPEDAL_DEFAULT_TRANSITION_DURATION;
+    shar_gait_controller_new(&c, d);
+    var g: SharGait;
+    var ok = 1;
+    var i = 0;
+    while (ok == 1 && i < _SHAR_GAIT_CONTROLLER_QUADRUPEDAL_DEFAULT_MAX_SPEEDS_LEN) {
+        var s: f32 = SHAR_GAIT_CONTROLLER_QUADRUPEDAL_DEFAULT_MAX_SPEEDS[i];
+        var made = Err;
+        if (i == 0) {
+            var t0, e0 = shar_gait_quadruped_walk(&g);
+            made = t0;
+        }
+        if (i == 1) {
+            var t1, e1 = shar_gait_quadruped_trot(&g);
+            made = t1;
+        }
+        if (i == 2) {
+            var t2, e2 = shar_gait_quadruped_canter(&g);
+            made = t2;
+        }
+        if (i == 3) {
+            var t3, e3 = shar_gait_quadruped_gallop(&g);
+            made = t3;
+        }
+        if (_shar_gait_controller_put(&c, s, &g, made) == 0) { ok = 0; }
+        i = i + 1;
+    }
+    if (ok == 0) {
+        shar_gait_controller_drop(&c);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    memcpy(out, &c, sizeof(SharGaitController));
+    return Ok(0);
+}
+
+# ── GaitController: speed, transitions, the current gait ──
+
+# Rust's private `gait_index_for_speed`: the first gait (in the list's order) whose max speed is ≥ speed, else the
+# last (a NaN speed, a speed past every bracket), 0 with no gaits.
+#must_use
+fn _shar_gait_controller_index_for(c: *SharGaitController, speed: f32): i64 {
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var i = 0;
+    while (i < a.len) {
+        var e: *SharGaitEntry = _shar_gait_entry_at(a.data, i);
+        var m: f32 = e.max_speed;
+        if (speed <= m) { return i; }
+        i = i + 1;
+    }
+    if (a.len == 0) { return 0; }
+    return a.len - 1;
+}
+
+# Sets the target speed (m/s, stored as given) and moves to the gait whose bracket holds it. A new bracket makes the
+# gait before it the previous one and starts a transition at progress 0, or completes it at once (progress 1) when the
+# transition duration is not > 0. Mirrors `GaitController::set_speed`.
+fn shar_gait_controller_set_speed(c: *SharGaitController, speed: f32) {
+    c.current_speed = speed;
+    var n = _shar_gait_controller_index_for(c, speed);
+    if (n != c.current_gait_index) {
+        var zero: f32 = f32_from(0.0);
+        var one: f32 = f32_from(1.0);
+        var d: f32 = c.transition_duration;
+        c.previous_gait_index = c.current_gait_index;
+        c.current_gait_index = n;
+        if (d > zero) { c.transition_progress = zero; } else { c.transition_progress = one; }
+    }
+    return 0;
+}
+
+# Advances the transition by dt seconds: progress + dt / duration, at most 1 (`min`: a NaN sum gives 1), or 1 at once
+# for a duration not > 0. A NaN or non-positive dt, or a finished transition, changes nothing. Allocates nothing.
+# Mirrors `GaitController::update`.
+fn shar_gait_controller_update(c: *SharGaitController, dt: f32) {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var p: f32 = c.transition_progress;
+    if (_shar_is_nan(dt) == 1 || dt <= zero || p >= one) { return 0; }
+    var d: f32 = c.transition_duration;
+    if (d > zero) {
+        var step: f32 = dt / d;
+        var s: f32 = p + step;
+        var m: f32 = _shar_min(s, one);
+        c.transition_progress = m;
+    } else {
+        c.transition_progress = one;
+    }
+    return 0;
+}
+
+# The current gait (ADR 002 row 12, where Rust returns a clone): Ok(g), g the controller's own current gait when no
+# transition runs (progress ≥ 1, or the same gait before and after; borrowed, valid until the controller next
+# changes), or scratch holding a new gait: the blend of the previous and current gaits at the transition's progress
+# while one runs, or the human walk for a controller with no gaits. Every call writes scratch, an empty gait when it
+# is not used, so the caller drops scratch after each call (harmless when empty). Err(SHAR_ERR_OUT_OF_MEMORY) when the
+# blend or the walk can't be stored; Err(SHAR_ERR_INVALID_GAIT) when an index it needs lies past the gaits, which only
+# a deserialized controller can hold (1.2.0 panics, ADR 002 row 21); scratch is then empty. Mirrors
+# `GaitController::current_gait`.
+fn shar_gait_controller_current_gait(c: *SharGaitController, scratch: *SharGait): Result {
+    _shar_gait_empty(scratch);
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    if (a.len == 0) {
+        var tw, ew = shar_gait_human_walk(scratch);
+        if (tw == Err) { return Err(ew); }
+        return Ok(scratch);
+    }
+    var cur = c.current_gait_index;
+    var prev = c.previous_gait_index;
+    var p: f32 = c.transition_progress;
+    var one: f32 = f32_from(1.0);
+    if (cur < 0 || cur >= a.len) { return Err(SHAR_ERR_INVALID_GAIT); }
+    var to: *SharGait = _shar_gait_entry_gait_at(_shar_gait_entry_at(a.data, cur));
+    if (p >= one || prev == cur) { return Ok(to); }
+    if (prev < 0 || prev >= a.len) { return Err(SHAR_ERR_INVALID_GAIT); }
+    var from: *SharGait = _shar_gait_entry_gait_at(_shar_gait_entry_at(a.data, prev));
+    var tb, eb = shar_gait_blend(scratch, from, to, p);
+    if (tb == Err) { return Err(eb); }
+    return Ok(scratch);
+}
+
+# 1 while a transition runs (progress < 1 between two different gaits), else 0. Mirrors
+# `GaitController::is_transitioning`.
+#must_use
+fn shar_gait_controller_is_transitioning(c: *SharGaitController): i64 {
+    var p: f32 = c.transition_progress;
+    var one: f32 = f32_from(1.0);
+    if (p < one && c.previous_gait_index != c.current_gait_index) { return 1; }
+    return 0;
+}
+
+# The current speed (m/s), as set_speed stored it. Mirrors `GaitController::speed`. Returns the bits.
+#must_use
+fn shar_gait_controller_speed(c: *SharGaitController): i64 {  # f32
+    var s: f32 = c.current_speed;
+    return s;
+}
+
+# The number of gaits.
+#must_use
+fn shar_gait_controller_gait_count(c: *SharGaitController): i64 {
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    return a.len;
+}
+
+# Entry i (0 ≤ i < count: its max speed and gait), to read or edit in place; 0 for any other i. Valid until the next
+# call that adds to or drops the controller. Rust: the private `gaits[i]`, which 1.2.0's tests read.
+#must_use
+fn shar_gait_controller_entry_at(c: *SharGaitController, i): *SharGaitEntry {
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _shar_gait_entry_at(a.data, i);
+}
+
+# Gait i (0 ≤ i < count), to read or edit in place; 0 for any other i. Valid until the next call that adds to or drops
+# the controller. Rust: the private `gaits[i].1`.
+#must_use
+fn shar_gait_controller_gait_at(c: *SharGaitController, i): *SharGait {
+    var e: *SharGaitEntry = shar_gait_controller_entry_at(c, i);
+    if (e == 0) { return 0; }
+    return _shar_gait_entry_gait_at(e);
+}
+
+# The gait of entry e. Rust: `gaits[i].1`.
+#must_use
+fn shar_gait_entry_gait(e: *SharGaitEntry): *SharGait {
+    return _shar_gait_entry_gait_at(e);
+}
+
 # ── text: GaitCycle ──
 
 # Appends the cycle as serde_json writes a GaitCycle: `{"gait_type":"Walk","cycle_duration_s":1.0,"duty_factor":0.6,
@@ -735,45 +1087,39 @@ fn shar_gait_from_json(text, n, out: *SharGait): Result {
     var doc[_SHAR_JSON_DOC];
     var c: SharGait;
     var e = _shar_json_open(&doc, text, n);
-    if (e == SHAR_ERR_NONE) {
-        var slots[32];
-        var np[8];
-        var nn[8];
-        var kind = 0;
-        var lo: f32 = f32_from(0.0);
-        var hi: f32 = f32_from(0.0);
-        if (_shar_jr_struct(_shar_json_root(&doc), &_SHAR_GAIT_FIELDS, _SHAR_GAIT_NFIELDS, &slots) == 0) {
-            e = SHAR_ERR_DESERIALIZE;
-        } else {
-            var pair = load64(&slots + 16);
-            if (_shar_jr_str(load64(&slots), &np, &nn) == 0) { e = SHAR_ERR_DESERIALIZE; }
-            if (e == SHAR_ERR_NONE) {
-                if (_shar_jr_unit(load64(&slots + 8), _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, &kind) == 0) {
-                    e = SHAR_ERR_DESERIALIZE;
-                }
-            }
-            if (e == SHAR_ERR_NONE && _shar_jr_len(pair) != 2) { e = SHAR_ERR_DESERIALIZE; }
-            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, bayan_json_v_arr_get(pair, 0), &lo) == 0) {
-                e = SHAR_ERR_DESERIALIZE;
-            }
-            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, bayan_json_v_arr_get(pair, 1), &hi) == 0) {
-                e = SHAR_ERR_DESERIALIZE;
-            }
-        }
-        if (e == SHAR_ERR_NONE) {
-            var cy: SharGaitCycle;
-            e = _shar_gait_cycle_read(&doc, load64(&slots + 24), &cy);
-            if (e == SHAR_ERR_NONE) {
-                var t, te = shar_gait_new(&c, load64(&np), load64(&nn), kind, lo, hi, &cy);
-                shar_gait_cycle_drop(&cy);
-                if (t == Err) { e = te; }
-            }
-        }
-    }
+    if (e == SHAR_ERR_NONE) { e = _shar_gait_read(&doc, _shar_json_root(&doc), &c); }
     _shar_json_close(&doc);
     if (e != SHAR_ERR_NONE) { return Err(e); }
     memcpy(out, &c, sizeof(SharGait));
     return Ok(0);
+}
+
+# Reads the Gait node v into out as a new gait that owns its name and offsets: SHAR_ERR_NONE; SHAR_ERR_DESERIALIZE for
+# a node serde refuses, SHAR_ERR_OUT_OF_MEMORY when the storage can't be had; out is then untouched and nothing kept.
+#must_use
+fn _shar_gait_read(doc, v, out: *SharGait): i64 {
+    var slots[32];
+    var np[8];
+    var nn[8];
+    var kind = 0;
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(0.0);
+    if (_shar_jr_struct(v, &_SHAR_GAIT_FIELDS, _SHAR_GAIT_NFIELDS, &slots) == 0) { return SHAR_ERR_DESERIALIZE; }
+    var pair = load64(&slots + 16);
+    if (_shar_jr_str(load64(&slots), &np, &nn) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_unit(load64(&slots + 8), _SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, &kind) == 0) {
+        return SHAR_ERR_DESERIALIZE;
+    }
+    if (_shar_jr_len(pair) != 2) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, bayan_json_v_arr_get(pair, 0), &lo) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, bayan_json_v_arr_get(pair, 1), &hi) == 0) { return SHAR_ERR_DESERIALIZE; }
+    var cy: SharGaitCycle;
+    var e = _shar_gait_cycle_read(doc, load64(&slots + 24), &cy);
+    if (e != SHAR_ERR_NONE) { return e; }
+    var t, te = shar_gait_new(out, load64(&np), load64(&nn), kind, lo, hi, &cy);
+    shar_gait_cycle_drop(&cy);
+    if (t == Err) { return te; }
+    return SHAR_ERR_NONE;
 }
 
 # Appends the derived Debug of the gait at depth: `Gait { name: "walk", gait_type: Walk, speed_range: (0.5, 2.0),
@@ -884,4 +1230,186 @@ fn shar_foot_placement_debug(sb, p: *SharFootPlacement, alt, depth): i64 {
     w = w + shar_gait_phase_debug(sb, p.phase);
     w = w + _shar_dbg_next(sb, alt);
     return w + _shar_dbg_struct_end(sb, alt, depth, 4);
+}
+
+# ── text: GaitController ──
+
+# 1 when every gait of the controller (and its cycle) has a gait type that is a member, else 0.
+#must_use
+fn _shar_gait_controller_named(c: *SharGaitController): i64 {
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var i = 0;
+    while (i < a.len) {
+        var g: *SharGait = _shar_gait_entry_gait_at(_shar_gait_entry_at(a.data, i));
+        var cy: *SharGaitCycle = _shar_gait_cycle_at(g);
+        if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, g.gait_type) == 0) { return 0; }
+        if (_shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, cy.gait_type) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Appends the controller as serde_json writes a GaitController, its private fields in order: `{"gaits":[[0.5,{…}],…],
+# "current_speed":0.0,"transition_progress":1.0,"transition_duration":0.3,"previous_gait_index":0,
+# "current_gait_index":0}`, each pair an array. Returns its length; -1, writing nothing, for a gait type that is no
+# member. Rust: `serde_json::to_string(&controller)`.
+fn shar_gait_controller_to_json(sb, c: *SharGaitController): i64 {
+    if (_shar_gait_controller_named(c) == 0) { return 0 - 1; }
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "gaits", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < a.len) {
+        var e: *SharGaitEntry = _shar_gait_entry_at(a.data, i);
+        var ms: f32 = e.max_speed;
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        w = w + _shar_sb_byte(sb, 91);
+        w = w + _shar_jw_num(sb, ms);
+        w = w + _shar_sb_byte(sb, 44);
+        w = w + shar_gait_to_json(sb, _shar_gait_entry_gait_at(e));
+        w = w + _shar_sb_byte(sb, 93);
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    var s: f32 = c.current_speed;
+    var p: f32 = c.transition_progress;
+    var d: f32 = c.transition_duration;
+    w = w + _shar_jw_key(sb, "current_speed", 0);
+    w = w + _shar_jw_num(sb, s);
+    w = w + _shar_jw_key(sb, "transition_progress", 0);
+    w = w + _shar_jw_num(sb, p);
+    w = w + _shar_jw_key(sb, "transition_duration", 0);
+    w = w + _shar_jw_num(sb, d);
+    w = w + _shar_jw_key(sb, "previous_gait_index", 0);
+    w = w + _shar_jw_u64(sb, c.previous_gait_index);
+    w = w + _shar_jw_key(sb, "current_gait_index", 0);
+    w = w + _shar_jw_u64(sb, c.current_gait_index);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a GaitController document, the n bytes at text, into out as a new controller that owns its gaits, in the
+# document's order and state as serde reads them (nothing sorted or checked: an index past the gaits is kept, and
+# current_gait refuses it): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses (each pair must be an
+# array of a number and a Gait), Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had; out is then
+# untouched and nothing is kept. Rust: `serde_json::from_slice::<GaitController>(text)`.
+fn shar_gait_controller_from_json(text, n, out: *SharGaitController): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharGaitController;
+    var zero: f32 = f32_from(0.0);
+    shar_gait_controller_new(&c, zero);
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) {
+        var slots[48];
+        var s: f32 = f32_from(0.0);
+        var p: f32 = f32_from(0.0);
+        var d: f32 = f32_from(0.0);
+        var prev = 0;
+        var cur = 0;
+        var list = 0;
+        var root = _shar_json_root(&doc);
+        if (_shar_jr_struct(root, &_SHAR_GAIT_CONTROLLER_FIELDS, _SHAR_GAIT_CONTROLLER_NFIELDS, &slots) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            list = load64(&slots);
+            if (_shar_jr_len(list) < 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, load64(&slots + 8), &s) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, load64(&slots + 16), &p) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE && _shar_jr_num(&doc, load64(&slots + 24), &d) == 0) { e = SHAR_ERR_DESERIALIZE; }
+            if (e == SHAR_ERR_NONE && _shar_jr_uint(load64(&slots + 32), 0 - 1, &prev) == 0) {
+                e = SHAR_ERR_DESERIALIZE;
+            }
+            if (e == SHAR_ERR_NONE && _shar_jr_uint(load64(&slots + 40), 0 - 1, &cur) == 0) {
+                e = SHAR_ERR_DESERIALIZE;
+            }
+        }
+        var count = 0;
+        if (e == SHAR_ERR_NONE) {
+            count = _shar_jr_len(list);
+            e = _shar_arr_reserve(_shar_gait_controller_gaits_at(&c), count);
+        }
+        var k = 0;
+        while (e == SHAR_ERR_NONE && k < count) {
+            e = _shar_gait_controller_read_pair(&doc, bayan_json_v_arr_get(list, k), &c);
+            k = k + 1;
+        }
+        c.current_speed = s;
+        c.transition_progress = p;
+        c.transition_duration = d;
+        c.previous_gait_index = prev;
+        c.current_gait_index = cur;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) {
+        shar_gait_controller_drop(&c);
+        return Err(e);
+    }
+    memcpy(out, &c, sizeof(SharGaitController));
+    return Ok(0);
+}
+
+# Reads one `[max_speed, gait]` pair node v (serde's tuple: an array of exactly two) onto the end of c's gaits, which
+# has room for it: SHAR_ERR_NONE, SHAR_ERR_DESERIALIZE or SHAR_ERR_OUT_OF_MEMORY (c unchanged).
+#must_use
+fn _shar_gait_controller_read_pair(doc, v, c: *SharGaitController): i64 {
+    if (_shar_jr_len(v) != 2) { return SHAR_ERR_DESERIALIZE; }
+    var ms: f32 = f32_from(0.0);
+    if (_shar_jr_num(doc, bayan_json_v_arr_get(v, 0), &ms) == 0) { return SHAR_ERR_DESERIALIZE; }
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var rec: *SharGaitEntry = _shar_gait_entry_at(a.data, a.len);
+    var e = _shar_gait_read(doc, bayan_json_v_arr_get(v, 1), _shar_gait_entry_gait_at(rec));
+    if (e != SHAR_ERR_NONE) { return e; }
+    rec.max_speed = ms;
+    a.len = a.len + 1;
+    return SHAR_ERR_NONE;
+}
+
+# Appends the derived Debug of the controller at depth: `GaitController { gaits: [(0.5, Gait { … }), …],
+# current_speed: 0.0, transition_progress: 1.0, transition_duration: 0.3, previous_gait_index: 0, current_gait_index:
+# 0 }`; alternate, each field, each pair and its two values on their own lines. Returns its length; -1, writing
+# nothing, for a gait type that is no member. Rust: `format!("{:?}", controller)`.
+fn shar_gait_controller_debug(sb, c: *SharGaitController, alt, depth): i64 {
+    if (_shar_gait_controller_named(c) == 0) { return 0 - 1; }
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var w = _shar_dbg_text(sb, "GaitController");
+    w = w + _shar_dbg_field(sb, alt, depth, "gaits", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < a.len) {
+        var e: *SharGaitEntry = _shar_gait_entry_at(a.data, i);
+        var ms: f32 = e.max_speed;
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + _shar_dbg_tfield(sb, alt, depth + 2, 1);
+        w = w + _shar_dbg_num(sb, ms);
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_tfield(sb, alt, depth + 2, 0);
+        w = w + shar_gait_debug(sb, _shar_gait_entry_gait_at(e), alt, depth + 3);
+        w = w + _shar_dbg_next(sb, alt);
+        w = w + _shar_dbg_tuple_end(sb, alt, depth + 2, 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, a.len);
+    w = w + _shar_dbg_next(sb, alt);
+    var s: f32 = c.current_speed;
+    var p: f32 = c.transition_progress;
+    var d: f32 = c.transition_duration;
+    w = w + _shar_dbg_field(sb, alt, depth, "current_speed", 0);
+    w = w + _shar_dbg_num(sb, s);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "transition_progress", 0);
+    w = w + _shar_dbg_num(sb, p);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "transition_duration", 0);
+    w = w + _shar_dbg_num(sb, d);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "previous_gait_index", 0);
+    w = w + _shar_dbg_u64(sb, c.previous_gait_index);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "current_gait_index", 0);
+    w = w + _shar_dbg_u64(sb, c.current_gait_index);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 6);
 }

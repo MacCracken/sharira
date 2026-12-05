@@ -5,10 +5,10 @@
 #
 # tests/golden/gait.tsv pins the presets, speed, limb_phase and the cycle position over whole cycles and their
 # neighbours, foot placements under every heading, and the blend and its two phase helpers, in both tiers with NaN
-# and ±∞ anywhere; json.tsv and debug.tsv pin the text. This suite ports gait.rs's 24 tests of the gaits (the
-# controller's 9 come with it in part 2) and the crate's two gait integration tests, and covers what the rows can't:
-# building, copying and dropping, a caller array shorter than the limbs, and the readers' refusals leaving out
-# untouched. Comments here name no precision: every test holds in both tiers.
+# and ±∞ anywhere, and the controller's sort and its speed ramps and transitions (class T); json.tsv and debug.tsv pin
+# the text. This suite ports gait.rs's 33 tests and the crate's two gait integration tests, and covers what the rows
+# can't: building, copying and dropping, a caller array shorter than the limbs, the controller's scratch gait, and the
+# readers' refusals leaving out untouched. Comments here name no precision: every test holds in both tiers.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -748,6 +748,262 @@ fn text() {
     return 0;
 }
 
+# ── the controller ──
+
+# 1 when g is named by the C string want.
+fn named(g: *Shar64Gait, want) {
+    var n = strlen(want);
+    if (g.name_len == n && memeq(g.name, want, n) == 1) { return 1; }
+    return 0;
+}
+
+# The gait's type.
+fn gtype(g: *Shar64Gait) {
+    return g.gait_type;
+}
+
+# Entry i's max speed.
+fn max_speed(c: *Shar64GaitController, i) {
+    var e: *Shar64GaitEntry = shar64_gait_controller_entry_at(c, i);
+    var s: f64 = e.max_speed;
+    return s;
+}
+
+# rust src/gait.rs: controller_selects_walk_at_low_speed, controller_selects_run_at_high_speed
+# rust src/gait.rs: controller_transitions_smoothly, controller_update_completes_transition
+# rust src/gait.rs: controller_current_gait_blended
+fn controlling() {
+    test_group("gait: the controller's transitions");
+    var c: Shar64GaitController;
+    var t, e = shar64_gait_controller_bipedal_default(&c);
+    var s: Shar64Gait;
+    shar64_gait_controller_set_speed(&c, 1.0);
+    shar64_gait_controller_update(&c, 1.0);
+    var tg, gw = shar64_gait_controller_current_gait(&c, &s);
+    assert(is_ok(tg) == 1 && gtype(gw) == SHAR_GAIT_TYPE_WALK && named(gw, "walk") == 1, "1 m/s walks");
+    var walk_dur: f64 = dur(gw);
+    shar64_gait_drop(&s);
+    var r: Shar64GaitController;
+    var tr, er = shar64_gait_controller_bipedal_default(&r);
+    shar64_gait_controller_set_speed(&r, 5.0);
+    shar64_gait_controller_update(&r, 1.0);
+    var tg2, gr = shar64_gait_controller_current_gait(&r, &s);
+    assert(is_ok(tg2) == 1 && gtype(gr) == SHAR_GAIT_TYPE_RUN && named(gr, "run") == 1, "5 m/s runs");
+    shar64_gait_drop(&s);
+    shar64_gait_controller_set_speed(&c, 5.0);
+    assert_eq(shar64_gait_controller_is_transitioning(&c), 1, "a new bracket starts a transition");
+    shar64_gait_controller_update(&c, 0.15);
+    var tg3, gb = shar64_gait_controller_current_gait(&c, &s);
+    var bd: f64 = dur(gb);
+    var run_dur: f64 = SHAR64_GAIT_HUMAN_RUN_CYCLE_CYCLE_DURATION_S;
+    assert(is_ok(tg3) == 1 && gb == &s && bd < walk_dur && bd > run_dur, "halfway through, a blend between the two");
+    shar64_gait_drop(&s);
+    shar64_gait_controller_update(&c, 0.5);
+    assert_eq(shar64_gait_controller_is_transitioning(&c), 0, "0.5 s completes a 0.3 s transition");
+    var sp: f64 = shar64_gait_controller_speed(&c);
+    assert(sp == 5.0, "the speed as set");
+    shar64_gait_controller_drop(&c);
+    shar64_gait_controller_drop(&r);
+    return 0;
+}
+
+# rust src/gait.rs: bipedal_default_preset, quadrupedal_default_preset, controller_zero_duration_switches_instantly
+# rust src/gait.rs: controller_ignores_invalid_dt
+fn presetting() {
+    test_group("gait: the controller's presets and edges");
+    var c: Shar64GaitController;
+    var t, e = shar64_gait_controller_bipedal_default(&c);
+    var tol: f64 = 0.000001;
+    var b = near(max_speed(&c, 0), 0.5, tol) + near(max_speed(&c, 1), 2.0, tol);
+    b = b + near(max_speed(&c, 2), 10.0, tol);
+    assert(shar64_gait_controller_gait_count(&c) == 3 && b == 3, "bipedal: idle 0.5, walk 2, run 10");
+    var q: Shar64GaitController;
+    var tq, eq2 = shar64_gait_controller_quadrupedal_default(&q);
+    var up = 1;
+    var i = 1;
+    while (i < 4) {
+        var lo: f64 = max_speed(&q, i - 1);
+        var hi: f64 = max_speed(&q, i);
+        if (hi <= lo) { up = 0; }
+        i = i + 1;
+    }
+    var qs = near(max_speed(&q, 0), 2.0, tol) + near(max_speed(&q, 1), 5.0, tol);
+    qs = qs + near(max_speed(&q, 2), 8.0, tol) + near(max_speed(&q, 3), 15.0, tol);
+    assert(shar64_gait_controller_gait_count(&q) == 4 && up == 1 && qs == 4, "quadrupedal: 2, 5, 8, 15, ascending");
+    var z: Shar64GaitController;
+    shar64_gait_controller_new(&z, 0.0);
+    var g: Shar64Gait;
+    var t1, e1 = shar64_gait_human_walk(&g);
+    var a1, b1 = shar64_gait_controller_add(&z, 2.0, &g);
+    var t2, e2 = shar64_gait_human_run(&g);
+    var a2, b2 = shar64_gait_controller_add(&z, 10.0, &g);
+    shar64_gait_controller_set_speed(&z, 1.0);
+    shar64_gait_controller_set_speed(&z, 5.0);
+    shar64_gait_controller_update(&z, 0.016);
+    var s: Shar64Gait;
+    var tz, gz = shar64_gait_controller_current_gait(&z, &s);
+    var zt = shar64_gait_controller_is_transitioning(&z);
+    assert(zt == 0 && named(gz, "run") == 1, "a zero duration switches at once");
+    shar64_gait_drop(&s);
+    shar64_gait_controller_set_speed(&c, 5.0);
+    shar64_gait_controller_update(&c, 0.1);
+    var p: f64 = c.transition_progress;
+    shar64_gait_controller_update(&c, -1.0);
+    var zero: f64 = 0.0;
+    var nan: f64 = zero / zero;
+    shar64_gait_controller_update(&c, nan);
+    var p2: f64 = c.transition_progress;
+    assert(near(p2, p, tol) == 1, "a negative or NaN dt changes nothing");
+    shar64_gait_controller_drop(&c);
+    shar64_gait_controller_drop(&q);
+    shar64_gait_controller_drop(&z);
+    return 0;
+}
+
+# Builds a gait named by want with no limbs into g.
+fn plain(g: *Shar64Gait, want) {
+    var cy: Shar64GaitCycle;
+    var zero: f64 = 0.0;
+    shar64_gait_cycle_new(&cy, SHAR_GAIT_TYPE_WALK, 1.0, 0.5, 1.0);
+    var t, e = shar64_gait_new(g, want, strlen(want), SHAR_GAIT_TYPE_WALK, zero, zero, &cy);
+    return 0;
+}
+
+# The stable sort, the empty controller, the scratch gait, an index past the gaits, clone and drop (Cyrius).
+fn controller_edges() {
+    test_group("gait: the controller's sort, scratch and copies");
+    var c: Shar64GaitController;
+    shar64_gait_controller_new(&c, 0.3);
+    var g: Shar64Gait;
+    var zero: f64 = 0.0;
+    var anynan: f64 = zero / zero;
+    var nan: f64 = _shar64_abs(anynan);
+    var mnan: f64 = -nan;
+    var mzero: f64 = -zero;
+    plain(&g, "b");
+    var t1, e1 = shar64_gait_controller_add(&c, 2.0, &g);
+    assert(is_ok(t1) == 1 && g.name_len == 0 && limbs(&g) == 0, "add moves the gait in");
+    plain(&g, "n");
+    var t2, e2 = shar64_gait_controller_add(&c, nan, &g);
+    plain(&g, "a");
+    var t3, e3 = shar64_gait_controller_add(&c, 1.0, &g);
+    plain(&g, "c");
+    var t4, e4 = shar64_gait_controller_add(&c, 2.0, &g);
+    plain(&g, "p");
+    var t5, e5 = shar64_gait_controller_add(&c, zero, &g);
+    plain(&g, "m");
+    var t6, e6 = shar64_gait_controller_add(&c, mzero, &g);
+    plain(&g, "q");
+    var t7, e7 = shar64_gait_controller_add(&c, mnan, &g);
+    var order = named(shar64_gait_controller_gait_at(&c, 0), "q");
+    order = order + named(shar64_gait_controller_gait_at(&c, 1), "m");
+    order = order + named(shar64_gait_controller_gait_at(&c, 2), "p");
+    order = order + named(shar64_gait_controller_gait_at(&c, 3), "a");
+    order = order + named(shar64_gait_controller_gait_at(&c, 4), "b");
+    order = order + named(shar64_gait_controller_gait_at(&c, 5), "c");
+    order = order + named(shar64_gait_controller_gait_at(&c, 6), "n");
+    assert_eq(order, 7, "total_cmp's order: −NaN, −0, +0, 1, then the tied 2s in input order, NaN last");
+    shar64_gait_controller_set_speed(&c, nan);
+    assert_eq(c.current_gait_index, 6, "a NaN speed takes the last bracket");
+    var s: Shar64Gait;
+    var tc, gc = shar64_gait_controller_current_gait(&c, &s);
+    assert(is_ok(tc) == 1 && gc == &s, "a transition blends into scratch");
+    shar64_gait_drop(&s);
+    shar64_gait_controller_update(&c, 1.0);
+    var td, gd = shar64_gait_controller_current_gait(&c, &s);
+    var own = is_ok(td) == 1 && gd != &s && named(gd, "n") == 1;
+    assert(own == 1 && s.name_len == 0, "after it, the gait itself, and scratch left empty");
+    shar64_gait_drop(&s);
+    var k: Shar64GaitController;
+    var tk, ek = shar64_gait_controller_clone(&k, &c);
+    var kg: *Shar64Gait = shar64_gait_controller_gait_at(&k, 0);
+    var cg: *Shar64Gait = shar64_gait_controller_gait_at(&c, 0);
+    var kok = is_ok(tk) == 1 && kg.name != cg.name && named(kg, "q") == 1;
+    assert(kok == 1 && k.current_gait_index == 6, "a clone owns its gaits and keeps the state");
+    shar64_gait_controller_drop(&k);
+    shar64_gait_controller_drop(&c);
+    assert_eq(shar64_gait_controller_gait_count(&c), 0, "a dropped controller has no gaits");
+    shar64_gait_controller_drop(&c);
+    var empty: Shar64GaitController;
+    shar64_gait_controller_new(&empty, 0.3);
+    var te, ge = shar64_gait_controller_current_gait(&empty, &s);
+    assert(is_ok(te) == 1 && ge == &s && named(&s, "walk") == 1, "no gaits: the human walk, in scratch");
+    shar64_gait_drop(&s);
+    shar64_gait_controller_set_speed(&empty, 3.0);
+    assert(empty.current_gait_index == 0 && shar64_gait_controller_is_transitioning(&empty) == 0, "and index 0");
+    var doc = "{\"gaits\":[],\"current_speed\":1.0,\"transition_progress\":1.0,\"transition_duration\":0.3,";
+    var tail = "\"previous_gait_index\":0,\"current_gait_index\":0}";
+    var sb = sbuf();
+    var n = _shar_sb_cstr(sb, doc) + _shar_sb_cstr(sb, tail);
+    var tj, ej = shar64_gait_controller_from_json(load64(sb), n, &c);
+    assert(is_ok(tj) == 1 && shar64_gait_controller_gait_count(&c) == 0, "an empty controller reads");
+    shar64_gait_controller_drop(&c);
+    var b2: Shar64GaitController;
+    var tb, eb = shar64_gait_controller_bipedal_default(&b2);
+    b2.current_gait_index = 7;
+    var ti, ei = shar64_gait_controller_current_gait(&b2, &s);
+    assert(is_ok(ti) == 0 && ei == SHAR_ERR_INVALID_GAIT && s.name_len == 0, "an index past the gaits is refused");
+    b2.current_gait_index = 1;
+    b2.previous_gait_index = 0 - 1;
+    var zp: f64 = 0.5;
+    b2.transition_progress = zp;
+    var tp, ep = shar64_gait_controller_current_gait(&b2, &s);
+    assert(is_ok(tp) == 0 && ep == SHAR_ERR_INVALID_GAIT, "and a previous one past them while blending");
+    shar64_gait_drop(&s);
+    shar64_gait_controller_drop(&b2);
+    return 0;
+}
+
+# The controller's JSON and Debug.
+fn controller_text() {
+    test_group("gait: the controller's JSON and Debug");
+    var c: Shar64GaitController;
+    var t, e = shar64_gait_controller_bipedal_default(&c);
+    var sb = sbuf();
+    var n = shar64_gait_controller_to_json(sb, &c);
+    var head = "{\"gaits\":[[0.5,{\"name\":\"idle\",\"gait_type\":\"Walk\",\"speed_range\":[0.0,0.5],";
+    var hl = strlen(head);
+    var tail = "\"current_speed\":0.0,\"transition_progress\":1.0,\"transition_duration\":0.3,";
+    var tl = strlen(tail);
+    var end = "\"previous_gait_index\":0,\"current_gait_index\":0}";
+    var el = strlen(end);
+    var ok = memeq(load64(sb), head, hl) == 1 && memeq(load64(sb) + n - el, end, el) == 1;
+    assert(ok == 1 && memeq(load64(sb) + n - el - tl, tail, tl) == 1, "the bipedal default's JSON");
+    var r: Shar64GaitController;
+    var tr, er = shar64_gait_controller_from_json(load64(sb), n, &r);
+    var sb2 = sbuf();
+    var n2 = shar64_gait_controller_to_json(sb2, &r);
+    assert(is_ok(tr) == 1 && n2 == n && shar64_gait_controller_gait_count(&r) == 3, "reads back");
+    shar64_gait_controller_drop(&r);
+    var before: Shar64GaitController;
+    memcpy(&before, &r, sizeof(Shar64GaitController));
+    var bad = "{\"gaits\":[[0.5]],\"current_speed\":0.0,\"transition_progress\":1.0,\"transition_duration\":0.3,";
+    var sb3 = sbuf();
+    var n3 = _shar_sb_cstr(sb3, bad) + _shar_sb_cstr(sb3, end);
+    var tb, eb = shar64_gait_controller_from_json(load64(sb3), n3, &r);
+    assert(is_ok(tb) == 0 && eb == SHAR_ERR_DESERIALIZE, "a pair of one is refused");
+    assert(memeq(&r, &before, sizeof(Shar64GaitController)) == 1, "out untouched");
+    sb = sbuf();
+    n = shar64_gait_controller_debug(sb, &c, 0, 0);
+    var dh = "GaitController { gaits: [(0.5, Gait { name: \"idle\", gait_type: Walk, speed_range: (0.0, 0.5), ";
+    var dhl = strlen(dh);
+    var dt = "current_speed: 0.0, transition_progress: 1.0, transition_duration: 0.3, previous_gait_index: 0, ";
+    var dtl = strlen(dt);
+    var de = "current_gait_index: 0 }";
+    var del = strlen(de);
+    var dok = memeq(load64(sb), dh, dhl) == 1 && memeq(load64(sb) + n - del, de, del) == 1;
+    assert(dok == 1 && memeq(load64(sb) + n - del - dtl, dt, dtl) == 1, "Debug: the derive's form");
+    sb = sbuf();
+    n = shar64_gait_controller_debug(sb, &c, 1, 0);
+    var ah = "GaitController {\n    gaits: [\n        (\n            0.5,\n            Gait {\n";
+    var ahl = strlen(ah);
+    var at = "    previous_gait_index: 0,\n    current_gait_index: 0,\n}";
+    var atl = strlen(at);
+    assert(memeq(load64(sb), ah, ahl) == 1 && memeq(load64(sb) + n - atl, at, atl) == 1, "and the alternate form");
+    shar64_gait_controller_drop(&c);
+    return 0;
+}
+
 # ── the crate's integration tests ──
 
 # rust tests/integration.rs: gait_presets_valid, serde_roundtrip
@@ -801,6 +1057,10 @@ fn main() {
     owning();
     text();
     integration();
+    controlling();
+    presetting();
+    controller_edges();
+    controller_text();
     return assert_summary();
 }
 

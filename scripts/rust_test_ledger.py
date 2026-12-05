@@ -47,16 +47,6 @@ MILESTONE = {
 }
 # Due tests a later part of their milestone ports, with that part (a stale entry is an error).
 LATER = {
-    # The gait controller's tests come with it.
-    ("src/gait.rs", "controller_selects_walk_at_low_speed"): "M5 part 2",
-    ("src/gait.rs", "controller_selects_run_at_high_speed"): "M5 part 2",
-    ("src/gait.rs", "controller_transitions_smoothly"): "M5 part 2",
-    ("src/gait.rs", "controller_update_completes_transition"): "M5 part 2",
-    ("src/gait.rs", "controller_current_gait_blended"): "M5 part 2",
-    ("src/gait.rs", "bipedal_default_preset"): "M5 part 2",
-    ("src/gait.rs", "quadrupedal_default_preset"): "M5 part 2",
-    ("src/gait.rs", "controller_zero_duration_switches_instantly"): "M5 part 2",
-    ("src/gait.rs", "controller_ignores_invalid_dt"): "M5 part 2",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

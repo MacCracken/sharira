@@ -2209,10 +2209,11 @@ own arena through `owned.cyr`'s new `_shar_arena_take`.
 
 **The presets' literals** are generated as every module's are, from gait.rs's text. Two forms are new: a tuple
 (`speed_range: (0.5, 2.0)`, each element under its index) and a `vec!` of float literals (`limb_phase_offsets`), which
-becomes one typed array per tier (`SHAR_GAIT_HUMAN_WALK_CYCLE_LIMB_PHASE_OFFSETS: f32[2]` and its `SHAR64_` twin; a probe confirmed the
-compiler initializes and indexes both, warning-free) and a length. A preset copies the array into its records with one `memcpy`, the same code in both tiers. `gen_f64.py` first
-missed the arrays (it recognized `var SHAR_X: f32 =` only), so the f64 tier copied the f32 tier's four-byte values into
-its eight-byte records: twelve of the f64 suite's 78 assertions failed, and the transform now takes `: f32[N]` too.
+becomes one typed array per tier (`SHAR_GAIT_HUMAN_WALK_CYCLE_LIMB_PHASE_OFFSETS: f32[2]` and its `SHAR64_` twin; a
+probe confirmed the compiler initializes and indexes both, warning-free) and a length. A preset copies the array into
+its records with one `memcpy`, the same code in both tiers. `gen_f64.py` first missed the arrays (it recognized `var
+SHAR_X: f32 =` only), so the f64 tier copied the f32 tier's four-byte values into its eight-byte records: twelve of the
+f64 suite's 78 assertions failed, and the transform now takes `: f32[N]` too.
 
 **The model** in `gen.py` reads each preset from its literal (as morphology's does) and transcribes the rest in
 gait.rs's order: the cycle position as `(t / duration − offset).rem_euclid(1)` with a result rounding up to 1 read as
@@ -2282,3 +2283,81 @@ detail (docs/benchmarks-rust-v-cyrius.md).
 rows) and the static-data advisory five times on each (gait's 1.1 KB of data takes the layout tests over the line on PE
 too); coverage 570 of 570. The audit failed that run on three suite helpers without doc comments (`duty`, `stride`,
 `owning`); with them added it exits 0, rerun alone.
+
+## 35. M5 part 2: the gait controller (2026-12-04)
+
+**What.** gait.rs's `GaitController` in both tiers: `SharGaitController` holds Rust's private fields in order, its gaits
+an owned array of `SharGaitEntry` records (the `(f32, Gait)` pair: the bracket's max speed and a gait moved in).
+
+**The sort.** 1.2.0's `new` takes the Vec and sorts it with `sort_by(|a, b| a.0.total_cmp(&b.0))`, a stable sort on
+IEEE totalOrder (−NaN < −∞ < … < −0 < +0 < … < +∞ < +NaN). The stdlib has neither a stable sort (L11) nor `total_cmp`
+(L3), so `src/mathx.cyr` gains `_shar_total_key` (core's key: the bits as a signed integer, all but the sign flipped
+when the sign is set) and its twin, and `shar_gait_controller_add` moves each pair in after every entry whose key is ≤
+its own: an insertion sort, one element at a time. Adding the Vec's pairs in their order ends in the order the stable
+sort gives (ADR 002 row 20). The rows build controllers from drawn lists with tied, ±0, ±NaN, ±∞ and negative speeds
+and compare every entry in order. One trap in the suite's own NaNs: on x86_64 `0/0` gives the default NaN, whose sign
+bit is set, so a test that meant +NaN had built −NaN; the suite now takes |NaN| and its negation.
+
+**The presets** are generated: `bipedal_default` builds `let idle = Gait { … }` and both call `Self::new(vec![(speed,
+gait), …], 0.3)`, a form gen.py now reads (`MODULE_FN_DATA`): the idle literal under its name, the speeds as one array
+per tier, the duration. The gaits themselves (the local, or a preset's call) stay code, in the source's order, and the
+model reads the same text, so a gait out of place fails the preset rows.
+
+**The current gait.** Rust returns a clone; the port returns the controller's own gait (borrowed) or builds into the
+caller's scratch gait, which every call writes (an empty gait when unused, so dropping it is always right): the blend
+while a transition runs, the human walk with no gaits (ADR 002 row 12). The reader keeps a document's state as serde
+does, unsorted and unchecked, so a current or previous index can lie past the gaits; 1.2.0 then panics in
+`current_gait`, the port returns `Err(InvalidGait)` (row 21), with rows at the end of the list, past it and at
+u64::MAX.
+
+**Rows**, class A, both tiers, all ok at 0 ulp (the corpus is 293,366):
+
+| Rows | per tier |
+|---|---|
+| `bipedal_default`, `quadrupedal_default` | 2 |
+| `new` over 40 drawn lists of up to 7 named gaits (the speeds above; durations 0.3, 0, −1, NaN, ∞) | 40 |
+| `set_speed` and `update` from the presets (16 values each: ±0, the bracket edges, ±NaN, ±∞, subnormal) and 60 raw states (unsorted entries, NaN, ±∞ and non-positive progress and durations, indices past the entries) at 8 | 512 + 512 |
+| `is_transitioning`, `speed`, `current_gait` on the same 62 states | 62 × 3 |
+| `session`: the Rust tests' five sequences, ramps 0 → 12 → −1 m/s at 60 Hz on the bipedal default (2,500 frames) and up and down at 240 Hz on the quadrupedal one, a 60 Hz run through a transition, the quadrupedal default under durations 0, −1, NaN, ∞, 1e-30, 10 s and −0, and 30 drawn scripts; the state at every recorded frame and each current gait | 45 |
+| json: 16 written, 240 read (reordered, sequence, unknown members, a pair holding the walk; refused: a pair of one, of three around a valid speed and gait, an object pair, `gaits` null, an index −1, 1.5 or 2^64, a missing field; u64::MAX kept) | 256 |
+| debug: the presets and six drawn states, both forms | 8 |
+
+Every earlier row is unchanged and in its place (HEAD's generator, run in a scratch tree); the new rows follow part 1's.
+
+**On the way.** The f64 tier's harness reader, written by substitution from the f32 one, copied `sizeof(SharGait)`,
+the f32 struct's size, into an f64 entry: the parity run faulted (SIGSEGV) in the json module, and running the
+controller's json rows alone, tier by tier, then the f64 library in a scratch program (which worked) placed it in the
+harness. The library was right throughout.
+
+**It bites.** Fourteen mutations, one at a time, replaying the whole corpus and the suite:
+
+| Mutation | Rows that fail | Suite assertions that fail |
+|---|---|---|
+| ties reversed (`<` for `≤` in the insertion) | 19 | 1 |
+| `total_cmp`'s flip dropped (negative speeds misordered) | 3 | 2 |
+| a bracket's bound exclusive | 18 | 0 |
+| a speed past every bracket taking the first | 136 | 4 |
+| a zero duration transitioning | 42 | 0 |
+| progress not capped at 1 | 114 | 0 |
+| a zero dt advancing | 26 | 0 |
+| a NaN dt advancing | 3 | 1 |
+| blending a gait with itself | 1 | 0 |
+| an index at the end accepted | 24 | 0 |
+| transitioning at progress 1 | 308 | 2 |
+| a pair of three read | 24 | 0 |
+| the bipedal speeds swapped | 2 | 4 |
+| the previous index not kept | 688 | 0 |
+
+The pair of three first survived: the only such row had a number where the gait goes, refused for that. A row with a
+valid speed and gait and a third element now catches it.
+
+**Tests.** `tests/gait.tcyr` ports gait.rs's 9 controller tests, so all 33 and the two integration tests: 112
+assertions per tier, the sort's order over −NaN, −0, +0, ties and +NaN, a NaN speed taking the last bracket, the
+scratch gait, clone and drop, the empty controller's walk, an index past the gaits refused, the text. Rust test ledger
+194 of 244; surface parity 57 of 57 for gait.
+
+**Benches.** `gait_controller_update` 7 ns in both tiers, against Rust's 0 (its update returns at the progress test
+once the transition is done, and inlines away; minimum of three runs, quiet: `fk_biped_20` alongside at 4.36 µs).
+
+**The gates:** every step exits 0 in 810 s (load average 2–3), with the same parity line on all four runs (293,366
+rows) and the static-data advisory five times on each; coverage 606 of 606.

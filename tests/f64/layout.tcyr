@@ -1085,6 +1085,94 @@ fn main() {
       "_shar64_foot_placement_contact_normal_at");
     assert_eq(_shar64_foot_placement_at(m_Shar64FootPlacement, 3), m_Shar64FootPlacement + 192,
       "_shar64_foot_placement_at(base, 3)");
+    assert_eq(sizeof(Shar64GaitEntry), 136, "sizeof(Shar64GaitEntry)");
+    var m_Shar64GaitEntry = alloc(144);
+    var p_Shar64GaitEntry: *Shar64GaitEntry = _shar64_gait_entry_at(m_Shar64GaitEntry, 0);
+    var vShar64GaitEntry1: f64 = 1.5;
+    p_Shar64GaitEntry.max_speed = vShar64GaitEntry1;
+    var wShar64GaitEntry1: f64 = 1.5;
+    assert_eq(load64(m_Shar64GaitEntry + 0), load64(&wShar64GaitEntry1), "Shar64GaitEntry.max_speed at 0");
+    p_Shar64GaitEntry.gait.name = 92;
+    assert_eq(load64(m_Shar64GaitEntry + 8), 92, "Shar64GaitEntry.gait.name at 8");
+    p_Shar64GaitEntry.gait.name_len = 93;
+    assert_eq(load64(m_Shar64GaitEntry + 16), 93, "Shar64GaitEntry.gait.name_len at 16");
+    p_Shar64GaitEntry.gait.gait_type = 94;
+    assert_eq(load64(m_Shar64GaitEntry + 24), 94, "Shar64GaitEntry.gait.gait_type at 24");
+    var vShar64GaitEntry5: f64 = 5.5;
+    p_Shar64GaitEntry.gait.speed_range_min = vShar64GaitEntry5;
+    var wShar64GaitEntry5: f64 = 5.5;
+    assert_eq(load64(m_Shar64GaitEntry + 32), load64(&wShar64GaitEntry5), "Shar64GaitEntry.gait.speed_range_min at 32");
+    var vShar64GaitEntry6: f64 = 6.5;
+    p_Shar64GaitEntry.gait.speed_range_max = vShar64GaitEntry6;
+    var wShar64GaitEntry6: f64 = 6.5;
+    assert_eq(load64(m_Shar64GaitEntry + 40), load64(&wShar64GaitEntry6), "Shar64GaitEntry.gait.speed_range_max at 40");
+    p_Shar64GaitEntry.gait.cycle.gait_type = 97;
+    assert_eq(load64(m_Shar64GaitEntry + 48), 97, "Shar64GaitEntry.gait.cycle.gait_type at 48");
+    var vShar64GaitEntry8: f64 = 8.5;
+    p_Shar64GaitEntry.gait.cycle.cycle_duration_s = vShar64GaitEntry8;
+    var wShar64GaitEntry8: f64 = 8.5;
+    assert_eq(load64(m_Shar64GaitEntry + 56), load64(&wShar64GaitEntry8),
+      "Shar64GaitEntry.gait.cycle.cycle_duration_s at 56");
+    var vShar64GaitEntry9: f64 = 9.5;
+    p_Shar64GaitEntry.gait.cycle.duty_factor = vShar64GaitEntry9;
+    var wShar64GaitEntry9: f64 = 9.5;
+    assert_eq(load64(m_Shar64GaitEntry + 64), load64(&wShar64GaitEntry9),
+      "Shar64GaitEntry.gait.cycle.duty_factor at 64");
+    var vShar64GaitEntry10: f64 = 10.5;
+    p_Shar64GaitEntry.gait.cycle.stride_length_m = vShar64GaitEntry10;
+    var wShar64GaitEntry10: f64 = 10.5;
+    assert_eq(load64(m_Shar64GaitEntry + 72), load64(&wShar64GaitEntry10),
+      "Shar64GaitEntry.gait.cycle.stride_length_m at 72");
+    p_Shar64GaitEntry.gait.cycle.limb_phase_offsets.data = 101;
+    assert_eq(load64(m_Shar64GaitEntry + 80), 101, "Shar64GaitEntry.gait.cycle.limb_phase_offsets.data at 80");
+    p_Shar64GaitEntry.gait.cycle.limb_phase_offsets.len = 102;
+    assert_eq(load64(m_Shar64GaitEntry + 88), 102, "Shar64GaitEntry.gait.cycle.limb_phase_offsets.len at 88");
+    p_Shar64GaitEntry.gait.cycle.limb_phase_offsets.cap = 103;
+    assert_eq(load64(m_Shar64GaitEntry + 96), 103, "Shar64GaitEntry.gait.cycle.limb_phase_offsets.cap at 96");
+    p_Shar64GaitEntry.gait.cycle.limb_phase_offsets.stride = 104;
+    assert_eq(load64(m_Shar64GaitEntry + 104), 104, "Shar64GaitEntry.gait.cycle.limb_phase_offsets.stride at 104");
+    p_Shar64GaitEntry.gait.names.head = 105;
+    assert_eq(load64(m_Shar64GaitEntry + 112), 105, "Shar64GaitEntry.gait.names.head at 112");
+    p_Shar64GaitEntry.gait.names.used = 106;
+    assert_eq(load64(m_Shar64GaitEntry + 120), 106, "Shar64GaitEntry.gait.names.used at 120");
+    p_Shar64GaitEntry.gait.names.size = 107;
+    assert_eq(load64(m_Shar64GaitEntry + 128), 107, "Shar64GaitEntry.gait.names.size at 128");
+    assert_eq(_shar64_gait_entry_gait_at(m_Shar64GaitEntry), m_Shar64GaitEntry + 8, "_shar64_gait_entry_gait_at");
+    assert_eq(_shar64_gait_entry_at(m_Shar64GaitEntry, 3), m_Shar64GaitEntry + 408, "_shar64_gait_entry_at(base, 3)");
+    assert_eq(sizeof(Shar64GaitController), 72, "sizeof(Shar64GaitController)");
+    var m_Shar64GaitController = alloc(80);
+    var p_Shar64GaitController: *Shar64GaitController = _shar64_gait_controller_at(m_Shar64GaitController, 0);
+    p_Shar64GaitController.gaits.data = 91;
+    assert_eq(load64(m_Shar64GaitController + 0), 91, "Shar64GaitController.gaits.data at 0");
+    p_Shar64GaitController.gaits.len = 92;
+    assert_eq(load64(m_Shar64GaitController + 8), 92, "Shar64GaitController.gaits.len at 8");
+    p_Shar64GaitController.gaits.cap = 93;
+    assert_eq(load64(m_Shar64GaitController + 16), 93, "Shar64GaitController.gaits.cap at 16");
+    p_Shar64GaitController.gaits.stride = 94;
+    assert_eq(load64(m_Shar64GaitController + 24), 94, "Shar64GaitController.gaits.stride at 24");
+    var vShar64GaitController5: f64 = 5.5;
+    p_Shar64GaitController.current_speed = vShar64GaitController5;
+    var wShar64GaitController5: f64 = 5.5;
+    assert_eq(load64(m_Shar64GaitController + 32), load64(&wShar64GaitController5),
+      "Shar64GaitController.current_speed at 32");
+    var vShar64GaitController6: f64 = 6.5;
+    p_Shar64GaitController.transition_progress = vShar64GaitController6;
+    var wShar64GaitController6: f64 = 6.5;
+    assert_eq(load64(m_Shar64GaitController + 40), load64(&wShar64GaitController6),
+      "Shar64GaitController.transition_progress at 40");
+    var vShar64GaitController7: f64 = 7.5;
+    p_Shar64GaitController.transition_duration = vShar64GaitController7;
+    var wShar64GaitController7: f64 = 7.5;
+    assert_eq(load64(m_Shar64GaitController + 48), load64(&wShar64GaitController7),
+      "Shar64GaitController.transition_duration at 48");
+    p_Shar64GaitController.previous_gait_index = 98;
+    assert_eq(load64(m_Shar64GaitController + 56), 98, "Shar64GaitController.previous_gait_index at 56");
+    p_Shar64GaitController.current_gait_index = 99;
+    assert_eq(load64(m_Shar64GaitController + 64), 99, "Shar64GaitController.current_gait_index at 64");
+    assert_eq(_shar64_gait_controller_gaits_at(m_Shar64GaitController), m_Shar64GaitController + 0,
+      "_shar64_gait_controller_gaits_at");
+    assert_eq(_shar64_gait_controller_at(m_Shar64GaitController, 3), m_Shar64GaitController + 216,
+      "_shar64_gait_controller_at(base, 3)");
     assert_eq(sizeof(Shar64BioenergyState), 32, "sizeof(Shar64BioenergyState)");
     var m_Shar64BioenergyState = alloc(40);
     var p_Shar64BioenergyState: *Shar64BioenergyState = _shar64_bioenergy_state_at(m_Shar64BioenergyState, 0);

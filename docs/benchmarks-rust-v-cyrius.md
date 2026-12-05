@@ -35,7 +35,7 @@ and IK skeletons before their modules existed.
 | gait_limb_phase | 4 | 43 | 46 | gait (M5) |
 | gait_speed | 0 | 9 | 10 | gait (M5) |
 | gait_blend | 61 | 395 | 435 | gait (M5) |
-| gait_controller_update | 0 | — | — | gait (M5) |
+| gait_controller_update | 0 | 7 | 7 | gait (M5) |
 | foot_placements_4_limbs | 48 | 586 | 674 | gait (M5) |
 | fk_biped_20 | 317 | 4,247 | 4,299 | kinematics (M2c) |
 | fk_chain_100 | 1,431 | 20,905 | 21,133 | kinematics (M2c) |
@@ -131,6 +131,12 @@ the freelist (the arena's 1,024-byte chunk for `blend(walk,run)` and the offsets
 String and a Vec. The placements, 12×, compute each limb's position once where 1.2.0 computes it twice (the same pure
 function, every bit the same), which took the bench from 1,595 to 1,276 ns measured under the same outside load. No
 other speedup is claimed.
+
+**The controller (M5 part 2, 2026-12-04).** `gait_controller_update` sets the bipedal default to 3 m/s and updates it by
+16 ms a call, the state carried from call to call: the 0.3 s transition completes within the first calls, and every
+later one returns at the progress test, as Rust's does. Rust's measures 0 ns (inlined to nothing); the port's 7 ns is
+the call, the field reads and the NaN and progress tests (minimum of three runs, quiet: `fk_biped_20` alongside at
+4.36 µs).
 
 ## Cyrius only: the bioenergetics coupling (M4)
 

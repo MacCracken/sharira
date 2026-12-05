@@ -140,6 +140,17 @@ fn _shar_rem_euclid(x: f32, y: f32): i64 {
     return r;
 }
 
+# The key under which signed integer order is `f32::total_cmp`'s, IEEE 754's totalOrder (−NaN < −∞ < … < −0 < +0 < …
+# < +∞ < +NaN, NaNs by payload): x's bits as an i32, every bit but the sign flipped when the sign is set, as core's
+# `total_cmp` computes it (UPSTREAM(L3): the stdlib has no total_cmp). The gait controller sorts its gaits by it.
+#must_use
+#pure
+fn _shar_total_key(x: f32): i64 {
+    var b = load32(&x);
+    if (b >= 0x80000000) { return (b - 0x100000000) ^ 0x7FFFFFFF; }
+    return b;
+}
+
 # x^n for an integer n, in compiler-rt's `__powisf2` order (which LLVM's constant-exponent expansion matches for the
 # small exponents sharira uses): r = 1; per bit of |n| from the lowest, r *= a when the bit is set, then a *= a;
 # 1/r for a negative n. Every step is one binary32 multiplication. Mirrors `f32::powi`. Returns the bits.
@@ -370,6 +381,16 @@ fn _shar64_rem_euclid(x: f64, y: f64): f64 {
         return s;
     }
     return r;
+}
+
+# The f64 twin of _shar_total_key: x's bits as an i64, every bit but the sign flipped when the sign is set. Mirrors the
+# key of `f64::total_cmp`.
+#must_use
+#pure
+fn _shar64_total_key(x: f64): i64 {
+    var b = load64(&x);
+    if (b < 0) { return b ^ 0x7FFFFFFFFFFFFFFF; }
+    return b;
 }
 
 # x^n in `__powidf2`'s order, as _shar_powi in binary64. Mirrors `f64::powi`.

@@ -568,3 +568,35 @@ fn _shar64_foot_placement_ground_position_at(p): *Shar64Vec3 {
 fn _shar64_foot_placement_contact_normal_at(p): *Shar64Vec3 {
     return p + 32;
 }
+
+# Shar64GaitEntry: 136 bytes.
+
+# The address of record i of a strided Shar64GaitEntry array at base (D8).
+#must_use
+#pure
+fn _shar64_gait_entry_at(base, i): *Shar64GaitEntry {
+    return base + i * 136;
+}
+
+# The address of `gait` (Shar64Gait) in the Shar64GaitEntry at p: p + 8.
+#must_use
+#pure
+fn _shar64_gait_entry_gait_at(p): *Shar64Gait {
+    return p + 8;
+}
+
+# Shar64GaitController: 72 bytes.
+
+# The address of record i of a strided Shar64GaitController array at base (D8).
+#must_use
+#pure
+fn _shar64_gait_controller_at(base, i): *Shar64GaitController {
+    return base + i * 72;
+}
+
+# The address of `gaits` (SharArray) in the Shar64GaitController at p: p + 0.
+#must_use
+#pure
+fn _shar64_gait_controller_gaits_at(p): *SharArray {
+    return p + 0;
+}

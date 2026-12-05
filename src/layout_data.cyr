@@ -568,3 +568,35 @@ fn _shar_foot_placement_ground_position_at(p): *SharVec3 {
 fn _shar_foot_placement_contact_normal_at(p): *SharVec3 {
     return p + 20;
 }
+
+# SharGaitEntry: 112 bytes.
+
+# The address of record i of a strided SharGaitEntry array at base (D8).
+#must_use
+#pure
+fn _shar_gait_entry_at(base, i): *SharGaitEntry {
+    return base + i * 112;
+}
+
+# The address of `gait` (SharGait) in the SharGaitEntry at p: p + 4.
+#must_use
+#pure
+fn _shar_gait_entry_gait_at(p): *SharGait {
+    return p + 4;
+}
+
+# SharGaitController: 60 bytes.
+
+# The address of record i of a strided SharGaitController array at base (D8).
+#must_use
+#pure
+fn _shar_gait_controller_at(base, i): *SharGaitController {
+    return base + i * 60;
+}
+
+# The address of `gaits` (SharArray) in the SharGaitController at p: p + 0.
+#must_use
+#pure
+fn _shar_gait_controller_gaits_at(p): *SharArray {
+    return p + 0;
+}

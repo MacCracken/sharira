@@ -4887,6 +4887,29 @@ fn _par_ga32(fp, fl): i64 {
 # 21 / 22 / 23 their Debug; 11 / 12 GaitPhase's writer / reader, 13 / 14 GaitType's, 24 / 25 their Debug (one form
 # for both tiers); in the form alt. A writer's length, -1 for an unusable row; a reader's 1.
 fn _par_gatext32(sb, which, alt): i64 {
+    if (which == 7 || which == 26) {
+        var gc: SharGaitController;
+        if (_par_gctl32_in(&gc, 0) != _par_in_n) { return 0 - 1; }
+        var rgc = 0;
+        if (which == 7) { rgc = shar_gait_controller_to_json(sb, &gc); }
+        if (which == 26) { rgc = shar_gait_controller_debug(sb, &gc, alt, 0); }
+        shar_gait_controller_drop(&gc);
+        return rgc;
+    }
+    if (which == 8) {
+        var lc[8];
+        var cp = _par_in_bytes(0, &lc);
+        if (cp == 0) { return 0 - 1; }
+        var rc8: SharGaitController;
+        var t8, e8 = shar_gait_controller_from_json(cp, load64(&lc), &rc8);
+        if (t8 == Err) {
+            _par_got_err(e8);
+            return 1;
+        }
+        _par_gctl32_out(&rc8);
+        shar_gait_controller_drop(&rc8);
+        return 1;
+    }
     if (which == 11) { return shar_gait_phase_to_json(sb, _par_in(0)); }
     if (which == 13) { return shar_gait_type_to_json(sb, _par_in(0)); }
     if (which == 24) { return shar_gait_phase_debug(sb, _par_in(0)); }
@@ -5166,6 +5189,29 @@ fn _par_ga64(fp, fl): i64 {
 
 # One f64-tier gait text row: which as _par_gatext32's (1 … 6, 21 … 23).
 fn _par_gatext64(sb, which, alt): i64 {
+    if (which == 7 || which == 26) {
+        var gc: Shar64GaitController;
+        if (_par_gctl64_in(&gc, 0) != _par_in_n) { return 0 - 1; }
+        var rgc = 0;
+        if (which == 7) { rgc = shar64_gait_controller_to_json(sb, &gc); }
+        if (which == 26) { rgc = shar64_gait_controller_debug(sb, &gc, alt, 0); }
+        shar64_gait_controller_drop(&gc);
+        return rgc;
+    }
+    if (which == 8) {
+        var lc[8];
+        var cp = _par_in_bytes(0, &lc);
+        if (cp == 0) { return 0 - 1; }
+        var rc8: Shar64GaitController;
+        var t8, e8 = shar64_gait_controller_from_json(cp, load64(&lc), &rc8);
+        if (t8 == Err) {
+            _par_got_err(e8);
+            return 1;
+        }
+        _par_gctl64_out(&rc8);
+        shar64_gait_controller_drop(&rc8);
+        return 1;
+    }
     if (which == 1 || which == 21) {
         var c: Shar64GaitCycle;
         if (_par_gc64_in(&c, 0) != _par_in_n) { return 0 - 1; }
@@ -5221,6 +5267,406 @@ fn _par_gatext64(sb, which, alt): i64 {
     return 1;
 }
 
+# Reads a raw controller state's tokens at k into c (its entries pushed in the row's order, unsorted; the speed,
+# progress, duration and both indices as given): the index after them, or -1.
+fn _par_gctl32_in(c: *SharGaitController, k): i64 {
+    var n = _par_in(k);
+    shar_gait_controller_new(c, f32_from(0.0));
+    var a: *SharArray = _shar_gait_controller_gaits_at(c);
+    var at = k + 1;
+    var i = 0;
+    while (i < n) {
+        var sp: f32 = _par_in(at);
+        var g: SharGait;
+        var nx = _par_ga32_in(&g, at + 1);
+        if (nx < 0) {
+            shar_gait_controller_drop(c);
+            return 0 - 1;
+        }
+        var rec: SharGaitEntry;
+        rec.max_speed = sp;
+        memcpy(_shar_gait_entry_gait_at(&rec), &g, sizeof(SharGait));
+        if (_shar_arr_push(a, &rec) != SHAR_ERR_NONE) {
+            shar_gait_drop(&g);
+            shar_gait_controller_drop(c);
+            return 0 - 1;
+        }
+        at = nx;
+        i = i + 1;
+    }
+    var s: f32 = _par_in(at);
+    var p: f32 = _par_in(at + 1);
+    var d: f32 = _par_in(at + 2);
+    c.current_speed = s;
+    c.transition_progress = p;
+    c.transition_duration = d;
+    c.previous_gait_index = _par_in(at + 3);
+    c.current_gait_index = _par_in(at + 4);
+    return at + 5;
+}
+
+# Appends a controller: its entry count, each entry's speed and gait, the speed, progress, duration, both indices.
+fn _par_gctl32_out(c: *SharGaitController) {
+    var n = shar_gait_controller_gait_count(c);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var e: *SharGaitEntry = shar_gait_controller_entry_at(c, i);
+        var sp: f32 = e.max_speed;
+        _par_got_g(load32(&sp));
+        _par_ga32_out(shar_gait_entry_gait(e));
+        i = i + 1;
+    }
+    var s: f32 = c.current_speed;
+    var p: f32 = c.transition_progress;
+    var d: f32 = c.transition_duration;
+    _par_got_g(load32(&s));
+    _par_got_g(load32(&p));
+    _par_got_g(load32(&d));
+    _par_got_i(c.previous_gait_index);
+    _par_got_i(c.current_gait_index);
+    return 0;
+}
+
+# Appends a controller's state: speed, progress, both indices, whether a transition runs.
+fn _par_gctl32_state(c: *SharGaitController) {
+    var s: f32 = c.current_speed;
+    var p: f32 = c.transition_progress;
+    _par_got_g(load32(&s));
+    _par_got_g(load32(&p));
+    _par_got_i(c.previous_gait_index);
+    _par_got_i(c.current_gait_index);
+    _par_got_i(shar_gait_controller_is_transitioning(c));
+    return 0;
+}
+
+# Appends the controller's current gait, or its error; the scratch gait is dropped after.
+fn _par_gctl32_current(c: *SharGaitController) {
+    var s: SharGait;
+    var t, gp = shar_gait_controller_current_gait(c, &s);
+    if (t == Err) { _par_got_err(gp); } else { _par_ga32_out(gp); }
+    shar_gait_drop(&s);
+    return 0;
+}
+
+# Runs a session's script from input at (its op count, then five tokens an op) on c, appending what each op records.
+# The index after the script.
+fn _par_gctl32_session(c: *SharGaitController, at): i64 {
+    var nops = _par_in(at);
+    var j = 0;
+    while (j < nops) {
+        var b = at + 1 + 5 * j;
+        var kind = _par_in(b);
+        var x: f32 = _par_in(b + 1);
+        var y: f32 = _par_in(b + 2);
+        var steps = _par_in(b + 3);
+        var every = _par_in(b + 4);
+        if (kind == 0) {
+            shar_gait_controller_set_speed(c, x);
+            _par_gctl32_state(c);
+        }
+        var i = 1;
+        while ((kind == 1 || kind == 2) && i <= steps) {
+            if (kind == 2) {
+                var cs: f32 = c.current_speed;
+                var ns: f32 = cs + x;
+                shar_gait_controller_set_speed(c, ns);
+                shar_gait_controller_update(c, y);
+            } else {
+                shar_gait_controller_update(c, x);
+            }
+            if (i % every == 0 || i == steps) { _par_gctl32_state(c); }
+            i = i + 1;
+        }
+        if (kind == 3) { _par_gctl32_current(c); }
+        j = j + 1;
+    }
+    return at + 1 + 5 * nops;
+}
+
+# One f32-tier controller row (`GaitController::…`): 1, -1 for an unusable row, 0 for another name.
+fn _par_ctl32(fp, fl): i64 {
+    var c: SharGaitController;
+    var made = 0;
+    if (_par_eq(fp, fl, "GaitController::bipedal_default") == 1) {
+        var t1, e1 = shar_gait_controller_bipedal_default(&c);
+        made = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::quadrupedal_default") == 1) {
+        var t2, e2 = shar_gait_controller_quadrupedal_default(&c);
+        made = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::new") == 1) {
+        var dur: f32 = _par_in(0);
+        shar_gait_controller_new(&c, dur);
+        var n = _par_in(1);
+        var at = 2;
+        var i = 0;
+        while (i < n && at >= 0) {
+            var sp: f32 = _par_in(at);
+            var g: SharGait;
+            at = _par_ga32_in(&g, at + 1);
+            if (at >= 0) {
+                var t3, e3 = shar_gait_controller_add(&c, sp, &g);
+                shar_gait_drop(&g);
+            }
+            i = i + 1;
+        }
+        if (at != _par_in_n) {
+            shar_gait_controller_drop(&c);
+            return 0 - 1;
+        }
+        made = 1;
+    }
+    if (made == 1) {
+        _par_gctl32_out(&c);
+        shar_gait_controller_drop(&c);
+        return 1;
+    }
+    var known = 0;
+    if (_par_eq(fp, fl, "GaitController::set_speed") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController::update") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController::speed") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController::session") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController::is_transitioning") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController::current_gait") == 1) { known = 1; }
+    if (known == 0) { return 0; }
+    var k = _par_gctl32_in(&c, 0);
+    if (k < 0) { return 0 - 1; }
+    var r = 0;
+    if (_par_eq(fp, fl, "GaitController::set_speed") == 1 && k + 1 == _par_in_n) {
+        var v: f32 = _par_in(k);
+        shar_gait_controller_set_speed(&c, v);
+        _par_gctl32_state(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::update") == 1 && k + 1 == _par_in_n) {
+        var dt: f32 = _par_in(k);
+        shar_gait_controller_update(&c, dt);
+        _par_gctl32_state(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::is_transitioning") == 1 && k == _par_in_n) {
+        _par_got_i(shar_gait_controller_is_transitioning(&c));
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::speed") == 1 && k == _par_in_n) {
+        var s: f32 = shar_gait_controller_speed(&c);
+        _par_got_g(load32(&s));
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::current_gait") == 1 && k == _par_in_n) {
+        _par_gctl32_current(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController::session") == 1) {
+        if (_par_gctl32_session(&c, k) == _par_in_n) { r = 1; }
+    }
+    shar_gait_controller_drop(&c);
+    if (r == 0) { return 0 - 1; }
+    return r;
+}
+
+# Reads a raw controller state's tokens at k into c (its entries pushed in the row's order, unsorted; the speed,
+# progress, duration and both indices as given): the index after them, or -1.
+fn _par_gctl64_in(c: *Shar64GaitController, k): i64 {
+    var n = _par_in(k);
+    shar64_gait_controller_new(c, 0.0);
+    var a: *SharArray = _shar64_gait_controller_gaits_at(c);
+    var at = k + 1;
+    var i = 0;
+    while (i < n) {
+        var sp: f64 = _par_in(at);
+        var g: Shar64Gait;
+        var nx = _par_ga64_in(&g, at + 1);
+        if (nx < 0) {
+            shar64_gait_controller_drop(c);
+            return 0 - 1;
+        }
+        var rec: Shar64GaitEntry;
+        rec.max_speed = sp;
+        memcpy(_shar64_gait_entry_gait_at(&rec), &g, sizeof(Shar64Gait));
+        if (_shar_arr_push(a, &rec) != SHAR_ERR_NONE) {
+            shar64_gait_drop(&g);
+            shar64_gait_controller_drop(c);
+            return 0 - 1;
+        }
+        at = nx;
+        i = i + 1;
+    }
+    var s: f64 = _par_in(at);
+    var p: f64 = _par_in(at + 1);
+    var d: f64 = _par_in(at + 2);
+    c.current_speed = s;
+    c.transition_progress = p;
+    c.transition_duration = d;
+    c.previous_gait_index = _par_in(at + 3);
+    c.current_gait_index = _par_in(at + 4);
+    return at + 5;
+}
+
+# Appends a controller: its entry count, each entry's speed and gait, the speed, progress, duration, both indices.
+fn _par_gctl64_out(c: *Shar64GaitController) {
+    var n = shar64_gait_controller_gait_count(c);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var e: *Shar64GaitEntry = shar64_gait_controller_entry_at(c, i);
+        var sp: f64 = e.max_speed;
+        _par_got_f(sp);
+        _par_ga64_out(shar64_gait_entry_gait(e));
+        i = i + 1;
+    }
+    var s: f64 = c.current_speed;
+    var p: f64 = c.transition_progress;
+    var d: f64 = c.transition_duration;
+    _par_got_f(s);
+    _par_got_f(p);
+    _par_got_f(d);
+    _par_got_i(c.previous_gait_index);
+    _par_got_i(c.current_gait_index);
+    return 0;
+}
+
+# Appends a controller's state: speed, progress, both indices, whether a transition runs.
+fn _par_gctl64_state(c: *Shar64GaitController) {
+    var s: f64 = c.current_speed;
+    var p: f64 = c.transition_progress;
+    _par_got_f(s);
+    _par_got_f(p);
+    _par_got_i(c.previous_gait_index);
+    _par_got_i(c.current_gait_index);
+    _par_got_i(shar64_gait_controller_is_transitioning(c));
+    return 0;
+}
+
+# Appends the controller's current gait, or its error; the scratch gait is dropped after.
+fn _par_gctl64_current(c: *Shar64GaitController) {
+    var s: Shar64Gait;
+    var t, gp = shar64_gait_controller_current_gait(c, &s);
+    if (t == Err) { _par_got_err(gp); } else { _par_ga64_out(gp); }
+    shar64_gait_drop(&s);
+    return 0;
+}
+
+# Runs a session's script from input at (its op count, then five tokens an op) on c, appending what each op records.
+# The index after the script.
+fn _par_gctl64_session(c: *Shar64GaitController, at): i64 {
+    var nops = _par_in(at);
+    var j = 0;
+    while (j < nops) {
+        var b = at + 1 + 5 * j;
+        var kind = _par_in(b);
+        var x: f64 = _par_in(b + 1);
+        var y: f64 = _par_in(b + 2);
+        var steps = _par_in(b + 3);
+        var every = _par_in(b + 4);
+        if (kind == 0) {
+            shar64_gait_controller_set_speed(c, x);
+            _par_gctl64_state(c);
+        }
+        var i = 1;
+        while ((kind == 1 || kind == 2) && i <= steps) {
+            if (kind == 2) {
+                var cs: f64 = c.current_speed;
+                var ns: f64 = cs + x;
+                shar64_gait_controller_set_speed(c, ns);
+                shar64_gait_controller_update(c, y);
+            } else {
+                shar64_gait_controller_update(c, x);
+            }
+            if (i % every == 0 || i == steps) { _par_gctl64_state(c); }
+            i = i + 1;
+        }
+        if (kind == 3) { _par_gctl64_current(c); }
+        j = j + 1;
+    }
+    return at + 1 + 5 * nops;
+}
+
+# One f64-tier controller row (`GaitController64::…`): 1, -1 for an unusable row, 0 for another name.
+fn _par_ctl64(fp, fl): i64 {
+    var c: Shar64GaitController;
+    var made = 0;
+    if (_par_eq(fp, fl, "GaitController64::bipedal_default") == 1) {
+        var t1, e1 = shar64_gait_controller_bipedal_default(&c);
+        made = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::quadrupedal_default") == 1) {
+        var t2, e2 = shar64_gait_controller_quadrupedal_default(&c);
+        made = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::new") == 1) {
+        var dur: f64 = _par_in(0);
+        shar64_gait_controller_new(&c, dur);
+        var n = _par_in(1);
+        var at = 2;
+        var i = 0;
+        while (i < n && at >= 0) {
+            var sp: f64 = _par_in(at);
+            var g: Shar64Gait;
+            at = _par_ga64_in(&g, at + 1);
+            if (at >= 0) {
+                var t3, e3 = shar64_gait_controller_add(&c, sp, &g);
+                shar64_gait_drop(&g);
+            }
+            i = i + 1;
+        }
+        if (at != _par_in_n) {
+            shar64_gait_controller_drop(&c);
+            return 0 - 1;
+        }
+        made = 1;
+    }
+    if (made == 1) {
+        _par_gctl64_out(&c);
+        shar64_gait_controller_drop(&c);
+        return 1;
+    }
+    var known = 0;
+    if (_par_eq(fp, fl, "GaitController64::set_speed") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController64::update") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController64::speed") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController64::session") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController64::is_transitioning") == 1) { known = 1; }
+    if (_par_eq(fp, fl, "GaitController64::current_gait") == 1) { known = 1; }
+    if (known == 0) { return 0; }
+    var k = _par_gctl64_in(&c, 0);
+    if (k < 0) { return 0 - 1; }
+    var r = 0;
+    if (_par_eq(fp, fl, "GaitController64::set_speed") == 1 && k + 1 == _par_in_n) {
+        var v: f64 = _par_in(k);
+        shar64_gait_controller_set_speed(&c, v);
+        _par_gctl64_state(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::update") == 1 && k + 1 == _par_in_n) {
+        var dt: f64 = _par_in(k);
+        shar64_gait_controller_update(&c, dt);
+        _par_gctl64_state(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::is_transitioning") == 1 && k == _par_in_n) {
+        _par_got_i(shar64_gait_controller_is_transitioning(&c));
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::speed") == 1 && k == _par_in_n) {
+        var s: f64 = shar64_gait_controller_speed(&c);
+        _par_got_f(s);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::current_gait") == 1 && k == _par_in_n) {
+        _par_gctl64_current(&c);
+        r = 1;
+    }
+    if (_par_eq(fp, fl, "GaitController64::session") == 1) {
+        if (_par_gctl64_session(&c, k) == _par_in_n) { r = 1; }
+    }
+    shar64_gait_controller_drop(&c);
+    if (r == 0) { return 0 - 1; }
+    return r;
+}
+
 # The gait text row fp names (_par_gatext32's numbering), plus 100 for the f64 tier's; 0 for another row.
 fn _par_gatext_kind(fp, fl): i64 {
     if (_par_eq(fp, fl, "json::GaitCycle::to_json") == 1) { return 1; }
@@ -5229,6 +5675,8 @@ fn _par_gatext_kind(fp, fl): i64 {
     if (_par_eq(fp, fl, "json::Gait::from_json") == 1) { return 4; }
     if (_par_eq(fp, fl, "json::FootPlacement::to_json") == 1) { return 5; }
     if (_par_eq(fp, fl, "json::FootPlacement::from_json") == 1) { return 6; }
+    if (_par_eq(fp, fl, "json::GaitController::to_json") == 1) { return 7; }
+    if (_par_eq(fp, fl, "json::GaitController::from_json") == 1) { return 8; }
     if (_par_eq(fp, fl, "json::GaitPhase::to_json") == 1) { return 11; }
     if (_par_eq(fp, fl, "json::GaitPhase::from_json") == 1) { return 12; }
     if (_par_eq(fp, fl, "json::GaitType::to_json") == 1) { return 13; }
@@ -5238,15 +5686,19 @@ fn _par_gatext_kind(fp, fl): i64 {
     if (_par_eq(fp, fl, "Debug<FootPlacement>") == 1) { return 23; }
     if (_par_eq(fp, fl, "Debug<GaitPhase>") == 1) { return 24; }
     if (_par_eq(fp, fl, "Debug<GaitType>") == 1) { return 25; }
+    if (_par_eq(fp, fl, "Debug<GaitController>") == 1) { return 26; }
     if (_par_eq(fp, fl, "json::GaitCycle64::to_json") == 1) { return 101; }
     if (_par_eq(fp, fl, "json::GaitCycle64::from_json") == 1) { return 102; }
     if (_par_eq(fp, fl, "json::Gait64::to_json") == 1) { return 103; }
     if (_par_eq(fp, fl, "json::Gait64::from_json") == 1) { return 104; }
     if (_par_eq(fp, fl, "json::FootPlacement64::to_json") == 1) { return 105; }
     if (_par_eq(fp, fl, "json::FootPlacement64::from_json") == 1) { return 106; }
+    if (_par_eq(fp, fl, "json::GaitController64::to_json") == 1) { return 107; }
+    if (_par_eq(fp, fl, "json::GaitController64::from_json") == 1) { return 108; }
     if (_par_eq(fp, fl, "Debug<GaitCycle64>") == 1) { return 121; }
     if (_par_eq(fp, fl, "Debug<Gait64>") == 1) { return 122; }
     if (_par_eq(fp, fl, "Debug<FootPlacement64>") == 1) { return 123; }
+    if (_par_eq(fp, fl, "Debug<GaitController64>") == 1) { return 126; }
     return 0;
 }
 
@@ -5254,6 +5706,8 @@ fn _par_gatext_kind(fp, fl): i64 {
 fn _par_gait(fp, fl): i64 {
     var r = _par_ga32(fp, fl);
     if (r == 0) { r = _par_ga64(fp, fl); }
+    if (r == 0) { r = _par_ctl32(fp, fl); }
+    if (r == 0) { r = _par_ctl64(fp, fl); }
     return r;
 }
 

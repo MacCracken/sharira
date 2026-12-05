@@ -50,7 +50,23 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M4 part 2: fatigue (the two-regime update, endurance, the doc test) | done 2026-12-03 |
 | M4 part 3: bioenergetics on rasayan 2.0.1 (`[lib.bio]`) | done 2026-12-03: **M4 complete** |
 | M5 part 1: gait (the cycles, presets, limb phases, foot placements, the circular blend) | done 2026-12-04 |
+| M5 part 2: the gait controller (the stable sort, transitions, the current gait) | done 2026-12-04 |
 | M5–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M5 part 2, 2026-12-04** (`port-parity.md` §35):
+- **The controller:** `SharGaitController` and its `SharGaitEntry` records; `new` plus `add` per pair (a stable insertion
+  sort on `total_cmp`'s key, `src/mathx.cyr`'s new `_shar_total_key`: ADR 002 row 20, L3, L11), the two defaults from
+  generated literals (the idle gait's, the speeds, the duration), `set_speed`, `update`, `current_gait` into the
+  caller's scratch gait (row 12) with an index past the gaits refused (row 21), `is_transitioning`, `speed`, clone and
+  drop, JSON and Debug, both tiers.
+- **Rows:** 3,122 (gait 2,594, json 512, debug 16), all ok at 0 ulp (the corpus is 293,366): `new` over tied, ±0, ±NaN
+  and ±∞ speeds; single steps from raw states; 45 sessions per tier (the Rust tests' sequences, ramps up and down at 60
+  and 240 Hz, seven transition durations, drawn scripts) at every recorded frame. Fourteen mutations fail 1 to 688 rows
+  each, or the suite. gait.rs's 33 tests are all ported (194 of 244); `tests/gait.tcyr` 112 assertions per tier.
+  Surface parity 57 of 57 for gait.
+- **Benches:** `gait_controller_update` 7 ns in both tiers (Rust 0 ns: its update returns at the progress test once the transition is done, and inlines away).
+- **Gates:** every step exits 0 in 810 s (load average 2–3), one parity line (293,366 rows) on all four runs, the
+  static-data advisory five times on each, only from rasayan's suites; coverage 606 of 606.
 
 **M5 part 1, 2026-12-04** (`port-parity.md` §34):
 - **Gaits:** `src/gait_shared.cyr` (`GaitPhase`, `GaitType` and their text, shared) and `src/gait.cyr`: `SharGaitCycle`
@@ -596,9 +612,9 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 `cyrius test` runs 35 suites: 21 in `tests/` (the parity harness among them) and their 14 transformed twins in
 `tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
 five on every target since M5 part 1; at M4 part 3 the layout tests stayed under the line on PE). The parity harness
-replays 290,244 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
-test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 185 of 244 (242 unit and integration, 2 doc),
-with nothing due left unported but the gait controller's 9, listed for M5 part 2.
+replays 293,366 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
+test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 194 of 244 (242 unit and integration, 2 doc),
+with nothing due left unported.
 
 ## Dependencies
 
@@ -616,8 +632,6 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M5 part 2, the gait controller: `GaitController` (its gaits an owned array sorted by L11's stable insertion sort on
-`total_cmp`'s order, `bipedal_default` with its idle gait and `quadrupedal_default`, `set_speed`, `update`,
-`is_transitioning`, `speed`, and `current_gait` as a pointer to the gait or a blend into caller storage, ADR 002 row
-12), its JSON and Debug, speed-ramp trajectories (class T), the 9 controller tests and `gait_controller_update`. Then
-part 3, biomechanics.rs (GRF, CoT, ZMP, the transcribed hull and stability margin, D11).
+M5 part 3, biomechanics.rs: the center of mass, ground reaction force, cost of transport, ZMP, the support polygon
+(hisab 1.4's monotone-chain hull transcribed, non-finite contact points dropped first: D11, ADR 002 row 11), the
+stability and balance margins, their JSON and Debug, its 19 tests and 6 benches. M5 is then complete.

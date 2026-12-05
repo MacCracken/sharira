@@ -418,6 +418,10 @@ MODULE_DATA = {
     "gait": [("Gait", "human_walk"), ("Gait", "human_run"), ("Gait", "quadruped_walk"), ("Gait", "quadruped_trot"),
              ("Gait", "quadruped_canter"), ("Gait", "quadruped_gallop")],
 }
+# (module, type, constructor) built as `Self::new(vec![(speed, gait), …], duration)` from literals (fn_preset_data).
+MODULE_FN_DATA = {
+    "gait": [("GaitController", "bipedal_default"), ("GaitController", "quadrupedal_default")],
+}
 # Types whose field names a module's data file carries as a NUL-separated byte array (rasayan's name_blob), for a list
 # too long for one source line (lint's 120 columns): src/json.cyr's and src/debug.cyr's struct helpers take it.
 MODULE_FIELDS = {
@@ -425,7 +429,7 @@ MODULE_FIELDS = {
     "muscle": ["Muscle"],
     "fatigue": ["FatigueState"],
     "bioenergetics": ["MetabolicCoupling"],
-    "gait": ["GaitCycle", "Gait", "FootPlacement"],
+    "gait": ["GaitCycle", "Gait", "GaitController", "FootPlacement"],
 }
 # Field names of another crate's type a module's codecs write (MetabolicCoupling's `energy`, rasayan's BioenergyState):
 # the model's transcription (ry_energy.FIELDS), checked against the dependency's declaration in lib/ (`struct
@@ -559,6 +563,29 @@ def preset_data(module, ty, ctor):
     return out
 
 
+def fn_preset_data(module, ty, ctor):
+    """[(NAME_BASE, kind, value)] of a constructor that returns `Self::new(vec![(speed, gait), …], duration)`
+    (`GaitController::bipedal_default`): each local `let x = T { … };` literal under its name, as preset_data flattens
+    one; the vec's first elements as one array, `MAX_SPEEDS`; the last argument, `TRANSITION_DURATION`. The vec's second
+    elements (a local, or a preset's call) are code: the constructor names them in the same order."""
+    src = rs.module_src(module)
+    body = rs.fn_body(rs.block(src, rf"impl {ty} \{{"), ctor)
+    base = [upper_snake(ty), ctor.upper()]
+    out = []
+    for m in re.finditer(r"let (\w+) = ([A-Z]\w*) \{", body):
+        lit = m.group(2) + " " + rs.block(body[m.start():], rf"{m.group(2)} \{{")
+        for path, kind, val in flatten_value(src, [m.group(1)], lit):
+            out.append(("_".join(base + [x.upper() for x in path]), kind, val))
+    args = split_args(rs.block(body, r"Self::new\(")[1:-1])
+    pairs = [split_args(x.strip()[1:-1]) for x in
+             split_args(re.fullmatch(r"vec!\[(.*)\]", " ".join(args[0].split())).group(1))]
+    if not all(len(x) == 2 and FLOAT_LIT.fullmatch(x[0]) for x in pairs) or not FLOAT_LIT.fullmatch(args[1]):
+        raise SystemExit(f"gen: {ty}::{ctor}: no `Self::new(vec![(speed, gait), …], duration)` of literals")
+    out.append(("_".join(base + ["MAX_SPEEDS"]), "v", [x[0].replace("_", "") for x in pairs]))
+    out.append(("_".join(base + ["TRANSITION_DURATION"]), "f", args[1].replace("_", "")))
+    return out
+
+
 def module_data(module):
     """src/<module>_data.cyr: each listed constructor's literal data, both tiers (D4 names, D9 values)."""
     out = [f"# sharira — {module}.rs's preset literals", "#",
@@ -593,9 +620,11 @@ def module_data(module):
         out.append(f"const _SHAR_{upper_snake(ty)}_NFIELDS = {len(names)};")
         out.append("")
     said_vec = False
-    for ty, ctor in MODULE_DATA[module]:
+    ctors = [(ty, ctor, preset_data(module, ty, ctor)) for ty, ctor in MODULE_DATA[module]]
+    ctors += [(ty, ctor, fn_preset_data(module, ty, ctor)) for ty, ctor in MODULE_FN_DATA.get(module, [])]
+    for ty, ctor, items in ctors:
         out.append(f"# Rust: sharira::{module}::{ty}::{ctor}()")
-        for base, kind, val in preset_data(module, ty, ctor):
+        for base, kind, val in items:
             if kind == "f":
                 out.append(f"var SHAR_{base}: f32 = {f32_literal(f32(rs.decimal_to(val, 32)))};")
                 out.append(f"var SHAR64_{base}: f64 = {rs.positional_literal(rs.decimal_to(val, 64))};")
@@ -1607,6 +1636,7 @@ def json_rows():
     fatigue_json_rows(m, Rng(0x66616A73))  # "fajs"
     bioenergetics_json_rows(m, Rng(0x62696A73))  # "bijs"
     gait_json_rows(m, Rng(0x67616A73))  # "gajs"
+    gait_controller_json_rows(m, Rng(0x67636A73))  # "gcjs"
     return m
 
 
@@ -1804,6 +1834,7 @@ def debug_rows():
     fatigue_debug_rows(both, Rng(0x66616462))  # "fadb"
     bioenergetics_debug_rows(both, Rng(0x62696462))  # "bidb"
     gait_debug_rows(both, Rng(0x67616462))  # "gadb"
+    gait_controller_debug_rows(both, Rng(0x67636462))  # "gcdb"
     return m
 
 
@@ -5773,8 +5804,11 @@ def ga_preset(T, ctor):
     """`Gait::<ctor>()` at tier T, from its literal: the name, the types, the speed range and the cycle, each float the
     nearest at the tier's width of its text."""
     src = rs.module_src("gait")
-    vals = dict(ctor_literal(src, "Gait", ctor))
+    return ga_fields(T, src, dict(ctor_literal(src, "Gait", ctor)))
 
+
+def ga_fields(T, src, vals):
+    """A gait from its literal's fields ({field: value text}), each float the nearest at T's width of its text."""
     def num(text):
         return rs.eval_const(text, lambda n: None, T.width)
     name = re.fullmatch(r'"([^"]*)"\.into\(\)', vals["name"]).group(1).encode()
@@ -5940,6 +5974,7 @@ def gait_rows():
     ties and wraps. Class A."""
     m = g.Module("gait")
     rng = Rng(0x67616974)  # "gait"
+    gcrng = Rng(0x67637472)  # "gctr": its own stream, so part 1's rows stay as they were
     for T in TIERS:
         d = "" if T.width == 32 else "64"
         r = T.rnd
@@ -5999,6 +6034,7 @@ def gait_rows():
                 m.row(f"Gait{d}::shortest_arc", "A", [T.tok(r(a)), T.tok(r(b))], [T.tok(ga_arc(T, r(a), r(b)))])
         for x in phases + [r(rng.uniform(-10.0, 10.0)) for _ in range(30)] + [T.next_up(-T.sub), r(-1e-30)]:
             m.row(f"Gait{d}::wrap_unit", "A", [T.tok(r(x))], [T.tok(ga_wrap(T, r(x)))])
+    gait_controller_rows(m, gcrng)
     return m
 
 
@@ -6177,6 +6213,314 @@ def gait_debug_rows(both, rng):
         p = (U64_MAX, (NAN, -0.0, INF), (0.0, 1.0, 0.0), 3)
         both(f"Debug<FootPlacement{d}>", fp_tokens(T, p), fp_value(p, T.width))
 
+
+# ── the gait controller (M5 part 2): rust-old/src/gait.rs's GaitController, transcribed ──
+# A controller is [entries, current_speed, transition_progress, transition_duration, previous, current], entries a list
+# of (max_speed, gait). `new` sorts the entries with a stable sort keyed by `total_cmp` (Python's sorted is stable).
+
+GC_FIELDS = ["gaits", "current_speed", "transition_progress", "transition_duration", "previous_gait_index",
+             "current_gait_index"]
+GC_PRESETS = ["bipedal_default", "quadrupedal_default"]
+
+
+def total_key(T, x):
+    """`total_cmp`'s key: the bits as a signed integer, every bit but the sign flipped when the sign is set."""
+    if T.width == 32:
+        b = bits32(x)
+        return (b - (1 << 32)) ^ 0x7FFFFFFF if b >= 1 << 31 else b
+    b = bits(x)
+    return (b - (1 << 64)) ^ 0x7FFFFFFFFFFFFFFF if b >= 1 << 63 else b
+
+
+def gc_new(T, entries, duration):
+    """`GaitController::new` (gait.rs:376): sorted by `total_cmp` (stable), speed 0, progress 1, indices 0."""
+    return [sorted(entries, key=lambda e: total_key(T, e[0])), 0.0, 1.0, duration, 0, 0]
+
+
+def gc_preset(T, ctor):
+    """`GaitController::<ctor>()` at T from its text: each local `let x = Gait { … }` literal, the vec's (speed, gait)
+    pairs (a local, or a preset's call), the duration."""
+    src = rs.module_src("gait")
+    body = rs.fn_body(rs.block(src, r"impl GaitController \{"), ctor)
+    local = {}
+    for m in re.finditer(r"let (\w+) = Gait \{", body):
+        local[m.group(1)] = ga_fields(T, src, dict(rs.struct_fields(rs.block(body[m.start():], r"Gait \{"))))
+    args = split_args(rs.block(body, r"Self::new\(")[1:-1])
+    pairs = [split_args(x.strip()[1:-1]) for x in
+             split_args(re.fullmatch(r"vec!\[(.*)\]", " ".join(args[0].split())).group(1))]
+
+    def num(text):
+        return rs.eval_const(text, lambda n: None, T.width)
+    entries = [(num(sp), local[gx] if gx in local else ga_preset(T, re.fullmatch(r"Gait::(\w+)\(\)", gx).group(1)))
+               for sp, gx in pairs]
+    return gc_new(T, entries, num(args[1]))
+
+
+def gc_index(st, speed):
+    """The private `gait_index_for_speed` (gait.rs:484)."""
+    for i, (m, _) in enumerate(st[0]):
+        if speed <= m:
+            return i
+    return max(len(st[0]) - 1, 0)
+
+
+def gc_set_speed(T, st, speed):
+    """`set_speed` (gait.rs:428)."""
+    st[1] = speed
+    n = gc_index(st, speed)
+    if n != st[5]:
+        st[4], st[5] = st[5], n
+        st[2] = 0.0 if st[3] > 0.0 else 1.0
+
+
+def gc_update(T, st, dt):
+    """`update` (gait.rs:444): `(progress + dt / duration).min(1.0)`, or 1 for a duration not > 0."""
+    if dt != dt or dt <= 0.0 or st[2] >= 1.0:
+        return
+    st[2] = rmin(T.rnd(st[2] + T.rnd(gl._div(dt, st[3]))), 1.0) if st[3] > 0.0 else 1.0
+
+
+def gc_current(T, st):
+    """`current_gait` (gait.rs:457): the gait, or None where 1.2.0 indexes past the gaits (it panics; the port refuses
+    with InvalidGait)."""
+    es, p, prev, cur = st[0], st[2], st[4], st[5]
+    if not es:
+        return ga_preset(T, "human_walk")
+    if not 0 <= cur < len(es):
+        return None
+    if p >= 1.0 or prev == cur:
+        return es[cur][1]
+    if not 0 <= prev < len(es):
+        return None
+    return ga_blend(T, es[prev][1], es[cur][1], p)
+
+
+def gc_transitioning(st):
+    return 1 if st[2] < 1.0 and st[4] != st[5] else 0
+
+
+def gc_tokens(T, st):
+    """A controller as row tokens: the entry count, each entry's speed and gait, the speed, progress, duration and the
+    two indices (a usize as the harness's integer)."""
+    out = [g.v(len(st[0]))]
+    for sp, gt in st[0]:
+        out += [T.tok(sp)] + ga_tokens(T, gt)
+    return out + [T.tok(st[1]), T.tok(st[2]), T.tok(st[3]), g.i(ga_signed(st[4])), g.i(ga_signed(st[5]))]
+
+
+def gc_state(T, st):
+    return [T.tok(st[1]), T.tok(st[2]), g.i(ga_signed(st[4])), g.i(ga_signed(st[5])), g.i(gc_transitioning(st))]
+
+
+def gc_session(T, st, ops):
+    """Runs ops on a copy of st: (0, speed) sets the speed; (1, dt, steps, every) updates steps times; (2, dv, dt, steps,
+    every) ramps, each step setting current_speed + dv then updating by dt; (3,) reads the current gait. The state after
+    a set, after every every-th step and a run's last, and each gait read (or InvalidGait)."""
+    st = [list(st[0])] + st[1:]
+    out = []
+    for op in ops:
+        if op[0] == 0:
+            gc_set_speed(T, st, op[1])
+            out += gc_state(T, st)
+        elif op[0] == 1:
+            for k in range(1, op[2] + 1):
+                gc_update(T, st, op[1])
+                if k % op[3] == 0 or k == op[2]:
+                    out += gc_state(T, st)
+        elif op[0] == 2:
+            for k in range(1, op[3] + 1):
+                gc_set_speed(T, st, T.rnd(st[1] + op[1]))
+                gc_update(T, st, op[2])
+                if k % op[4] == 0 or k == op[3]:
+                    out += gc_state(T, st)
+        else:
+            gt = gc_current(T, st)
+            out += [g.err("InvalidGait")] if gt is None else ga_tokens(T, gt)
+    return out
+
+
+def gc_op_tokens(T, ops):
+    """A script as tokens: its op count, then five per op (kind, two floats, steps, every; unused ones 0)."""
+    out = [g.v(len(ops))]
+    for op in ops:
+        o = list(op) + [0] * (5 - len(op))
+        if o[0] == 0:
+            o = [0, o[1], 0.0, 0, 0]
+        elif o[0] == 1:
+            o = [1, o[1], 0.0, o[2], o[3]]
+        elif o[0] == 3:
+            o = [3, 0.0, 0.0, 0, 0]
+        out += [g.i(o[0]), T.tok(o[1]), T.tok(o[2]), g.i(o[3]), g.i(o[4])]
+    return out
+
+
+def gc_plain(T, name):
+    """A small named gait (one limb), to tell entries apart in the sort's rows."""
+    return (name.encode(), 0, 0.0, T.rnd(1.0), (0, T.rnd(1.0), T.rnd(0.5), T.rnd(1.0), [0.0]))
+
+
+def gc_draw(T, rng, nmax=4):
+    """A raw controller state: drawn entries (unsorted), speed, progress, duration and indices from pools with NaN,
+    ±0, ±∞, and indices past the entries."""
+    pool = [0.5, 2.0, 0.0, -0.0, 1.0, NAN, T.qnan_neg, INF, -INF, -1.0, 0.3, 1e-30, 15.0]
+
+    def pick():
+        return T.rnd(pool[rng.int(0, len(pool) - 1)] if rng.int(0, 1) else rng.uniform(0.0, 12.0))
+    n = rng.int(0, nmax)
+    es = [(pick(), ga_draw(T, rng, 3)) for _ in range(n)]
+    idx = [0, 1, 2, 3, n, n + 2, U64_MAX]
+    return [es, pick(), pick(), pick(), idx[rng.int(0, len(idx) - 1)] if n else 0, idx[rng.int(0, len(idx) - 1)]]
+
+
+def gait_controller_rows(m, rng):
+    """gait.rs's GaitController (M5 part 2), both tiers (`GaitController::…` / `GaitController64::…`): the two presets;
+    `new` over drawn lists with tied, ±0, ±NaN, ±∞ and negative speeds (the stable sort); set_speed, update,
+    is_transitioning, speed and current_gait from raw states (unsorted entries, NaN and non-positive progress and
+    durations, indices past the entries); and sessions: the Rust tests' sequences, speed ramps up and down at 60 and
+    240 Hz on both presets, transitions under durations 0, −1, NaN, ∞, 1e-30 and 10 s, and drawn scripts. Class A."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        presets = {c: gc_preset(T, c) for c in GC_PRESETS}
+        for c in GC_PRESETS:
+            m.row(f"GaitController{d}::{c}", "A", [], gc_tokens(T, presets[c]))
+        speeds = [1.0, 2.0, 2.0, 0.0, -0.0, NAN, T.qnan_neg, INF, -INF, -3.0, 0.5, 1e-30]
+        for k in range(40):
+            n = rng.int(0, 7)
+            es = [(r(speeds[rng.int(0, len(speeds) - 1)] if rng.int(0, 2) else rng.uniform(0.0, 5.0)),
+                   gc_plain(T, f"g{j}")) for j in range(n)]
+            dur = r([0.3, 0.0, -1.0, NAN, INF][k % 5])
+            ins = [T.tok(dur), g.v(n)]
+            for sp, gt in es:
+                ins += [T.tok(sp)] + ga_tokens(T, gt)
+            m.row(f"GaitController{d}::new", "A", ins, gc_tokens(T, gc_new(T, es, dur)))
+        states = [presets["bipedal_default"], presets["quadrupedal_default"]] + [gc_draw(T, rng) for _ in range(60)]
+        vals = [0.0, -0.0, 0.5, 1.0, 1.5, 3.0, 9.9, 10.0, 20.0, -1.0, NAN, T.qnan_neg, INF, -INF, 0.016, T.sub]
+        for st in states:
+            for v in vals[:8] if len(states) > 2 and st is not states[0] and st is not states[1] else vals:
+                v = r(v)
+                s2 = [list(st[0])] + st[1:]
+                gc_set_speed(T, s2, v)
+                m.row(f"GaitController{d}::set_speed", "A", gc_tokens(T, st) + [T.tok(v)], gc_state(T, s2))
+                s3 = [list(st[0])] + st[1:]
+                gc_update(T, s3, v)
+                m.row(f"GaitController{d}::update", "A", gc_tokens(T, st) + [T.tok(v)], gc_state(T, s3))
+            m.row(f"GaitController{d}::is_transitioning", "A", gc_tokens(T, st), [g.b(gc_transitioning(st))])
+            m.row(f"GaitController{d}::speed", "A", gc_tokens(T, st), [T.tok(st[1])])
+            gt = gc_current(T, st)
+            m.row(f"GaitController{d}::current_gait", "A", gc_tokens(T, st),
+                  [g.err("InvalidGait")] if gt is None else ga_tokens(T, gt))
+        bip, quad = presets["bipedal_default"], presets["quadrupedal_default"]
+        walk_run = gc_new(T, [(r(2.0), ga_preset(T, "human_walk")), (r(10.0), ga_preset(T, "human_run"))], 0.0)
+        sixty, two40 = r(1.0 / 60.0), r(1.0 / 240.0)
+        sessions = [
+            (bip, [(0, r(1.0)), (1, r(1.0), 1, 1), (3,)]),
+            (bip, [(0, r(5.0)), (1, r(1.0), 1, 1), (3,)]),
+            (bip, [(0, r(1.0)), (1, r(1.0), 1, 1), (3,), (0, r(5.0)), (3,), (1, r(0.15), 1, 1), (3,), (1, r(0.5), 1, 1),
+                   (3,)]),
+            (bip, [(0, r(5.0)), (1, r(0.1), 1, 1), (1, r(-1.0), 1, 1), (1, NAN, 1, 1), (3,)]),
+            (walk_run, [(0, r(1.0)), (0, r(5.0)), (1, r(0.016), 1, 1), (3,)]),
+            (bip, [(2, r(0.01), sixty, 1200, 20), (3,), (2, r(-0.01), sixty, 1300, 20), (3,)]),
+            (quad, [(2, r(0.02), two40, 800, 16), (3,), (2, r(-0.03), two40, 600, 16), (3,)]),
+            (quad, [(0, r(4.0)), (1, sixty, 9, 1), (3,), (0, r(12.0)), (3,), (1, sixty, 30, 3), (3,)]),
+        ]
+        for dur in [0.0, -1.0, NAN, INF, 1e-30, 10.0, -0.0]:
+            c2 = gc_new(T, [(sp, gt) for sp, gt in quad[0]], r(dur))
+            sessions.append((c2, [(0, r(3.0)), (3,), (1, sixty, 120, 30), (3,), (0, r(9.0)), (1, sixty, 700, 100), (3,)]))
+        for _ in range(30):
+            st = gc_draw(T, rng)
+            ops = []
+            for _ in range(rng.int(1, 6)):
+                kind = rng.int(0, 3)
+                if kind == 0:
+                    ops.append((0, r(vals[rng.int(0, len(vals) - 1)])))
+                elif kind == 1:
+                    ops.append((1, r([sixty, two40, 0.1, 1.0, -0.5, NAN][rng.int(0, 5)]), rng.int(1, 40), rng.int(1, 9)))
+                elif kind == 2:
+                    ops.append((2, r(rng.uniform(-0.5, 0.5)), sixty, rng.int(1, 60), rng.int(1, 9)))
+                else:
+                    ops.append((3,))
+            sessions.append((st, ops))
+        for st, ops in sessions:
+            m.row(f"GaitController{d}::session", "A", gc_tokens(T, st) + gc_op_tokens(T, ops), gc_session(T, st, ops))
+
+
+def gc_json(st, width):
+    f = rs.json_float
+    return ('{"gaits":[' + ",".join("[" + f(sp, width) + "," + ga_json(gt, width) + "]" for sp, gt in st[0])
+            + '],"current_speed":' + f(st[1], width) + ',"transition_progress":' + f(st[2], width)
+            + ',"transition_duration":' + f(st[3], width) + ',"previous_gait_index":' + str(st[4])
+            + ',"current_gait_index":' + str(st[5]) + "}")
+
+
+def json_node_gc(v, width):
+    """A GaitController from a node (serde derive's rules on its private fields), or None: each pair an array of a
+    number and a Gait, nothing sorted or checked."""
+    f = serde_struct(v, GC_FIELDS)
+    if f is None or not isinstance(f[0], list):
+        return None
+    es = []
+    for pr in f[0]:
+        if not isinstance(pr, list) or len(pr) != 2:
+            return None
+        sp, gt = json_node_float(pr[0], width), json_node_ga(pr[1], width)
+        if sp is None or gt is None:
+            return None
+        es.append((sp, gt))
+    nums = [json_node_float(x, width) for x in f[1:4]]
+    idx = [json_node_uint(x, U64_MAX) for x in f[4:6]]
+    if None in nums or None in idx:
+        return None
+    return [es] + nums + idx
+
+
+def gait_controller_json_rows(m, rng):
+    """GaitController's JSON in both tiers (`json::GaitController::…` / `json::GaitController64::…`): the writer, and
+    the reader on each text written, reordered, as a sequence, with an unknown member, a pair holding the walk, and
+    refused (a pair of one, of three around a valid speed and gait, a pair as an object, a negative, fractional or 2^64 index, a missing field, `gaits` null)."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        states = [gc_preset(T, c) for c in GC_PRESETS] + [gc_draw(T, rng, 2) for _ in range(14)]
+        for st in states:
+            text = gc_json(st, w)
+            m.row(f"json::GaitController{d}::to_json", "A", gc_tokens(T, st), [g.s(text)])
+            gs = text[len('{"gaits":'):text.index(',"current_speed"')]
+            rest = text[text.index('"current_speed"'):-1]
+            parts = rest.split(",")
+            docs = [text, "{" + rest + ',"gaits":' + gs + "}",
+                    "[" + gs + "," + ",".join(x.split(":", 1)[1] for x in parts) + "]",
+                    '{"x":[1,{"y":2}],"gaits":' + gs + "," + rest + "}",
+                    '{"gaits":[[0.5]],' + rest + "}", '{"gaits":[[0.5,1,2]],' + rest + "}",
+                    '{"gaits":[[0.5,' + ga_json(ga_preset(T, "human_walk"), w) + ',7]],' + rest + "}",
+                    '{"gaits":[[0.5,' + ga_json(ga_preset(T, "human_walk"), w) + ']],' + rest + "}",
+                    '{"gaits":[{"0":0.5}],' + rest + "}", '{"gaits":null,' + rest + "}",
+                    '{"gaits":' + gs + "," + ",".join(parts[:4]) + ',"current_gait_index":-1}',
+                    '{"gaits":' + gs + "," + ",".join(parts[:4]) + ',"current_gait_index":1.5}',
+                    '{"gaits":' + gs + "," + ",".join(parts[:4]) + ',"current_gait_index":18446744073709551615}',
+                    '{"gaits":' + gs + "," + ",".join(parts[:4]) + ',"current_gait_index":18446744073709551616}',
+                    '{"gaits":' + gs + "," + ",".join(parts[:4]) + "}"]
+            for doc in docs:
+                rr = json_read_node(doc.encode(), json_node_gc, w)
+                m.row(f"json::GaitController{d}::from_json", "A", [g.sb(doc.encode())],
+                      [g.err("Deserialize")] if rr is None else gc_tokens(T, rr))
+
+
+def gc_value(st, width):
+    kind = "f32" if width == 32 else "f64"
+    return ("struct", "GaitController", [
+        ("gaits", ("list", [("tuple", "", [(kind, sp), ga_value(gt, width)]) for sp, gt in st[0]])),
+        ("current_speed", (kind, st[1])), ("transition_progress", (kind, st[2])),
+        ("transition_duration", (kind, st[3])), ("previous_gait_index", ("int", st[4])),
+        ("current_gait_index", ("int", st[5]))])
+
+
+def gait_controller_debug_rows(both, rng):
+    """GaitController's derived Debug in both tiers: the presets and drawn states, the pairs as tuples."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        for st in [gc_preset(T, c) for c in GC_PRESETS] + [gc_draw(T, rng, 2) for _ in range(6)]:
+            both(f"Debug<GaitController{d}>", gc_tokens(T, st), gc_value(st, T.width))
 
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
