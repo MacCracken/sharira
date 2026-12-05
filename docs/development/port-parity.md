@@ -2833,3 +2833,27 @@ recorded with (2.44), and a host with another one is not compared, since its mis
 current, class F's record reproduced, the example identical on three targets, one parity line (321,910 rows) on all four
 runs with the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of 774.
 Part 3 is the release.
+
+## 42. M7 part 3: the release, and M7 complete (2026-12-05)
+
+**Docs.** The README, `docs/guides/getting-started.md` and `SECURITY.md` are rewritten for the Cyrius library, and two
+are new: `docs/guides/migration-2.0.md` (what changes from 1.x) and `docs/architecture/overview.md`. Every function and
+constant they name was checked against `src/`, and the README's quick start, wrapped in a `main` against
+`dist/sharira.cyr`, builds warning-free and prints 9.0 kg, 4,000 N, 1,272 N while shortening and a 1.4 m/s walk, as the
+example's models give.
+
+**The 2.0.0 benchmark record.** Every bench of both tiers, three times on one core of a quiet machine (load average
+1.0–1.3; one process busy on another core), `fk_biped_20` at 4.06–4.09 µs throughout. Each figure in
+`docs/benchmarks-rust-v-cyrius.md` is now the minimum of those three: across the 35 twins the f32 tier takes a median
+10.4× Rust's time, from level (`zero_moment_point`, 14 ns against 14) to 33× (`world_center_of_mass_100`, 2,646 ns
+against 80). Biomechanics and the bridges read within 4 % of the figures their parts recorded quiet, and soorat 5 %
+faster.
+
+**Version.** `VERSION` is 2.0.0 and the bundles say so; the CHANGELOG's `[2.0.0] - 2026-12-05` section, opening with its
+Breaking entry, is the release body `.github/workflows/release.yml` extracts, and that workflow checks `VERSION` against
+the tag.
+
+**The gates:** every step exits 0 in 1,197 s on the first run: the corpus current, class F's record reproduced, the
+bundles current at 2.0.0, the example identical on three targets, one parity line (321,910 rows) on all four runs with
+the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of 774. M7 is
+complete: 2.0.0, the f32 tier, is ready to tag. M8 (2.1.0) ships the f64 tier.

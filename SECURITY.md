@@ -23,39 +23,48 @@ responsibly through **GitHub Security Advisories**:
 
 ## Scope
 
-This policy covers the `sharira` crate and its published API. Vulnerabilities
-in dependencies should be reported to the respective upstream projects (and
-flagged here if they affect sharira users).
+This policy covers the `sharira` Cyrius library (2.x) and its published API, the bundles `dist/sharira.cyr` and
+`dist/sharira-bio.cyr`. Vulnerabilities in dependencies (the Cyrius stdlib, rasayan) should be reported to the
+respective upstream projects (and flagged here if they affect sharira users).
 
 ## Supported Versions
 
 | Version | Supported |
 |---------|-----------|
-| 1.2.x | Yes |
+| 2.0.x (Cyrius) | Yes |
+| 1.2.x (Rust, crates.io) | Frozen: the functional spec of the port, never re-released |
 | < 1.2 | No |
 
 ## Design Principles
 
-- **Zero unsafe** — no `unsafe` blocks anywhere in the codebase
-- **No unwrap/panic** — all error paths return `Result` or safe defaults
-- **No I/O** — pure computation library, no network or filesystem access
-- **Minimal dependencies** — hisab (math; only its `transforms`, `geo`, `num` modules), serde, thiserror, tracing; optional tracing-subscriber (`logging`) and rasayan (`bioenergetics`)
-- **Supply chain** — `cargo audit` and `cargo deny` in CI on every push; the license allowlist contains only licenses present in the graph
+- **No aborts** — library code never panics, exits or uses an aborting operator (`+?`, `vec_push`, `assert_fatal`);
+  every failure is a `Result` value with a `SHAR_ERR_*` code
+- **Bounded memory** — owned structures grow from the freelist and refuse (`SHAR_ERR_OUT_OF_MEMORY`) rather than abort;
+  text writers fill a caller's buffer and never write past it; the JSON reader's tree is capped at 128 times its text
+- **No I/O** — pure computation; the only input outside the arguments is the `SHARIRA_LOG` variable, and the only
+  output is log events (to stderr, at the level it sets)
+- **Minimal dependencies** — the Cyrius stdlib, and optionally rasayan 2.0.1 (`[lib.bio]`); vendored code (the
+  correctly rounded primitives, the float printer, the string escape table) is checked against its source tag in
+  every gate run
+- **Supply chain** — `cyrius deps --locked` and `cyrius audit` in every gate run and in CI
 
 ## Untrusted Input
 
-Every public type derives `Deserialize`, so structures can arrive from
-untrusted data. Known hazards and their mitigations:
+Every public type has a JSON reader, so structures can arrive from untrusted data. Known hazards and their
+mitigations:
 
 | Area | Hazard | Mitigation |
 |------|--------|------------|
-| `skeleton` | Parent cycles, missing / duplicate / out-of-order bones, NaN or negative lengths and masses | `Skeleton::validate()` rejects them; `chain_to_root` and `IKChain::from_skeleton` stop after visiting every bone, so a cycle cannot loop forever |
-| `joint` | Inverted (`min > max`) or NaN axis limits — `f32::clamp` panics on these | `AxisLimit::clamp` orders the bounds and treats a NaN bound as unbounded; never panics |
-| `ik` | Short `joints` vectors, chains that are not parent → child, non-finite targets | Bounds-checked access; such chains and targets return `None` |
+| JSON readers | Malformed, deep or huge documents; strings that are not UTF-8; integers out of range | serde's rules, refused with `SHAR_ERR_DESERIALIZE`; nesting past 128 levels refused; the tree capped at 128 times the text; every reader fuzzed (`tests/sharira.fcyr`, 50,000 inputs a run) |
+| `skeleton` | Parent cycles, missing / duplicate / out-of-order bones, NaN or negative lengths and masses | `shar_skeleton_validate` refuses them; `chain_to_root` and `shar_ik_chain_from_skeleton` stop after visiting every bone, so a cycle cannot loop forever; skeleton building from arbitrary bone tables is fuzzed |
+| `joint` | Inverted (`min > max`) or NaN axis limits | `AxisLimit`'s clamp orders the bounds and treats a NaN bound as unbounded |
+| `ik` | Chains that are not parent → child, malformed or cyclic chains, non-finite targets | `Ok(0)`, no pose; the solvers give their scratch back on every path |
 | `muscle`, `fatigue`, `gait`, `bioenergetics` | NaN / negative timesteps and activations poisoning state | NaN treated as 0 or ignored; non-positive timesteps are no-ops; pools and activations stay in [0, 1] |
 | `muscle` | Exponential tendon force overflowing to infinity | Linear region above 3.3% strain keeps the force finite |
-| `kinematics` | Very large sparse `BoneId`s | Lookup table bounded by the `u16` ID space (≤ 65 536 entries) |
-| `logging` | Double initialization when the host already installed a subscriber | `init()` never panics; `try_init()` reports it |
+| `kinematics` | Very large sparse bone IDs | IDs saturate into the u16 space; the lookup table is bounded by it (≤ 65,536 entries) |
+| `biomechanics` | NaN or infinite contact points (1.2.0's hull may panic on them) | dropped before the hull |
+| `soorat` | Enum values no Rust type can hold | refused by the builders; the target left as it was |
+| `logging` | Double initialization; a `SHARIRA_LOG` value that is malformed or not UTF-8 | `shar_log_try_init` reports it and `shar_log_init` ignores it; a refused value applies `warn` with one warning |
 
 ## Disclosure
 

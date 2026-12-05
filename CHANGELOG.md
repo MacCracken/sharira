@@ -6,10 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
-[`docs/development/sharira-port-plan.md`](docs/development/sharira-port-plan.md); decisions in `docs/adr/`.
+## [2.0.0] - 2026-12-05
+
+sharira in Cyrius: the port of the Rust crate 1.2.0, its f32 tier (2.1.0 adds the f64 tier, `shar64_*`). Plan of
+record: [`docs/development/sharira-port-plan.md`](docs/development/sharira-port-plan.md); decisions in `docs/adr/`.
+
+### Breaking
+- **A Cyrius library.** sharira 2.0.0 is the Rust crate 1.2.0 ported to Cyrius: the same modules, functions,
+  formulas and JSON, with every result correctly rounded and the same bits on every target. The API takes Cyrius's
+  forms: an f32 result comes back as its bits in an i64 (bind it to a typed `f32`); names carry `shar_` / `Shar` /
+  `SHAR_`; methods take their receiver by pointer and write results through out pointers; owned structures are built
+  into the caller's storage and released with `_drop`; errors are `Result` values with `SHAR_ERR_*` codes; `Option`
+  returns are a 1 / 0 flag. [`docs/guides/migration-2.0.md`](docs/guides/migration-2.0.md) is the migration guide,
+  and ADR 002 lists every difference. The Cargo features become bundles: `dist/sharira.cyr` (`soorat-compat` and
+  `logging` included) and `dist/sharira-bio.cyr` (`bioenergetics`, on rasayan 2.0.1). Rust users stay on crates.io
+  1.2.x, which is frozen.
 
 ### Changed
+- **Version** (M7 part 3): `VERSION` is 2.0.0.
+- **Benchmarks** (M7 part 3): every figure in `docs/benchmarks-rust-v-cyrius.md` taken again together on a quiet
+  machine: across the 35 twins the f32 tier takes a median 10.4× Rust's time, from level (`zero_moment_point`) to 33×
+  (`world_center_of_mass_100`).
 - **Language**: sharira is being ported from Rust to Cyrius 6.7.18. The Rust crate 1.2.0 moved to `rust-old/` as the
   functional spec, read as text only (ADR 001). Rust users stay on crates.io 1.2.x.
 - **Build**: `cyrius.cyml` replaces `Cargo.toml` (`version = "${file:VERSION}"`, `dce = true`, rasayan 2.0.1 as the
@@ -121,6 +138,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **Documentation** (M7 part 3): the README, `docs/guides/getting-started.md` (the common tasks in Cyrius) and
+  `SECURITY.md` rewritten for the Cyrius library; `docs/guides/migration-2.0.md`, the move from 1.x;
+  `docs/architecture/overview.md`, the module map, bundles, memory model, numbers and verification.
 - **The class F (1) report** (M7 part 2), in ADR 005: 2.0.0's f32 tier against Rust 1.2.0's own x86_64 bits, row by
   row over the corpus (`scripts/oracle/class_f.py`). Of 202,495 rows of 1.2.0's, 199,346 (98.45 %) are the same bits;
   the rest differ only where glibc misrounds a transcendental by 1 ulp or glam's SSE2 order rounds differently, and

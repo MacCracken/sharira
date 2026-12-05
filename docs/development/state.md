@@ -5,8 +5,8 @@
 
 ## Version
 
-**1.2.0** in `VERSION`, which stays at 1.2.0 until the port's release milestone (M7) sets 2.0.0. The Rust crate 1.2.0
-(tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec for the port.
+**2.0.0** in `VERSION` (M7 part 3, 2026-12-05): the Cyrius port's f32 tier. The Rust crate 1.2.0 (tag `1.2.0`,
+`9543df3`) is the last Rust release, and the functional spec for the port.
 
 ## Port progress
 
@@ -57,7 +57,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M6 part 2b: soorat's JSON and Debug | done 2026-12-05: **M6 complete** |
 | M7 part 1: the example and the skeleton fuzz | done 2026-12-05 |
 | M7 part 2: the class F (1) report | done 2026-12-05 |
-| M7 part 3 (the release docs, 2.0.0), M8 (2.1.0, f64 tier) | — |
+| M7 part 3: the release docs, the benchmark record, 2.0.0 | done 2026-12-05: **M7 complete** |
+| M8 (2.1.0, f64 tier) | — |
+
+**M7 part 3, 2026-12-05** (`port-parity.md` §42), **M7 complete: 2.0.0**:
+- **Docs:** the README, `docs/guides/getting-started.md` and `SECURITY.md` rewritten for the Cyrius library;
+  `docs/guides/migration-2.0.md` (from 1.x: the f32-as-bits rule, the names, out pointers and `_drop`, `Result`
+  codes, the bundles, ADR 002's differences, the numbers); `docs/architecture/overview.md`. The README's quick start
+  builds warning-free against `dist/sharira.cyr` and runs.
+- **Benchmarks:** every figure taken again together, quiet (`fk_biped_20` at 4.06–4.09 µs): a median 10.4× Rust's
+  time across the 35 twins, from level (`zero_moment_point`) to 33× (`world_center_of_mass_100`).
+- **Version:** `VERSION` 2.0.0, the bundles regenerated; the CHANGELOG's 2.0.0 section, with its Breaking entry,
+  is what the release workflow publishes.
+- **Gates:** every step exits 0 in 1,197 s on the first run: the corpus current, class F's record reproduced, the
+  bundles current at 2.0.0, the example identical on three targets, one parity line (321,910 rows) on all four runs with
+  the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of 774.
 
 **M7 part 2, 2026-12-05** (ADR 005, `port-parity.md` §41):
 - **Class F (1):** `scripts/oracle/class_f.py` reruns gen.py's row builders with glibc's transcendentals and glam's
@@ -739,7 +753,6 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M7 part 3, the release:
-`docs/guides/migration-2.0.md` (ADR 002's rows, the bits-in-an-`i64` returns, D4's names, the bundles); README, usage
-guide and architecture overview rewritten for Cyrius; the benchmark record's 35 twins taken again together on a quiet
-machine; then `VERSION` 2.0.0.
+M8, release 2.1.0 (the f64 tier): `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` from the generated `src/f64/`; the f64
+corpus already passes at 0 ulp on three targets, so the work is the bundles, both tiers linked together, the class F
+(2) report (f64 against f32, every flip listed, with P6's table) and `docs/guides/precision.md`.

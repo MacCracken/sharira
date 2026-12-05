@@ -12,45 +12,52 @@ minutes apart), so a figure is the minimum of three runs, the full-clock one, an
 both forms in one run, alternating, eight passes. Probe P9 (`port-parity.md` §6) measured the primitives and the FK
 and IK skeletons before their modules existed.
 
+**The 2.0.0 record (M7 part 3, 2026-12-05).** Every figure in this file's tables was taken again together for the
+release: the whole suite, both tiers, three times on one core of a quiet machine (load average 1.0–1.3, one process
+busy on another core), `fk_biped_20` at 4.06–4.09 µs throughout; each figure is the minimum of the three. Across the
+35 twins the f32 tier takes a median 10.4× Rust's time, from level (`zero_moment_point`, 14 ns) to 33× (the 100-bone
+world center of mass), as each module's notes below explain. The notes keep the figures of the part that measured
+them first.
+
 ## The 35 Rust benches
 
 | Benchmark | Rust 1.2.0 (ns) | Cyrius f32 tier | Cyrius f64 tier | Module (milestone) |
 |---|---|---|---|---|
-| skeleton_total_mass_100 | 45 | 488 | 493 | skeleton (M2a) |
-| skeleton_find_bone_100 | 28 | 782 | 787 | skeleton (M2a) |
-| skeleton_chain_to_root_100 | 372 | 1,497 | 1,514 | skeleton (M2a) |
-| skeleton_children_100 | 66 | 460 | 462 | skeleton (M2a) |
-| skeleton_get_bone_100 | 0 | 12 | 12 | skeleton (M2a) |
-| skeleton_validate_100 | 513 | 6,249 | 6,338 | skeleton (M2a) |
-| skeleton_bone_direction_100 | 55 | 627 | 626 | skeleton (M2a) |
-| muscle_current_force | 8 | 134 | 101 | muscle (M4) |
-| muscle_force_at_with_velocity | 6 | 131 | 98 | muscle (M4) |
-| muscle_activation_update | 12 | 22 | 23 | muscle (M4) |
-| center_of_mass_100 | 138 | 1,831 | 1,829 | biomechanics (M5) |
-| ground_reaction_force | 1 | 13 | 15 | biomechanics (M5) |
-| support_polygon_4 | 45 | 604 | 842 | biomechanics (M5) |
+| skeleton_total_mass_100 | 45 | 443 | 447 | skeleton (M2a) |
+| skeleton_find_bone_100 | 28 | 708 | 706 | skeleton (M2a) |
+| skeleton_chain_to_root_100 | 372 | 1,359 | 1,360 | skeleton (M2a) |
+| skeleton_children_100 | 66 | 417 | 417 | skeleton (M2a) |
+| skeleton_get_bone_100 | 0 | 11 | 11 | skeleton (M2a) |
+| skeleton_validate_100 | 513 | 5,439 | 5,598 | skeleton (M2a) |
+| skeleton_bone_direction_100 | 55 | 563 | 564 | skeleton (M2a) |
+| muscle_current_force | 8 | 122 | 90 | muscle (M4) |
+| muscle_force_at_with_velocity | 6 | 121 | 88 | muscle (M4) |
+| muscle_activation_update | 12 | 21 | 21 | muscle (M4) |
+| center_of_mass_100 | 138 | 1,842 | 1,837 | biomechanics (M5) |
+| ground_reaction_force | 1 | 13 | 14 | biomechanics (M5) |
+| support_polygon_4 | 45 | 611 | 843 | biomechanics (M5) |
 | zero_moment_point | 14 | 14 | 17 | biomechanics (M5) |
-| stability_margin | 14 | 239 | 233 | biomechanics (M5) |
+| stability_margin | 14 | 239 | 237 | biomechanics (M5) |
 | balance_margin_1d | 1 | 9 | 9 | biomechanics (M5) |
-| gait_limb_phase | 4 | 43 | 46 | gait (M5) |
-| gait_speed | 0 | 9 | 10 | gait (M5) |
-| gait_blend | 61 | 395 | 435 | gait (M5) |
-| gait_controller_update | 0 | 7 | 7 | gait (M5) |
-| foot_placements_4_limbs | 48 | 586 | 674 | gait (M5) |
-| fk_biped_20 | 317 | 4,247 | 4,299 | kinematics (M2c) |
-| fk_chain_100 | 1,431 | 20,905 | 21,133 | kinematics (M2c) |
-| pose_blend_20 | 422 | 10,590 | 12,517 | pose (M2a) |
-| body_update_20 | 354 | 4,900 | 4,960 | body (M2c) |
-| world_center_of_mass_100 | 80 | 2,813 | 2,948 | kinematics (M2c) |
-| ik_two_bone | 444 | 4,860 | 4,790 | ik (M3) |
-| ik_fabrik_5_bone | 945 | 8,878 | 9,033 | ik (M3) |
-| ik_fabrik_5_bone_oriented | 1,100 | 11,674 | 11,421 | ik (M3) |
-| fatigue_update | 29 | 141 | 148 | fatigue (M4) |
-| fatigue_time_to_exhaustion | 8 | 126 | 109 | fatigue (M4) |
-| allometric_skeleton_biped_70kg | 804 | 8,266 | 10,575 | allometry (M2b) |
-| apply_morphology_20 | 764 | 11,010 | 14,877 | morphology (M2b) |
-| soorat_skeleton_viz_20 | 840 | 7,794 | 8,534 | soorat (M6) |
-| soorat_muscle_overlay_19 | 671 | 4,688 | 5,774 | soorat (M6) |
+| gait_limb_phase | 4 | 39 | 39 | gait (M5) |
+| gait_speed | 0 | 8 | 9 | gait (M5) |
+| gait_blend | 61 | 379 | 415 | gait (M5) |
+| gait_controller_update | 0 | 6 | 6 | gait (M5) |
+| foot_placements_4_limbs | 48 | 551 | 622 | gait (M5) |
+| fk_biped_20 | 317 | 4,061 | 4,026 | kinematics (M2c) |
+| fk_chain_100 | 1,431 | 19,895 | 19,684 | kinematics (M2c) |
+| pose_blend_20 | 422 | 9,347 | 11,072 | pose (M2a) |
+| body_update_20 | 354 | 4,615 | 4,579 | body (M2c) |
+| world_center_of_mass_100 | 80 | 2,646 | 2,745 | kinematics (M2c) |
+| ik_two_bone | 444 | 4,443 | 4,405 | ik (M3) |
+| ik_fabrik_5_bone | 945 | 8,107 | 8,228 | ik (M3) |
+| ik_fabrik_5_bone_oriented | 1,100 | 10,600 | 10,344 | ik (M3) |
+| fatigue_update | 29 | 135 | 140 | fatigue (M4) |
+| fatigue_time_to_exhaustion | 8 | 119 | 104 | fatigue (M4) |
+| allometric_skeleton_biped_70kg | 804 | 7,622 | 9,667 | allometry (M2b) |
+| apply_morphology_20 | 764 | 9,732 | 13,173 | morphology (M2b) |
+| soorat_skeleton_viz_20 | 840 | 7,442 | 8,097 | soorat (M6) |
+| soorat_muscle_overlay_19 | 671 | 4,442 | 5,494 | soorat (M6) |
 
 **The skeleton (M2a part 1a, 2026-12-03).** `tests/skeleton.bcyr` and its transformed twin build `build_skeleton(100)`
 as 1.2.0's benches do (a root, then `bone_1` … `bone_99`, each the child of the one before) and time the same calls;
@@ -174,9 +181,9 @@ allometry's predictors are (about 130 ns each).
 
 | Benchmark | f32 tier (ns) | f64 tier (ns) |
 |---|---|---|
-| bridge_body_surface_area | 264 | 263 |
-| bridge_skin_radiation_loss | 26 | 26 |
-| bridge_bone_to_box_inertia | 36 | 36 |
+| bridge_body_surface_area | 267 | 273 |
+| bridge_skin_radiation_loss | 27 | 27 |
+| bridge_bone_to_box_inertia | 37 | 37 |
 
 ## Cyrius only: the bioenergetics coupling (M4)
 
@@ -189,8 +196,8 @@ the energy left, the two multipliers), with no transcendental at this step size.
 
 | Benchmark | f32 tier (ns) | f64 tier (ns) |
 |---|---|---|
-| metabolic_coupling_tick | 179 | 180 |
-| metabolic_coupling_tick_fatigue | 328 | 335 |
+| metabolic_coupling_tick | 174 | 178 |
+| metabolic_coupling_tick_fatigue | 314 | 340 |
 
 ## Cyrius only: the allometric predictors (M2b)
 
@@ -200,7 +207,7 @@ rounded binary64 pow and a product, an f64 island in both tiers, so the tiers ru
 
 | Benchmark | f32 tier (ns) | f64 tier (ns) |
 |---|---|---|
-| allometry_predict_8 | 1,200 | 1,198 |
+| allometry_predict_8 | 1,104 | 1,098 |
 
 ## Cyrius only: the vector layer (M1b)
 
@@ -210,26 +217,26 @@ the loop, each the minimum of three runs:
 
 | Operation | f32 tier | f64 tier | Above the floor (f32) |
 |---|---|---|---|
-| the Vec3 loop's floor: two records' addresses and loads | 11 | 12 | — |
-| `Vec3::add` | 18 | 18 | 7 |
-| `Vec3::dot` | 18 | 17 | 7 |
-| `Vec3::cross` | 23 | 23 | 12 |
-| `Vec3::length` | 23 | 20 | 12 |
-| `Vec3::normalize` | 34 | 29 | 23 |
-| `Vec3::try_normalize` | 40 | 41 | 29 |
-| `Vec3::normalize_or_zero` | 41 | 42 | 30 |
-| the Quat and Mat4 loop's floor: six records' addresses and three loads | 31 | 31 | — |
-| `Quat * Quat` | 57 | 57 | 26 |
-| `Quat * Vec3` (`rotate`) | 66 | 68 | 35 |
-| `Quat::from_axis_angle` (one `sin_cos`) | 229 | 175 | 198 |
-| `Quat::from_euler` (three `sin_cos`) | 643 | 481 | 612 |
-| `Quat::to_euler` (three `atan2`) | 583 | 488 | 552 |
-| `Quat::slerp` (`acos_approx`, three `sin`) | 529 | 557 | 498 |
-| `Quat::from_mat3` | 62 | 57 | 31 |
-| `Mat3::from_quat` | 57 | 55 | 26 |
-| `Mat4::from_rotation_translation` | 63 | 61 | 32 |
-| `Mat4 * Mat4` | 144 | 141 | 113 |
-| `Mat4::transform_point3` | 50 | 50 | 19 |
+| the Vec3 loop's floor: two records' addresses and loads | 9 | 9 | — |
+| `Vec3::add` | 14 | 14 | 5 |
+| `Vec3::dot` | 14 | 14 | 5 |
+| `Vec3::cross` | 18 | 18 | 9 |
+| `Vec3::length` | 17 | 16 | 8 |
+| `Vec3::normalize` | 26 | 24 | 17 |
+| `Vec3::try_normalize` | 30 | 33 | 21 |
+| `Vec3::normalize_or_zero` | 31 | 33 | 22 |
+| the Quat and Mat4 loop's floor: six records' addresses and three loads | 23 | 24 | — |
+| `Quat * Quat` | 44 | 44 | 21 |
+| `Quat * Vec3` (`rotate`) | 52 | 52 | 29 |
+| `Quat::from_axis_angle` (one `sin_cos`) | 181 | 136 | 158 |
+| `Quat::from_euler` (three `sin_cos`) | 508 | 376 | 485 |
+| `Quat::to_euler` (three `atan2`) | 462 | 386 | 439 |
+| `Quat::slerp` (`acos_approx`, three `sin`) | 413 | 440 | 390 |
+| `Quat::from_mat3` | 49 | 46 | 26 |
+| `Mat3::from_quat` | 44 | 45 | 21 |
+| `Mat4::from_rotation_translation` | 49 | 49 | 26 |
+| `Mat4 * Mat4` | 118 | 116 | 95 |
+| `Mat4::transform_point3` | 40 | 39 | 17 |
 
 The transcendental operations cost what their correctly rounded primitives cost (P9: 72–162 ns each at binary32,
 45–141 at binary64); binary32 pays for the midpoint test on top of the binary64 value. The f64 tier's `slerp` takes

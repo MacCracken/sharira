@@ -4,8 +4,9 @@
 
 ## Now: the Cyrius port
 
-sharira is moving from Rust to Cyrius. Rust 1.2.0 is the last Rust release and the functional spec, frozen in
-`rust-old/`. The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), its decisions are in
+sharira has moved from Rust to Cyrius: **2.0.0** (M7, 2026-12-05) is the f32 tier, 1.2.0's types with every result
+correctly rounded, and **2.1.0** (M8) adds the f64 tier. Rust 1.2.0 is the last Rust release and the functional spec,
+frozen in `rust-old/`. The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), its decisions are in
 [ADR 001](../adr/001-cyrius-port-rust-spec-accuracy-reference.md), and progress is in [`state.md`](state.md).
 
 | Milestone | Scope | Release |
@@ -55,15 +56,15 @@ Sharira does NOT own:
 ## The 1.2.0 backlog, mapped to the port (port plan D11)
 
 **In 2.0.0** (API and spec-defect fixes; ADR 002 rows 11–12):
-- [ ] **gait**: `GaitController::current_gait` without cloning — it returns a pointer, or blends into caller storage
-  while transitioning
-- [ ] **biomechanics**: `support_polygon` drops non-finite contact points before the hull (Rust's sort is unspecified
-  on them, and may panic)
+- [x] **gait**: `GaitController::current_gait` without cloning — it returns a pointer, or blends into caller storage
+  while transitioning (M5 part 2)
+- [x] **biomechanics**: `support_polygon` drops non-finite contact points before the hull (Rust's sort is unspecified
+  on them, and may panic) (M5 part 3)
 
 **Met by the port's design:**
 - [x] Watch hisab's `transforms` / `num` features — retired: the port has no hisab dependency (D16)
-- [ ] Bit-identical results on every platform: correctly rounded primitives and glam's scalar operation order in both
-  tiers (ADR 001), checked on three targets
+- [x] Bit-identical results on every platform: correctly rounded primitives and glam's scalar operation order in both
+  tiers (ADR 001), checked on three targets (the 321,910-row corpus at 0 ulp on x86_64 ELF, PE and aarch64)
 
 **In 2.2** (model changes, after the f64 tier; no new physics in 2.0 or 2.1):
 - [ ] Hinge-aware IK: bend about a hinge joint's axis instead of the pole plane, so hinge limits clamp meaningfully

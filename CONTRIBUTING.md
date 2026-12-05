@@ -2,8 +2,8 @@
 
 Thank you for your interest in contributing to Sharira.
 
-sharira is being ported from Rust to Cyrius as 2.0.0 (the f32 tier) and 2.1.0 (the f64 tier). The Rust 1.2.0 crate
-is frozen in `rust-old/` as the functional spec, and is not edited. New work follows the port plan,
+sharira is the Cyrius port of the Rust crate 1.2.0: 2.0.0 is the f32 tier, and 2.1.0 adds the f64 tier. The Rust
+1.2.0 crate is frozen in `rust-old/` as the functional spec, and is not edited. New work follows the port plan,
 [`docs/development/sharira-port-plan.md`](docs/development/sharira-port-plan.md), one milestone part at a time.
 [`CLAUDE.md`](CLAUDE.md) holds the rules.
 
@@ -12,14 +12,14 @@ is frozen in `rust-old/` as the functional spec, and is not edited. New work fol
 1. Fork and clone the repository
 2. Create a feature branch from `main`
 3. Make your changes
-4. Run the cleanliness check below, and `bash scripts/gates.sh` once it exists (M0 part 3)
+4. Run the cleanliness check below, then `bash scripts/gates.sh`
 5. Open a pull request
 
 ## Prerequisites
 
 - The Cyrius toolchain at the version pinned in `cyrius.cyml` (`[package].cyrius`), installed with the upstream
   installer
-- Python 3 and MPFR (`libmpfr.so.6`) for the reference tooling in `scripts/oracle/` (M0 part 2 onward)
+- Python 3 and MPFR (`libmpfr.so.6`) for the reference tooling in `scripts/oracle/`
 - For the three-target gates: `wine` (x86_64 PE) and `qemu-aarch64`
 
 ## Cleanliness check

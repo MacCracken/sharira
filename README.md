@@ -1,125 +1,144 @@
 # Sharira
 
-**Sharira** (शरीर — Sanskrit for "body, physical form") — physiology engine for skeletal structures, musculature, locomotion, and biomechanics.
+**Sharira** (शरीर — Sanskrit for "body, physical form") — physiology engine for skeletal structures, musculature,
+locomotion, and biomechanics, in [Cyrius](https://github.com/MacCracken/cyrius).
 
 Part of the [AGNOS](https://github.com/MacCracken) ecosystem.
 
-> **Porting to Cyrius.** sharira is moving from Rust to Cyrius: 2.0.0 keeps 1.2.0's f32 types with correctly rounded
-> results, the same bits on every target, and 2.1.0 adds an f64 tier ([port plan](docs/development/sharira-port-plan.md)).
-> The Rust crate 1.2.0 is frozen in `rust-old/` and stays on [crates.io](https://crates.io/crates/sharira); the rest
-> of this README describes it until the port's release rewrites it.
+> **2.0.0 is the Cyrius port of the Rust crate 1.2.0**: the same modules and formulas, 1.2.0's f32 types and JSON,
+> every result correctly rounded and the same bits on every target. Rust users can stay on
+> [crates.io](https://crates.io/crates/sharira) sharira 1.2.x (frozen in `rust-old/`); the
+> [migration guide](docs/guides/migration-2.0.md) covers the move. 2.1.0 adds an f64 tier.
 
 ## What It Does
 
-Sharira defines what a body **is** — bones, joints, muscles, gaits, and biomechanics. Other crates decide what it does, how it moves, and how it looks.
+Sharira defines what a body **is** — bones, joints, muscles, gaits, and biomechanics. Other libraries decide what it
+does, how it moves, and how it looks.
 
 ```text
 soorat  → renders the body (mesh + skinned skeleton)
-sharira → defines the body (bones, joints, muscles, gaits)  ← this crate
+sharira → defines the body (bones, joints, muscles, gaits)  ← this library
 jantu   → decides what the body does (instinct, survival)
 bhava   → shapes how it moves (personality, emotion)
 impetus → physics (forces, collision, gravity)
-raasta  → navigation (where to go)
 ```
 
 ## Features
 
 - **Skeleton** — bone hierarchies with parent-child navigation, mass computation, chain traversal, structural validation
-- **Joints** — ball, hinge, pivot, saddle, fixed, planar — with axis limits, clamping, violation measurement, stiffness, damping
-- **Muscles** — Hill-type model (Gaussian active force-length, exponential passive tension, Hill/Katz force-velocity, pennation), activation dynamics, tendon (toe + linear region), moment arms
-- **Kinematics & IK** — forward kinematics, poses with slerp blending, analytic two-bone IK (pole vectors) and FABRIK (effector orientation), both verified by FK round trip
-- **Gaits** — walk, run, trot, canter, gallop presets with Hildebrand footfall timing, circular gait blending, speed-driven gait controller, foot placements
-- **Biomechanics** — center of mass, ground reaction force (per limb), cost of transport, support polygon, Zero Moment Point, stability margin
+- **Joints** — ball, hinge, pivot, saddle, fixed, planar — with axis limits, clamping, violation measurement, stiffness,
+  damping
+- **Muscles** — Hill-type model (Gaussian active force-length, exponential passive tension, Hill/Katz force-velocity,
+  pennation), activation dynamics, tendon (toe + linear region), moment arms
+- **Kinematics & IK** — forward kinematics, poses with slerp blending, analytic two-bone IK (pole vectors) and FABRIK
+  (effector orientation), both verified by FK round trip
+- **Gaits** — walk, run, trot, canter, gallop presets with Hildebrand footfall timing, circular gait blending,
+  speed-driven gait controller, foot placements
+- **Biomechanics** — center of mass, ground reaction force (per limb), cost of transport, support polygon, Zero Moment
+  Point, stability margin
 - **Fatigue** — three-compartment motor-unit model (Xia & Frey-Law 2008) with closed-form endurance time
-- **Scaling & variation** — allometric skeletons from body mass (McMahon, Alexander), morphology presets and random variation
+- **Scaling & variation** — allometric skeletons from body mass (McMahon, Alexander), morphology presets and random
+  variation
 - **Body Plans** — bipedal, quadruped, hexapod, octopod, serpentine, avian, aquatic, centipede
 - **Bridges** — primitive-value converters for impetus (physics), ushma (thermal), dravya (materials)
+- **soorat** — skeleton, muscle, gait and body-plan visualization data, dropped by DCE when unused
+- **Bioenergetics** — energy-driven fatigue rates on rasayan 2.0.1 (the `[lib.bio]` bundle)
+- **Text** — every type reads and writes serde_json's text (byte-compatible with 1.x) and Rust's `{:?}`
 
 ## Quick Start
 
-Add to your `Cargo.toml`:
-
 ```toml
-[dependencies]
-sharira = "1.2"
+[deps]
+stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan", "freelist", "atomic"]
+
+[deps.sharira]
+git = "https://github.com/MacCracken/sharira.git"
+tag = "2.0.0"
+modules = ["dist/sharira.cyr"]
 ```
 
-Requires Rust 1.100+ (edition 2024). Math types (`Vec3`, `Quat`, …) come from
-[hisab](https://crates.io/crates/hisab), re-exported as `sharira::hisab`.
+```cyrius
+# A skeleton, a muscle on the Hill model, a gait. An f32 comes back as its bits in an i64: bind it to a typed f32.
+var skeleton: SharSkeleton;
+var t, e = shar_skeleton_new(&skeleton, "biped", 5);
+var b: SharBone;
+shar_bone_new(&b, 0, "pelvis", 6, f32_from(0.2), f32_from(5.0), SHAR_BONE_NONE);
+var t0, e0 = shar_skeleton_add_bone(&skeleton, &b);
+shar_bone_new(&b, 1, "femur_l", 7, f32_from(0.45), f32_from(4.0), 0);
+var t1, e1 = shar_skeleton_add_bone(&skeleton, &b);
+var mass: f32 = shar_skeleton_total_mass(&skeleton);
 
-```rust
-use sharira::{Skeleton, Bone, BoneId, Gait, Muscle, MuscleGroup};
+var quad: SharMuscle;
+shar_muscle_new(&quad, "quad", 4, 0, 1, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(5000.0), f32_from(0.3));
+shar_muscle_set_activation(&quad, f32_from(0.8));
+var force: f32 = shar_muscle_current_force(&quad, f32_from(0.3));      # isometric, at rest length
+var dynamic: f32 = shar_muscle_force_at(&quad, f32_from(0.3), f32_from(-3.0));   # while shortening
 
-// Build a skeleton
-let mut skeleton = Skeleton::new("biped");
-skeleton.add_bone(Bone::new(BoneId(0), "pelvis", 0.2, 5.0, None));
-skeleton.add_bone(Bone::new(BoneId(1), "femur_l", 0.45, 4.0, Some(BoneId(0))));
+var walk: SharGait;
+var tw, ew = shar_gait_human_walk(&walk);
+var speed: f32 = shar_gait_speed(&walk);
 
-// Query it
-let mass = skeleton.total_mass();
-let roots = skeleton.roots();
-let chain = skeleton.chain_to_root(BoneId(1));
-
-// Muscles with full Hill model
-let mut quad = Muscle::new("quad", BoneId(0), BoneId(1), MuscleGroup::Extensor, 5000.0, 0.3);
-quad.set_activation(0.8);
-let force = quad.current_force(0.3);        // isometric force at rest length
-let dynamic = quad.force_at(0.3, -3.0);     // force while shortening
-
-// Gait preset
-let walk = Gait::human_walk();
-let speed = walk.speed();
+shar_gait_drop(&walk);
+shar_skeleton_drop(&skeleton);
 ```
 
-### Optional Features
+[`docs/examples/basic.cyr`](docs/examples/basic.cyr) is a complete program (1.2.0's `basic.rs`, with IK and the
+posed body's center of mass); [the guide](docs/guides/getting-started.md) shows each task.
 
-```toml
-[dependencies]
-sharira = { version = "1.2", features = ["logging"] }
-```
+### Bundles
 
-| Feature         | Description                                                          |
-|-----------------|----------------------------------------------------------------------|
-| `logging`       | `tracing-subscriber` initialization (`SHARIRA_LOG` env filter)       |
-| `soorat-compat` | Visualization data for the soorat renderer (`integration::soorat`)   |
-| `bioenergetics` | Energy-driven fatigue rates via rasayan (`bioenergetics` module)     |
+| Bundle | Rust feature | Description |
+|---|---|---|
+| `dist/sharira.cyr` (`[lib]`) | default, `soorat-compat`, `logging` | everything but bioenergetics; DCE drops what a program never calls |
+| `dist/sharira-bio.cyr` (`[lib.bio]`) | `bioenergetics` | adds the rasayan coupling; declare rasayan 2.0.1 before it |
 
 ## Dependencies
 
-| Crate     | Purpose                              |
-|-----------|--------------------------------------|
-| `hisab`   | Math primitives (vectors, quaternions, matrices, convex hull) |
-| `serde`   | Serialization / deserialization      |
-| `thiserror` | Error handling                     |
-| `tracing` | Structured logging                   |
-| `tracing-subscriber` | Optional (`logging`)      |
-| `rasayan` | Optional (`bioenergetics`): bioenergy state |
+| Dependency | Purpose |
+|---|---|
+| Cyrius stdlib | `alloc` / `freelist` (owned storage), `atomic` (the IK scratch pool), `bayan` (JSON), `sakshi` + `log` (logging), `result`, `str`, `fmt`, `io` |
+| rasayan 2.0.1 | optional (`[lib.bio]`): the bioenergy state |
+
+The vector layer is sharira's own: glam 0.29.3's scalar path, transcribed (ADR 006). The correctly rounded primitives
+are vendored from kimiya (ADR 003).
 
 ## Consumers
 
-| Crate       | Usage                                          |
-|-------------|------------------------------------------------|
-| **kiran**   | Character/creature body definitions             |
-| **soorat**  | Skeletal mesh rendering, muscle debug overlay   |
-| **jantu**   | Body plan drives creature behavior capabilities |
-| **bhava**   | Personality/emotion influences gait and posture |
-| **impetus** | Body mass/inertia for physics simulation        |
+| Library | Usage |
+|---|---|
+| **kiran** | Character/creature body definitions |
+| **soorat** | Skeletal mesh rendering, muscle debug overlay |
+| **jantu** | Body plan drives creature behavior capabilities |
+| **bhava** | Personality/emotion influences gait and posture |
+| **impetus** | Body mass/inertia for physics simulation |
+
+## Documentation
+
+- [Getting started](docs/guides/getting-started.md) — the common tasks in Cyrius
+- [Migrating from 1.x](docs/guides/migration-2.0.md) — what changes from the Rust crate
+- [Architecture overview](docs/architecture/overview.md) — module map, memory, numbers, verification
+- [ADRs](docs/adr/) — the port's decisions; ADR 002 lists every API difference, ADR 005 the numbers against 1.2.0
+- [Benchmarks](docs/benchmarks-rust-v-cyrius.md) — every 1.2.0 benchmark, twinned
 
 ## Development
 
-```bash
-make check      # fmt + clippy + test + audit + deny + doc
-make test       # cargo test --all-features
-make bench      # run benchmarks with history
-make coverage   # HTML coverage report
-make doc        # build docs (warnings = errors)
+```sh
+cyrius deps                                   # resolve dependencies (vendors lib/)
+cyrius build src/main.cyr build/sharira       # compile
+cyrius test                                   # every suite and the 321,910-row parity corpus
+cyrius bench                                  # benchmarks
+bash scripts/gates.sh                         # every gate, on x86_64 ELF, PE and aarch64
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
+Correctness is checked against an accurate reference, not against Rust: Python and MPFR evaluate each formula of
+1.2.0's source with every operation correctly rounded (`scripts/oracle/`), and the Cyrius library must match every row
+at 0 ulp on three targets. All 244 of 1.2.0's tests are ported, and every Rust public item has its Cyrius name. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [CLAUDE.md](CLAUDE.md) for the rules.
 
 ## Roadmap
 
-See [docs/development/roadmap.md](docs/development/roadmap.md) for completed work, planned cross-crate bridges, and future features.
+See [docs/development/roadmap.md](docs/development/roadmap.md): the f64 tier (2.1.0), then the model changes 1.2.0's
+backlog holds.
 
 ## License
 
