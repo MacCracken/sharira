@@ -1,0 +1,258 @@
+# sharira — src/bridge.cyr: the impetus, ushma and dravya conversions (M6 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/bridge.tsv pins all 15 conversions over their tests' inputs, their parameters' specials, the clamp's
+# edges and drawn values, in both tiers. This suite ports bridge.rs's 19 tests and adds what reads better as a test
+# than as a row: the limb count saturating, a NaN through each kind of guard, the sign of a zero torque, the clamp at
+# both ends and the three-slot writes. Comments here name no precision: every test holds in both tiers.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/biomechanics.cyr"
+include "src/bridge.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# 1 when |a − b| < tol, else 0.
+fn near(a: f64, b: f64, tol: f64) {
+    var d: f64 = a - b;
+    var ad: f64 = _shar64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when a == b (IEEE: ±0 are equal, NaN equals nothing), else 0.
+fn same(a: f64, b: f64) {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# 1 when x is a NaN, else 0.
+fn isnan(x: f64) {
+    if (x != x) { return 1; }
+    return 0;
+}
+
+# 1 when x is −0 (it equals 0 and its reciprocal is −∞), else 0.
+fn negzero(x: f64) {
+    var zero: f64 = 0.0;
+    if (x != zero) { return 0; }
+    var one: f64 = 1.0;
+    var q: f64 = one / x;
+    if (q < zero) { return 1; }
+    return 0;
+}
+
+# 1 when slot 3 of v still holds the 0xAB bytes memset wrote, else 0.
+fn slot3_kept(v: *f64) {
+    var s3: f64 = v[3];
+    var keep: f64 = 0.0;
+    memset(&keep, 171, 8);
+    return memeq(&s3, &keep, 8);
+}
+
+# The three-slot results, with a fourth slot that must stay as it was.
+var _t_v: f64[4];
+var _t_w: f64[4];
+
+# ── impetus ──
+
+# rust src/bridge.rs: constraint_torque_spring, damping_torque, muscle_torque, limb_force_biped, limb_force_zero_limbs
+fn torques() {
+    test_group("bridge: torques and limb forces");
+    var five: f64 = 5.0;
+    var twenty: f64 = 20.0;
+    var t: f64 = shar_joint_to_constraint_torque(f32_from(0.5), f32_from(0.1));
+    var want: f64 = -five;
+    assert_eq(near(t, want, 0.01), 1, "-100 × 0.5 × 0.1 = -5 N·m");
+    t = shar_joint_to_damping_torque(f32_from(1.0), f32_from(2.0));
+    want = -twenty;
+    assert_eq(near(t, want, 0.01), 1, "-10 × 1 × 2 = -20 N·m");
+    t = shar_muscle_to_joint_torque(f32_from(1000.0), f32_from(0.04));
+    assert_eq(near(t, 40.0, 0.01), 1, "1000 N at 4 cm: 40 N·m");
+    var f: f64 = shar_body_to_limb_force(f32_from(70.0), 2, f32_from(9.81));
+    assert_eq(near(f, 343.35, 0.1), 1, "70 kg on two legs: 343.35 N each");
+    f = shar_body_to_limb_force(f32_from(70.0), 0, f32_from(9.81));
+    assert_eq(same(f, 0.0), 1, "no limb: 0");
+    return 0;
+}
+
+# rust src/bridge.rs: box_inertia_cube, box_inertia_long_axis_is_y, cylinder_inertia, grf_vector
+fn inertias() {
+    test_group("bridge: inertia and force vectors");
+    shar_bone_to_box_inertia(&_t_v, f32_from(1.0), f32_from(1.0), f32_from(1.0), f32_from(1.0));
+    var sixth: f64 = 1.0 / 6.0;
+    var i0: f64 = _t_v[0];
+    assert_eq(near(i0, sixth, 0.001), 1, "a unit cube of 1 kg: Ixx = 1/6");
+    shar_bone_to_box_inertia(&_t_v, f32_from(2.0), f32_from(0.5), f32_from(0.05), f32_from(0.05));
+    shar_bone_to_cylinder_inertia(&_t_w, f32_from(2.0), f32_from(0.5), f32_from(0.03));
+    var bx: f64 = _t_v[0];
+    var by: f64 = _t_v[1];
+    var bz: f64 = _t_v[2];
+    var cx: f64 = _t_w[0];
+    var cy: f64 = _t_w[1];
+    var cz: f64 = _t_w[2];
+    assert_eq(by < bx && by < bz, 1, "the box's smallest moment is about Y, the bone's axis");
+    assert_eq(cy < cx && cy < cz, 1, "the cylinder agrees");
+    var k: f64 = 2.0 / 12.0;
+    var sq: f64 = 0.0025 + 0.0025;
+    var iyy: f64 = k * sq;
+    assert_eq(near(by, iyy, 0.000000001), 1, "Iyy = m/12 (w² + d²)");
+    assert_eq(near(bx, bz, 0.000000000001), 1, "Ixx = Izz for a square section");
+    shar_bone_to_cylinder_inertia(&_t_w, f32_from(1.0), f32_from(1.0), f32_from(0.1));
+    cx = _t_w[0];
+    cy = _t_w[1];
+    var zero: f64 = 0.0;
+    assert_eq(cx > zero && cy > zero, 1, "a cylinder's moments are positive");
+    assert_eq(cx > cy, 1, "Ixx > Iyy for a long cylinder");
+    shar_grf_to_force_vector(&_t_v, f32_from(686.7));
+    var g0: f64 = _t_v[0];
+    var g1: f64 = _t_v[1];
+    var g2: f64 = _t_v[2];
+    assert_eq(same(g0, 0.0), 1, "the force vector's x is 0");
+    assert_eq(near(g1, 686.7, 0.1), 1, "its y is the reaction");
+    assert_eq(same(g2, 0.0), 1, "its z is 0");
+    return 0;
+}
+
+# ── ushma ──
+
+# rust src/bridge.rs: muscle_heat, bmr_human, bmr_zero, bsa_human, radiation_positive, activation_heat
+fn heat() {
+    test_group("bridge: heat");
+    var h: f64 = shar_muscle_power_to_heat(f32_from(100.0));
+    assert_eq(near(h, 300.0, 0.1), 1, "100 W of work: 300 W of heat");
+    var bmr: f64 = shar_body_mass_to_bmr(f32_from(70.0));
+    assert_eq(near(bmr, 84.7, 1.0), 1, "Kleiber at 70 kg: about 84.7 W");
+    bmr = shar_body_mass_to_bmr(f32_from(0.0));
+    assert_eq(same(bmr, 0.0), 1, "no mass: 0");
+    var bsa: f64 = shar_body_surface_area(f32_from(70.0), f32_from(1.75));
+    assert_eq(near(bsa, 1.85, 0.1), 1, "Du Bois at 70 kg and 1.75 m: about 1.85 m²");
+    var q: f64 = shar_skin_radiation_loss(1.85, 310.0, 293.0);
+    assert_eq(q > 50.0 && q < 300.0, 1, "skin at 310 K in a 293 K room radiates 50 … 300 W");
+    h = shar_muscle_activation_heat(f32_from(0.5), f32_from(1000.0));
+    assert_eq(near(h, 75.0, 0.1), 1, "half activation of 1000 N: 75 W");
+    return 0;
+}
+
+# ── dravya ──
+
+# rust src/bridge.rs: bone_youngs_cortical, bone_yield_cortical, tendon_stress, tendon_stress_zero_area
+fn materials() {
+    test_group("bridge: materials");
+    var e: f64 = shar_bone_density_to_youngs_modulus(f32_from(1800.0));
+    assert_eq(e > 10000000000.0 && e < 30000000000.0, 1, "cortical bone: E within 10 … 30 GPa");
+    var sy: f64 = shar_bone_density_to_yield_strength(f32_from(1800.0));
+    assert_eq(sy > 50000000.0 && sy < 500000000.0, 1, "cortical bone: yield within 50 … 500 MPa");
+    var s: f64 = shar_muscle_force_to_tendon_stress(f32_from(1000.0), 0.00005);
+    assert_eq(near(s, 20000000.0, 1000000.0), 1, "1000 N over 50 mm²: 20 MPa");
+    s = shar_muscle_force_to_tendon_stress(f32_from(1000.0), 0.0);
+    assert_eq(same(s, 0.0), 1, "no cross-section: 0");
+    return 0;
+}
+
+# ── the port's edges ──
+
+# The u8 limb count, the guards on NaN, the signs of zero, the clamps and the three-slot writes.
+fn edges() {
+    test_group("bridge: edges");
+    var m: f32 = f32_from(70.0);
+    var gv: f32 = f32_from(9.81);
+    var a: f64 = shar_body_to_limb_force(m, 255, gv);
+    var b: f64 = shar_body_to_limb_force(m, 300, gv);
+    assert_eq(same(a, b), 1, "a limb count past 255 saturates to 255");
+    a = shar_body_to_limb_force(m, 0 - 1, gv);
+    assert_eq(same(a, 0.0), 1, "a negative limb count saturates to 0: no limb");
+    var zero: f32 = f32_from(0.0);
+    var nan: f32 = zero / zero;
+    var x: f64 = shar_body_mass_to_bmr(nan);
+    assert_eq(isnan(x), 1, "a NaN mass passes `mass <= 0` and gives NaN");
+    x = shar_body_surface_area(m, nan);
+    assert_eq(isnan(x), 1, "so does a NaN height");
+    var nz: f32 = -zero;
+    x = shar_body_mass_to_bmr(nz);
+    assert_eq(same(x, 0.0), 1, "-0 kg: 0");
+    x = shar_bone_density_to_youngs_modulus(f32_from(-1.0));
+    assert_eq(same(x, 0.0), 1, "a negative density: 0");
+    var z64: f64 = 0.0;
+    var n64: f64 = z64 / z64;
+    x = shar_muscle_force_to_tendon_stress(f32_from(1000.0), n64);
+    assert_eq(isnan(x), 1, "a NaN cross-section gives NaN");
+    x = shar_skin_radiation_loss(1.85, n64, 293.0);
+    assert_eq(isnan(x), 1, "a NaN skin temperature gives NaN");
+    x = shar_joint_to_constraint_torque(f32_from(0.5), zero);
+    assert_eq(negzero(x), 1, "-100 × 0.5 × +0 is -0, as Rust's unary minus gives");
+    x = shar_joint_to_damping_torque(f32_from(-0.5), f32_from(1.0));
+    assert_eq(negzero(x), 1, "a damping below 0 clamps to +0: the torque is -0");
+    a = shar_joint_to_constraint_torque(f32_from(1.5), f32_from(0.1));
+    b = shar_joint_to_constraint_torque(f32_from(1.0), f32_from(0.1));
+    assert_eq(same(a, b), 1, "a stiffness above 1 clamps to 1");
+    x = shar_muscle_activation_heat(nan, f32_from(1000.0));
+    assert_eq(isnan(x), 1, "the clamp passes a NaN activation through");
+    x = shar_muscle_power_to_heat(f32_from(-100.0));
+    assert_eq(near(x, 300.0, 0.1), 1, "negative work heats as much as positive");
+    memset(&_t_v, 171, 32);
+    shar_grf_to_force_vector(&_t_v, f32_from(-686.7));
+    var g1: f64 = _t_v[1];
+    assert_eq(near(g1, 686.7, 0.1), 1, "the reaction points up whatever the sign of the force");
+    assert_eq(slot3_kept(&_t_v), 1, "the force vector writes three slots");
+    memset(&_t_v, 171, 32);
+    shar_bone_to_box_inertia(&_t_v, m, f32_from(0.5), f32_from(0.05), f32_from(0.05));
+    assert_eq(slot3_kept(&_t_v), 1, "so does the box");
+    memset(&_t_v, 171, 32);
+    shar_bone_to_cylinder_inertia(&_t_v, m, f32_from(0.5), f32_from(0.03));
+    assert_eq(slot3_kept(&_t_v), 1, "and the cylinder");
+    var izz: f64 = _t_v[2];
+    var ixx: f64 = _t_v[0];
+    assert_eq(load64(&izz), load64(&ixx), "the cylinder's Izz is its Ixx, bit for bit");
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    torques();
+    inertias();
+    heat();
+    materials();
+    edges();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

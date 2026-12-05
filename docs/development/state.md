@@ -52,7 +52,25 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M5 part 1: gait (the cycles, presets, limb phases, foot placements, the circular blend) | done 2026-12-04 |
 | M5 part 2: the gait controller (the stable sort, transitions, the current gait) | done 2026-12-04 |
 | M5 part 3: biomechanics (center of mass, forces, the support polygon, ZMP, stability) | done 2026-12-04: **M5 complete** |
-| M6–M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M6 part 1: the bridges (the impetus, ushma and dravya conversions) | done 2026-12-05 |
+| M6 part 2 (soorat), M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M6 part 1, 2026-12-05** (`port-parity.md` §37):
+- **Bridges:** `src/bridge.cyr`, both tiers: bridge.rs's 15 conversions, an f64 island like allometry (an f32
+  parameter clamped or made absolute at its precision, then widened exactly; every result an f64). The two inertia
+  diagonals and the force vector write Rust's `[f64; 3]` into a caller's three slots (ADR 002 row 22), and
+  `body_to_limb_force`'s u8 limb count saturates into 0 … 255 (row 8). No type, so no text; no event.
+- **Rows:** 15,206 (both tiers), all ok at 0 ulp on the first run (the corpus is 317,368; every earlier module's file
+  byte-identical, by its digest). Twenty-seven mutations fail 6 to 1,612 rows each, among them a torque negated last
+  (its zero turns +0) and the box's length along X, the axis bug 1.2.0's regression test names. bridge.rs's 19 tests
+  are ported (234 of 244); `tests/bridge.tcyr` 43 assertions per tier. Surface parity 15 of 15.
+- **Benches** (quiet, `fk_biped_20` alongside at 4.02–4.15 µs; 1.2.0 has none): the Cyrius-only
+  `bridge_body_surface_area` 264 ns, `bridge_skin_radiation_loss` 26, `bridge_bone_to_box_inertia` 36 (f64 263, 26,
+  36). Biomechanics' six, taken again quiet: 1,831, 13, 604, 14, 239, 9 ns (f64 1,829, 15, 842, 17, 233, 9), against
+  Rust's 138, 1, 45, 14, 14, 1; they replace M5 part 3's figures taken under load.
+- **Gates:** every step exits 0 in 951 s, one parity line (317,368 rows) on all four runs, the static-data advisory five
+  times on each, only from rasayan's suites; coverage 652 of 652. The first run failed only `cyrius audit`: the suite's
+  `main` had no doc comment.
 
 **M5 part 3, 2026-12-04** (`port-parity.md` §36), **M5 complete**:
 - **Biomechanics:** `src/biomechanics.cyr`, both tiers: the center of mass (an `*f32` of masses and `SharVec3`
@@ -73,7 +91,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 - **Benches** (under outside load, to be taken again quiet: `fk_biped_20` alongside at 10.2 µs, 2.4× its quiet
   figure): `center_of_mass_100` 4,451 ns, `ground_reaction_force` 35, `support_polygon_4` 1,353, `zero_moment_point`
   32, `stability_margin` 497, `balance_margin_1d` 19 (f64, the control at 14.2 µs: 4,871, 40, 2,734, 41, 601, 23),
-  against Rust's 138, 1, 45, 14, 14 and 1 ns.
+  against Rust's 138, 1, 45, 14, 14 and 1 ns. *(Taken again quiet at M6 part 1: 1,831, 13, 604, 14, 239, 9 ns.)*
 - **Gates:** every step exits 0 in 2,285 s under outside load (load average 17–27), one parity line (302,162 rows) on
   all four runs, the static-data advisory five times on each, only from rasayan's suites; coverage 622 of 622.
 
@@ -624,20 +642,20 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** `[lib]` lists 40 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
+- **Cyrius port:** `[lib]` lists 41 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
   helpers): the shared math layer (`src/constants.cyr`, `crmath_data.cyr`,
   `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the
   vector layer (`vecmath`), and the ported modules with their shared and generated files: skeleton, joint, pose,
-  preset, allometry, morphology, kinematics, muscle, fatigue, body, ik, gait, biomechanics, and the layout helpers.
-  `src/f64/` holds the f64 tier's 14 generated modules (bioenergetics among them) and its layout helpers.
+  preset, allometry, morphology, kinematics, muscle, fatigue, body, ik, gait, biomechanics, bridge, and the layout
+  helpers. `src/f64/` holds the f64 tier's 15 generated modules (bioenergetics among them) and its layout helpers.
 
 ## Tests
 
-`cyrius test` runs 37 suites: 22 in `tests/` (the parity harness among them) and their 15 transformed twins in
+`cyrius test` runs 39 suites: 23 in `tests/` (the parity harness among them) and their 16 transformed twins in
 `tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
 five on every target since M5 part 1; at M4 part 3 the layout tests stayed under the line on PE). The parity harness
-replays 302,162 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
-test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 215 of 244 (242 unit and integration, 2 doc),
+replays 317,368 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
+test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 234 of 244 (242 unit and integration, 2 doc),
 with nothing due left unported.
 
 ## Dependencies
@@ -656,9 +674,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-Take biomechanics' six benches again on a quiet machine (M5 part 3's ran under another session's load) and replace
-the starred figures in `docs/benchmarks-rust-v-cyrius.md`.
-
-M6, bridges and visualization: `bridge.rs` (the impetus, ushma and dravya conversions, 15 items, 19 tests) and
-`integration/soorat.rs` (the soorat structures, freelist-owned and built into caller storage, with DCE confirmed to
-drop them; 5 items, 10 tests, 2 benches), in parts as the plan sizes them.
+M6 part 2, visualization: `integration/soorat.rs` (the eight soorat structures, freelist-owned and built into caller
+storage, each `[f32; 3]` as three fields (L9), with their JSON, Debug and `_eq`; DCE confirmed to drop them from a
+consumer that never calls them; 10 tests and the 2 benches `soorat_skeleton_viz_20` and `soorat_muscle_overlay_19`).
+That completes M6; M7 then releases the f32 tier as 2.0.0.

@@ -2451,8 +2451,112 @@ edges all lack a normal. The Rust test ledger stands at 215 of 244; surface pari
 **Benches**, under outside load (another session held most of the 16 cores; `fk_biped_20` alongside at 10.2 µs, 2.4×
 its quiet figure, in the f32 tier and 14.2 µs in the f64 one): `center_of_mass_100` 4,451 ns, `ground_reaction_force`
 35, `support_polygon_4` 1,353, `zero_moment_point` 32, `stability_margin` 497, `balance_margin_1d` 19 (f64: 4,871, 40,
-2,734, 41, 601, 23), against Rust's 138, 1, 45, 14, 14 and 1 ns; due to be taken again quiet.
+2,734, 41, 601, 23), against Rust's 138, 1, 45, 14, 14 and 1 ns; due to be taken again quiet. *(Taken again
+quiet at M6 part 1, §37: 1,831, 13, 604, 14, 239, 9 ns; f64 1,829, 15, 842, 17, 233, 9.)*
 
 **The gates:** every step exits 0 in 2,285 s under that load (load average 17–27), with the same parity line on all
 four runs (302,162 rows) and the static-data advisory five times on each, only from rasayan's suites; coverage 622 of
 622. M5 is complete: gait.rs's and biomechanics.rs's 52 tests, both integration tests of each, and all 11 benches.
+
+## 37. M6 part 1: the bridges (2026-12-05)
+
+**What.** bridge.rs in both tiers: the impetus conversions (`joint_to_constraint_torque`, `joint_to_damping_torque`,
+`bone_to_box_inertia`, `bone_to_cylinder_inertia`, `muscle_to_joint_torque`, `body_to_limb_force`,
+`grf_to_force_vector`), the ushma ones (`muscle_power_to_heat`, `body_mass_to_bmr`, `body_surface_area`,
+`skin_radiation_loss`, `muscle_activation_heat`) and the dravya ones (`bone_density_to_youngs_modulus`,
+`bone_density_to_yield_strength`, `muscle_force_to_tendon_stress`). No type, so no text, and no event: each is a pure
+function of primitives.
+
+**An f64 island.** 1.2.0 computes every bridge in f64 and returns f64, so `src/bridge.cyr` is written like allometry:
+an f32 parameter is the tier's float, and a clamp or abs on it runs at that precision before `_shar_widen` (both are
+exact, so the order only matters for reading the text the way Rust's does); the arithmetic calls the f64 tier's own
+names (`_shar64_powi`, `_shar64_cr_pow`, `_shar64_of_int`, the generated `SHAR64_BRIDGE_*` constants), which the
+transform never renames. The f64 tier is the same code with f64 parameters. Two shapes needed a decision:
+- **`[f64; 3]` returns** (the two inertia diagonals, the force vector) go into out[0 … 2] of the caller's `*f64`, and
+  the function returns 0 (ADR 002 row 22). Every input is a scalar, so out aliases nothing; the harness fills a fourth
+  slot with 0xAB and fails a row that writes it.
+- **The u8 limb count** of `body_to_limb_force` is an i64 saturated into 0 … 255, as biomechanics' per-limb force is
+  (ADR 002 row 8): past 255 is 255 limbs, below 0 none, which returns 0.
+
+**Order.** Each result is Rust's expression left to right, one binary64 rounding per operation: the torques negate
+k first (`(−k × s) × θ`, so a zero angle or stiffness gives −0, as in 1.2.0), the cylinder is `(m / 12) × (3r² + h²)`,
+Du Bois `(0.007184 × m^0.425) × h_cm^0.725`, Stefan-Boltzmann `((ε × σ) × A) × (Ts⁴ − Te⁴)`. `powi` is
+`__powidf2`'s order (x·x; x·(x·x); (x·x)·(x·x)), which LLVM's constant expansion matches (§0.2), and `powf` kimiya's
+correctly rounded `pow` (ADR 003). A guard such as `mass_kg <= 0.0` lets a NaN through, so a NaN input gives NaN where
+1.2.0's does. The model (`gen.py`'s `br_*`) types each literal it uses by its text, and refuses a text that bridge.rs's
+library code does not contain.
+
+**Rows**, class A, both tiers (the corpus is 317,368), every result binary64:
+
+| Rows | per tier |
+|---|---|
+| `joint_to_constraint_torque`, `joint_to_damping_torque`: the clamp's inputs (specials, 0.25, 0.75, 1.5, −0.25, 10⁻³⁰, the neighbours of 1) × angles (specials, ±0.1, 3, −π, 10³⁰, 10⁻³⁰), and 60 drawn | 660 each |
+| `bone_to_box_inertia`: the tests' bones, each parameter over the specials with the others at the bench's, a 5⁴ grid of 1, −0, NaN, ∞ and the maximum, and 100 drawn | 806 |
+| `bone_to_cylinder_inertia`: the same shape, a 5³ grid | 286 |
+| `muscle_to_joint_torque`: a 25² grid of specials and the tests' values, 60 drawn | 685 |
+| `body_to_limb_force`: 11 masses × 7 gravities × 14 limb counts (0–8, 255, 256, 1,000, −1, −255, i64's extremes) | 1,078 |
+| `grf_to_force_vector`, `muscle_power_to_heat`: specials, the tests' values, 40 drawn | 64 each |
+| `body_mass_to_bmr`: specials, the tests' and allometry's masses, 40 drawn | 66 |
+| `body_surface_area`: 26 masses × 24 heights, 60 drawn | 684 |
+| `skin_radiation_loss` (three f64 parameters in both tiers): 10 areas × 12² temperatures, with ±0, −1, NaN, ∞, the maximum, the least subnormal and 10⁸⁰ (whose fourth power overflows, so a difference is ∞ − ∞), 60 drawn | 1,500 |
+| `muscle_activation_heat`: the clamp's inputs × forces, 60 drawn | 585 |
+| `bone_density_to_youngs_modulus`, `bone_density_to_yield_strength`: specials, the tests' densities, 60 drawn, and in the f64 tier six more out to 10³⁰⁰ (the cube overflows) | 84 each (f64 90) |
+| `muscle_force_to_tendon_stress`: 21 forces × 11 cross-sections (±0, −1, NaN, ∞, the maximum, subnormal and normal minima), 60 drawn | 291 |
+
+All 15,206 were ok on the first run. Every earlier row is unchanged and in its place: the regenerated digests differ
+only in the new `bridge.tsv` and `modules.txt`.
+
+**It bites.** Twenty-seven mutations, one at a time, replaying the module's rows and the suite; every one is caught:
+
+| Mutation | Rows that fail | Suite assertions that fail |
+|---|---|---|
+| constraint: negated last, `0 − (k × s × θ)` (a zero torque turns +0) | 230 | 1 |
+| constraint: `−k × (s × θ)` | 40 | 0 |
+| damping: k of 100 | 509 | 1 |
+| the clamp removed | 1,405 | 2 |
+| the clamp to 0 … 2 | 498 | 1 |
+| abs removed | 616 | 2 |
+| box: m × (1/12) | 95 | 0 |
+| box: length along X (the axis bug 1.2.0's regression test names) | 692 | 3 |
+| box: a fourth slot written | 1,612 | 1 |
+| cylinder: (m × s) / 12 | 97 | 0 |
+| cylinder: Iyy over 12 | 316 | 0 |
+| cylinder: Izz = Iyy | 370 | 2 |
+| limb: no saturation at 255 | 117 | 1 |
+| limb: no saturation at 0 | 424 | 1 |
+| limb: m × (g / n) | 97 | 0 |
+| force vector: the force in x | 124 | 3 |
+| BMR: a NaN mass gives 0 | 6 | 1 |
+| Du Bois: the exponents swapped | 437 | 1 |
+| Du Bois: k × (m^a × h^b) | 132 | 0 |
+| Du Bois: `&&` for `||` in the guard | 442 | 0 |
+| radiation: ε × (σ × A) | 62 | 0 |
+| radiation: x·x·x·x left to right | 76 | 0 |
+| radiation: distributed over the difference | 297 | 0 |
+| activation: k × (a × F) | 59 | 0 |
+| Young's modulus: ρ × 0.001 for ρ / 1000 | 16 | 0 |
+| yield: the exponent 1.8 | 143 | 0 |
+| tendon: `<` for `<=` in the guard | 84 | 1 |
+
+A first draft of the signed-zero mutation, `0.0 − 100` for `−100`, could not be caught: it is exactly −100. The zero's
+sign shows only where the negation comes after a product that can be +0, which the replacement does.
+
+**Tests.** `tests/bridge.tcyr` ports bridge.rs's 19 tests: 43 assertions per tier, adding the limb count past 255 and
+below 0, a NaN through each guard (mass, height, cross-section, skin temperature) and through the clamp, −0 kg and a
+negative density giving 0, both torques' −0, the clamp at both ends, negative power and force, and the three-slot
+writes. No integration test, bench or example of 1.2.0 calls a bridge. The Rust test ledger stands at 234 of 244;
+surface parity 15 of 15 for bridge.
+
+**Benches.** 1.2.0 has no bridge bench; `tests/bridge.bcyr` adds three Cyrius-only ones (minimum of three runs, quiet:
+`fk_biped_20` alongside at 4.02–4.15 µs): `bridge_body_surface_area` 264 ns (two correctly rounded `pow` calls, about
+130 ns each, as allometry's), `bridge_skin_radiation_loss` 26 and `bridge_bone_to_box_inertia` 36 (f64 263, 26, 36).
+
+**Biomechanics, taken again quiet.** With the machine quiet (load average 0.2–0.6, `fk_biped_20` at 4.05–4.11 µs), M5
+part 3's six benches read `center_of_mass_100` 1,831 ns, `ground_reaction_force` 13, `support_polygon_4` 604,
+`zero_moment_point` 14, `stability_margin` 239 and `balance_margin_1d` 9 (f64: 1,829, 15, 842, 17, 233, 9), against
+Rust's 138, 1, 45, 14, 14 and 1: 13× for the center of mass, the forces and the hull, 17× for the margin, level for the
+ZMP. They replace the figures taken under load, which were 2.3–2.6× higher, as the control then predicted.
+
+**The gates:** every step exits 0 in 951 s, one parity line (317,368 rows) on all four runs, the static-data advisory
+five times on each, only from rasayan's suites; coverage 652 of 652. The first run failed only `cyrius audit`: the
+suite's `main` had no doc comment. M6 part 2 (soorat) is next.

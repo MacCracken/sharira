@@ -6923,12 +6923,235 @@ def biomechanics_rows():
     return m
 
 
+# ── bridge (M6 part 1): rust-old/src/bridge.rs, an f64 island (D1, ADR 005) ──
+
+def br_lit(text):
+    """A literal of bridge.rs at binary64, in both tiers (the island computes in f64; D9). The text must occur in the
+    spec's library code, so a mistyped literal fails here rather than in a row."""
+    if text not in rs.module_src("bridge"):
+        raise SystemExit(f"gen: bridge: {text} is no literal of bridge.rs")
+    return rs.decimal_to(text, 64)
+
+
+def br_const(name):
+    """`skin_radiation_loss`'s own consts, the values src/constants.cyr carries as `SHAR64_BRIDGE_…`."""
+    return rs.const_values(64)[f"bridge::skin_radiation_loss::{name}"]
+
+
+def br_unit(x):
+    """`x.clamp(0.0, 1.0) as f64`: a NaN passes through and −0 stays −0 (port-parity.md §0.1); widening is exact."""
+    return rclamp(x, 0.0, 1.0)
+
+
+def br_spring(k, x, v):
+    """`-k × x.clamp(0.0, 1.0) as f64 × v as f64` (bridge.rs:24, :34): the negation first, then left to right."""
+    return (-br_lit(k) * br_unit(x)) * v
+
+
+def br_box(m, ln, w, dp):
+    """`bone_to_box_inertia` (bridge.rs:43): m/12, the three squares (powi 2), then m/12 × each sum."""
+    m12 = m / br_lit("12.0")
+    l2, w2, d2 = powi(T64, ln, 2), powi(T64, w, 2), powi(T64, dp, 2)
+    return [m12 * (l2 + d2), m12 * (w2 + d2), m12 * (l2 + w2)]
+
+
+def br_cylinder(m, ln, rad):
+    """`bone_to_cylinder_inertia` (bridge.rs:58): Ixx = m/12 × (3r² + h²), Iyy = m/2 × r², Izz = Ixx."""
+    r2, h2 = powi(T64, rad, 2), powi(T64, ln, 2)
+    ixx = (m / br_lit("12.0")) * ((br_lit("3.0") * r2) + h2)
+    return [ixx, (m / br_lit("2.0")) * r2, ixx]
+
+
+def br_limb_force(m, n, gv):
+    """`body_to_limb_force` (bridge.rs:82): the u8 limb count saturated into 0 … 255 (ADR 002 row 8), 0 for no limb,
+    else (m × g) / n."""
+    n = min(max(n, 0), 255)
+    return 0.0 if n == 0 else (m * gv) / float(n)
+
+
+def br_bmr(m):
+    """`body_mass_to_bmr` (bridge.rs:113): 0 for m <= 0 (NaN is not), else 3.5 × m^0.75, pow correctly rounded."""
+    return 0.0 if m <= 0.0 else br_lit("3.5") * mpfr_ref.pow(m, br_lit("0.75"))
+
+
+def br_bsa(m, h):
+    """`body_surface_area` (bridge.rs:124): 0 unless both are positive (NaN passes), else
+    (0.007184 × m^0.425) × (h × 100)^0.725."""
+    if m <= 0.0 or h <= 0.0:
+        return 0.0
+    h_cm = h * br_lit("100.0")
+    return (br_lit("0.007184") * mpfr_ref.pow(m, br_lit("0.425"))) * mpfr_ref.pow(h_cm, br_lit("0.725"))
+
+
+def br_radiation(a, ts, te):
+    """`skin_radiation_loss` (bridge.rs:137): 0 unless all three are positive (NaN passes), else
+    ((ε × σ) × A) × (Ts⁴ − Te⁴), powi 4 in __powidf2's order."""
+    if a <= 0.0 or ts <= 0.0 or te <= 0.0:
+        return 0.0
+    k = br_const("SKIN_EMISSIVITY") * br_const("STEFAN_BOLTZMANN")
+    return (k * a) * (powi(T64, ts, 4) - powi(T64, te, 4))
+
+
+def br_activation_heat(act, f):
+    """`muscle_activation_heat` (bridge.rs:158): (0.15 × act.clamp(0, 1)) × |F|."""
+    return (br_lit("0.15") * br_unit(act)) * abs(f)
+
+
+def br_youngs(dn):
+    """`bone_density_to_youngs_modulus` (bridge.rs:170): 0 for ρ <= 0, else 3790e6 × (ρ/1000)³ (powi 3)."""
+    if dn <= 0.0:
+        return 0.0
+    return br_lit("3790.0e6") * powi(T64, dn / br_lit("1000.0"), 3)
+
+
+def br_yield(dn):
+    """`bone_density_to_yield_strength` (bridge.rs:183): 0 for ρ <= 0, else 137e6 × (ρ/1000)^1.88."""
+    if dn <= 0.0:
+        return 0.0
+    return br_lit("137.0e6") * mpfr_ref.pow(dn / br_lit("1000.0"), br_lit("1.88"))
+
+
+def br_tendon(f, a):
+    """`muscle_force_to_tendon_stress` (bridge.rs:196): 0 for A <= 0 (NaN passes), else |F| / A."""
+    return 0.0 if a <= 0.0 else abs(f) / a
+
+
+def bridge_rows():
+    """bridge.rs (M6 part 1), both tiers (`bridge::…` / `bridge64::…`): each of the 15 conversions over its tests'
+    inputs, its parameters' specials (±0, ±1, the least subnormal and normal, the largest finite, ±∞, NaN of either
+    sign), the clamp's edges, products that overflow binary64 (f64 tier) and differences of infinities, the u8 limb
+    count at 0 … 255 and outside, and drawn values. An f32 parameter is the tier's float, an f64 one binary64 in both;
+    every result is binary64. Class A: powf correctly rounded, powi in __powidf2's order."""
+    m = g.Module("bridge")
+    rng = Rng(0x62726964)  # "brid"
+    F = g.f
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        tok = T.tok
+        sp = T.specials()
+
+        def row(fn, ins, outs):
+            m.row(f"bridge{d}::{fn}", "A", ins, [F(y) for y in outs])
+
+        units = sp + [r(x) for x in (0.25, 0.75, 1.5, -0.25, 1e-30)] + [T.next_down(1.0), T.next_up(1.0)]
+        angles = sp + [r(x) for x in (0.1, -0.1, 3.0, -3.14159, 1e30, 1e-30)]
+        for fn, k in (("joint_to_constraint_torque", "100.0"), ("joint_to_damping_torque", "10.0")):
+            for s in units:
+                for a in angles:
+                    row(fn, [tok(s), tok(a)], [br_spring(k, s, a)])
+            for _ in range(60):
+                s, a = r(rng.uniform(-0.2, 1.2)), r(rng.uniform(-4.0, 4.0))
+                row(fn, [tok(s), tok(a)], [br_spring(k, s, a)])
+
+        def box(ms, ls, ws, ds):
+            ms, ls, ws, ds = r(ms), r(ls), r(ws), r(ds)
+            row("bone_to_box_inertia", [tok(ms), tok(ls), tok(ws), tok(ds)], br_box(ms, ls, ws, ds))
+
+        base = (2.0, 0.5, 0.05, 0.05)
+        box(1.0, 1.0, 1.0, 1.0)
+        for k in range(4):
+            for x in sp + [1e20, 1e-20]:
+                box(*[x if j == k else base[j] for j in range(4)])
+        small = [1.0, -0.0, NAN, INF, T.max]
+        for a in small:
+            for b in small:
+                for c in small:
+                    for e in small:
+                        box(a, b, c, e)
+        for _ in range(100):
+            box(rng.log_uniform(-2, 3), rng.uniform(0.01, 1.0), rng.uniform(0.001, 0.2), rng.uniform(0.001, 0.2))
+
+        def cyl(ms, ls, rs_):
+            ms, ls, rs_ = r(ms), r(ls), r(rs_)
+            row("bone_to_cylinder_inertia", [tok(ms), tok(ls), tok(rs_)], br_cylinder(ms, ls, rs_))
+
+        base = (2.0, 0.5, 0.03)
+        cyl(1.0, 1.0, 0.1)
+        for k in range(3):
+            for x in sp + [1e20, 1e-20]:
+                cyl(*[x if j == k else base[j] for j in range(3)])
+        for a in small:
+            for b in small:
+                for c in small:
+                    cyl(a, b, c)
+        for _ in range(100):
+            cyl(rng.log_uniform(-2, 3), rng.uniform(0.01, 1.0), rng.uniform(0.001, 0.1))
+
+        forces = sp + [r(x) for x in (1000.0, -1000.0, 686.7, 100.0, 0.04, 5000.0, 1e30)]
+        for f in forces:
+            for a in forces:
+                row("muscle_to_joint_torque", [tok(f), tok(a)], [f * a])
+        for _ in range(60):
+            f, a = r(rng.uniform(-5000.0, 5000.0)), r(rng.uniform(-0.1, 0.1))
+            row("muscle_to_joint_torque", [tok(f), tok(a)], [f * a])
+
+        for ma in [r(x) for x in (70.0, 0.0, -0.0, -5.0, 1e-30, 0.025)] + [NAN, INF, -INF, T.max, T.sub]:
+            for gv in [r(x) for x in (9.81, 0.0, -9.81, 1.62)] + [NAN, INF, T.max]:
+                for n in (0, 1, 2, 3, 4, 6, 8, 255, 256, 1000, -1, -255, I64_MAX, -I64_MAX - 1):
+                    row("body_to_limb_force", [tok(ma), g.i(n), tok(gv)], [br_limb_force(ma, n, gv)])
+
+        ones = sp + [r(x) for x in (686.7, -686.7, 100.0, -250.0, 1e30, 1e-30)]
+        ones += [r(rng.uniform(-2000.0, 2000.0)) for _ in range(40)]
+        for x in ones:
+            row("grf_to_force_vector", [tok(x)], [0.0, abs(x), 0.0])
+            row("muscle_power_to_heat", [tok(x)], [abs(x) * br_lit("3.0")])
+
+        masses = sp + [r(x) for x in (70.0, 0.025, 5000.0, 10000.0, 0.001, 62.5, 1e-30, 1e30)]
+        masses += [r(rng.log_uniform(-3, 4)) for _ in range(40)]
+        for x in masses:
+            row("body_mass_to_bmr", [tok(x)], [br_bmr(x)])
+        heights = sp + [r(x) for x in (1.75, 0.3, 2.1, 0.01, 1e-30, 1e30)]
+        for x in masses[:26]:
+            for h in heights:
+                row("body_surface_area", [tok(x), tok(h)], [br_bsa(x, h)])
+        for _ in range(60):
+            x, h = r(rng.log_uniform(0, 2.3)), r(rng.uniform(0.5, 2.2))
+            row("body_surface_area", [tok(x), tok(h)], [br_bsa(x, h)])
+
+        big = sys.float_info.max
+        areas = [1.85, 0.0, -0.0, -1.0, 2.0, NAN, INF, big, 5e-324, 1e-300]
+        temps = [310.0, 293.0, 0.0, -0.0, -1.0, 273.15, NAN, INF, big, 5e-324, 1e80, 1e-80]
+        for a in areas:
+            for ts in temps:
+                for te in temps:
+                    row("skin_radiation_loss", [F(a), F(ts), F(te)], [br_radiation(a, ts, te)])
+        for _ in range(60):
+            a, ts, te = rng.uniform(0.5, 2.5), rng.uniform(250.0, 320.0), rng.uniform(250.0, 320.0)
+            row("skin_radiation_loss", [F(a), F(ts), F(te)], [br_radiation(a, ts, te)])
+
+        for act in units:
+            for f in sp + [r(x) for x in (1000.0, -1000.0, 5000.0)]:
+                row("muscle_activation_heat", [tok(act), tok(f)], [br_activation_heat(act, f)])
+        for _ in range(60):
+            act, f = r(rng.uniform(-0.2, 1.2)), r(rng.uniform(0.0, 6000.0))
+            row("muscle_activation_heat", [tok(act), tok(f)], [br_activation_heat(act, f)])
+
+        dens = sp + [r(x) for x in (1800.0, 1000.0, 500.0, 2000.0, 1e-30, 1e30)]
+        dens += [r(rng.uniform(100.0, 2200.0)) for _ in range(40)] + [r(rng.log_uniform(-30, 30)) for _ in range(20)]
+        if T.width == 64:
+            dens += [1e100, 1e103, 1e104, 1e300, 1e-100, 1e-300]
+        for x in dens:
+            row("bone_density_to_youngs_modulus", [tok(x)], [br_youngs(x)])
+            row("bone_density_to_yield_strength", [tok(x)], [br_yield(x)])
+
+        cross = [rs.decimal_to("50e-6", 64), 0.0, -0.0, -1.0, 1.0, NAN, INF, big, 5e-324, 1e-300, 2.2e-308]
+        for f in sp + [r(x) for x in (1000.0, -1000.0, 1e30)]:
+            for a in cross:
+                row("muscle_force_to_tendon_stress", [tok(f), F(a)], [br_tendon(f, a)])
+        for _ in range(60):
+            f, a = r(rng.uniform(-5000.0, 5000.0)), rng.log_uniform(-6, -3)
+            row("muscle_force_to_tendon_stress", [tok(f), F(a)], [br_tendon(f, a)])
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
            ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
            ("muscle", muscle_rows), ("fatigue", fatigue_rows), ("bioenergetics", bioenergetics_rows),
-           ("gait", gait_rows), ("biomechanics", biomechanics_rows)]
+           ("gait", gait_rows), ("biomechanics", biomechanics_rows),
+           ("bridge", bridge_rows)]
 
 
 def outputs():

@@ -1,0 +1,144 @@
+# sharira — src/bridge.cyr's benches (M6 part 1). bridge.rs has no bench in 1.2.0, so these are Cyrius-only:
+# `bridge_body_surface_area` (Du Bois at 70 kg and 1.75 m: two correctly rounded binary64 powers),
+# `bridge_skin_radiation_loss` (1.85 m² at 310 K in a 293 K room: two fourth powers and five products) and
+# `bridge_bone_to_box_inertia` (a 2 kg bone, 0.5 × 0.05 × 0.05 m, into the caller's three slots). Each result is
+# folded into a sum so nothing is dropped unread; the floor is the same loop with no call. scripts/gen_f64.py
+# transforms this file into tests/f64/; comments here name no precision. Results go to
+# docs/benchmarks-rust-v-cyrius.md.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/biomechanics.cyr"
+include "src/bridge.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+var bench_sink: f64 = 0.0;
+
+# The box's three slots.
+var _b_box: f64[3];
+
+# The floor: the loop and the sum, no call.
+fn bench_floor(n) {
+    var bn = bench_new("bridge loop only, the floor (f32)");
+    var x: f64 = 0.75;
+    var acc: f64 = 0.0;
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        acc = acc + x;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# bridge_body_surface_area.
+fn bench_bsa(n) {
+    var m: f32 = f32_from(70.0);
+    var h: f32 = f32_from(1.75);
+    var acc: f64 = 0.0;
+    var bn = bench_new("bridge_body_surface_area (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var a: f64 = shar_body_surface_area(m, h);
+        acc = acc + a;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# bridge_skin_radiation_loss.
+fn bench_radiation(n) {
+    var a: f64 = 1.85;
+    var ts: f64 = 310.0;
+    var te: f64 = 293.0;
+    var acc: f64 = 0.0;
+    var bn = bench_new("bridge_skin_radiation_loss (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var q: f64 = shar_skin_radiation_loss(a, ts, te);
+        acc = acc + q;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# bridge_bone_to_box_inertia.
+fn bench_box(n) {
+    var m: f32 = f32_from(2.0);
+    var l: f32 = f32_from(0.5);
+    var w: f32 = f32_from(0.05);
+    var acc: f64 = 0.0;
+    var bn = bench_new("bridge_bone_to_box_inertia (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        shar_bone_to_box_inertia(&_b_box, m, l, w, w);
+        var iy: f64 = _b_box[1];
+        acc = acc + iy;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# Runs the benches.
+fn main() {
+    alloc_init();
+    bench_floor(1000000);
+    bench_bsa(1000000);
+    bench_radiation(1000000);
+    bench_box(1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

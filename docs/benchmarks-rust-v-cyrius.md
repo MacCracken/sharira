@@ -26,12 +26,12 @@ and IK skeletons before their modules existed.
 | muscle_current_force | 8 | 134 | 101 | muscle (M4) |
 | muscle_force_at_with_velocity | 6 | 131 | 98 | muscle (M4) |
 | muscle_activation_update | 12 | 22 | 23 | muscle (M4) |
-| center_of_mass_100 | 138 | 4,451* | 4,871* | biomechanics (M5) |
-| ground_reaction_force | 1 | 35* | 40* | biomechanics (M5) |
-| support_polygon_4 | 45 | 1,353* | 2,734* | biomechanics (M5) |
-| zero_moment_point | 14 | 32* | 41* | biomechanics (M5) |
-| stability_margin | 14 | 497* | 601* | biomechanics (M5) |
-| balance_margin_1d | 1 | 19* | 23* | biomechanics (M5) |
+| center_of_mass_100 | 138 | 1,831 | 1,829 | biomechanics (M5) |
+| ground_reaction_force | 1 | 13 | 15 | biomechanics (M5) |
+| support_polygon_4 | 45 | 604 | 842 | biomechanics (M5) |
+| zero_moment_point | 14 | 14 | 17 | biomechanics (M5) |
+| stability_margin | 14 | 239 | 233 | biomechanics (M5) |
+| balance_margin_1d | 1 | 9 | 9 | biomechanics (M5) |
 | gait_limb_phase | 4 | 43 | 46 | gait (M5) |
 | gait_speed | 0 | 9 | 10 | gait (M5) |
 | gait_blend | 61 | 395 | 435 | gait (M5) |
@@ -138,17 +138,34 @@ later one returns at the progress test, as Rust's does. Rust's measures 0 ns (in
 the call, the field reads and the NaN and progress tests (minimum of three runs, quiet: `fk_biped_20` alongside at
 4.36 µs).
 
-**Biomechanics (M5 part 3, 2026-12-04), measured under outside load (\*).** `tests/biomechanics.bcyr` times 1.2.0's
-six biomechanics benches on their inputs: the 100 masses `1 + 0.1·i` at `(0.1·i, 0.05·i, 0)`, 70 kg at a duty factor
-of 0.6, the quad test's four feet (into the caller's array, where Rust collects a Vec), the ZMP of (0.5, 1, 0.3) under
-(0.5, 0, 0), the point (0.3, 0.2) in the square of side 2, and 0.5 between 0 and 1. Another session held most of the
-machine's 16 cores for the whole part (load average 15–27), and `fk_biped_20`, run alongside each pass, read 10.2–12.2
-µs in the f32 tier and 14.2–17.0 µs in the f64 one against its quiet 4.25–4.36 µs: these figures are the lowest of
-five f32 runs and three f64 ones, 2.4× (f32) to 3.3× (f64) above what a quiet machine would show, and are due to be
-taken again quiet. Scaled by the control they sit 12–15× above Rust's (the center of mass, the hull, the margin), the
-band of the other modules: every field read and float operation goes through memory, a call costs about 3 ns, and the
-hull's 4-point case is mostly its scratch claim (two atomic operations), its filter and sort calls, and the stdlib's
-byte-at-a-time `memcpy` for each point it moves. No speedup is claimed.
+**Biomechanics (M5 part 3, 2026-12-04; taken again quiet at M6 part 1, 2026-12-05).** `tests/biomechanics.bcyr`
+times 1.2.0's six biomechanics benches on their inputs: the 100 masses `1 + 0.1·i` at `(0.1·i, 0.05·i, 0)`, 70 kg at a
+duty factor of 0.6, the quad test's four feet (into the caller's array, where Rust collects a Vec), the ZMP of
+(0.5, 1, 0.3) under (0.5, 0, 0), the point (0.3, 0.2) in the square of side 2, and 0.5 between 0 and 1. The figures are
+the minimum of three runs on a quiet machine (load average 0.2–0.6), `fk_biped_20` alongside at 4.05–4.11 µs. The
+center of mass, the forces and the hull sit 13× above Rust's and the margin 17×, the band of the other modules: every
+field read and float operation goes through memory, a call costs about 3 ns, and the hull's 4-point case is mostly its
+scratch claim (two atomic operations), its filter and sort calls, and the stdlib's byte-at-a-time `memcpy` for each
+point it moves (the f64 tier's points are twice the bytes, so its hull is 39 % slower). The ZMP matches Rust's 14 ns.
+M5 part 3 first took these under another session's load (the control at 10.2–17.0 µs) and recorded them 2.3–2.6×
+higher, as the control predicted. No speedup is claimed.
+
+## Cyrius only: the bridges (M6)
+
+`tests/bridge.bcyr` and its transformed twin, 2026-12-05 (M6 part 1). 1.2.0 has no bridge bench.
+`bridge_body_surface_area` is Du Bois at 70 kg and 1.75 m (two correctly rounded binary64 powers),
+`bridge_skin_radiation_loss` 1.85 m² of skin at 310 K in a 293 K room (two fourth powers by squaring, five products and
+a difference), and
+`bridge_bone_to_box_inertia` a 2 kg bone of 0.5 × 0.05 × 0.05 m into the caller's three slots. The bridges compute in
+binary64 in both tiers (an f32 parameter is widened first), so the tiers run nearly the same code. Minimum of three
+runs on a quiet machine, `fk_biped_20` alongside at 4.02–4.15 µs. The surface area is its two `pow` calls, as
+allometry's predictors are (about 130 ns each).
+
+| Benchmark | f32 tier (ns) | f64 tier (ns) |
+|---|---|---|
+| bridge_body_surface_area | 264 | 263 |
+| bridge_skin_radiation_loss | 26 | 26 |
+| bridge_bone_to_box_inertia | 36 | 36 |
 
 ## Cyrius only: the bioenergetics coupling (M4)
 

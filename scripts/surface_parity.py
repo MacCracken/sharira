@@ -38,10 +38,11 @@ root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
-          "body", "ik", "muscle", "fatigue", "bioenergetics", "gait", "biomechanics"]
+          "body", "ik", "muscle", "fatigue", "bioenergetics", "gait", "biomechanics",
+          "bridge"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "bridge": "M6", "integration/soorat": "M6",
+    "integration/soorat": "M6",
 }
 WIRING = {
     "lib": "module declarations, re-exports (`pub use hisab` is not carried, D16) and the features: the [lib] lists",

@@ -17807,6 +17807,299 @@ fn shar_stability_margin(point: *SharVec2, polygon, n): i64 {  # f32
     return min_distance;
 }
 
+# --- bridge.cyr ---
+
+# bridge.cyr — cross-crate bridges: sharira 1.2.0's `bridge.rs` (M6 part 1). Pure value conversions from sharira's
+# physiology to the parameters of impetus (physics), ushma (thermodynamics) and dravya (materials). They take
+# primitives, so no science crate is a dependency; impetus takes them up when it un-defers its sharira bridge.
+#
+# **An f64 island.** 1.2.0 computes every bridge in f64 and returns f64. An f32 parameter is the tier's float, widened
+# exactly with `_shar_widen` (Rust's `as f64`) before any arithmetic, and a clamp or abs on it runs at the tier's
+# precision first, as Rust's text orders them (both are exact). An f64 parameter is f64 in both tiers. The island
+# calls the f64 tier's own names (`_shar64_powi`, `_shar64_cr_pow`, `_shar64_of_int`, the `SHAR64_BRIDGE_*`
+# constants), which scripts/gen_f64.py never renames, so it reads the same in both tiers.
+#
+# **Order.** Each result is Rust's expression evaluated left to right with one binary64 rounding per operation: the
+# unary minus before the products in the torques, `powi` in `__powidf2`'s order (x·x, x·(x·x), (x·x)·(x·x)), and
+# `powf` correctly rounded (kimiya's, ADR 003). A guard such as `mass_kg <= 0.0` lets a NaN through, so a NaN input
+# gives a NaN result wherever 1.2.0's does.
+#
+# **Returns.** A scalar comes back as an f64. Rust's `[f64; 3]` (the two inertia diagonals and the force vector) is
+# written into out[0 … 2] of a caller's `*f64` (ADR 002 row 22); every input is a scalar, so out aliases nothing.
+# Rust's `limb_count: u8` is an i64 saturated into 0 … 255 (ADR 002 row 8).
+#
+# The f64 tier (`shar64_joint_to_constraint_torque`, …) is generated from this file by scripts/gen_f64.py.
+
+# `x.clamp(0.0, 1.0) as f64` on the tier's float: a NaN passes through and −0 stays −0, then the exact widening.
+#must_use
+fn _shar_bridge_unit(x: f32): f64 {
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var c: f32 = _shar_clamp(x, lo, hi);
+    var r: f64 = _shar_widen(c);
+    return r;
+}
+
+# `x.abs() as f64` on the tier's float: the sign bit cleared, then the exact widening.
+#must_use
+fn _shar_bridge_abs(x: f32): f64 {
+    var a: f32 = _shar_abs(x);
+    var r: f64 = _shar_widen(a);
+    return r;
+}
+
+# ── impetus (physics) ──
+
+# The restoring torque (N·m) of a joint modelled as a linear spring, τ = −k_max × stiffness × θ with the reference
+# stiffness k_max = 100 N·m/rad: −100 × stiffness_normalized.clamp(0, 1) × angle_rad. Mirrors
+# `bridge::joint_to_constraint_torque`.
+#must_use
+fn shar_joint_to_constraint_torque(stiffness_normalized: f32, angle_rad: f32): f64 {
+    var k_max: f64 = 100.0;
+    var nk: f64 = -k_max;
+    var s: f64 = _shar_bridge_unit(stiffness_normalized);
+    var a: f64 = _shar_widen(angle_rad);
+    var t: f64 = nk * s;
+    var r: f64 = t * a;
+    return r;
+}
+
+# The damping torque (N·m) of a joint, τ = −c_max × damping × ω with c_max = 10 N·m·s/rad: −10 ×
+# damping_normalized.clamp(0, 1) × angular_vel_rads. Mirrors `bridge::joint_to_damping_torque`.
+#must_use
+fn shar_joint_to_damping_torque(damping_normalized: f32, angular_vel_rads: f32): f64 {
+    var c_max: f64 = 10.0;
+    var nc: f64 = -c_max;
+    var s: f64 = _shar_bridge_unit(damping_normalized);
+    var w: f64 = _shar_widen(angular_vel_rads);
+    var t: f64 = nc * s;
+    var r: f64 = t * w;
+    return r;
+}
+
+# Writes the inertia tensor's diagonal [Ixx, Iyy, Izz] (kg·m²) of a bone modelled as a solid box about its center
+# into out[0 … 2]: length_m along Y (the bone axis, as for the cylinder), width_m along X and depth_m along Z, each
+# moment m/12 × the sum of the squared extents perpendicular to its axis. Mirrors `bridge::bone_to_box_inertia`.
+fn shar_bone_to_box_inertia(out: *f64, mass_kg: f32, length_m: f32, width_m: f32, depth_m: f32) {
+    var twelve: f64 = 12.0;
+    var m: f64 = _shar_widen(mass_kg);
+    var m12: f64 = m / twelve;
+    var l: f64 = _shar_widen(length_m);
+    var w: f64 = _shar_widen(width_m);
+    var d: f64 = _shar_widen(depth_m);
+    var l2: f64 = _shar64_powi(l, 2);
+    var w2: f64 = _shar64_powi(w, 2);
+    var d2: f64 = _shar64_powi(d, 2);
+    var sx: f64 = l2 + d2;
+    var sy: f64 = w2 + d2;
+    var sz: f64 = l2 + w2;
+    var ixx: f64 = m12 * sx;
+    var iyy: f64 = m12 * sy;
+    var izz: f64 = m12 * sz;
+    out[0] = ixx;
+    out[1] = iyy;
+    out[2] = izz;
+    return 0;
+}
+
+# Writes the inertia tensor's diagonal [Ixx, Iyy, Izz] (kg·m²) of a bone modelled as a solid cylinder along Y into
+# out[0 … 2]: Ixx = Izz = m/12 × (3r² + h²), Iyy = m/2 × r². Mirrors `bridge::bone_to_cylinder_inertia`.
+fn shar_bone_to_cylinder_inertia(out: *f64, mass_kg: f32, length_m: f32, radius_m: f32) {
+    var twelve: f64 = 12.0;
+    var two: f64 = 2.0;
+    var three: f64 = 3.0;
+    var m: f64 = _shar_widen(mass_kg);
+    var rad: f64 = _shar_widen(radius_m);
+    var h: f64 = _shar_widen(length_m);
+    var r2: f64 = _shar64_powi(rad, 2);
+    var h2: f64 = _shar64_powi(h, 2);
+    var m12: f64 = m / twelve;
+    var r3: f64 = three * r2;
+    var s: f64 = r3 + h2;
+    var ixx: f64 = m12 * s;
+    var m2: f64 = m / two;
+    var iyy: f64 = m2 * r2;
+    out[0] = ixx;
+    out[1] = iyy;
+    out[2] = ixx;
+    return 0;
+}
+
+# The joint torque (N·m) of a muscle force (N) acting at a moment arm (m), τ = F × r. Mirrors
+# `bridge::muscle_to_joint_torque`.
+#must_use
+fn shar_muscle_to_joint_torque(force_n: f32, moment_arm_m: f32): f64 {
+    var f: f64 = _shar_widen(force_n);
+    var a: f64 = _shar_widen(moment_arm_m);
+    var r: f64 = f * a;
+    return r;
+}
+
+# The ground contact force (N) on each limb of a body standing still, F = m × g / n: limb_count is Rust's u8,
+# saturated into 0 … 255 (ADR 002 row 8), and no limb gives 0. Mirrors `bridge::body_to_limb_force`.
+#must_use
+fn shar_body_to_limb_force(mass_kg: f32, limb_count, gravity: f32): f64 {
+    var n = limb_count;
+    if (n < 0) { n = 0; }
+    if (n > 255) { n = 255; }
+    if (n == 0) {
+        var zero: f64 = 0.0;
+        return zero;
+    }
+    var m: f64 = _shar_widen(mass_kg);
+    var gv: f64 = _shar_widen(gravity);
+    var nf: f64 = _shar64_of_int(n);
+    var w: f64 = m * gv;
+    var r: f64 = w / nf;
+    return r;
+}
+
+# Writes the impetus force vector [0, |F|, 0] (N) of a gait's ground reaction force into out[0 … 2]: the reaction
+# points up whatever the sign of grf_n. Mirrors `bridge::grf_to_force_vector`.
+fn shar_grf_to_force_vector(out: *f64, grf_n: f32) {
+    var zero: f64 = 0.0;
+    var f: f64 = _shar_bridge_abs(grf_n);
+    out[0] = zero;
+    out[1] = f;
+    out[2] = zero;
+    return 0;
+}
+
+# ── ushma (thermodynamics) ──
+
+# The metabolic heat rate (W) of a muscle's mechanical power (W): muscles are about 25 % efficient, so the heat is
+# P × (1/η − 1) ≈ |P| × 3. Mirrors `bridge::muscle_power_to_heat`.
+#must_use
+fn shar_muscle_power_to_heat(mechanical_power_w: f32): f64 {
+    var three: f64 = 3.0;
+    var p: f64 = _shar_bridge_abs(mechanical_power_w);
+    var r: f64 = p * three;
+    return r;
+}
+
+# The basal metabolic rate (W) of a body mass (kg) by Kleiber's law, 3.5 × m^0.75; 0 for a mass of 0 or less (a NaN
+# mass gives NaN). Mirrors `bridge::body_mass_to_bmr`.
+#must_use
+fn shar_body_mass_to_bmr(mass_kg: f32): f64 {
+    var zero: f32 = f32_from(0.0);
+    if (mass_kg <= zero) {
+        var z: f64 = 0.0;
+        return z;
+    }
+    var k: f64 = 3.5;
+    var e: f64 = 0.75;
+    var m: f64 = _shar_widen(mass_kg);
+    var p: f64 = _shar64_cr_pow(m, e);
+    var r: f64 = k * p;
+    return r;
+}
+
+# The body surface area (m²) of a mass (kg) and height (m) by Du Bois's formula, 0.007184 × m^0.425 × h_cm^0.725 with
+# h_cm = height_m × 100; 0 unless both are positive (a NaN gives NaN). Mirrors `bridge::body_surface_area`.
+#must_use
+fn shar_body_surface_area(mass_kg: f32, height_m: f32): f64 {
+    var zero: f32 = f32_from(0.0);
+    if (mass_kg <= zero || height_m <= zero) {
+        var z: f64 = 0.0;
+        return z;
+    }
+    var hundred: f64 = 100.0;
+    var k: f64 = 0.007184;
+    var em: f64 = 0.425;
+    var eh: f64 = 0.725;
+    var h: f64 = _shar_widen(height_m);
+    var h_cm: f64 = h * hundred;
+    var m: f64 = _shar_widen(mass_kg);
+    var pm: f64 = _shar64_cr_pow(m, em);
+    var ph: f64 = _shar64_cr_pow(h_cm, eh);
+    var t: f64 = k * pm;
+    var r: f64 = t * ph;
+    return r;
+}
+
+# The radiative heat loss (W) of a skin area (m²) at skin_temperature_k to surroundings at environment_temperature_k
+# (Stefan-Boltzmann), ε × σ × A × (T_skin⁴ − T_env⁴) with the skin's emissivity ε = 0.98; 0 unless all three are
+# positive (a NaN gives NaN). Mirrors `bridge::skin_radiation_loss`.
+#must_use
+fn shar_skin_radiation_loss(surface_area_m2: f64, skin_temperature_k: f64, environment_temperature_k: f64): f64 {
+    var zero: f64 = 0.0;
+    if (surface_area_m2 <= zero || skin_temperature_k <= zero || environment_temperature_k <= zero) {
+        return zero;
+    }
+    var eps: f64 = SHAR64_BRIDGE_SKIN_RADIATION_LOSS_SKIN_EMISSIVITY;
+    var sigma: f64 = SHAR64_BRIDGE_SKIN_RADIATION_LOSS_STEFAN_BOLTZMANN;
+    var k: f64 = eps * sigma;
+    var ka: f64 = k * surface_area_m2;
+    var ts4: f64 = _shar64_powi(skin_temperature_k, 4);
+    var te4: f64 = _shar64_powi(environment_temperature_k, 4);
+    var dt: f64 = ts4 - te4;
+    var r: f64 = ka * dt;
+    return r;
+}
+
+# The heat generated (W) by a muscle at an activation level and maximum force (N), about 0.15 W per newton at full
+# activation: 0.15 × activation.clamp(0, 1) × |max_force_n|. Mirrors `bridge::muscle_activation_heat`.
+#must_use
+fn shar_muscle_activation_heat(activation: f32, max_force_n: f32): f64 {
+    var k: f64 = 0.15;
+    var a: f64 = _shar_bridge_unit(activation);
+    var f: f64 = _shar_bridge_abs(max_force_n);
+    var t: f64 = k * a;
+    var r: f64 = t * f;
+    return r;
+}
+
+# ── dravya (materials) ──
+
+# The Young's modulus (Pa) of bone at a density (kg/m³), Carter & Hayes (1977): 3790 × 10⁶ × ρ³ with ρ in g/cm³
+# (density_kg_m3 / 1000); 0 for a density of 0 or less (a NaN gives NaN). Mirrors
+# `bridge::bone_density_to_youngs_modulus`.
+#must_use
+fn shar_bone_density_to_youngs_modulus(density_kg_m3: f32): f64 {
+    var zero: f32 = f32_from(0.0);
+    if (density_kg_m3 <= zero) {
+        var z: f64 = 0.0;
+        return z;
+    }
+    var thousand: f64 = 1000.0;
+    var k: f64 = 3790000000.0;
+    var dn: f64 = _shar_widen(density_kg_m3);
+    var rho: f64 = dn / thousand;
+    var c: f64 = _shar64_powi(rho, 3);
+    var r: f64 = k * c;
+    return r;
+}
+
+# The yield strength (Pa) of bone at a density (kg/m³), Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³; 0 for a
+# density of 0 or less (a NaN gives NaN). Mirrors `bridge::bone_density_to_yield_strength`.
+#must_use
+fn shar_bone_density_to_yield_strength(density_kg_m3: f32): f64 {
+    var zero: f32 = f32_from(0.0);
+    if (density_kg_m3 <= zero) {
+        var z: f64 = 0.0;
+        return z;
+    }
+    var thousand: f64 = 1000.0;
+    var k: f64 = 137000000.0;
+    var e: f64 = 1.88;
+    var dn: f64 = _shar_widen(density_kg_m3);
+    var rho: f64 = dn / thousand;
+    var p: f64 = _shar64_cr_pow(rho, e);
+    var r: f64 = k * p;
+    return r;
+}
+
+# The stress (Pa) in a tendon of cross_section_m2 (m²) carrying a muscle force (N), σ = |F| / A; 0 for an area of 0 or
+# less (a NaN gives NaN). Mirrors `bridge::muscle_force_to_tendon_stress`.
+#must_use
+fn shar_muscle_force_to_tendon_stress(force_n: f32, cross_section_m2: f64): f64 {
+    var zero: f64 = 0.0;
+    if (cross_section_m2 <= zero) { return zero; }
+    var f: f64 = _shar_bridge_abs(force_n);
+    var r: f64 = f / cross_section_m2;
+    return r;
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.

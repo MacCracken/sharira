@@ -53,6 +53,10 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M6 part 1): the bridge model (`br_*`: the 15 conversions in Rust's operation order, `powi` in
+  `__powidf2`'s order and `powf` correctly rounded; each literal it names must occur in bridge.rs's text) and its rows,
+  `bridge::…` and `bridge64::…`. Every earlier generated file and row is unchanged.
+- **Ledgers** (M6 part 1): `surface_parity.py` and `rust_test_ledger.py` count bridge as ported.
 - **gen.py** (M5 part 3): the biomechanics model (`bm_*`: the center of mass, the forces, the hull as hisab 1.4 writes
   it, the ZMP, the signed area, the segment distance and the stability margin) and its rows, `biomechanics::…` and
   `biomechanics64::…`. Every earlier generated file and row is unchanged.
@@ -91,6 +95,12 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **bridge** (M6 part 1), both tiers: bridge.rs's 15 impetus, ushma and dravya conversions, an f64 island: an f32
+  parameter is the tier's float, clamped or made absolute at its precision and widened exactly, and every result is an
+  f64 in both tiers (ADR 002 row 1). `shar_bone_to_box_inertia`, `shar_bone_to_cylinder_inertia` and
+  `shar_grf_to_force_vector` write Rust's `[f64; 3]` into the caller's three f64 slots (row 22);
+  `shar_body_to_limb_force`'s u8 limb count saturates into 0 … 255 (row 8). bridge.rs's 19 tests ported (234 of 244),
+  and three Cyrius-only benches. 15,206 rows, all at 0 ulp; the corpus is 317,368.
 - **biomechanics** (M5 part 3), both tiers, which completes M5: `shar_center_of_mass` (the masses an f32 array, the
   positions `SharVec3` records, each with its count), `shar_ground_reaction_force` and `_per_limb` (the u8 limb count
   saturated into 0 … 255: ADR 002 row 8), `shar_cost_of_transport`, `shar_balance_margin`, `shar_support_polygon`

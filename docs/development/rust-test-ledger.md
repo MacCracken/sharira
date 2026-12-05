@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 215 ported; 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 234 ported; 10 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -15,7 +15,7 @@
 | `src/bioenergetics.rs` | 7 | 0 | 7 | 0 | 0 | — |
 | `src/biomechanics.rs` | 19 | 0 | 19 | 0 | 0 | — |
 | `src/body.rs` | 10 | 0 | 10 | 0 | 0 | — |
-| `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
+| `src/bridge.rs` | 19 | 0 | 19 | 0 | 0 | — |
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
 | `src/fatigue.rs` | 19 | 1 | 20 | 0 | 0 | — |
 | `src/gait.rs` | 33 | 0 | 33 | 0 | 0 | — |
@@ -30,7 +30,7 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 6 | 0 | 0 | — |
-| **Total** | **242** | **2** | **215** | **0** | **0** | |
+| **Total** | **242** | **2** | **234** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -86,6 +86,25 @@
 | `src/body.rs` `pose_mut_invalidates` | `tests/body.tcyr` `positions` |
 | `src/body.rs` `set_pose_invalidates` | `tests/body.tcyr` `updates` |
 | `src/body.rs` `update_computes_transforms` | `tests/body.tcyr` `updates` |
+| `src/bridge.rs` `activation_heat` | `tests/bridge.tcyr` `heat` |
+| `src/bridge.rs` `bmr_human` | `tests/bridge.tcyr` `heat` |
+| `src/bridge.rs` `bmr_zero` | `tests/bridge.tcyr` `heat` |
+| `src/bridge.rs` `bone_yield_cortical` | `tests/bridge.tcyr` `materials` |
+| `src/bridge.rs` `bone_youngs_cortical` | `tests/bridge.tcyr` `materials` |
+| `src/bridge.rs` `box_inertia_cube` | `tests/bridge.tcyr` `inertias` |
+| `src/bridge.rs` `box_inertia_long_axis_is_y` | `tests/bridge.tcyr` `inertias` |
+| `src/bridge.rs` `bsa_human` | `tests/bridge.tcyr` `heat` |
+| `src/bridge.rs` `constraint_torque_spring` | `tests/bridge.tcyr` `torques` |
+| `src/bridge.rs` `cylinder_inertia` | `tests/bridge.tcyr` `inertias` |
+| `src/bridge.rs` `damping_torque` | `tests/bridge.tcyr` `torques` |
+| `src/bridge.rs` `grf_vector` | `tests/bridge.tcyr` `inertias` |
+| `src/bridge.rs` `limb_force_biped` | `tests/bridge.tcyr` `torques` |
+| `src/bridge.rs` `limb_force_zero_limbs` | `tests/bridge.tcyr` `torques` |
+| `src/bridge.rs` `muscle_heat` | `tests/bridge.tcyr` `heat` |
+| `src/bridge.rs` `muscle_torque` | `tests/bridge.tcyr` `torques` |
+| `src/bridge.rs` `radiation_positive` | `tests/bridge.tcyr` `heat` |
+| `src/bridge.rs` `tendon_stress` | `tests/bridge.tcyr` `materials` |
+| `src/bridge.rs` `tendon_stress_zero_area` | `tests/bridge.tcyr` `materials` |
 | `src/error.rs` `error_display` | `tests/error.tcyr` `error_display` |
 | `src/fatigue.rs` `active_pool_tracks_target_load` | `tests/fatigue.tcyr` `stepping` |
 | `src/fatigue.rs` `conservation` | `tests/fatigue.tcyr` `stepping` |
