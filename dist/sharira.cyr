@@ -13335,6 +13335,17 @@ fn _shar_world_transforms_slot(wt: *SharWorldTransforms, id): i64 {
     return k;
 }
 
+# Bone id's world matrix in wt, read in place: valid until wt is next computed into or dropped; 0 when the bone has
+# no transform. `WorldTransforms::matrix` returns a copy, and reading it in place gives the same bits without the
+# stdlib's byte-at-a-time copy (the soorat builders read every bone's matrix).
+#must_use
+fn _shar_world_transforms_matrix_ref(wt: *SharWorldTransforms, id): *SharMat4 {
+    var k = _shar_world_transforms_slot(wt, id);
+    if (k < 0) { return 0; }
+    var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
+    return _shar_mat4_at(mats.data, k);
+}
+
 # out = bone id's world position (its matrix's column 3, xyz): 1; 0, out untouched, when the bone has no transform.
 # Mirrors `WorldTransforms::position`.
 fn shar_world_transforms_position(out: *SharVec3, wt: *SharWorldTransforms, id): i64 {
@@ -18100,6 +18111,837 @@ fn shar_muscle_force_to_tendon_stress(force_n: f32, cross_section_m2: f64): f64 
     return r;
 }
 
+# --- soorat.cyr ---
+
+# soorat.cyr — visualization data for soorat: sharira 1.2.0's `integration/soorat.rs` (M6 part 2a: the structures
+# and their builders; part 2b: their JSON and Debug), on the owned storage of src/owned.cyr (D8, ADR 007). It is in
+# [lib], where 1.2.0 puts it behind the `soorat-compat` feature: a consumer that never calls it carries none of it
+# (DCE, D5).
+#
+# **Records.** Each of Rust's eight structs is a struct here with Rust's fields in Rust's order. Each `[f32; 3]` is
+# three consecutive f32 fields (`start_x`, `start_y`, `start_z`), which have the array's layout. A `String` is a pointer
+# and a length (`name`, `name_len`), a `u8` / `u16` / `usize` an i64, a `bool` 0 or 1. The three owners,
+# `SharSkeletonVisualization` (its bones and joints), `SharMuscleOverlay` (its muscles) and `SharGaitCycleVisualization`
+# (its limb tracks), hold each `Vec` as an owned array of records, and every text a record carries is copied into the
+# owner's arena; `SharBodyPlanVisualization` owns its one text the same way. Each is built into the caller's storage
+# and released with its `_drop`; a function that can fail to allocate returns a Result and leaves its target as it was
+# on Err. A record outside an owner (`SharBoneSegment`, `SharJointViz`, `SharMuscleViz`, `SharLimbTrack`) owns
+# nothing: its text is the caller's, and an owner's `_push_…` copies it in, saturating an integer into its Rust type's
+# range (ADR 002 row 8).
+#   UPSTREAM(L9): cyrius:docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md
+#     each `[f32; 3]` as an `f32[3]` field once struct fields take fixed arrays; parity: the layout test and the soorat
+#     rows unchanged
+#
+# **The builders.** `from_skeleton` gives each bone, in storage order, the segment from its world origin to the point
+# its length along its direction (`bone_direction`, +Y when there is none), both carried by its world matrix (glam's
+# `transform_point3`, D15), and the origin twice for a bone with no transform. `add_joints` places each joint at its
+# child bone's world position (the origin when that bone has none), with its type's name and degrees of freedom.
+# `from_muscles` carries each attachment offset into world space by its bone's matrix (the origin for a bone with no
+# transform). `from_gait` takes the gait's type name, the cycle's duration and stride, the gait's speed, and a track
+# per limb. `from_body_plan` takes the plan's name and properties. Each text is Rust's `{:?}` of an enum: the variant's
+# name. A value that is no member of its enum, which Rust cannot pass, is refused (ADR 002 row 15): a joint's type with
+# SHAR_ERR_INVALID_JOINT, a muscle's group with SHAR_ERR_COMPUTATION_ERROR, the gait's type with SHAR_ERR_INVALID_GAIT
+# and the body plan with SHAR_ERR_INVALID_SKELETON (as `allometric_skeleton` refuses it).
+#
+# **Equality** is the derived PartialEq: floats with IEEE `==` (so +0 equals −0, and a NaN equals nothing, itself
+# included), texts byte for byte, arrays element by element.
+#
+# The f64 tier (`shar64_skeleton_visualization_*`, `Shar64BoneSegment`, …) is generated from this file by
+# scripts/gen_f64.py.
+
+struct SharBoneSegment {
+    start_x: f32;
+    start_y: f32;
+    start_z: f32;
+    end_x: f32;
+    end_y: f32;
+    end_z: f32;
+    name;
+    name_len;
+    mass: f32;
+}
+
+struct SharJointViz {
+    position_x: f32;
+    position_y: f32;
+    position_z: f32;
+    joint_type;
+    joint_type_len;
+    dof;
+}
+
+struct SharSkeletonVisualization {
+    bones: SharArray;
+    joints: SharArray;
+    names: SharArena;
+}
+
+struct SharMuscleViz {
+    origin_x: f32;
+    origin_y: f32;
+    origin_z: f32;
+    insertion_x: f32;
+    insertion_y: f32;
+    insertion_z: f32;
+    activation: f32;
+    group;
+    group_len;
+    max_force: f32;
+}
+
+struct SharMuscleOverlay {
+    muscles: SharArray;
+    names: SharArena;
+}
+
+struct SharGaitCycleVisualization {
+    gait_type;
+    gait_type_len;
+    duration: f32;
+    stride_length: f32;
+    speed: f32;
+    limb_tracks: SharArray;
+    names: SharArena;
+}
+
+struct SharLimbTrack {
+    limb_index;
+    phase_offset: f32;
+    duty_factor: f32;
+}
+
+struct SharBodyPlanVisualization {
+    plan_type;
+    plan_type_len;
+    limb_count;
+    can_fly;
+    can_swim;
+    joint_count;
+    names: SharArena;
+}
+
+# ── helpers ──
+
+# 1 when a == b as IEEE compares them (+0 equals −0; a NaN equals nothing), else 0.
+#must_use
+fn _shar_soorat_feq(a: f32, b: f32): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# 1 when the n bytes at p equal the m bytes at q, else 0.
+#must_use
+fn _shar_soorat_teq(p, n, q, m): i64 {
+    if (n != m) { return 0; }
+    if (n <= 0) { return 1; }
+    return memeq(p, q, n);
+}
+
+# x saturated into 0 … hi (ADR 002 row 8).
+#must_use
+fn _shar_soorat_sat(x, hi): i64 {
+    if (x < 0) { return 0; }
+    if (x > hi) { return hi; }
+    return x;
+}
+
+# 1 for any nonzero x, else 0: a Rust bool.
+#must_use
+fn _shar_soorat_bool(x): i64 {
+    if (x != 0) { return 1; }
+    return 0;
+}
+
+# A text's length, read as 0 when negative.
+#must_use
+fn _shar_soorat_len(n): i64 {
+    if (n < 0) { return 0; }
+    return n;
+}
+
+# ── BoneSegment, JointViz ──
+
+# Sets seg's start to st and its end to en.
+fn _shar_bone_segment_put(seg: *SharBoneSegment, st: *SharVec3, en: *SharVec3) {
+    var sx: f32 = st.x;
+    var sy: f32 = st.y;
+    var sz: f32 = st.z;
+    var ex: f32 = en.x;
+    var ey: f32 = en.y;
+    var ez: f32 = en.z;
+    seg.start_x = sx;
+    seg.start_y = sy;
+    seg.start_z = sz;
+    seg.end_x = ex;
+    seg.end_y = ey;
+    seg.end_z = ez;
+    return 0;
+}
+
+# 1 when the two segments are equal: their points by IEEE `==`, their names byte for byte, their masses. Mirrors the
+# derived `PartialEq` of `BoneSegment`.
+#must_use
+fn shar_bone_segment_eq(a: *SharBoneSegment, b: *SharBoneSegment): i64 {
+    if (_shar_soorat_feq(a.start_x, b.start_x) == 0) { return 0; }
+    if (_shar_soorat_feq(a.start_y, b.start_y) == 0) { return 0; }
+    if (_shar_soorat_feq(a.start_z, b.start_z) == 0) { return 0; }
+    if (_shar_soorat_feq(a.end_x, b.end_x) == 0) { return 0; }
+    if (_shar_soorat_feq(a.end_y, b.end_y) == 0) { return 0; }
+    if (_shar_soorat_feq(a.end_z, b.end_z) == 0) { return 0; }
+    if (_shar_soorat_teq(a.name, a.name_len, b.name, b.name_len) == 0) { return 0; }
+    return _shar_soorat_feq(a.mass, b.mass);
+}
+
+# Sets j's position to p.
+fn _shar_joint_viz_put(j: *SharJointViz, p: *SharVec3) {
+    var x: f32 = p.x;
+    var y: f32 = p.y;
+    var z: f32 = p.z;
+    j.position_x = x;
+    j.position_y = y;
+    j.position_z = z;
+    return 0;
+}
+
+# 1 when the two joint markers are equal: positions by IEEE `==`, type names byte for byte, degrees of freedom.
+# Mirrors the derived `PartialEq` of `JointViz`.
+#must_use
+fn shar_joint_viz_eq(a: *SharJointViz, b: *SharJointViz): i64 {
+    if (_shar_soorat_feq(a.position_x, b.position_x) == 0) { return 0; }
+    if (_shar_soorat_feq(a.position_y, b.position_y) == 0) { return 0; }
+    if (_shar_soorat_feq(a.position_z, b.position_z) == 0) { return 0; }
+    if (_shar_soorat_teq(a.joint_type, a.joint_type_len, b.joint_type, b.joint_type_len) == 0) { return 0; }
+    if (a.dof != b.dof) { return 0; }
+    return 1;
+}
+
+# ── SkeletonVisualization: building, dropping, copying ──
+
+# Sets *out to an empty skeleton visualization: no bones, no joints. Allocates nothing. Rust: the
+# `SkeletonVisualization { bones: Vec::new(), joints: Vec::new() }` literal.
+fn shar_skeleton_visualization_new(out: *SharSkeletonVisualization) {
+    _shar_arr_init(_shar_skeleton_visualization_bones_at(out), sizeof(SharBoneSegment));
+    _shar_arr_init(_shar_skeleton_visualization_joints_at(out), sizeof(SharJointViz));
+    _shar_arena_init(_shar_skeleton_visualization_names_at(out));
+    return 0;
+}
+
+# Frees everything the visualization owns (its segments, joint markers and texts) and leaves it empty, so it can be
+# dropped again. Every record pointer taken from it is stale.
+fn shar_skeleton_visualization_drop(v: *SharSkeletonVisualization) {
+    _shar_arr_drop(_shar_skeleton_visualization_bones_at(v));
+    _shar_arr_drop(_shar_skeleton_visualization_joints_at(v));
+    _shar_arena_drop(_shar_skeleton_visualization_names_at(v));
+    return 0;
+}
+
+# Appends a copy of seg (which may be one of v's own), its name copied into v's arena: Rust's `viz.bones.push(seg)`.
+# Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), v's bones as they were.
+fn shar_skeleton_visualization_push_bone(v: *SharSkeletonVisualization, seg: *SharBoneSegment): Result {
+    var rec: SharBoneSegment;
+    memcpy(&rec, seg, sizeof(SharBoneSegment));
+    var n = _shar_soorat_len(rec.name_len);
+    var bones: *SharArray = _shar_skeleton_visualization_bones_at(v);
+    if (_shar_arr_reserve(bones, bones.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var p = _shar_arena_copy(_shar_skeleton_visualization_names_at(v), rec.name, n);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    rec.name = p;
+    rec.name_len = n;
+    if (_shar_arr_push(bones, &rec) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# Appends a copy of j (which may be one of v's own), its type name copied into v's arena and its degrees of freedom
+# saturated into 0 … 255 (Rust's u8): Rust's `viz.joints.push(j)`. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), v's joints as
+# they were.
+fn shar_skeleton_visualization_push_joint(v: *SharSkeletonVisualization, j: *SharJointViz): Result {
+    var rec: SharJointViz;
+    memcpy(&rec, j, sizeof(SharJointViz));
+    var n = _shar_soorat_len(rec.joint_type_len);
+    var joints: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    if (_shar_arr_reserve(joints, joints.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var p = _shar_arena_copy(_shar_skeleton_visualization_names_at(v), rec.joint_type, n);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    rec.joint_type = p;
+    rec.joint_type_len = n;
+    rec.dof = _shar_soorat_sat(rec.dof, 255);
+    if (_shar_arr_push(joints, &rec) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# Builds a copy of v into out (its own records and texts): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors
+# the derived `Clone`.
+fn shar_skeleton_visualization_clone(out: *SharSkeletonVisualization, v: *SharSkeletonVisualization): Result {
+    var c: SharSkeletonVisualization;
+    shar_skeleton_visualization_new(&c);
+    var bones: *SharArray = _shar_skeleton_visualization_bones_at(v);
+    var joints: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    var e = _shar_arr_reserve(_shar_skeleton_visualization_bones_at(&c), bones.len);
+    if (e == SHAR_ERR_NONE) { e = _shar_arr_reserve(_shar_skeleton_visualization_joints_at(&c), joints.len); }
+    var i = 0;
+    while (e == SHAR_ERR_NONE && i < bones.len) {
+        var t, x = shar_skeleton_visualization_push_bone(&c, _shar_bone_segment_at(bones.data, i));
+        if (t == Err) { e = x; }
+        i = i + 1;
+    }
+    i = 0;
+    while (e == SHAR_ERR_NONE && i < joints.len) {
+        var t2, x2 = shar_skeleton_visualization_push_joint(&c, _shar_joint_viz_at(joints.data, i));
+        if (t2 == Err) { e = x2; }
+        i = i + 1;
+    }
+    if (e != SHAR_ERR_NONE) {
+        shar_skeleton_visualization_drop(&c);
+        return Err(e);
+    }
+    memcpy(out, &c, sizeof(SharSkeletonVisualization));
+    return Ok(0);
+}
+
+# ── SkeletonVisualization: the builders ──
+
+# Builds the visualization of skeleton s under the world transforms wt into out: one segment per bone, in storage
+# order, from the bone's world origin to the point its length along its direction (`bone_direction`, or +Y when there
+# is none), both carried by the bone's world matrix, labelled with its name and mass; a bone with no transform gives a
+# segment from the origin to the origin. No joint markers (add_joints adds them). Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY),
+# out untouched. Mirrors `SkeletonVisualization::from_skeleton`.
+fn shar_skeleton_visualization_from_skeleton(out: *SharSkeletonVisualization, s: *SharSkeleton,
+    wt: *SharWorldTransforms): Result {
+    var v: SharSkeletonVisualization;
+    shar_skeleton_visualization_new(&v);
+    var bones: *SharArray = _shar_skeleton_bones_at(s);
+    var segs: *SharArray = _shar_skeleton_visualization_bones_at(&v);
+    if (_shar_arr_reserve(segs, bones.len) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var dir: SharVec3;
+    var d: SharVec3;
+    var st: SharVec3;
+    var en: SharVec3;
+    var seg: SharBoneSegment;
+    var i = 0;
+    while (i < bones.len) {
+        var b: *SharBone = _shar_bone_at(bones.data, i);
+        var m: *SharMat4 = _shar_world_transforms_matrix_ref(wt, b.id);
+        if (m != 0) {
+            if (shar_skeleton_bone_direction(s, b.id, &dir) == 0) {
+                shar_vec3_new(&dir, f32_from(0.0), f32_from(1.0), f32_from(0.0));
+            }
+            var len: f32 = b.length;
+            shar_mat4_transform_point3(&st, m, &zero);
+            shar_vec3_scale(&d, &dir, len);
+            shar_mat4_transform_point3(&en, m, &d);
+        } else {
+            shar_vec3_zero(&st);
+            shar_vec3_zero(&en);
+        }
+        _shar_bone_segment_put(&seg, &st, &en);
+        var p = _shar_arena_copy(_shar_skeleton_visualization_names_at(&v), b.name, b.name_len);
+        if (p == 0) {
+            shar_skeleton_visualization_drop(&v);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        seg.name = p;
+        seg.name_len = b.name_len;
+        var mass: f32 = b.mass;
+        seg.mass = mass;
+        if (_shar_arr_push(segs, &seg) != SHAR_ERR_NONE) {
+            shar_skeleton_visualization_drop(&v);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &v, sizeof(SharSkeletonVisualization));
+    return Ok(0);
+}
+
+# Appends a joint marker for each of the n SharJoint records at joints (Rust's slice), in order: its child bone's
+# world position (the origin when that bone has no transform), its type's name (`Ball`, `Hinge`, …: Rust's `{:?}`) and
+# degrees of freedom. Ok(0); Err(SHAR_ERR_INVALID_JOINT) when a joint's type is no JointType member, which Rust cannot
+# pass (ADR 002 row 15), or Err(SHAR_ERR_OUT_OF_MEMORY), v's joints as they were either way. Mirrors
+# `SkeletonVisualization::add_joints`.
+fn shar_skeleton_visualization_add_joints(v: *SharSkeletonVisualization, joints, n,
+    wt: *SharWorldTransforms): Result {
+    var i = 0;
+    while (i < n) {
+        var jt: *SharJoint = _shar_joint_at(joints, i);
+        if (_shar_name_at(_SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, jt.joint_type) == 0) {
+            return Err(SHAR_ERR_INVALID_JOINT);
+        }
+        i = i + 1;
+    }
+    if (n <= 0) { return Ok(0); }
+    var arr: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    var len0 = arr.len;
+    if (_shar_arr_reserve(arr, len0 + n) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var pos: SharVec3;
+    var rec: SharJointViz;
+    i = 0;
+    while (i < n) {
+        var j: *SharJoint = _shar_joint_at(joints, i);
+        if (shar_world_transforms_position(&pos, wt, j.child_bone) == 0) { shar_vec3_zero(&pos); }
+        _shar_joint_viz_put(&rec, &pos);
+        var name = _shar_name_at(_SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, j.joint_type);
+        var nl = strlen(name);
+        var p = _shar_arena_copy(_shar_skeleton_visualization_names_at(v), name, nl);
+        if (p == 0) {
+            arr.len = len0;
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        rec.joint_type = p;
+        rec.joint_type_len = nl;
+        rec.dof = shar_joint_type_degrees_of_freedom(j.joint_type);
+        if (_shar_arr_push(arr, &rec) != SHAR_ERR_NONE) {
+            arr.len = len0;
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    return Ok(0);
+}
+
+# ── SkeletonVisualization: queries (none allocates) ──
+
+# The number of bone segments.
+#must_use
+fn shar_skeleton_visualization_bone_count(v: *SharSkeletonVisualization): i64 {
+    var a: *SharArray = _shar_skeleton_visualization_bones_at(v);
+    return a.len;
+}
+
+# Bone segment i (0 ≤ i < bone_count), or 0 for any other i; valid until v grows or is dropped. Rust's
+# `viz.bones[i]`.
+#must_use
+fn shar_skeleton_visualization_bone_at(v: *SharSkeletonVisualization, i): *SharBoneSegment {
+    var a: *SharArray = _shar_skeleton_visualization_bones_at(v);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _shar_bone_segment_at(a.data, i);
+}
+
+# The number of joint markers.
+#must_use
+fn shar_skeleton_visualization_joint_count(v: *SharSkeletonVisualization): i64 {
+    var a: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    return a.len;
+}
+
+# Joint marker i (0 ≤ i < joint_count), or 0 for any other i; valid until v grows or is dropped. Rust's
+# `viz.joints[i]`.
+#must_use
+fn shar_skeleton_visualization_joint_at(v: *SharSkeletonVisualization, i): *SharJointViz {
+    var a: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _shar_joint_viz_at(a.data, i);
+}
+
+# 1 when the two visualizations are equal: as many segments and joint markers, each pair equal in order. Mirrors the
+# derived `PartialEq` of `SkeletonVisualization`.
+#must_use
+fn shar_skeleton_visualization_eq(a: *SharSkeletonVisualization, b: *SharSkeletonVisualization): i64 {
+    var ab: *SharArray = _shar_skeleton_visualization_bones_at(a);
+    var bb: *SharArray = _shar_skeleton_visualization_bones_at(b);
+    if (ab.len != bb.len) { return 0; }
+    var i = 0;
+    while (i < ab.len) {
+        if (shar_bone_segment_eq(_shar_bone_segment_at(ab.data, i), _shar_bone_segment_at(bb.data, i)) == 0) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    var aj: *SharArray = _shar_skeleton_visualization_joints_at(a);
+    var bj: *SharArray = _shar_skeleton_visualization_joints_at(b);
+    if (aj.len != bj.len) { return 0; }
+    i = 0;
+    while (i < aj.len) {
+        if (shar_joint_viz_eq(_shar_joint_viz_at(aj.data, i), _shar_joint_viz_at(bj.data, i)) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# ── MuscleViz, MuscleOverlay ──
+
+# 1 when the two muscle markers are equal: attachment points, activation and maximum force by IEEE `==`, group names
+# byte for byte. Mirrors the derived `PartialEq` of `MuscleViz`.
+#must_use
+fn shar_muscle_viz_eq(a: *SharMuscleViz, b: *SharMuscleViz): i64 {
+    if (_shar_soorat_feq(a.origin_x, b.origin_x) == 0) { return 0; }
+    if (_shar_soorat_feq(a.origin_y, b.origin_y) == 0) { return 0; }
+    if (_shar_soorat_feq(a.origin_z, b.origin_z) == 0) { return 0; }
+    if (_shar_soorat_feq(a.insertion_x, b.insertion_x) == 0) { return 0; }
+    if (_shar_soorat_feq(a.insertion_y, b.insertion_y) == 0) { return 0; }
+    if (_shar_soorat_feq(a.insertion_z, b.insertion_z) == 0) { return 0; }
+    if (_shar_soorat_feq(a.activation, b.activation) == 0) { return 0; }
+    if (_shar_soorat_teq(a.group, a.group_len, b.group, b.group_len) == 0) { return 0; }
+    return _shar_soorat_feq(a.max_force, b.max_force);
+}
+
+# Sets *out to an empty muscle overlay. Allocates nothing. Rust: the `MuscleOverlay { muscles: Vec::new() }` literal.
+fn shar_muscle_overlay_new(out: *SharMuscleOverlay) {
+    _shar_arr_init(_shar_muscle_overlay_muscles_at(out), sizeof(SharMuscleViz));
+    _shar_arena_init(_shar_muscle_overlay_names_at(out));
+    return 0;
+}
+
+# Frees everything the overlay owns (its markers and their group names) and leaves it empty, so it can be dropped
+# again. Every record pointer taken from it is stale.
+fn shar_muscle_overlay_drop(o: *SharMuscleOverlay) {
+    _shar_arr_drop(_shar_muscle_overlay_muscles_at(o));
+    _shar_arena_drop(_shar_muscle_overlay_names_at(o));
+    return 0;
+}
+
+# Appends a copy of mv (which may be one of o's own), its group name copied into o's arena: Rust's
+# `overlay.muscles.push(mv)`. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), o's markers as they were.
+fn shar_muscle_overlay_push_muscle(o: *SharMuscleOverlay, mv: *SharMuscleViz): Result {
+    var rec: SharMuscleViz;
+    memcpy(&rec, mv, sizeof(SharMuscleViz));
+    var n = _shar_soorat_len(rec.group_len);
+    var arr: *SharArray = _shar_muscle_overlay_muscles_at(o);
+    if (_shar_arr_reserve(arr, arr.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var p = _shar_arena_copy(_shar_muscle_overlay_names_at(o), rec.group, n);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    rec.group = p;
+    rec.group_len = n;
+    if (_shar_arr_push(arr, &rec) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# Builds a copy of o into out (its own markers and names): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors
+# the derived `Clone`.
+fn shar_muscle_overlay_clone(out: *SharMuscleOverlay, o: *SharMuscleOverlay): Result {
+    var c: SharMuscleOverlay;
+    shar_muscle_overlay_new(&c);
+    var arr: *SharArray = _shar_muscle_overlay_muscles_at(o);
+    var e = _shar_arr_reserve(_shar_muscle_overlay_muscles_at(&c), arr.len);
+    var i = 0;
+    while (e == SHAR_ERR_NONE && i < arr.len) {
+        var t, x = shar_muscle_overlay_push_muscle(&c, _shar_muscle_viz_at(arr.data, i));
+        if (t == Err) { e = x; }
+        i = i + 1;
+    }
+    if (e != SHAR_ERR_NONE) {
+        shar_muscle_overlay_drop(&c);
+        return Err(e);
+    }
+    memcpy(out, &c, sizeof(SharMuscleOverlay));
+    return Ok(0);
+}
+
+# out = the world position of offset in bone's frame: bone's world matrix applied to it (glam's `transform_point3`),
+# or the origin when the bone has no transform. The `attach` closure of 1.2.0's `from_muscles`.
+fn _shar_muscle_overlay_attach(out: *SharVec3, wt: *SharWorldTransforms, bone, offset: *SharVec3) {
+    var m: *SharMat4 = _shar_world_transforms_matrix_ref(wt, bone);
+    if (m != 0) {
+        shar_mat4_transform_point3(out, m, offset);
+    } else {
+        shar_vec3_zero(out);
+    }
+    return 0;
+}
+
+# Builds the overlay of the n SharMuscle records at muscles (Rust's slice) under the world transforms wt into out, a
+# marker per muscle in order: its origin and insertion offsets carried into world space by their bones' matrices (the
+# origin for a bone with no transform), its activation, its group's name (`Flexor`, …: Rust's `{:?}`) and its maximum
+# force. Ok(0); Err(SHAR_ERR_COMPUTATION_ERROR) when a muscle's group is no MuscleGroup member, which Rust cannot pass
+# (ADR 002 row 15), or Err(SHAR_ERR_OUT_OF_MEMORY), out untouched either way. Mirrors `MuscleOverlay::from_muscles`.
+fn shar_muscle_overlay_from_muscles(out: *SharMuscleOverlay, muscles, n, wt: *SharWorldTransforms): Result {
+    var i = 0;
+    while (i < n) {
+        var mg: *SharMuscle = _shar_muscle_at(muscles, i);
+        if (_shar_name_at(_SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, mg.group) == 0) {
+            return Err(SHAR_ERR_COMPUTATION_ERROR);
+        }
+        i = i + 1;
+    }
+    var o: SharMuscleOverlay;
+    shar_muscle_overlay_new(&o);
+    var arr: *SharArray = _shar_muscle_overlay_muscles_at(&o);
+    if (n > 0 && _shar_arr_reserve(arr, n) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var org: SharVec3;
+    var ins: SharVec3;
+    var rec: SharMuscleViz;
+    i = 0;
+    while (i < n) {
+        var m: *SharMuscle = _shar_muscle_at(muscles, i);
+        _shar_muscle_overlay_attach(&org, wt, m.origin_bone, _shar_muscle_origin_offset_at(m));
+        _shar_muscle_overlay_attach(&ins, wt, m.insertion_bone, _shar_muscle_insertion_offset_at(m));
+        var ox: f32 = org.x;
+        var oy: f32 = org.y;
+        var oz: f32 = org.z;
+        var ix: f32 = ins.x;
+        var iy: f32 = ins.y;
+        var iz: f32 = ins.z;
+        var act: f32 = m.activation;
+        var mf: f32 = m.max_force_n;
+        rec.origin_x = ox;
+        rec.origin_y = oy;
+        rec.origin_z = oz;
+        rec.insertion_x = ix;
+        rec.insertion_y = iy;
+        rec.insertion_z = iz;
+        rec.activation = act;
+        rec.max_force = mf;
+        var name = _shar_name_at(_SHAR_MUSCLE_GROUP_NAMES, SHAR_MUSCLE_GROUP_COUNT, m.group);
+        var nl = strlen(name);
+        var p = _shar_arena_copy(_shar_muscle_overlay_names_at(&o), name, nl);
+        if (p == 0) {
+            shar_muscle_overlay_drop(&o);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        rec.group = p;
+        rec.group_len = nl;
+        if (_shar_arr_push(arr, &rec) != SHAR_ERR_NONE) {
+            shar_muscle_overlay_drop(&o);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &o, sizeof(SharMuscleOverlay));
+    return Ok(0);
+}
+
+# The number of muscle markers.
+#must_use
+fn shar_muscle_overlay_muscle_count(o: *SharMuscleOverlay): i64 {
+    var a: *SharArray = _shar_muscle_overlay_muscles_at(o);
+    return a.len;
+}
+
+# Muscle marker i (0 ≤ i < muscle_count), or 0 for any other i; valid until o grows or is dropped. Rust's
+# `overlay.muscles[i]`.
+#must_use
+fn shar_muscle_overlay_muscle_at(o: *SharMuscleOverlay, i): *SharMuscleViz {
+    var a: *SharArray = _shar_muscle_overlay_muscles_at(o);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _shar_muscle_viz_at(a.data, i);
+}
+
+# 1 when the two overlays are equal: as many markers, each pair equal in order. Mirrors the derived `PartialEq` of
+# `MuscleOverlay`.
+#must_use
+fn shar_muscle_overlay_eq(a: *SharMuscleOverlay, b: *SharMuscleOverlay): i64 {
+    var am: *SharArray = _shar_muscle_overlay_muscles_at(a);
+    var bm: *SharArray = _shar_muscle_overlay_muscles_at(b);
+    if (am.len != bm.len) { return 0; }
+    var i = 0;
+    while (i < am.len) {
+        if (shar_muscle_viz_eq(_shar_muscle_viz_at(am.data, i), _shar_muscle_viz_at(bm.data, i)) == 0) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# ── LimbTrack, GaitCycleVisualization ──
+
+# 1 when the two tracks are equal: limb index, and phase offset and duty factor by IEEE `==`. Mirrors the derived
+# `PartialEq` of `LimbTrack`.
+#must_use
+fn shar_limb_track_eq(a: *SharLimbTrack, b: *SharLimbTrack): i64 {
+    if (a.limb_index != b.limb_index) { return 0; }
+    if (_shar_soorat_feq(a.phase_offset, b.phase_offset) == 0) { return 0; }
+    return _shar_soorat_feq(a.duty_factor, b.duty_factor);
+}
+
+# Builds a gait cycle visualization with no tracks into out: the n bytes at gait_type (copied into its arena) and the
+# duration (s), stride length (m) and speed (m/s). Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Rust: the
+# `GaitCycleVisualization { gait_type, duration, stride_length, speed, limb_tracks: Vec::new() }` literal.
+fn shar_gait_cycle_visualization_new(out: *SharGaitCycleVisualization, gait_type, n, duration: f32,
+    stride_length: f32, speed: f32): Result {
+    var c: SharGaitCycleVisualization;
+    _shar_arena_init(_shar_gait_cycle_visualization_names_at(&c));
+    _shar_arr_init(_shar_gait_cycle_visualization_limb_tracks_at(&c), sizeof(SharLimbTrack));
+    var nl = _shar_soorat_len(n);
+    var p = _shar_arena_copy(_shar_gait_cycle_visualization_names_at(&c), gait_type, nl);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    c.gait_type = p;
+    c.gait_type_len = nl;
+    c.duration = duration;
+    c.stride_length = stride_length;
+    c.speed = speed;
+    memcpy(out, &c, sizeof(SharGaitCycleVisualization));
+    return Ok(0);
+}
+
+# Frees everything the visualization owns (its tracks and type name) and leaves it with no tracks and an empty name,
+# so it can be dropped again. Every track pointer taken from it is stale.
+fn shar_gait_cycle_visualization_drop(v: *SharGaitCycleVisualization) {
+    _shar_arr_drop(_shar_gait_cycle_visualization_limb_tracks_at(v));
+    _shar_arena_drop(_shar_gait_cycle_visualization_names_at(v));
+    v.gait_type = &_shar_empty_text;
+    v.gait_type_len = 0;
+    return 0;
+}
+
+# Appends a copy of t: Rust's `viz.limb_tracks.push(t)`. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), v's tracks as they were.
+fn shar_gait_cycle_visualization_push_track(v: *SharGaitCycleVisualization, t: *SharLimbTrack): Result {
+    var rec: SharLimbTrack;
+    memcpy(&rec, t, sizeof(SharLimbTrack));
+    var arr: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(v);
+    if (_shar_arr_push(arr, &rec) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    return Ok(0);
+}
+
+# Builds a copy of v into out (its own name and tracks): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors
+# the derived `Clone`.
+fn shar_gait_cycle_visualization_clone(out: *SharGaitCycleVisualization, v: *SharGaitCycleVisualization): Result {
+    var c: SharGaitCycleVisualization;
+    var d: f32 = v.duration;
+    var s: f32 = v.stride_length;
+    var sp: f32 = v.speed;
+    var t, e = shar_gait_cycle_visualization_new(&c, v.gait_type, v.gait_type_len, d, s, sp);
+    if (t == Err) { return Err(e); }
+    var src: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(v);
+    var dst: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(&c);
+    if (src.len > 0) {
+        if (_shar_arr_reserve(dst, src.len) != SHAR_ERR_NONE) {
+            shar_gait_cycle_visualization_drop(&c);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        memcpy(dst.data, src.data, src.len * sizeof(SharLimbTrack));
+        dst.len = src.len;
+    }
+    memcpy(out, &c, sizeof(SharGaitCycleVisualization));
+    return Ok(0);
+}
+
+# Builds the cycle visualization of gait g into out: its type's name (`Walk`, …: Rust's `{:?}`), its cycle's duration
+# and stride length, its speed (`Gait::speed`), and a track per phase offset of its cycle, in order, each with the
+# limb's index, its offset and the cycle's duty factor. Ok(0); Err(SHAR_ERR_INVALID_GAIT) when the gait's type is no
+# GaitType member, which Rust cannot pass (ADR 002 row 15), or Err(SHAR_ERR_OUT_OF_MEMORY), out untouched either way.
+# Mirrors `GaitCycleVisualization::from_gait`.
+fn shar_gait_cycle_visualization_from_gait(out: *SharGaitCycleVisualization, g: *SharGait): Result {
+    var name = _shar_name_at(_SHAR_GAIT_TYPE_NAMES, SHAR_GAIT_TYPE_COUNT, g.gait_type);
+    if (name == 0) { return Err(SHAR_ERR_INVALID_GAIT); }
+    var cyc: *SharGaitCycle = _shar_gait_cycle_at(g);
+    var d: f32 = cyc.cycle_duration_s;
+    var s: f32 = cyc.stride_length_m;
+    var duty: f32 = cyc.duty_factor;
+    var sp: f32 = shar_gait_speed(g);
+    var c: SharGaitCycleVisualization;
+    var t, e = shar_gait_cycle_visualization_new(&c, name, strlen(name), d, s, sp);
+    if (t == Err) { return Err(e); }
+    var n = shar_gait_cycle_offset_count(cyc);
+    var dst: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(&c);
+    if (n > 0 && _shar_arr_reserve(dst, n) != SHAR_ERR_NONE) {
+        shar_gait_cycle_visualization_drop(&c);
+        return Err(SHAR_ERR_OUT_OF_MEMORY);
+    }
+    var rec: SharLimbTrack;
+    var i = 0;
+    while (i < n) {
+        var po: *SharPhaseOffset = shar_gait_cycle_offset_at(cyc, i);
+        var off: f32 = po.offset;
+        rec.limb_index = i;
+        rec.phase_offset = off;
+        rec.duty_factor = duty;
+        if (_shar_arr_push(dst, &rec) != SHAR_ERR_NONE) {
+            shar_gait_cycle_visualization_drop(&c);
+            return Err(SHAR_ERR_OUT_OF_MEMORY);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &c, sizeof(SharGaitCycleVisualization));
+    return Ok(0);
+}
+
+# The number of limb tracks.
+#must_use
+fn shar_gait_cycle_visualization_track_count(v: *SharGaitCycleVisualization): i64 {
+    var a: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(v);
+    return a.len;
+}
+
+# Limb track i (0 ≤ i < track_count), or 0 for any other i; valid until v grows or is dropped. Rust's
+# `viz.limb_tracks[i]`.
+#must_use
+fn shar_gait_cycle_visualization_track_at(v: *SharGaitCycleVisualization, i): *SharLimbTrack {
+    var a: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(v);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _shar_limb_track_at(a.data, i);
+}
+
+# 1 when the two visualizations are equal: type names byte for byte, duration, stride length and speed by IEEE `==`,
+# as many tracks, each pair equal in order. Mirrors the derived `PartialEq` of `GaitCycleVisualization`.
+#must_use
+fn shar_gait_cycle_visualization_eq(a: *SharGaitCycleVisualization, b: *SharGaitCycleVisualization): i64 {
+    if (_shar_soorat_teq(a.gait_type, a.gait_type_len, b.gait_type, b.gait_type_len) == 0) { return 0; }
+    if (_shar_soorat_feq(a.duration, b.duration) == 0) { return 0; }
+    if (_shar_soorat_feq(a.stride_length, b.stride_length) == 0) { return 0; }
+    if (_shar_soorat_feq(a.speed, b.speed) == 0) { return 0; }
+    var at: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(a);
+    var bt: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(b);
+    if (at.len != bt.len) { return 0; }
+    var i = 0;
+    while (i < at.len) {
+        if (shar_limb_track_eq(_shar_limb_track_at(at.data, i), _shar_limb_track_at(bt.data, i)) == 0) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# ── BodyPlanVisualization ──
+
+# Builds a body plan visualization into out: the n bytes at plan_type (copied into its arena), the limb count
+# saturated into 0 … 255 (u8), can_fly and can_swim as 0 or 1, the joint count saturated into 0 … 65535 (u16). Ok(0);
+# Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Rust: the `BodyPlanVisualization { … }` literal.
+fn shar_body_plan_visualization_new(out: *SharBodyPlanVisualization, plan_type, n, limb_count, can_fly, can_swim,
+    joint_count): Result {
+    var c: SharBodyPlanVisualization;
+    _shar_arena_init(_shar_body_plan_visualization_names_at(&c));
+    var nl = _shar_soorat_len(n);
+    var p = _shar_arena_copy(_shar_body_plan_visualization_names_at(&c), plan_type, nl);
+    if (p == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    c.plan_type = p;
+    c.plan_type_len = nl;
+    c.limb_count = _shar_soorat_sat(limb_count, 255);
+    c.can_fly = _shar_soorat_bool(can_fly);
+    c.can_swim = _shar_soorat_bool(can_swim);
+    c.joint_count = _shar_soorat_sat(joint_count, 65535);
+    memcpy(out, &c, sizeof(SharBodyPlanVisualization));
+    return Ok(0);
+}
+
+# Frees the visualization's text and leaves its name empty, so it can be dropped again.
+fn shar_body_plan_visualization_drop(v: *SharBodyPlanVisualization) {
+    _shar_arena_drop(_shar_body_plan_visualization_names_at(v));
+    v.plan_type = &_shar_empty_text;
+    v.plan_type_len = 0;
+    return 0;
+}
+
+# Builds a copy of v into out (its own name): Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors the derived
+# `Clone`.
+fn shar_body_plan_visualization_clone(out: *SharBodyPlanVisualization, v: *SharBodyPlanVisualization): Result {
+    return shar_body_plan_visualization_new(out, v.plan_type, v.plan_type_len, v.limb_count, v.can_fly, v.can_swim,
+        v.joint_count);
+}
+
+# Builds the visualization of body plan `plan` into out: its name (`Bipedal`, …: Rust's `{:?}`), limb count, whether
+# it can fly and swim, and its typical joint count. Ok(0); Err(SHAR_ERR_INVALID_SKELETON) when plan is no BodyPlan
+# member, which Rust cannot pass (ADR 002 row 15), or Err(SHAR_ERR_OUT_OF_MEMORY), out untouched either way. Mirrors
+# `BodyPlanVisualization::from_body_plan`.
+fn shar_body_plan_visualization_from_body_plan(out: *SharBodyPlanVisualization, plan): Result {
+    var name = _shar_name_at(_SHAR_BODY_PLAN_NAMES, SHAR_BODY_PLAN_COUNT, plan);
+    if (name == 0) { return Err(SHAR_ERR_INVALID_SKELETON); }
+    return shar_body_plan_visualization_new(out, name, strlen(name), shar_body_plan_limb_count(plan),
+        shar_body_plan_can_fly(plan), shar_body_plan_can_swim(plan), shar_body_plan_typical_joint_count(plan));
+}
+
+# 1 when the two visualizations are equal: plan names byte for byte, limb counts, both flags and joint counts. Mirrors
+# the derived `PartialEq` of `BodyPlanVisualization`.
+#must_use
+fn shar_body_plan_visualization_eq(a: *SharBodyPlanVisualization, b: *SharBodyPlanVisualization): i64 {
+    if (_shar_soorat_teq(a.plan_type, a.plan_type_len, b.plan_type, b.plan_type_len) == 0) { return 0; }
+    if (a.limb_count != b.limb_count || a.can_fly != b.can_fly || a.can_swim != b.can_swim) { return 0; }
+    if (a.joint_count != b.joint_count) { return 0; }
+    return 1;
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -18743,4 +19585,132 @@ fn _shar_gait_controller_at(base, i): *SharGaitController {
 #pure
 fn _shar_gait_controller_gaits_at(p): *SharArray {
     return p + 0;
+}
+
+# SharBoneSegment: 44 bytes.
+
+# The address of record i of a strided SharBoneSegment array at base (D8).
+#must_use
+#pure
+fn _shar_bone_segment_at(base, i): *SharBoneSegment {
+    return base + i * 44;
+}
+
+# SharJointViz: 36 bytes.
+
+# The address of record i of a strided SharJointViz array at base (D8).
+#must_use
+#pure
+fn _shar_joint_viz_at(base, i): *SharJointViz {
+    return base + i * 36;
+}
+
+# SharSkeletonVisualization: 88 bytes.
+
+# The address of record i of a strided SharSkeletonVisualization array at base (D8).
+#must_use
+#pure
+fn _shar_skeleton_visualization_at(base, i): *SharSkeletonVisualization {
+    return base + i * 88;
+}
+
+# The address of `bones` (SharArray) in the SharSkeletonVisualization at p: p + 0.
+#must_use
+#pure
+fn _shar_skeleton_visualization_bones_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `joints` (SharArray) in the SharSkeletonVisualization at p: p + 32.
+#must_use
+#pure
+fn _shar_skeleton_visualization_joints_at(p): *SharArray {
+    return p + 32;
+}
+
+# The address of `names` (SharArena) in the SharSkeletonVisualization at p: p + 64.
+#must_use
+#pure
+fn _shar_skeleton_visualization_names_at(p): *SharArena {
+    return p + 64;
+}
+
+# SharMuscleViz: 48 bytes.
+
+# The address of record i of a strided SharMuscleViz array at base (D8).
+#must_use
+#pure
+fn _shar_muscle_viz_at(base, i): *SharMuscleViz {
+    return base + i * 48;
+}
+
+# SharMuscleOverlay: 56 bytes.
+
+# The address of record i of a strided SharMuscleOverlay array at base (D8).
+#must_use
+#pure
+fn _shar_muscle_overlay_at(base, i): *SharMuscleOverlay {
+    return base + i * 56;
+}
+
+# The address of `muscles` (SharArray) in the SharMuscleOverlay at p: p + 0.
+#must_use
+#pure
+fn _shar_muscle_overlay_muscles_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `names` (SharArena) in the SharMuscleOverlay at p: p + 32.
+#must_use
+#pure
+fn _shar_muscle_overlay_names_at(p): *SharArena {
+    return p + 32;
+}
+
+# SharGaitCycleVisualization: 84 bytes.
+
+# The address of record i of a strided SharGaitCycleVisualization array at base (D8).
+#must_use
+#pure
+fn _shar_gait_cycle_visualization_at(base, i): *SharGaitCycleVisualization {
+    return base + i * 84;
+}
+
+# The address of `limb_tracks` (SharArray) in the SharGaitCycleVisualization at p: p + 28.
+#must_use
+#pure
+fn _shar_gait_cycle_visualization_limb_tracks_at(p): *SharArray {
+    return p + 28;
+}
+
+# The address of `names` (SharArena) in the SharGaitCycleVisualization at p: p + 60.
+#must_use
+#pure
+fn _shar_gait_cycle_visualization_names_at(p): *SharArena {
+    return p + 60;
+}
+
+# SharLimbTrack: 16 bytes.
+
+# The address of record i of a strided SharLimbTrack array at base (D8).
+#must_use
+#pure
+fn _shar_limb_track_at(base, i): *SharLimbTrack {
+    return base + i * 16;
+}
+
+# SharBodyPlanVisualization: 72 bytes.
+
+# The address of record i of a strided SharBodyPlanVisualization array at base (D8).
+#must_use
+#pure
+fn _shar_body_plan_visualization_at(base, i): *SharBodyPlanVisualization {
+    return base + i * 72;
+}
+
+# The address of `names` (SharArena) in the SharBodyPlanVisualization at p: p + 48.
+#must_use
+#pure
+fn _shar_body_plan_visualization_names_at(p): *SharArena {
+    return p + 48;
 }

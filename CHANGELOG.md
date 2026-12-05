@@ -53,6 +53,16 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M6 part 2a): the soorat model (`so_*`: the five builders over the kinematics, muscle and gait models)
+  and its rows, `soorat::…` and `soorat64::…`. Every earlier generated file and row is unchanged.
+- **layout.py** (M6 part 2a): a generated line still past 120 characters once its last argument wraps (soorat's
+  long struct names) breaks after the call's opening parenthesis, its arguments packed onto continuation lines of at
+  most 120; every earlier generated line is unchanged.
+- **kinematics** (M6 part 2a): `_shar_world_transforms_matrix_ref`, a world matrix read in place, which the soorat
+  builders use instead of copying each 64-byte matrix with the stdlib's byte loop (145 → 39 ns an attachment, A/B of
+  both forms alternating, eight passes); `shar_world_transforms_matrix` is unchanged.
+- **Ledgers** (M6 part 2a): `surface_parity.py` and `rust_test_ledger.py` count soorat as ported, its JSON and Debug
+  and `body_plan_serializes` listed for part 2b.
 - **gen.py** (M6 part 1): the bridge model (`br_*`: the 15 conversions in Rust's operation order, `powi` in
   `__powidf2`'s order and `powf` correctly rounded; each literal it names must occur in bridge.rs's text) and its rows,
   `bridge::…` and `bridge64::…`. Every earlier generated file and row is unchanged.
@@ -95,6 +105,14 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **soorat: the structures and builders** (M6 part 2a), both tiers: soorat.rs's eight structs (`SharBoneSegment`,
+  `SharJointViz`, `SharSkeletonVisualization`, `SharMuscleViz`, `SharMuscleOverlay`, `SharLimbTrack`,
+  `SharGaitCycleVisualization`, `SharBodyPlanVisualization`), each `[f32; 3]` as three fields (ADR 002 row 23, L9);
+  the owners' `Vec`s as owned arrays with their texts in an arena (row 5), with `_new`, `_push_…`, the indexed queries,
+  `_clone`, `_drop` and the derived `_eq`; the five builders `from_skeleton`, `add_joints`, `from_muscles`,
+  `from_gait` and `from_body_plan` into caller storage (row 7), a value that is no enum member refused (row 15), the
+  u8 / u16 counts saturated (row 8). In `[lib]`, where 1.2.0 has the `soorat-compat` feature. soorat.rs's tests but
+  `body_plan_serializes` ported (243 of 244), and both benches. 1,744 rows, all at 0 ulp; the corpus is 319,112.
 - **bridge** (M6 part 1), both tiers: bridge.rs's 15 impetus, ushma and dravya conversions, an f64 island: an f32
   parameter is the tier's float, clamped or made absolute at its precision and widened exactly, and every result is an
   f64 in both tiers (ADR 002 row 1). `shar_bone_to_box_inertia`, `shar_bone_to_cylinder_inertia` and

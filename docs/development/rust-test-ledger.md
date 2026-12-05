@@ -7,7 +7,7 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 234 ported; 10 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 243 ported, 1 at a later part of their milestone; none left.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
@@ -20,7 +20,7 @@
 | `src/fatigue.rs` | 19 | 1 | 20 | 0 | 0 | — |
 | `src/gait.rs` | 33 | 0 | 33 | 0 | 0 | — |
 | `src/ik.rs` | 21 | 0 | 21 | 0 | 0 | — |
-| `src/integration/soorat.rs` | 10 | 0 | 0 | 0 | 0 | 10 (M6) |
+| `src/integration/soorat.rs` | 10 | 0 | 9 | 0 | 1 | — |
 | `src/joint.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/kinematics.rs` | 9 | 0 | 9 | 0 | 0 | — |
 | `src/logging.rs` | 1 | 1 | 2 | 0 | 0 | — |
@@ -30,7 +30,13 @@
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
 | `tests/integration.rs` | 6 | 0 | 6 | 0 | 0 | — |
-| **Total** | **242** | **2** | **234** | **0** | **0** | |
+| **Total** | **242** | **2** | **243** | **0** | **1** | |
+
+## Due at a later part of their milestone
+
+| Rust test | Ported at |
+|---|---|
+| `src/integration/soorat.rs` `body_plan_serializes` | M6 part 2b (with the JSON) |
 
 ## Where each is ported
 
@@ -180,6 +186,15 @@
 | `src/ik.rs` `two_bone_with_joint_limits` | `tests/ik.tcyr` `two_bone_leg_and_limits` |
 | `src/ik.rs` `two_bone_with_pole_vector` | `tests/ik.tcyr` `two_bone_poles` |
 | `src/ik.rs` `two_bone_wrong_chain_length` | `tests/ik.tcyr` `two_bone_basics` |
+| `src/integration/soorat.rs` `body_plan_aquatic` | `tests/soorat.tcyr` `body_plans` |
+| `src/integration/soorat.rs` `body_plan_avian` | `tests/soorat.tcyr` `body_plans` |
+| `src/integration/soorat.rs` `body_plan_biped` | `tests/soorat.tcyr` `body_plans` |
+| `src/integration/soorat.rs` `gait_cycle_human_walk` | `tests/soorat.tcyr` `gaits` |
+| `src/integration/soorat.rs` `gait_cycle_quadruped_trot` | `tests/soorat.tcyr` `gaits` |
+| `src/integration/soorat.rs` `muscle_overlay_manual` | `tests/soorat.tcyr` `manual` |
+| `src/integration/soorat.rs` `muscle_overlay_uses_attachment_offsets` | `tests/soorat.tcyr` `muscles` |
+| `src/integration/soorat.rs` `skeleton_viz_manual` | `tests/soorat.tcyr` `manual` |
+| `src/integration/soorat.rs` `skeleton_viz_segments_span_each_bone` | `tests/soorat.tcyr` `segments` |
 | `src/joint.rs` `axis_clamp_never_panics` | `tests/joint.tcyr` `axis_limits` |
 | `src/joint.rs` `axis_limit_clamp` | `tests/joint.tcyr` `axis_limits` |
 | `src/joint.rs` `axis_range` | `tests/joint.tcyr` `axis_limits` |

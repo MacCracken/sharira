@@ -600,3 +600,131 @@ fn _shar_gait_controller_at(base, i): *SharGaitController {
 fn _shar_gait_controller_gaits_at(p): *SharArray {
     return p + 0;
 }
+
+# SharBoneSegment: 44 bytes.
+
+# The address of record i of a strided SharBoneSegment array at base (D8).
+#must_use
+#pure
+fn _shar_bone_segment_at(base, i): *SharBoneSegment {
+    return base + i * 44;
+}
+
+# SharJointViz: 36 bytes.
+
+# The address of record i of a strided SharJointViz array at base (D8).
+#must_use
+#pure
+fn _shar_joint_viz_at(base, i): *SharJointViz {
+    return base + i * 36;
+}
+
+# SharSkeletonVisualization: 88 bytes.
+
+# The address of record i of a strided SharSkeletonVisualization array at base (D8).
+#must_use
+#pure
+fn _shar_skeleton_visualization_at(base, i): *SharSkeletonVisualization {
+    return base + i * 88;
+}
+
+# The address of `bones` (SharArray) in the SharSkeletonVisualization at p: p + 0.
+#must_use
+#pure
+fn _shar_skeleton_visualization_bones_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `joints` (SharArray) in the SharSkeletonVisualization at p: p + 32.
+#must_use
+#pure
+fn _shar_skeleton_visualization_joints_at(p): *SharArray {
+    return p + 32;
+}
+
+# The address of `names` (SharArena) in the SharSkeletonVisualization at p: p + 64.
+#must_use
+#pure
+fn _shar_skeleton_visualization_names_at(p): *SharArena {
+    return p + 64;
+}
+
+# SharMuscleViz: 48 bytes.
+
+# The address of record i of a strided SharMuscleViz array at base (D8).
+#must_use
+#pure
+fn _shar_muscle_viz_at(base, i): *SharMuscleViz {
+    return base + i * 48;
+}
+
+# SharMuscleOverlay: 56 bytes.
+
+# The address of record i of a strided SharMuscleOverlay array at base (D8).
+#must_use
+#pure
+fn _shar_muscle_overlay_at(base, i): *SharMuscleOverlay {
+    return base + i * 56;
+}
+
+# The address of `muscles` (SharArray) in the SharMuscleOverlay at p: p + 0.
+#must_use
+#pure
+fn _shar_muscle_overlay_muscles_at(p): *SharArray {
+    return p + 0;
+}
+
+# The address of `names` (SharArena) in the SharMuscleOverlay at p: p + 32.
+#must_use
+#pure
+fn _shar_muscle_overlay_names_at(p): *SharArena {
+    return p + 32;
+}
+
+# SharGaitCycleVisualization: 84 bytes.
+
+# The address of record i of a strided SharGaitCycleVisualization array at base (D8).
+#must_use
+#pure
+fn _shar_gait_cycle_visualization_at(base, i): *SharGaitCycleVisualization {
+    return base + i * 84;
+}
+
+# The address of `limb_tracks` (SharArray) in the SharGaitCycleVisualization at p: p + 28.
+#must_use
+#pure
+fn _shar_gait_cycle_visualization_limb_tracks_at(p): *SharArray {
+    return p + 28;
+}
+
+# The address of `names` (SharArena) in the SharGaitCycleVisualization at p: p + 60.
+#must_use
+#pure
+fn _shar_gait_cycle_visualization_names_at(p): *SharArena {
+    return p + 60;
+}
+
+# SharLimbTrack: 16 bytes.
+
+# The address of record i of a strided SharLimbTrack array at base (D8).
+#must_use
+#pure
+fn _shar_limb_track_at(base, i): *SharLimbTrack {
+    return base + i * 16;
+}
+
+# SharBodyPlanVisualization: 72 bytes.
+
+# The address of record i of a strided SharBodyPlanVisualization array at base (D8).
+#must_use
+#pure
+fn _shar_body_plan_visualization_at(base, i): *SharBodyPlanVisualization {
+    return base + i * 72;
+}
+
+# The address of `names` (SharArena) in the SharBodyPlanVisualization at p: p + 48.
+#must_use
+#pure
+fn _shar_body_plan_visualization_names_at(p): *SharArena {
+    return p + 48;
+}

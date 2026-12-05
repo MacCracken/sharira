@@ -49,8 +49,8 @@ and IK skeletons before their modules existed.
 | fatigue_time_to_exhaustion | 8 | 126 | 109 | fatigue (M4) |
 | allometric_skeleton_biped_70kg | 804 | 8,266 | 10,575 | allometry (M2b) |
 | apply_morphology_20 | 764 | 11,010 | 14,877 | morphology (M2b) |
-| soorat_skeleton_viz_20 | 840 | — | — | soorat (M6) |
-| soorat_muscle_overlay_19 | 671 | — | — | soorat (M6) |
+| soorat_skeleton_viz_20 | 840 | 7,794 | 8,534 | soorat (M6) |
+| soorat_muscle_overlay_19 | 671 | 4,688 | 5,774 | soorat (M6) |
 
 **The skeleton (M2a part 1a, 2026-12-03).** `tests/skeleton.bcyr` and its transformed twin build `build_skeleton(100)`
 as 1.2.0's benches do (a root, then `bone_1` … `bone_99`, each the child of the one before) and time the same calls;
@@ -149,6 +149,17 @@ scratch claim (two atomic operations), its filter and sort calls, and the stdlib
 point it moves (the f64 tier's points are twice the bytes, so its hull is 39 % slower). The ZMP matches Rust's 14 ns.
 M5 part 3 first took these under another session's load (the control at 10.2–17.0 µs) and recorded them 2.3–2.6×
 higher, as the control predicted. No speedup is claimed.
+
+**The soorat structures (M6 part 2a, 2026-12-05).** `tests/soorat.bcyr` builds 1.2.0's two bench inputs:
+`build_skeleton(20)` at rest, the root at the origin, and its visualization; and the overlay of 19 flexors, bone i − 1
+to bone i, attached at (0.01, 0.05, 0) and (0.01, 0.02, 0). As in Rust, each call builds a new structure (an owned array
+and a 1 KiB arena chunk from the freelist), which is then dropped. Minimum of three runs, load average about 2
+(`fk_biped_20` alongside at 4.22–4.25 µs): 7,794 and 4,688 ns (f64 8,534 and 5,774), 9.3× and 7.0× Rust's. The first
+form copied each bone's world matrix out of the transforms, as `WorldTransforms::matrix` returns a copy, with the
+stdlib's byte-at-a-time `memcpy`; reading it in place gives the same bits and took the two from 10,418 and 9,044 ns (f64
+13,629 and 14,656, taken under more load): an attachment costs 145 ns with the copy and 39 ns without, an A/B of both
+forms alternating, eight passes. The skeleton's remaining cost is mostly `bone_direction`'s scan of every bone for
+children, per bone, as 1.2.0's is.
 
 ## Cyrius only: the bridges (M6)
 

@@ -34,7 +34,7 @@ out_path = root / "docs/development/rust-test-ledger.md"
 
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
           "body", "ik", "muscle", "fatigue", "bioenergetics", "gait", "biomechanics",
-          "bridge"]
+          "bridge", "integration/soorat"]
 MILESTONE = {
     "error": "M1a", "logging": "M1a",
     "skeleton": "M2a", "joint": "M2a", "pose": "M2a",
@@ -48,6 +48,7 @@ MILESTONE = {
 }
 # Due tests a later part of their milestone ports, with that part (a stale entry is an error).
 LATER = {
+    ("src/integration/soorat.rs", "body_plan_serializes"): "M6 part 2b (with the JSON)",
 }
 TEST_FILES = ["tests/integration.rs"]
 MODULE_RE = re.compile(r"\b(" + "|".join(m.replace("/", "::") for m in MILESTONE) + r")::")

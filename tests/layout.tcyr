@@ -42,6 +42,7 @@ include "src/gait_data.cyr"
 include "src/gait.cyr"
 include "src/biomechanics.cyr"
 include "src/bridge.cyr"
+include "src/soorat.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/bioenergetics_data.cyr"
@@ -1044,6 +1045,220 @@ fn main() {
       "_shar_gait_controller_gaits_at");
     assert_eq(_shar_gait_controller_at(m_SharGaitController, 3), m_SharGaitController + 180,
       "_shar_gait_controller_at(base, 3)");
+    assert_eq(sizeof(SharBoneSegment), 44, "sizeof(SharBoneSegment)");
+    var m_SharBoneSegment = alloc(52);
+    var p_SharBoneSegment: *SharBoneSegment = _shar_bone_segment_at(m_SharBoneSegment, 0);
+    var vSharBoneSegment1: f32 = f32_from(1.5);
+    p_SharBoneSegment.start_x = vSharBoneSegment1;
+    assert_eq(load32(m_SharBoneSegment + 0), f32_from(1.5), "SharBoneSegment.start_x at 0");
+    var vSharBoneSegment2: f32 = f32_from(2.5);
+    p_SharBoneSegment.start_y = vSharBoneSegment2;
+    assert_eq(load32(m_SharBoneSegment + 4), f32_from(2.5), "SharBoneSegment.start_y at 4");
+    var vSharBoneSegment3: f32 = f32_from(3.5);
+    p_SharBoneSegment.start_z = vSharBoneSegment3;
+    assert_eq(load32(m_SharBoneSegment + 8), f32_from(3.5), "SharBoneSegment.start_z at 8");
+    var vSharBoneSegment4: f32 = f32_from(4.5);
+    p_SharBoneSegment.end_x = vSharBoneSegment4;
+    assert_eq(load32(m_SharBoneSegment + 12), f32_from(4.5), "SharBoneSegment.end_x at 12");
+    var vSharBoneSegment5: f32 = f32_from(5.5);
+    p_SharBoneSegment.end_y = vSharBoneSegment5;
+    assert_eq(load32(m_SharBoneSegment + 16), f32_from(5.5), "SharBoneSegment.end_y at 16");
+    var vSharBoneSegment6: f32 = f32_from(6.5);
+    p_SharBoneSegment.end_z = vSharBoneSegment6;
+    assert_eq(load32(m_SharBoneSegment + 20), f32_from(6.5), "SharBoneSegment.end_z at 20");
+    p_SharBoneSegment.name = 97;
+    assert_eq(load64(m_SharBoneSegment + 24), 97, "SharBoneSegment.name at 24");
+    p_SharBoneSegment.name_len = 98;
+    assert_eq(load64(m_SharBoneSegment + 32), 98, "SharBoneSegment.name_len at 32");
+    var vSharBoneSegment9: f32 = f32_from(9.5);
+    p_SharBoneSegment.mass = vSharBoneSegment9;
+    assert_eq(load32(m_SharBoneSegment + 40), f32_from(9.5), "SharBoneSegment.mass at 40");
+    assert_eq(_shar_bone_segment_at(m_SharBoneSegment, 3), m_SharBoneSegment + 132, "_shar_bone_segment_at(base, 3)");
+    assert_eq(sizeof(SharJointViz), 36, "sizeof(SharJointViz)");
+    var m_SharJointViz = alloc(44);
+    var p_SharJointViz: *SharJointViz = _shar_joint_viz_at(m_SharJointViz, 0);
+    var vSharJointViz1: f32 = f32_from(1.5);
+    p_SharJointViz.position_x = vSharJointViz1;
+    assert_eq(load32(m_SharJointViz + 0), f32_from(1.5), "SharJointViz.position_x at 0");
+    var vSharJointViz2: f32 = f32_from(2.5);
+    p_SharJointViz.position_y = vSharJointViz2;
+    assert_eq(load32(m_SharJointViz + 4), f32_from(2.5), "SharJointViz.position_y at 4");
+    var vSharJointViz3: f32 = f32_from(3.5);
+    p_SharJointViz.position_z = vSharJointViz3;
+    assert_eq(load32(m_SharJointViz + 8), f32_from(3.5), "SharJointViz.position_z at 8");
+    p_SharJointViz.joint_type = 94;
+    assert_eq(load64(m_SharJointViz + 12), 94, "SharJointViz.joint_type at 12");
+    p_SharJointViz.joint_type_len = 95;
+    assert_eq(load64(m_SharJointViz + 20), 95, "SharJointViz.joint_type_len at 20");
+    p_SharJointViz.dof = 96;
+    assert_eq(load64(m_SharJointViz + 28), 96, "SharJointViz.dof at 28");
+    assert_eq(_shar_joint_viz_at(m_SharJointViz, 3), m_SharJointViz + 108, "_shar_joint_viz_at(base, 3)");
+    assert_eq(sizeof(SharSkeletonVisualization), 88, "sizeof(SharSkeletonVisualization)");
+    var m_SharSkeletonVisualization = alloc(96);
+    var p_SharSkeletonVisualization: *SharSkeletonVisualization = _shar_skeleton_visualization_at(
+      m_SharSkeletonVisualization, 0);
+    p_SharSkeletonVisualization.bones.data = 91;
+    assert_eq(load64(m_SharSkeletonVisualization + 0), 91, "SharSkeletonVisualization.bones.data at 0");
+    p_SharSkeletonVisualization.bones.len = 92;
+    assert_eq(load64(m_SharSkeletonVisualization + 8), 92, "SharSkeletonVisualization.bones.len at 8");
+    p_SharSkeletonVisualization.bones.cap = 93;
+    assert_eq(load64(m_SharSkeletonVisualization + 16), 93, "SharSkeletonVisualization.bones.cap at 16");
+    p_SharSkeletonVisualization.bones.stride = 94;
+    assert_eq(load64(m_SharSkeletonVisualization + 24), 94, "SharSkeletonVisualization.bones.stride at 24");
+    p_SharSkeletonVisualization.joints.data = 95;
+    assert_eq(load64(m_SharSkeletonVisualization + 32), 95, "SharSkeletonVisualization.joints.data at 32");
+    p_SharSkeletonVisualization.joints.len = 96;
+    assert_eq(load64(m_SharSkeletonVisualization + 40), 96, "SharSkeletonVisualization.joints.len at 40");
+    p_SharSkeletonVisualization.joints.cap = 97;
+    assert_eq(load64(m_SharSkeletonVisualization + 48), 97, "SharSkeletonVisualization.joints.cap at 48");
+    p_SharSkeletonVisualization.joints.stride = 98;
+    assert_eq(load64(m_SharSkeletonVisualization + 56), 98, "SharSkeletonVisualization.joints.stride at 56");
+    p_SharSkeletonVisualization.names.head = 99;
+    assert_eq(load64(m_SharSkeletonVisualization + 64), 99, "SharSkeletonVisualization.names.head at 64");
+    p_SharSkeletonVisualization.names.used = 100;
+    assert_eq(load64(m_SharSkeletonVisualization + 72), 100, "SharSkeletonVisualization.names.used at 72");
+    p_SharSkeletonVisualization.names.size = 101;
+    assert_eq(load64(m_SharSkeletonVisualization + 80), 101, "SharSkeletonVisualization.names.size at 80");
+    assert_eq(_shar_skeleton_visualization_bones_at(m_SharSkeletonVisualization), m_SharSkeletonVisualization + 0,
+      "_shar_skeleton_visualization_bones_at");
+    assert_eq(_shar_skeleton_visualization_joints_at(m_SharSkeletonVisualization), m_SharSkeletonVisualization + 32,
+      "_shar_skeleton_visualization_joints_at");
+    assert_eq(_shar_skeleton_visualization_names_at(m_SharSkeletonVisualization), m_SharSkeletonVisualization + 64,
+      "_shar_skeleton_visualization_names_at");
+    assert_eq(_shar_skeleton_visualization_at(m_SharSkeletonVisualization, 3), m_SharSkeletonVisualization + 264,
+      "_shar_skeleton_visualization_at(base, 3)");
+    assert_eq(sizeof(SharMuscleViz), 48, "sizeof(SharMuscleViz)");
+    var m_SharMuscleViz = alloc(56);
+    var p_SharMuscleViz: *SharMuscleViz = _shar_muscle_viz_at(m_SharMuscleViz, 0);
+    var vSharMuscleViz1: f32 = f32_from(1.5);
+    p_SharMuscleViz.origin_x = vSharMuscleViz1;
+    assert_eq(load32(m_SharMuscleViz + 0), f32_from(1.5), "SharMuscleViz.origin_x at 0");
+    var vSharMuscleViz2: f32 = f32_from(2.5);
+    p_SharMuscleViz.origin_y = vSharMuscleViz2;
+    assert_eq(load32(m_SharMuscleViz + 4), f32_from(2.5), "SharMuscleViz.origin_y at 4");
+    var vSharMuscleViz3: f32 = f32_from(3.5);
+    p_SharMuscleViz.origin_z = vSharMuscleViz3;
+    assert_eq(load32(m_SharMuscleViz + 8), f32_from(3.5), "SharMuscleViz.origin_z at 8");
+    var vSharMuscleViz4: f32 = f32_from(4.5);
+    p_SharMuscleViz.insertion_x = vSharMuscleViz4;
+    assert_eq(load32(m_SharMuscleViz + 12), f32_from(4.5), "SharMuscleViz.insertion_x at 12");
+    var vSharMuscleViz5: f32 = f32_from(5.5);
+    p_SharMuscleViz.insertion_y = vSharMuscleViz5;
+    assert_eq(load32(m_SharMuscleViz + 16), f32_from(5.5), "SharMuscleViz.insertion_y at 16");
+    var vSharMuscleViz6: f32 = f32_from(6.5);
+    p_SharMuscleViz.insertion_z = vSharMuscleViz6;
+    assert_eq(load32(m_SharMuscleViz + 20), f32_from(6.5), "SharMuscleViz.insertion_z at 20");
+    var vSharMuscleViz7: f32 = f32_from(7.5);
+    p_SharMuscleViz.activation = vSharMuscleViz7;
+    assert_eq(load32(m_SharMuscleViz + 24), f32_from(7.5), "SharMuscleViz.activation at 24");
+    p_SharMuscleViz.group = 98;
+    assert_eq(load64(m_SharMuscleViz + 28), 98, "SharMuscleViz.group at 28");
+    p_SharMuscleViz.group_len = 99;
+    assert_eq(load64(m_SharMuscleViz + 36), 99, "SharMuscleViz.group_len at 36");
+    var vSharMuscleViz10: f32 = f32_from(10.5);
+    p_SharMuscleViz.max_force = vSharMuscleViz10;
+    assert_eq(load32(m_SharMuscleViz + 44), f32_from(10.5), "SharMuscleViz.max_force at 44");
+    assert_eq(_shar_muscle_viz_at(m_SharMuscleViz, 3), m_SharMuscleViz + 144, "_shar_muscle_viz_at(base, 3)");
+    assert_eq(sizeof(SharMuscleOverlay), 56, "sizeof(SharMuscleOverlay)");
+    var m_SharMuscleOverlay = alloc(64);
+    var p_SharMuscleOverlay: *SharMuscleOverlay = _shar_muscle_overlay_at(m_SharMuscleOverlay, 0);
+    p_SharMuscleOverlay.muscles.data = 91;
+    assert_eq(load64(m_SharMuscleOverlay + 0), 91, "SharMuscleOverlay.muscles.data at 0");
+    p_SharMuscleOverlay.muscles.len = 92;
+    assert_eq(load64(m_SharMuscleOverlay + 8), 92, "SharMuscleOverlay.muscles.len at 8");
+    p_SharMuscleOverlay.muscles.cap = 93;
+    assert_eq(load64(m_SharMuscleOverlay + 16), 93, "SharMuscleOverlay.muscles.cap at 16");
+    p_SharMuscleOverlay.muscles.stride = 94;
+    assert_eq(load64(m_SharMuscleOverlay + 24), 94, "SharMuscleOverlay.muscles.stride at 24");
+    p_SharMuscleOverlay.names.head = 95;
+    assert_eq(load64(m_SharMuscleOverlay + 32), 95, "SharMuscleOverlay.names.head at 32");
+    p_SharMuscleOverlay.names.used = 96;
+    assert_eq(load64(m_SharMuscleOverlay + 40), 96, "SharMuscleOverlay.names.used at 40");
+    p_SharMuscleOverlay.names.size = 97;
+    assert_eq(load64(m_SharMuscleOverlay + 48), 97, "SharMuscleOverlay.names.size at 48");
+    assert_eq(_shar_muscle_overlay_muscles_at(m_SharMuscleOverlay), m_SharMuscleOverlay + 0,
+      "_shar_muscle_overlay_muscles_at");
+    assert_eq(_shar_muscle_overlay_names_at(m_SharMuscleOverlay), m_SharMuscleOverlay + 32,
+      "_shar_muscle_overlay_names_at");
+    assert_eq(_shar_muscle_overlay_at(m_SharMuscleOverlay, 3), m_SharMuscleOverlay + 168,
+      "_shar_muscle_overlay_at(base, 3)");
+    assert_eq(sizeof(SharGaitCycleVisualization), 84, "sizeof(SharGaitCycleVisualization)");
+    var m_SharGaitCycleVisualization = alloc(92);
+    var p_SharGaitCycleVisualization: *SharGaitCycleVisualization = _shar_gait_cycle_visualization_at(
+      m_SharGaitCycleVisualization, 0);
+    p_SharGaitCycleVisualization.gait_type = 91;
+    assert_eq(load64(m_SharGaitCycleVisualization + 0), 91, "SharGaitCycleVisualization.gait_type at 0");
+    p_SharGaitCycleVisualization.gait_type_len = 92;
+    assert_eq(load64(m_SharGaitCycleVisualization + 8), 92, "SharGaitCycleVisualization.gait_type_len at 8");
+    var vSharGaitCycleVisualization3: f32 = f32_from(3.5);
+    p_SharGaitCycleVisualization.duration = vSharGaitCycleVisualization3;
+    assert_eq(load32(m_SharGaitCycleVisualization + 16), f32_from(3.5), "SharGaitCycleVisualization.duration at 16");
+    var vSharGaitCycleVisualization4: f32 = f32_from(4.5);
+    p_SharGaitCycleVisualization.stride_length = vSharGaitCycleVisualization4;
+    assert_eq(load32(m_SharGaitCycleVisualization + 20), f32_from(4.5),
+      "SharGaitCycleVisualization.stride_length at 20");
+    var vSharGaitCycleVisualization5: f32 = f32_from(5.5);
+    p_SharGaitCycleVisualization.speed = vSharGaitCycleVisualization5;
+    assert_eq(load32(m_SharGaitCycleVisualization + 24), f32_from(5.5), "SharGaitCycleVisualization.speed at 24");
+    p_SharGaitCycleVisualization.limb_tracks.data = 96;
+    assert_eq(load64(m_SharGaitCycleVisualization + 28), 96, "SharGaitCycleVisualization.limb_tracks.data at 28");
+    p_SharGaitCycleVisualization.limb_tracks.len = 97;
+    assert_eq(load64(m_SharGaitCycleVisualization + 36), 97, "SharGaitCycleVisualization.limb_tracks.len at 36");
+    p_SharGaitCycleVisualization.limb_tracks.cap = 98;
+    assert_eq(load64(m_SharGaitCycleVisualization + 44), 98, "SharGaitCycleVisualization.limb_tracks.cap at 44");
+    p_SharGaitCycleVisualization.limb_tracks.stride = 99;
+    assert_eq(load64(m_SharGaitCycleVisualization + 52), 99, "SharGaitCycleVisualization.limb_tracks.stride at 52");
+    p_SharGaitCycleVisualization.names.head = 100;
+    assert_eq(load64(m_SharGaitCycleVisualization + 60), 100, "SharGaitCycleVisualization.names.head at 60");
+    p_SharGaitCycleVisualization.names.used = 101;
+    assert_eq(load64(m_SharGaitCycleVisualization + 68), 101, "SharGaitCycleVisualization.names.used at 68");
+    p_SharGaitCycleVisualization.names.size = 102;
+    assert_eq(load64(m_SharGaitCycleVisualization + 76), 102, "SharGaitCycleVisualization.names.size at 76");
+    assert_eq(
+      _shar_gait_cycle_visualization_limb_tracks_at(m_SharGaitCycleVisualization), m_SharGaitCycleVisualization + 28,
+      "_shar_gait_cycle_visualization_limb_tracks_at");
+    assert_eq(_shar_gait_cycle_visualization_names_at(m_SharGaitCycleVisualization), m_SharGaitCycleVisualization + 60,
+      "_shar_gait_cycle_visualization_names_at");
+    assert_eq(_shar_gait_cycle_visualization_at(m_SharGaitCycleVisualization, 3), m_SharGaitCycleVisualization + 252,
+      "_shar_gait_cycle_visualization_at(base, 3)");
+    assert_eq(sizeof(SharLimbTrack), 16, "sizeof(SharLimbTrack)");
+    var m_SharLimbTrack = alloc(24);
+    var p_SharLimbTrack: *SharLimbTrack = _shar_limb_track_at(m_SharLimbTrack, 0);
+    p_SharLimbTrack.limb_index = 91;
+    assert_eq(load64(m_SharLimbTrack + 0), 91, "SharLimbTrack.limb_index at 0");
+    var vSharLimbTrack2: f32 = f32_from(2.5);
+    p_SharLimbTrack.phase_offset = vSharLimbTrack2;
+    assert_eq(load32(m_SharLimbTrack + 8), f32_from(2.5), "SharLimbTrack.phase_offset at 8");
+    var vSharLimbTrack3: f32 = f32_from(3.5);
+    p_SharLimbTrack.duty_factor = vSharLimbTrack3;
+    assert_eq(load32(m_SharLimbTrack + 12), f32_from(3.5), "SharLimbTrack.duty_factor at 12");
+    assert_eq(_shar_limb_track_at(m_SharLimbTrack, 3), m_SharLimbTrack + 48, "_shar_limb_track_at(base, 3)");
+    assert_eq(sizeof(SharBodyPlanVisualization), 72, "sizeof(SharBodyPlanVisualization)");
+    var m_SharBodyPlanVisualization = alloc(80);
+    var p_SharBodyPlanVisualization: *SharBodyPlanVisualization = _shar_body_plan_visualization_at(
+      m_SharBodyPlanVisualization, 0);
+    p_SharBodyPlanVisualization.plan_type = 91;
+    assert_eq(load64(m_SharBodyPlanVisualization + 0), 91, "SharBodyPlanVisualization.plan_type at 0");
+    p_SharBodyPlanVisualization.plan_type_len = 92;
+    assert_eq(load64(m_SharBodyPlanVisualization + 8), 92, "SharBodyPlanVisualization.plan_type_len at 8");
+    p_SharBodyPlanVisualization.limb_count = 93;
+    assert_eq(load64(m_SharBodyPlanVisualization + 16), 93, "SharBodyPlanVisualization.limb_count at 16");
+    p_SharBodyPlanVisualization.can_fly = 94;
+    assert_eq(load64(m_SharBodyPlanVisualization + 24), 94, "SharBodyPlanVisualization.can_fly at 24");
+    p_SharBodyPlanVisualization.can_swim = 95;
+    assert_eq(load64(m_SharBodyPlanVisualization + 32), 95, "SharBodyPlanVisualization.can_swim at 32");
+    p_SharBodyPlanVisualization.joint_count = 96;
+    assert_eq(load64(m_SharBodyPlanVisualization + 40), 96, "SharBodyPlanVisualization.joint_count at 40");
+    p_SharBodyPlanVisualization.names.head = 97;
+    assert_eq(load64(m_SharBodyPlanVisualization + 48), 97, "SharBodyPlanVisualization.names.head at 48");
+    p_SharBodyPlanVisualization.names.used = 98;
+    assert_eq(load64(m_SharBodyPlanVisualization + 56), 98, "SharBodyPlanVisualization.names.used at 56");
+    p_SharBodyPlanVisualization.names.size = 99;
+    assert_eq(load64(m_SharBodyPlanVisualization + 64), 99, "SharBodyPlanVisualization.names.size at 64");
+    assert_eq(_shar_body_plan_visualization_names_at(m_SharBodyPlanVisualization), m_SharBodyPlanVisualization + 48,
+      "_shar_body_plan_visualization_names_at");
+    assert_eq(_shar_body_plan_visualization_at(m_SharBodyPlanVisualization, 3), m_SharBodyPlanVisualization + 216,
+      "_shar_body_plan_visualization_at(base, 3)");
     assert_eq(sizeof(SharBioenergyState), 32, "sizeof(SharBioenergyState)");
     var m_SharBioenergyState = alloc(40);
     var p_SharBioenergyState: *SharBioenergyState = _shar_bioenergy_state_at(m_SharBioenergyState, 0);

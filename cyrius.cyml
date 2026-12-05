@@ -87,6 +87,7 @@ modules = [
     "src/gait.cyr",
     "src/biomechanics.cyr",
     "src/bridge.cyr",
+    "src/soorat.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]
@@ -138,6 +139,7 @@ modules = [
     "src/gait.cyr",
     "src/biomechanics.cyr",
     "src/bridge.cyr",
+    "src/soorat.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
     "src/bioenergetics_data.cyr",

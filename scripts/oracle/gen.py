@@ -7145,13 +7145,204 @@ def bridge_rows():
     return m
 
 
+# ── soorat (M6 part 2a): rust-old/src/integration/soorat.rs, the structures and their builders ──
+
+SO_ORIGIN = (0.0, 0.0, 0.0)
+
+
+def so_segments(P, bones, wt):
+    """`SkeletonVisualization::from_skeleton` (soorat.rs:55): per bone in storage order, through its world matrix when
+    it has one (`transform_point3`), the origin and the point `length` along `bone_direction` (+Y when None); the origin
+    twice for a bone with no transform; each with the bone's name and mass."""
+    out = []
+    for b in bones:
+        k = wt_slot(wt, b[0])
+        if k is None:
+            st = en = SO_ORIGIN
+        else:
+            mat = wt[0][k]
+            d = sk_bone_direction(P, bones, b[0])
+            d = (0.0, 1.0, 0.0) if d is None else d
+            st = gl.mat4_transform_point3(P, mat, SO_ORIGIN)
+            en = gl.mat4_transform_point3(P, mat, gl.vec3_scale(P, d, b[3]))
+        out.append((st, en, b[1], b[4]))
+    return out
+
+
+def so_segment_tokens(T, segs):
+    out = [g.v(len(segs))]
+    for st, en, name, mass in segs:
+        out += [T.tok(x) for x in tuple(st) + tuple(en)] + [g.sb(name), T.tok(mass)]
+    return out
+
+
+def so_joints(wt, joints):
+    """`add_joints` (soorat.rs:88): per (type, child bone), the child's world position (the origin when it has none),
+    the type's name and degrees of freedom; None (the port's refusal, ADR 002 row 15) when a type is no member."""
+    names = jt_names()
+    if any(not 0 <= t < len(names) for t, _ in joints):
+        return None
+    out = []
+    for t, child in joints:
+        p = wt_position(wt, child)
+        out.append((SO_ORIGIN if p is None else p, names[t].encode(), JT_DOF[t]))
+    return out
+
+
+def so_joint_tokens(T, js):
+    if js is None:
+        return [g.err("InvalidJoint")]
+    out = [g.v(len(js))]
+    for p, name, dof in js:
+        out += [T.tok(x) for x in p] + [g.sb(name), g.i(dof)]
+    return out
+
+
+def so_attach(P, wt, bone, off):
+    """`from_muscles`' `attach` (soorat.rs:143): the bone's world matrix applied to the offset, or the origin."""
+    k = wt_slot(wt, bone)
+    return SO_ORIGIN if k is None else gl.mat4_transform_point3(P, wt[0][k], off)
+
+
+def so_muscles(P, wt, muscles):
+    """`MuscleOverlay::from_muscles` (soorat.rs:139): per muscle, both attachments in world space, its activation, its
+    group's name and maximum force; None (the port's refusal) when a group is no member."""
+    groups = mu_group_names()
+    if any(not 0 <= mu[1] < len(groups) for mu in muscles):
+        return None
+    return [(so_attach(P, wt, mu[2], mu[10]), so_attach(P, wt, mu[3], mu[11]), mu[6], groups[mu[1]].encode(), mu[4])
+            for mu in muscles]
+
+
+def so_muscle_tokens(T, ms):
+    if ms is None:
+        return [g.err("ComputationError")]
+    out = [g.v(len(ms))]
+    for o, i, act, grp, mf in ms:
+        out += [T.tok(x) for x in tuple(o) + tuple(i)] + [T.tok(act), g.sb(grp), T.tok(mf)]
+    return out
+
+
+def so_gait_tokens(T, gt):
+    """`GaitCycleVisualization::from_gait` (soorat.rs:199): the gait's type name, the cycle's duration and stride,
+    `Gait::speed`, and (index, offset, the cycle's duty factor) per offset; InvalidGait for a type that is no member."""
+    names = gait_enum_names("GaitType")
+    if not 0 <= gt[1] < len(names):
+        return [g.err("InvalidGait")]
+    c = gt[4]
+    out = [g.s(names[gt[1]]), T.tok(c[1]), T.tok(c[3]), T.tok(ga_cycle_speed(T, c)), g.v(len(c[4]))]
+    for k, o in enumerate(c[4]):
+        out += [g.i(k), T.tok(o), T.tok(c[2])]
+    return out
+
+
+def so_leg(T):
+    """soorat.rs's test fixture `leg()`: pelvis, femur 0.1 m out and 0.1 m down, tibia 0.45 m below it."""
+    r = T.rnd
+    Z, I = (0.0, 0.0, 0.0), gl.IDENTITY
+    return (b"leg", [(0, b"pelvis", None, r(0.2), r(10.0), Z, I),
+                     (1, b"femur", 0, r(0.45), r(4.0), (r(0.1), r(-0.1), 0.0), I),
+                     (2, b"tibia", 1, r(0.4), r(3.0), (0.0, r(-0.45), 0.0), I)])
+
+
+def so_bench_muscles(T):
+    """benchmarks.rs's 19 flexors: bone i − 1 to bone i, 500 N, 0.1 m, attachments (0.01, 0.05, 0) and (0.01, 0.02,
+    0)."""
+    r = T.rnd
+    out = []
+    for i in range(1, 20):
+        mu = mu_new(T, b"m", i - 1, i, 0, r(500.0), r(0.1))
+        mu[10], mu[11] = (r(0.01), r(0.05), 0.0), (r(0.01), r(0.02), 0.0)
+        out.append(mu)
+    return out
+
+
+def soorat_rows():
+    """integration/soorat.rs (M6 part 2a), both tiers (`soorat::…` / `soorat64::…`): from_skeleton over the
+    kinematics cases (the tests' skeletons, drawn ones of every mode, the bench's chains, rotated and NaN roots), every
+    BodyPlan's allometric skeleton at three masses, the tests' leg, and one skeleton over another's transforms (bones
+    with none); add_joints of drawn joints (every type, children with and without transforms, a type that is no
+    member); from_muscles of the bench's 19 flexors, the tests' quad and drawn muscles (bones with no transform, NaN
+    and ∞ offsets, a group that is no member); from_gait of the six presets and drawn gaits (a type that is no member);
+    from_body_plan of every member and of values that are none. Class A: glam's scalar path (D15)."""
+    m = g.Module("soorat")
+    rng = Rng(0x736F6F72)  # "soor"
+    mam = al_preset("mammalian")
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        cases = fk_cases(T, P, rng)
+        for plan in range(len(bp_names())):
+            for mass in (0.5, 70.0, 5000.0):
+                name, bones = allometric_skeleton_model(T, mass, plan, mam)
+                cases.append((name, bones, [], SO_ORIGIN, gl.IDENTITY))
+        lname, lbones = so_leg(T)
+        cases.append((lname, lbones, [], (0.0, r(1.0), 0.0), gl.IDENTITY))
+        bench = fk_chain(T, 20)
+        cases.append((bench[0], bench[1], [], SO_ORIGIN, gl.IDENTITY))
+        for case in cases:
+            name, bones, pose, pos, rot = case
+            wt = fk_model(P, bones, pose, pos, rot)
+            ins = fk_in_tokens(T, case)
+            m.row(f"soorat{d}::from_skeleton", "A", ins + [g.v(0)], so_segment_tokens(T, so_segments(P, bones, wt)))
+            if len(bones) > 30 and name != b"bench":
+                continue
+            ids = [b[0] for b in bones] + [len(wt[1]), 65535, -1]
+            for _ in range(2):
+                joints = []
+                for _ in range(rng.int(0, 5)):
+                    t = rng.int(0, 5) if rng.int(0, 11) else (6, -1, 99)[rng.int(0, 2)]
+                    joints.append((t, ids[rng.int(0, len(ids) - 1)]))
+                jt = [g.v(len(joints))] + [x for t, c in joints for x in (g.i(t), g.i(c))]
+                m.row(f"soorat{d}::add_joints", "A", ins + jt, so_joint_tokens(T, so_joints(wt, joints)))
+            if name == b"bench":
+                muscle_sets = [so_bench_muscles(T)]
+            elif name == b"leg":
+                quad = mu_new(T, b"quad", 1, 2, 1, r(5000.0), r(0.3))
+                quad[10], quad[11] = (0.0, r(-0.1), r(0.05)), (0.0, r(-0.05), r(0.04))
+                muscle_sets = [[quad]]
+            else:
+                muscle_sets = [[mu_draw(T, rng) for _ in range(rng.int(0, 4))]]
+                if rng.int(0, 7) == 0 and muscle_sets[0]:
+                    muscle_sets[0][-1][1] = (6, -1)[rng.int(0, 1)]
+            for ms in muscle_sets:
+                mt = [g.v(len(ms))] + [x for mu in ms for x in mu_tokens(T, mu)]
+                m.row(f"soorat{d}::from_muscles", "A", ins + mt, so_muscle_tokens(T, so_muscles(P, wt, ms)))
+        # One skeleton's segments over another's transforms: a bone dropped, or a stranger (bones with none).
+        for k in range(0, len(cases) - 1, 3):
+            name, bones, pose, pos, rot = cases[k]
+            other = cases[k + 1][1] if k % 2 else bones[:-1]
+            if len(other) > 30 or len(bones) > 30:
+                continue
+            wt = fk_model(P, other, pose, pos, rot)
+            ins = fk_in_tokens(T, (name, other, pose, pos, rot)) + [g.v(1)] + sk_skeleton_tokens(T, name, bones)
+            m.row(f"soorat{d}::from_skeleton", "A", ins, so_segment_tokens(T, so_segments(P, bones, wt)))
+        gaits = [ga_preset(T, c) for c in ("human_walk", "human_run", "quadruped_walk", "quadruped_trot",
+                                            "quadruped_canter", "quadruped_gallop")]
+        gaits += [ga_draw(T, rng, 8) for _ in range(40)]
+        gaits += [(gt[0], bad) + tuple(gt[2:]) for gt, bad in zip(gaits[:3], (10, -1, 99))]
+        for gt in gaits:
+            m.row(f"soorat{d}::from_gait", "A", ga_tokens(T, gt), so_gait_tokens(T, gt))
+        names = bp_names()
+        limbs, jcount = bp_table("limb_count"), bp_table("typical_joint_count")
+        fly, swim = bp_matches("can_fly"), bp_matches("can_swim")
+        for k in range(-1, len(names) + 2):
+            if 0 <= k < len(names):
+                out = [g.s(names[k]), g.i(limbs[k]), g.b(k in fly), g.b(k in swim), g.i(jcount[k])]
+            else:
+                out = [g.err("InvalidSkeleton")]
+            m.row(f"soorat{d}::from_body_plan", "A", [g.i(k)], out)
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
            ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
            ("muscle", muscle_rows), ("fatigue", fatigue_rows), ("bioenergetics", bioenergetics_rows),
            ("gait", gait_rows), ("biomechanics", biomechanics_rows),
-           ("bridge", bridge_rows)]
+           ("bridge", bridge_rows), ("soorat", soorat_rows)]
 
 
 def outputs():

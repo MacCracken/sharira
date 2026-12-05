@@ -2560,3 +2560,108 @@ ZMP. They replace the figures taken under load, which were 2.3–2.6× higher, a
 **The gates:** every step exits 0 in 951 s, one parity line (317,368 rows) on all four runs, the static-data advisory
 five times on each, only from rasayan's suites; coverage 652 of 652. The first run failed only `cyrius audit`: the
 suite's `main` had no doc comment. M6 part 2 (soorat) is next.
+
+## 38. M6 part 2a: the soorat structures and their builders (2026-12-05)
+
+**What.** integration/soorat.rs in both tiers, but for its text (part 2b): the eight structs, `SharBoneSegment`,
+`SharJointViz`, `SharSkeletonVisualization`, `SharMuscleViz`, `SharMuscleOverlay`, `SharLimbTrack`,
+`SharGaitCycleVisualization` and `SharBodyPlanVisualization`, with Rust's fields in Rust's order; the five builders
+`from_skeleton`, `add_joints`, `from_muscles`, `from_gait` and `from_body_plan`; and for each owner `_new` (Rust's
+struct literal), `_push_…` (Rust's `Vec::push` on the public field), the indexed queries, `_clone`, `_drop` and the
+derived `_eq`. In `[lib]`, where 1.2.0 has the `soorat-compat` feature (D5).
+
+**Shapes.**
+- **`[f32; 3]`** is three consecutive fields, `start_x`, `start_y`, `start_z`, with the array's layout (ADR 002 row 23):
+  struct fields cannot be arrays (UPSTREAM(L9), whose ledger row names this file). Part 2b's JSON and Debug write the
+  array's form.
+- **Owners** (row 5). The skeleton visualization, the overlay and the gait cycle visualization hold each `Vec` as an
+  owned array and every text their records carry (bone names, `{:?}` names) in their arena; the body plan
+  visualization owns its one text the same way. A record outside an owner borrows its text, and `_push_…` copies it in
+  (a record of the owner itself may be pushed again).
+- **Builders** (row 7) build into caller storage, a slice of joints or muscles as a pointer and a count; `add_joints`
+  appends. `Err(SHAR_ERR_OUT_OF_MEMORY)` leaves the target as it was.
+- **A value that is no enum member** (row 15), which Rust cannot pass, is refused before anything is built: a joint
+  type with `InvalidJoint`, a muscle group with `ComputationError` (no ShariraError names a muscle), a gait type with
+  `InvalidGait`, a body plan with `InvalidSkeleton` (as `allometric_skeleton` does).
+- **Integers** (row 8): `push_joint`'s `dof` saturates into u8, the body plan literal's `limb_count` into u8 and
+  `joint_count` into u16, and its bools read any nonzero value as true.
+- **Equality** is the derived PartialEq: floats by IEEE `==` (±0 equal; a NaN equals nothing, so a structure holding
+  one is not equal to itself), texts byte for byte, arrays element by element.
+
+**The builders' arithmetic** is the vector layer's, in 1.2.0's order (D15): each segment is the bone's world matrix
+applied to the origin and to `bone_direction × length` (`transform_point3`, then `Vec3 * f32`), and each attachment
+the matrix applied to its offset; a bone with no transform gives the origin. `bone_direction` is asked only about bones
+the builder is visiting, so its `unwrap_or(Vec3::Y)` fallback never runs, here as in 1.2.0. 1.2.0's `matrix()` returns
+a copy; the builders read it in place (`_shar_world_transforms_matrix_ref`, new in `src/kinematics.cyr`), which gives
+the same bits without the stdlib's byte-at-a-time copy of 64 or 128 bytes per bone and attachment.
+
+**Rows**, class A, both tiers (the corpus is 319,112):
+
+| Rows | per tier |
+|---|---|
+| `from_skeleton`: the kinematics cases (the tests' skeletons, drawn ones of every mode, the bench's chains of 1–100, allometric skeletons, rotated and NaN roots, drawn poses), every BodyPlan's allometric skeleton at 0.5, 70 and 5,000 kg, the tests' leg, the bench's 20 bones, and 59 skeletons over another's transforms (a bone dropped, or a stranger) | 254 |
+| `add_joints`: two drawn sets of up to 5 per skeleton of 30 bones or fewer, every JointType, children with a transform, past the index, at 65535 and −1, and a type that is no member (6, −1, 99) | 372 |
+| `from_muscles`: the bench's 19 flexors, the tests' quad, and up to 4 drawn muscles per skeleton (bones with no transform, NaN, ±∞ and −0 fields), a group that is no member in one set in eight | 186 |
+| `from_gait`: the six presets, 40 drawn gaits of up to 8 offsets (NaN, ±∞, negative and huge durations and strides), and three types that are no member | 49 |
+| `from_body_plan`: each member and −1, 8 and 9 | 11 |
+
+Every builder row also clones its result and checks that the clone equals it exactly when it equals itself. All 1,744
+were ok on the first run. Every earlier row is unchanged and in its place: the regenerated digests differ only in the
+new `soorat.tsv` and `modules.txt`.
+
+**It bites.** Twenty-seven mutations, one at a time, replaying the module's rows and the suite:
+
+| Mutation | Rows that fail | Suite assertions that fail |
+|---|---|---|
+| segment: start and end swapped | 439 | 3 |
+| segment: a bone with no transform ends at +Y | 92 | 1 |
+| segment: scaled by the mass | 413 | 3 |
+| segment: ending at the bone's own origin (1.1's parent-to-origin segments) | 439 | 3 |
+| segment: the mass is the length | 448 | 1 |
+| segment: a name byte short | 478 | 2 |
+| segment: the fallback direction +X | — | — |
+| joint: at the parent bone | 394 | 2 |
+| joint: three degrees of freedom always | 484 | 1 |
+| joint: refused as InvalidSkeleton | 118 | 1 |
+| joint: refused mid-way, earlier markers kept | 79 | 1 |
+| muscle: the origin on the insertion bone | 183 | 1 |
+| muscle: offsets ignored (1.1's joint-to-joint muscles) | 113 | 2 |
+| muscle: a bone with no transform gives the offset | 114 | 0 |
+| muscle: the activation is the excitation | 244 | 0 |
+| muscle: the maximum force is the rest length | 268 | 0 |
+| muscle: refused as InvalidJoint | 35 | 1 |
+| gait: the cycle's type | 78 | 2 |
+| gait: the stride is the duration | 92 | 0 |
+| gait: tracks indexed from 1 | 82 | 1 |
+| body plan: swims as it flies | 6 | 1 |
+| body plan: flags not read as bools | 0 | 1 |
+| eq: floats by their bits | 0 | 2 |
+| eq: texts compared over the shorter length | 0 | 1 |
+| push_joint: dof not saturated | 0 | 1 |
+| clone: joint markers not copied | 331 | 1 |
+| gait clone: tracks not copied | 72 | 0 |
+
+The fallback direction is the equivalent one: it can't be reached. The skeleton clone's joints first survived: no row
+or test cloned a visualization with joint markers, and the `add_joints` rows and the suite now do.
+
+**DCE.** A consumer of `[lib]` that runs FK and never calls soorat, built with `CYRIUS_DCE=1`: all 45 of
+`src/soorat.cyr`'s functions are on the compiler's dead list, and the binary (528,120 bytes) is byte-identical to the
+same consumer built from the commit before soorat existed. A consumer pays nothing for the structures it doesn't use,
+as 1.2.0's feature gate promised.
+
+**Tests.** `tests/soorat.tcyr` ports soorat.rs's tests but `body_plan_serializes` (part 2b): 79 assertions per tier,
+adding refusals that leave their target as it was, a bone with no transform, an empty skeleton, add_joints appending and
+refusing a call whole, records pushed by hand with their texts copied and their integers saturated, a clone outliving
+its original, a gait visualization built by hand, equality on ±0, NaN and texts, and dropping twice. The Rust test
+ledger stands at 243 of 244; surface parity 21 of 45 for soorat, the 24 JSON and Debug items listed for part 2b.
+
+**Benches** (minimum of three runs, load average about 2: `fk_biped_20` alongside at 4.22–4.25 µs):
+`soorat_skeleton_viz_20` 7,794 ns and `soorat_muscle_overlay_19` 4,688 (f64 8,534 and 5,774), against Rust's 840 and
+671, 9.3× and 7.0×. Copying each matrix first, the two read 10,418 and 9,044 ns (f64 13,629 and 14,656); an A/B of
+the attachment alone, both forms alternating over eight passes, gives 145 ns with the copy and 39 ns in place.
+
+**The gates:** every step exits 0 in 964 s, one parity line (319,112 rows) on all four runs, the static-data advisory
+five times on each, only from rasayan's suites; coverage 726 of 726. The first run failed two steps: the generated
+layout tests had lines past 120 characters (soorat's long struct names; layout.py's wrapping now breaks after the call's
+parenthesis when moving the last argument is not enough, every earlier line unchanged), and `push_track` was never run
+(coverage 724 of 726; the suite now builds a gait visualization by hand). Part 2b, soorat's text, completes M6.

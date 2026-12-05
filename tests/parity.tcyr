@@ -94,6 +94,7 @@ include "src/gait_data.cyr"
 include "src/gait.cyr"
 include "src/biomechanics.cyr"
 include "src/bridge.cyr"
+include "src/soorat.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/bioenergetics_data.cyr"
@@ -113,6 +114,7 @@ include "src/f64/ik.cyr"
 include "src/f64/gait.cyr"
 include "src/f64/biomechanics.cyr"
 include "src/f64/bridge.cyr"
+include "src/f64/soorat.cyr"
 include "src/f64/layout_data.cyr"
 include "src/f64/bioenergetics.cyr"
 include "src/f64/layout_bio_data.cyr"
@@ -6130,6 +6132,478 @@ fn _par_bridge(fp, fl): i64 {
     return r;
 }
 
+# ── soorat rows (M6 part 2a: src/soorat.cyr and its generated twin) ─────────────────────────────────────────────
+
+# The joint and muscle records a soorat row builds its inputs into (on the heap, set up once: the harness's static
+# data stays as it was).
+var _par_so_buf = 0;
+
+# The record buffer, 64 KiB, allocated on first use.
+fn _par_so_records(): i64 {
+    if (_par_so_buf == 0) { _par_so_buf = alloc(65536); }
+    return _par_so_buf;
+}
+
+# Appends an f32 as a `g:` token.
+fn _par_so_g(x: f32) {
+    _par_got_g(load32(&x));
+    return 0;
+}
+
+# Appends the visualization's segments: their count, then each one's start, end, name and mass.
+fn _par_so32_segs(v: *SharSkeletonVisualization) {
+    var n = shar_skeleton_visualization_bone_count(v);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var s: *SharBoneSegment = shar_skeleton_visualization_bone_at(v, i);
+        _par_so_g(s.start_x);
+        _par_so_g(s.start_y);
+        _par_so_g(s.start_z);
+        _par_so_g(s.end_x);
+        _par_so_g(s.end_y);
+        _par_so_g(s.end_z);
+        _par_got_text(s.name, s.name_len);
+        _par_so_g(s.mass);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Builds the visualization of s under wt, appends its segments, and checks its clone: the clone equals it exactly when
+# it equals itself (a NaN anywhere makes both false). 1, or -1.
+fn _par_so32_skel(s: *SharSkeleton, wt: *SharWorldTransforms): i64 {
+    var v: SharSkeletonVisualization;
+    var t, e = shar_skeleton_visualization_from_skeleton(&v, s, wt);
+    if (t == Err) { return 0 - 1; }
+    _par_so32_segs(&v);
+    var c: SharSkeletonVisualization;
+    var t2, e2 = shar_skeleton_visualization_clone(&c, &v);
+    var r = 1;
+    if (t2 == Err) {
+        r = 0 - 1;
+    } else {
+        if (shar_skeleton_visualization_eq(&v, &c) != shar_skeleton_visualization_eq(&v, &v)) { r = 0 - 1; }
+        if (shar_skeleton_visualization_eq(&c, &v) != shar_skeleton_visualization_eq(&c, &c)) { r = 0 - 1; }
+        shar_skeleton_visualization_drop(&c);
+    }
+    shar_skeleton_visualization_drop(&v);
+    return r;
+}
+
+# add_joints on s's visualization: the joints' (type, child) pairs from input k; appends the markers, or the Err with
+# the visualization's markers checked still none. 1, or -1.
+fn _par_so32_joints(s: *SharSkeleton, wt: *SharWorldTransforms, k): i64 {
+    var nj = _par_in(k);
+    var buf = _par_so_records();
+    var i = 0;
+    while (i < nj) {
+        var j: *SharJoint = _shar_joint_at(buf, i);
+        memset(j, 0, sizeof(SharJoint));
+        j.name = &_shar_empty_text;
+        j.joint_type = _par_in(k + 1 + 2 * i);
+        j.parent_bone = 0 - 1;
+        j.child_bone = _par_in(k + 2 + 2 * i);
+        i = i + 1;
+    }
+    var v: SharSkeletonVisualization;
+    var t, e = shar_skeleton_visualization_from_skeleton(&v, s, wt);
+    if (t == Err) { return 0 - 1; }
+    var nb = shar_skeleton_visualization_bone_count(&v);
+    var r = 1;
+    var t2, e2 = shar_skeleton_visualization_add_joints(&v, buf, nj, wt);
+    if (shar_skeleton_visualization_bone_count(&v) != nb) { r = 0 - 1; }
+    if (t2 == Err) {
+        if (shar_skeleton_visualization_joint_count(&v) != 0) { r = 0 - 1; }
+        _par_got_err(e2);
+    } else {
+        var n = shar_skeleton_visualization_joint_count(&v);
+        _par_got_seq(n);
+        i = 0;
+        while (i < n) {
+            var m: *SharJointViz = shar_skeleton_visualization_joint_at(&v, i);
+            _par_so_g(m.position_x);
+            _par_so_g(m.position_y);
+            _par_so_g(m.position_z);
+            _par_got_text(m.joint_type, m.joint_type_len);
+            _par_got_i(m.dof);
+            i = i + 1;
+        }
+        var c: SharSkeletonVisualization;
+        var tc, ec = shar_skeleton_visualization_clone(&c, &v);
+        if (tc == Err) {
+            r = 0 - 1;
+        } else {
+            if (shar_skeleton_visualization_eq(&v, &c) != shar_skeleton_visualization_eq(&v, &v)) { r = 0 - 1; }
+            shar_skeleton_visualization_drop(&c);
+        }
+    }
+    shar_skeleton_visualization_drop(&v);
+    return r;
+}
+
+# from_muscles of the muscles from input k (a count, then 21 inputs each) under wt: appends the markers, or the Err,
+# and checks the overlay's clone as _par_so32_skel does. 1, or -1.
+fn _par_so32_muscles(wt: *SharWorldTransforms, k): i64 {
+    var nm = _par_in(k);
+    var buf = _par_so_records();
+    var i = 0;
+    while (i < nm) {
+        if (_par_mu32_at(_shar_muscle_at(buf, i), k + 1 + 21 * i) < 0) { return 0 - 1; }
+        i = i + 1;
+    }
+    var o: SharMuscleOverlay;
+    var t, e = shar_muscle_overlay_from_muscles(&o, buf, nm, wt);
+    if (t == Err) {
+        _par_got_err(e);
+        return 1;
+    }
+    var n = shar_muscle_overlay_muscle_count(&o);
+    _par_got_seq(n);
+    i = 0;
+    while (i < n) {
+        var mv: *SharMuscleViz = shar_muscle_overlay_muscle_at(&o, i);
+        _par_so_g(mv.origin_x);
+        _par_so_g(mv.origin_y);
+        _par_so_g(mv.origin_z);
+        _par_so_g(mv.insertion_x);
+        _par_so_g(mv.insertion_y);
+        _par_so_g(mv.insertion_z);
+        _par_so_g(mv.activation);
+        _par_got_text(mv.group, mv.group_len);
+        _par_so_g(mv.max_force);
+        i = i + 1;
+    }
+    var c: SharMuscleOverlay;
+    var t2, e2 = shar_muscle_overlay_clone(&c, &o);
+    var r = 1;
+    if (t2 == Err) {
+        r = 0 - 1;
+    } else {
+        if (shar_muscle_overlay_eq(&o, &c) != shar_muscle_overlay_eq(&o, &o)) { r = 0 - 1; }
+        shar_muscle_overlay_drop(&c);
+    }
+    shar_muscle_overlay_drop(&o);
+    return r;
+}
+
+# One f32-tier soorat row (`soorat::…`).
+fn _par_so32(fp, fl): i64 {
+    if (_par_eq(fp, fl, "soorat::from_body_plan") == 1) {
+        var bp: SharBodyPlanVisualization;
+        var tb, eb = shar_body_plan_visualization_from_body_plan(&bp, _par_in(0));
+        if (tb == Err) {
+            _par_got_err(eb);
+            return 1;
+        }
+        _par_got_text(bp.plan_type, bp.plan_type_len);
+        _par_got_i(bp.limb_count);
+        _par_got_i(bp.can_fly);
+        _par_got_i(bp.can_swim);
+        _par_got_i(bp.joint_count);
+        var bc: SharBodyPlanVisualization;
+        var tc, ec = shar_body_plan_visualization_clone(&bc, &bp);
+        var rb = 1;
+        if (tc == Err || shar_body_plan_visualization_eq(&bc, &bp) != 1) { rb = 0 - 1; }
+        if (tc != Err) { shar_body_plan_visualization_drop(&bc); }
+        shar_body_plan_visualization_drop(&bp);
+        return rb;
+    }
+    if (_par_eq(fp, fl, "soorat::from_gait") == 1) {
+        var g: SharGait;
+        if (_par_ga32_in(&g, 0) < 0) { return 0 - 1; }
+        var gv: SharGaitCycleVisualization;
+        var tg, eg = shar_gait_cycle_visualization_from_gait(&gv, &g);
+        shar_gait_drop(&g);
+        if (tg == Err) {
+            _par_got_err(eg);
+            return 1;
+        }
+        _par_got_text(gv.gait_type, gv.gait_type_len);
+        _par_so_g(gv.duration);
+        _par_so_g(gv.stride_length);
+        _par_so_g(gv.speed);
+        var nt = shar_gait_cycle_visualization_track_count(&gv);
+        _par_got_seq(nt);
+        var i = 0;
+        while (i < nt) {
+            var tr: *SharLimbTrack = shar_gait_cycle_visualization_track_at(&gv, i);
+            _par_got_i(tr.limb_index);
+            _par_so_g(tr.phase_offset);
+            _par_so_g(tr.duty_factor);
+            i = i + 1;
+        }
+        var gc: SharGaitCycleVisualization;
+        var tgc, egc = shar_gait_cycle_visualization_clone(&gc, &gv);
+        var rg = 1;
+        if (tgc == Err) {
+            rg = 0 - 1;
+        } else {
+            var same = shar_gait_cycle_visualization_eq(&gv, &gc);
+            if (same != shar_gait_cycle_visualization_eq(&gv, &gv)) { rg = 0 - 1; }
+            shar_gait_cycle_visualization_drop(&gc);
+        }
+        shar_gait_cycle_visualization_drop(&gv);
+        return rg;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "soorat::from_skeleton") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "soorat::add_joints") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "soorat::from_muscles") == 1) { which = 3; }
+    if (which == 0) { return 0; }
+    var s: SharSkeleton;
+    var p: SharPose;
+    var k = _par_fk32(&s, &p);
+    if (k < 0) { return 0 - 1; }
+    var wt: *SharWorldTransforms = _par_wt32();
+    var r = 0 - 1;
+    if (which == 1) {
+        if (_par_in(k) == 0) {
+            r = _par_so32_skel(&s, wt);
+        } else {
+            var other: SharSkeleton;
+            if (_par_skel32_from(&other, k + 1) >= 0) {
+                r = _par_so32_skel(&other, wt);
+                shar_skeleton_drop(&other);
+            }
+        }
+    }
+    if (which == 2) { r = _par_so32_joints(&s, wt, k); }
+    if (which == 3) { r = _par_so32_muscles(wt, k); }
+    shar_skeleton_drop(&s);
+    shar_pose_drop(&p);
+    return r;
+}
+
+# Appends the f64-tier visualization's segments, as _par_so32_segs.
+fn _par_so64_segs(v: *Shar64SkeletonVisualization) {
+    var n = shar64_skeleton_visualization_bone_count(v);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        var s: *Shar64BoneSegment = shar64_skeleton_visualization_bone_at(v, i);
+        _par_got_f(s.start_x);
+        _par_got_f(s.start_y);
+        _par_got_f(s.start_z);
+        _par_got_f(s.end_x);
+        _par_got_f(s.end_y);
+        _par_got_f(s.end_z);
+        _par_got_text(s.name, s.name_len);
+        _par_got_f(s.mass);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# As _par_so32_skel, in the f64 tier.
+fn _par_so64_skel(s: *Shar64Skeleton, wt: *Shar64WorldTransforms): i64 {
+    var v: Shar64SkeletonVisualization;
+    var t, e = shar64_skeleton_visualization_from_skeleton(&v, s, wt);
+    if (t == Err) { return 0 - 1; }
+    _par_so64_segs(&v);
+    var c: Shar64SkeletonVisualization;
+    var t2, e2 = shar64_skeleton_visualization_clone(&c, &v);
+    var r = 1;
+    if (t2 == Err) {
+        r = 0 - 1;
+    } else {
+        if (shar64_skeleton_visualization_eq(&v, &c) != shar64_skeleton_visualization_eq(&v, &v)) { r = 0 - 1; }
+        if (shar64_skeleton_visualization_eq(&c, &v) != shar64_skeleton_visualization_eq(&c, &c)) { r = 0 - 1; }
+        shar64_skeleton_visualization_drop(&c);
+    }
+    shar64_skeleton_visualization_drop(&v);
+    return r;
+}
+
+# As _par_so32_joints, in the f64 tier.
+fn _par_so64_joints(s: *Shar64Skeleton, wt: *Shar64WorldTransforms, k): i64 {
+    var nj = _par_in(k);
+    var buf = _par_so_records();
+    var i = 0;
+    while (i < nj) {
+        var j: *Shar64Joint = _shar64_joint_at(buf, i);
+        memset(j, 0, sizeof(Shar64Joint));
+        j.name = &_shar_empty_text;
+        j.joint_type = _par_in(k + 1 + 2 * i);
+        j.parent_bone = 0 - 1;
+        j.child_bone = _par_in(k + 2 + 2 * i);
+        i = i + 1;
+    }
+    var v: Shar64SkeletonVisualization;
+    var t, e = shar64_skeleton_visualization_from_skeleton(&v, s, wt);
+    if (t == Err) { return 0 - 1; }
+    var nb = shar64_skeleton_visualization_bone_count(&v);
+    var r = 1;
+    var t2, e2 = shar64_skeleton_visualization_add_joints(&v, buf, nj, wt);
+    if (shar64_skeleton_visualization_bone_count(&v) != nb) { r = 0 - 1; }
+    if (t2 == Err) {
+        if (shar64_skeleton_visualization_joint_count(&v) != 0) { r = 0 - 1; }
+        _par_got_err(e2);
+    } else {
+        var n = shar64_skeleton_visualization_joint_count(&v);
+        _par_got_seq(n);
+        i = 0;
+        while (i < n) {
+            var m: *Shar64JointViz = shar64_skeleton_visualization_joint_at(&v, i);
+            _par_got_f(m.position_x);
+            _par_got_f(m.position_y);
+            _par_got_f(m.position_z);
+            _par_got_text(m.joint_type, m.joint_type_len);
+            _par_got_i(m.dof);
+            i = i + 1;
+        }
+        var c: Shar64SkeletonVisualization;
+        var tc, ec = shar64_skeleton_visualization_clone(&c, &v);
+        if (tc == Err) {
+            r = 0 - 1;
+        } else {
+            if (shar64_skeleton_visualization_eq(&v, &c) != shar64_skeleton_visualization_eq(&v, &v)) { r = 0 - 1; }
+            shar64_skeleton_visualization_drop(&c);
+        }
+    }
+    shar64_skeleton_visualization_drop(&v);
+    return r;
+}
+
+# As _par_so32_muscles, in the f64 tier.
+fn _par_so64_muscles(wt: *Shar64WorldTransforms, k): i64 {
+    var nm = _par_in(k);
+    var buf = _par_so_records();
+    var i = 0;
+    while (i < nm) {
+        if (_par_mu64_at(_shar64_muscle_at(buf, i), k + 1 + 21 * i) < 0) { return 0 - 1; }
+        i = i + 1;
+    }
+    var o: Shar64MuscleOverlay;
+    var t, e = shar64_muscle_overlay_from_muscles(&o, buf, nm, wt);
+    if (t == Err) {
+        _par_got_err(e);
+        return 1;
+    }
+    var n = shar64_muscle_overlay_muscle_count(&o);
+    _par_got_seq(n);
+    i = 0;
+    while (i < n) {
+        var mv: *Shar64MuscleViz = shar64_muscle_overlay_muscle_at(&o, i);
+        _par_got_f(mv.origin_x);
+        _par_got_f(mv.origin_y);
+        _par_got_f(mv.origin_z);
+        _par_got_f(mv.insertion_x);
+        _par_got_f(mv.insertion_y);
+        _par_got_f(mv.insertion_z);
+        _par_got_f(mv.activation);
+        _par_got_text(mv.group, mv.group_len);
+        _par_got_f(mv.max_force);
+        i = i + 1;
+    }
+    var c: Shar64MuscleOverlay;
+    var t2, e2 = shar64_muscle_overlay_clone(&c, &o);
+    var r = 1;
+    if (t2 == Err) {
+        r = 0 - 1;
+    } else {
+        if (shar64_muscle_overlay_eq(&o, &c) != shar64_muscle_overlay_eq(&o, &o)) { r = 0 - 1; }
+        shar64_muscle_overlay_drop(&c);
+    }
+    shar64_muscle_overlay_drop(&o);
+    return r;
+}
+
+# One f64-tier soorat row (`soorat64::…`), as _par_so32.
+fn _par_so64(fp, fl): i64 {
+    if (_par_eq(fp, fl, "soorat64::from_body_plan") == 1) {
+        var bp: Shar64BodyPlanVisualization;
+        var tb, eb = shar64_body_plan_visualization_from_body_plan(&bp, _par_in(0));
+        if (tb == Err) {
+            _par_got_err(eb);
+            return 1;
+        }
+        _par_got_text(bp.plan_type, bp.plan_type_len);
+        _par_got_i(bp.limb_count);
+        _par_got_i(bp.can_fly);
+        _par_got_i(bp.can_swim);
+        _par_got_i(bp.joint_count);
+        var bc: Shar64BodyPlanVisualization;
+        var tc, ec = shar64_body_plan_visualization_clone(&bc, &bp);
+        var rb = 1;
+        if (tc == Err || shar64_body_plan_visualization_eq(&bc, &bp) != 1) { rb = 0 - 1; }
+        if (tc != Err) { shar64_body_plan_visualization_drop(&bc); }
+        shar64_body_plan_visualization_drop(&bp);
+        return rb;
+    }
+    if (_par_eq(fp, fl, "soorat64::from_gait") == 1) {
+        var g: Shar64Gait;
+        if (_par_ga64_in(&g, 0) < 0) { return 0 - 1; }
+        var gv: Shar64GaitCycleVisualization;
+        var tg, eg = shar64_gait_cycle_visualization_from_gait(&gv, &g);
+        shar64_gait_drop(&g);
+        if (tg == Err) {
+            _par_got_err(eg);
+            return 1;
+        }
+        _par_got_text(gv.gait_type, gv.gait_type_len);
+        _par_got_f(gv.duration);
+        _par_got_f(gv.stride_length);
+        _par_got_f(gv.speed);
+        var nt = shar64_gait_cycle_visualization_track_count(&gv);
+        _par_got_seq(nt);
+        var i = 0;
+        while (i < nt) {
+            var tr: *Shar64LimbTrack = shar64_gait_cycle_visualization_track_at(&gv, i);
+            _par_got_i(tr.limb_index);
+            _par_got_f(tr.phase_offset);
+            _par_got_f(tr.duty_factor);
+            i = i + 1;
+        }
+        var gc: Shar64GaitCycleVisualization;
+        var tgc, egc = shar64_gait_cycle_visualization_clone(&gc, &gv);
+        var rg = 1;
+        if (tgc == Err) {
+            rg = 0 - 1;
+        } else {
+            var same = shar64_gait_cycle_visualization_eq(&gv, &gc);
+            if (same != shar64_gait_cycle_visualization_eq(&gv, &gv)) { rg = 0 - 1; }
+            shar64_gait_cycle_visualization_drop(&gc);
+        }
+        shar64_gait_cycle_visualization_drop(&gv);
+        return rg;
+    }
+    var which = 0;
+    if (_par_eq(fp, fl, "soorat64::from_skeleton") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "soorat64::add_joints") == 1) { which = 2; }
+    if (_par_eq(fp, fl, "soorat64::from_muscles") == 1) { which = 3; }
+    if (which == 0) { return 0; }
+    var s: Shar64Skeleton;
+    var p: Shar64Pose;
+    var k = _par_fk64(&s, &p);
+    if (k < 0) { return 0 - 1; }
+    var wt: *Shar64WorldTransforms = _par_wt64();
+    var r = 0 - 1;
+    if (which == 1) {
+        if (_par_in(k) == 0) {
+            r = _par_so64_skel(&s, wt);
+        } else {
+            var other: Shar64Skeleton;
+            if (_par_skel64_from(&other, k + 1) >= 0) {
+                r = _par_so64_skel(&other, wt);
+                shar64_skeleton_drop(&other);
+            }
+        }
+    }
+    if (which == 2) { r = _par_so64_joints(&s, wt, k); }
+    if (which == 3) { r = _par_so64_muscles(wt, k); }
+    shar64_skeleton_drop(&s);
+    shar64_pose_drop(&p);
+    return r;
+}
+
+# One `soorat` row.
+fn _par_soorat(fp, fl): i64 {
+    var r = _par_so32(fp, fl);
+    if (r == 0) { r = _par_so64(fp, fl); }
+    return r;
+}
+
 # ── ik rows (M3: src/ik.cyr and its generated twin) ───────────────────────────────────────────────
 
 # Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
@@ -6858,6 +7332,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "gait") == 1) { return _par_gait(fp, fl); }
     if (_par_eq(mp, ml, "biomechanics") == 1) { return _par_biomechanics(fp, fl); }
     if (_par_eq(mp, ml, "bridge") == 1) { return _par_bridge(fp, fl); }
+    if (_par_eq(mp, ml, "soorat") == 1) { return _par_soorat(fp, fl); }
     return 0;
 }
 

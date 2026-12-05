@@ -205,12 +205,45 @@ def layout_test(lay, names, title):
 
 def wrap(line):
     """A generated line past 120 characters, its last argument (the message, or a record helper's index) moved to a
-    continuation line indented as `cyrius fmt` wants (2 spaces past the statement's)."""
+    continuation line indented as `cyrius fmt` wants (2 spaces past the statement's); when what is left is still past
+    120 (soorat's long struct names, M6 part 2a), the break comes after the call's opening parenthesis instead, all the
+    arguments on continuation lines of at most 120."""
     if len(line) <= 120 or ", " not in line:
         return line
     at = line.rindex(', "') if ', "' in line else line.rindex(", ")
     indent = len(line) - len(line.lstrip())
-    return line[:at + 1] + "\n" + " " * (indent + 2) + line[at + 2:]
+    if len(line[:at + 1]) <= 120:
+        return line[:at + 1] + "\n" + " " * (indent + 2) + line[at + 2:]
+    paren = line.index("(", line.index("= ") if "= " in line else indent)
+    cont, out, cur = " " * (indent + 2), [line[:paren + 1]], ""
+    for arg in top_level_args(line[paren + 1:]):
+        if cur and len(cont + cur + " " + arg) > 120:
+            out.append(cont + cur)
+            cur = arg
+        else:
+            cur = arg if not cur else cur + " " + arg
+    return "\n".join(out + [cont + cur])
+
+
+def top_level_args(rest):
+    """The arguments of a call whose text after its `(` is rest, split at the commas outside brackets and strings, each
+    with its comma (the last with the call's closing text)."""
+    parts, cur, depth, quoted = [], "", 0, False
+    for k, c in enumerate(rest):
+        if c == '"':
+            quoted = not quoted
+        elif not quoted and c in "([":
+            depth += 1
+        elif not quoted and c in ")]":
+            depth -= 1
+        if not quoted and depth == 0 and c == "," and rest[k + 1:k + 2] == " ":
+            parts.append(cur + ",")
+            cur = ""
+            continue
+        if c == " " and not cur:
+            continue
+        cur += c
+    return parts + [cur]
 
 
 def decl(name, fields):

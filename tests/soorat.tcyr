@@ -1,0 +1,525 @@
+# sharira — src/soorat.cyr: the visualization structures for soorat and their builders (M6 part 2a)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/soorat.tsv pins every builder over the kinematics cases, every body plan's allometric skeleton, the
+# tests' leg, skeletons over another's transforms, drawn joints and muscles with a type or group that is no member, the
+# gait presets and drawn gaits, in both tiers. This suite ports soorat.rs's tests (body_plan_serializes comes with the
+# JSON at part 2b) and covers what the rows can't: a refusal leaving its target as it was, records pushed by hand with
+# their texts copied in and their integers saturated, add_joints appending, a clone outliving its original, equality
+# on ±0, NaN and texts, and dropping twice. Comments here name no precision: every test holds in both tiers.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/biomechanics.cyr"
+include "src/bridge.cyr"
+include "src/soorat.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+# 1 when |a − b| < 1e-5 for each of the three pairs (soorat.rs's `close`).
+fn close3(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) {
+    var tol: f32 = f32_from(0.00001);
+    var dx: f32 = ax - bx;
+    var dy: f32 = ay - by;
+    var dz: f32 = az - bz;
+    var x: f32 = _shar_abs(dx);
+    var y: f32 = _shar_abs(dy);
+    var z: f32 = _shar_abs(dz);
+    if (x < tol && y < tol && z < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the n bytes at p are the C string lit.
+fn text_is(p, n, lit) {
+    if (n != strlen(lit)) { return 0; }
+    return memeq(p, lit, n);
+}
+
+# 1 when the n bytes at p contain the C string lit.
+fn text_has(p, n, lit) {
+    var m = strlen(lit);
+    var i = 0;
+    while (i + m <= n) {
+        if (memeq(p + i, lit, m) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# soorat.rs's `leg()`: the skeleton into s (pelvis 0.2 m and 10 kg; femur 0.45 m, 4 kg, 0.1 m out and 0.1 m down;
+# tibia 0.4 m, 3 kg, 0.45 m below), and its rest transforms with the root at (0, 1, 0) into wt (set up here).
+fn leg(s: *SharSkeleton, wt: *SharWorldTransforms) {
+    var t, e = shar_skeleton_new(s, "leg", 3);
+    var b: SharBone;
+    var at: SharVec3;
+    var z: f32 = f32_from(0.0);
+    shar_bone_new(&b, 0, "pelvis", 6, f32_from(0.2), f32_from(10.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 1, "femur", 5, f32_from(0.45), f32_from(4.0), 0);
+    shar_vec3_new(&at, f32_from(0.1), f32_from(-0.1), z);
+    shar_bone_with_position(&b, &at);
+    var t1, e1 = shar_skeleton_add_bone(s, &b);
+    shar_bone_new(&b, 2, "tibia", 5, f32_from(0.4), f32_from(3.0), 1);
+    shar_vec3_new(&at, z, f32_from(-0.45), z);
+    shar_bone_with_position(&b, &at);
+    var t2, e2 = shar_skeleton_add_bone(s, &b);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 3);
+    var root: SharVec3;
+    shar_vec3_new(&root, z, f32_from(1.0), z);
+    var q: SharQuat;
+    shar_quat_identity(&q);
+    shar_world_transforms_init(wt);
+    var tf, ef = shar_forward_kinematics(wt, s, &p, &root, &q);
+    shar_pose_drop(&p);
+    return 0;
+}
+
+# ── body plans and gaits ──
+
+# rust src/integration/soorat.rs: body_plan_biped, body_plan_avian, body_plan_aquatic
+fn body_plans() {
+    test_group("soorat: body plans");
+    var v: SharBodyPlanVisualization;
+    var t, e = shar_body_plan_visualization_from_body_plan(&v, SHAR_BODY_PLAN_BIPEDAL);
+    assert(is_ok(t) == 1, "a biped's visualization builds");
+    assert_eq(v.limb_count, 2, "a biped has two limbs");
+    assert_eq(v.can_fly, 0, "a biped can't fly");
+    assert_eq(text_has(v.plan_type, v.plan_type_len, "Bipedal"), 1, "its plan type names it");
+    shar_body_plan_visualization_drop(&v);
+    var t2, e2 = shar_body_plan_visualization_from_body_plan(&v, SHAR_BODY_PLAN_AVIAN);
+    assert_eq(v.can_fly, 1, "a bird can fly");
+    shar_body_plan_visualization_drop(&v);
+    var t3, e3 = shar_body_plan_visualization_from_body_plan(&v, SHAR_BODY_PLAN_AQUATIC);
+    assert_eq(v.can_swim, 1, "an aquatic body can swim");
+    assert_eq(text_is(v.plan_type, v.plan_type_len, "Aquatic"), 1, "named Aquatic");
+    shar_body_plan_visualization_drop(&v);
+    shar_body_plan_visualization_drop(&v);
+    assert_eq(v.plan_type_len, 0, "dropping twice is harmless and leaves the name empty");
+    return 0;
+}
+
+# rust src/integration/soorat.rs: gait_cycle_human_walk, gait_cycle_quadruped_trot
+fn gaits() {
+    test_group("soorat: gait cycles");
+    var g: SharGait;
+    var tg, eg = shar_gait_human_walk(&g);
+    var v: SharGaitCycleVisualization;
+    var t, e = shar_gait_cycle_visualization_from_gait(&v, &g);
+    assert(is_ok(t) == 1, "the human walk's visualization builds");
+    assert_eq(text_is(v.gait_type, v.gait_type_len, "Walk"), 1, "its type is Walk");
+    var zero: f32 = f32_from(0.0);
+    var d: f32 = v.duration;
+    var sp: f32 = v.speed;
+    assert(d > zero, "its duration is positive");
+    assert(sp > zero, "so is its speed");
+    assert(shar_gait_cycle_visualization_track_count(&v) > 0, "it has limb tracks");
+    var tr: *SharLimbTrack = shar_gait_cycle_visualization_track_at(&v, 1);
+    var duty: f32 = tr.duty_factor;
+    var gd: f32 = shar_gait_cycle(&g).duty_factor;
+    assert(tr.limb_index == 1 && duty == gd, "each track carries its index and the cycle's duty factor");
+    assert(shar_gait_cycle_visualization_track_at(&v, 0 - 1) == 0, "an index outside the tracks gives none");
+    shar_gait_cycle_visualization_drop(&v);
+    shar_gait_drop(&g);
+    var tg2, eg2 = shar_gait_quadruped_trot(&g);
+    var t2, e2 = shar_gait_cycle_visualization_from_gait(&v, &g);
+    assert_eq(text_is(v.gait_type, v.gait_type_len, "Trot"), 1, "the trot's type is Trot");
+    assert_eq(shar_gait_cycle_visualization_track_count(&v), 4, "four limb tracks");
+    shar_gait_cycle_visualization_drop(&v);
+    shar_gait_drop(&g);
+    return 0;
+}
+
+# ── records built by hand ──
+
+# A gait cycle visualization built by hand: the literal, tracks pushed, and the record comparisons.
+fn gait_by_hand() {
+    test_group("soorat: a gait cycle visualization by hand");
+    var v: SharGaitCycleVisualization;
+    var t, e = shar_gait_cycle_visualization_new(&v, "Bound", 5, f32_from(0.5), f32_from(1.2), f32_from(2.4));
+    assert(is_ok(t) == 1 && shar_gait_cycle_visualization_track_count(&v) == 0, "the literal has no tracks");
+    var tr: SharLimbTrack;
+    tr.limb_index = 0;
+    var off: f32 = f32_from(0.25);
+    var duty: f32 = f32_from(0.4);
+    tr.phase_offset = off;
+    tr.duty_factor = duty;
+    var t1, e1 = shar_gait_cycle_visualization_push_track(&v, &tr);
+    tr.limb_index = 1;
+    var t2, e2 = shar_gait_cycle_visualization_push_track(&v, &tr);
+    assert_eq(shar_gait_cycle_visualization_track_count(&v), 2, "two tracks pushed");
+    var got: *SharLimbTrack = shar_gait_cycle_visualization_track_at(&v, 1);
+    assert_eq(shar_limb_track_eq(got, &tr), 1, "the second is the record pushed");
+    var first: *SharLimbTrack = shar_gait_cycle_visualization_track_at(&v, 0);
+    assert_eq(shar_limb_track_eq(first, &tr), 0, "the first differs by index");
+    var c: SharGaitCycleVisualization;
+    var tc, ec = shar_gait_cycle_visualization_clone(&c, &v);
+    assert_eq(shar_gait_cycle_visualization_eq(&c, &v), 1, "its clone equals it");
+    var z: f32 = f32_from(0.0);
+    c.speed = z;
+    assert_eq(shar_gait_cycle_visualization_eq(&c, &v), 0, "a different speed is a difference");
+    shar_gait_cycle_visualization_drop(&c);
+    shar_gait_cycle_visualization_drop(&v);
+    assert_eq(v.gait_type_len, 0, "dropped: no name");
+
+    var a: SharBoneSegment;
+    memset(&a, 0, sizeof(SharBoneSegment));
+    a.name = "ulna";
+    a.name_len = 4;
+    var b: SharBoneSegment;
+    memcpy(&b, &a, sizeof(SharBoneSegment));
+    var nz: f32 = -z;
+    b.end_z = nz;
+    assert_eq(shar_bone_segment_eq(&a, &b), 1, "segments equal but for a zero's sign are equal");
+    b.name = "ulnar";
+    b.name_len = 5;
+    assert_eq(shar_bone_segment_eq(&a, &b), 0, "a longer name is a difference");
+    var ja: SharJointViz;
+    memset(&ja, 0, sizeof(SharJointViz));
+    ja.joint_type = "Pivot";
+    ja.joint_type_len = 5;
+    ja.dof = 1;
+    var jb: SharJointViz;
+    memcpy(&jb, &ja, sizeof(SharJointViz));
+    assert_eq(shar_joint_viz_eq(&ja, &jb), 1, "joint markers alike are equal");
+    jb.dof = 2;
+    assert_eq(shar_joint_viz_eq(&ja, &jb), 0, "different degrees of freedom are a difference");
+    return 0;
+}
+
+# rust src/integration/soorat.rs: muscle_overlay_manual, skeleton_viz_manual
+fn manual() {
+    test_group("soorat: records pushed by hand");
+    var z: f32 = f32_from(0.0);
+    var mv: SharMuscleViz;
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var act: f32 = f32_from(0.7);
+    var mf: f32 = f32_from(500.0);
+    mv.origin_x = z;
+    mv.origin_y = one;
+    mv.origin_z = z;
+    mv.insertion_x = z;
+    mv.insertion_y = half;
+    mv.insertion_z = z;
+    mv.activation = act;
+    mv.group = "Flexor";
+    mv.group_len = 6;
+    mv.max_force = mf;
+    var o: SharMuscleOverlay;
+    shar_muscle_overlay_new(&o);
+    var t, e = shar_muscle_overlay_push_muscle(&o, &mv);
+    assert_eq(shar_muscle_overlay_muscle_count(&o), 1, "one muscle");
+    var got: *SharMuscleViz = shar_muscle_overlay_muscle_at(&o, 0);
+    var ga: f32 = got.activation;
+    var da: f32 = ga - act;
+    var ad: f32 = _shar_abs(da);
+    assert(ad < f32_from(0.01), "its activation is 0.7");
+    assert(got.group != mv.group && text_is(got.group, got.group_len, "Flexor") == 1, "its group name is a copy");
+    assert_eq(shar_muscle_viz_eq(got, &mv), 1, "and equals the record pushed");
+    shar_muscle_overlay_drop(&o);
+
+    var seg: SharBoneSegment;
+    memset(&seg, 0, sizeof(SharBoneSegment));
+    seg.end_y = half;
+    var buf[8];
+    memcpy(&buf, "femur", 5);
+    seg.name = &buf;
+    seg.name_len = 5;
+    var two: f32 = f32_from(2.0);
+    seg.mass = two;
+    var j: SharJointViz;
+    memset(&j, 0, sizeof(SharJointViz));
+    j.position_y = half;
+    j.joint_type = "Hinge";
+    j.joint_type_len = 5;
+    j.dof = 1;
+    var v: SharSkeletonVisualization;
+    shar_skeleton_visualization_new(&v);
+    var tb, eb = shar_skeleton_visualization_push_bone(&v, &seg);
+    var tj, ej = shar_skeleton_visualization_push_joint(&v, &j);
+    assert_eq(shar_skeleton_visualization_bone_count(&v), 1, "one bone");
+    assert_eq(shar_skeleton_visualization_joint_count(&v), 1, "one joint");
+    memcpy(&buf, "tibia", 5);
+    var s0: *SharBoneSegment = shar_skeleton_visualization_bone_at(&v, 0);
+    assert_eq(text_is(s0.name, s0.name_len, "femur"), 1, "the pushed name is a copy: the caller's buffer may change");
+    var tb2, eb2 = shar_skeleton_visualization_push_bone(&v, shar_skeleton_visualization_bone_at(&v, 0));
+    var s1: *SharBoneSegment = shar_skeleton_visualization_bone_at(&v, 1);
+    assert(is_ok(tb2) == 1 && text_is(s1.name, s1.name_len, "femur") == 1, "a visualization's own bone pushes again");
+    j.dof = 300;
+    var tj2, ej2 = shar_skeleton_visualization_push_joint(&v, &j);
+    j.dof = 0 - 1;
+    var tj3, ej3 = shar_skeleton_visualization_push_joint(&v, &j);
+    var j1: *SharJointViz = shar_skeleton_visualization_joint_at(&v, 1);
+    var j2: *SharJointViz = shar_skeleton_visualization_joint_at(&v, 2);
+    assert(j1.dof == 255 && j2.dof == 0, "pushed degrees of freedom saturate into the u8's range");
+    assert(shar_skeleton_visualization_joint_at(&v, 3) == 0, "an index past the joints gives none");
+    shar_skeleton_visualization_drop(&v);
+    shar_skeleton_visualization_drop(&v);
+    assert_eq(shar_skeleton_visualization_bone_count(&v), 0, "dropped twice: no bones");
+
+    var bp: SharBodyPlanVisualization;
+    var tp, ep = shar_body_plan_visualization_new(&bp, "Tripod", 6, 300, 5, 0, 70000);
+    assert(bp.limb_count == 255 && bp.joint_count == 65535, "the literal's counts saturate into u8 and u16");
+    assert(bp.can_fly == 1 && bp.can_swim == 0, "its flags read as bools");
+    shar_body_plan_visualization_drop(&bp);
+    return 0;
+}
+
+# ── the builders on the leg ──
+
+# rust src/integration/soorat.rs: skeleton_viz_segments_span_each_bone
+fn segments() {
+    test_group("soorat: segments span each bone");
+    var s: SharSkeleton;
+    var wt: SharWorldTransforms;
+    leg(&s, &wt);
+    var v: SharSkeletonVisualization;
+    var t, e = shar_skeleton_visualization_from_skeleton(&v, &s, &wt);
+    assert(is_ok(t) == 1, "the leg's visualization builds");
+    assert_eq(shar_skeleton_visualization_bone_count(&v), 3, "a segment per bone");
+    assert_eq(shar_skeleton_visualization_joint_count(&v), 0, "no joints until add_joints");
+    var femur: *SharBoneSegment = shar_skeleton_visualization_bone_at(&v, 1);
+    assert_eq(text_is(femur.name, femur.name_len, "femur"), 1, "segment 1 is the femur");
+    var fm: f32 = femur.mass;
+    assert(fm == f32_from(4.0), "with its own mass");
+    var z: f32 = f32_from(0.0);
+    var x: f32 = f32_from(0.1);
+    assert_eq(close3(femur.start_x, femur.start_y, femur.start_z, x, f32_from(0.9), z), 1, "the hip at (0.1, 0.9, 0)");
+    assert_eq(close3(femur.end_x, femur.end_y, femur.end_z, x, f32_from(0.45), z), 1, "the knee at (0.1, 0.45, 0)");
+    var tibia: *SharBoneSegment = shar_skeleton_visualization_bone_at(&v, 2);
+    assert_eq(close3(tibia.end_x, tibia.end_y, tibia.end_z, x, f32_from(0.05), z), 1,
+        "the leaf tibia continues down its own length");
+    var i = 0;
+    var spans = 1;
+    while (i < 3) {
+        var sg: *SharBoneSegment = shar_skeleton_visualization_bone_at(&v, i);
+        var b: *SharBone = shar_skeleton_bone_at(&s, i);
+        var a: SharVec3;
+        var c: SharVec3;
+        var dv: SharVec3;
+        shar_vec3_new(&a, sg.start_x, sg.start_y, sg.start_z);
+        shar_vec3_new(&c, sg.end_x, sg.end_y, sg.end_z);
+        shar_vec3_sub(&dv, &c, &a);
+        var len: f32 = shar_vec3_length(&dv);
+        var bl: f32 = b.length;
+        var dl: f32 = len - bl;
+        var adl: f32 = _shar_abs(dl);
+        if (adl >= f32_from(0.00001)) { spans = 0; }
+        i = i + 1;
+    }
+    assert_eq(spans, 1, "every segment has its bone's length");
+
+    var c2: SharSkeletonVisualization;
+    var tc, ec = shar_skeleton_visualization_clone(&c2, &v);
+    assert_eq(shar_skeleton_visualization_eq(&c2, &v), 1, "a clone equals its original");
+    shar_skeleton_visualization_drop(&v);
+    var cf: *SharBoneSegment = shar_skeleton_visualization_bone_at(&c2, 1);
+    assert_eq(text_is(cf.name, cf.name_len, "femur"), 1, "and outlives it");
+
+    var other: SharSkeleton;
+    var to, eo = shar_skeleton_clone(&other, &s);
+    var b9: SharBone;
+    shar_bone_new(&b9, 9, "toe", 3, f32_from(0.05), f32_from(0.1), 2);
+    var t9, e9 = shar_skeleton_add_bone(&other, &b9);
+    var tv, ev = shar_skeleton_visualization_from_skeleton(&v, &other, &wt);
+    var toe: *SharBoneSegment = shar_skeleton_visualization_bone_at(&v, 3);
+    assert_eq(close3(toe.start_x, toe.start_y, toe.start_z, z, z, z), 1,
+        "a bone with no transform starts at the origin");
+    assert_eq(close3(toe.end_x, toe.end_y, toe.end_z, z, z, z), 1, "and ends there");
+    assert_eq(shar_skeleton_visualization_eq(&v, &c2), 0, "four segments are not three");
+    shar_skeleton_visualization_drop(&v);
+    shar_skeleton_drop(&other);
+
+    var empty: SharSkeleton;
+    var te, ee = shar_skeleton_new(&empty, "none", 4);
+    var tz, ez = shar_skeleton_visualization_from_skeleton(&v, &empty, &wt);
+    assert(is_ok(tz) == 1 && shar_skeleton_visualization_bone_count(&v) == 0, "no bones: no segments");
+    shar_skeleton_visualization_drop(&v);
+    shar_skeleton_drop(&empty);
+    shar_skeleton_visualization_drop(&c2);
+    shar_skeleton_drop(&s);
+    shar_world_transforms_drop(&wt);
+    return 0;
+}
+
+# The joints add_joints places on the leg: their child bones' positions, type names and degrees of freedom.
+fn joints() {
+    test_group("soorat: joint markers");
+    var s: SharSkeleton;
+    var wt: SharWorldTransforms;
+    leg(&s, &wt);
+    var v: SharSkeletonVisualization;
+    var t, e = shar_skeleton_visualization_from_skeleton(&v, &s, &wt);
+    var js = alloc(3 * sizeof(SharJoint));
+    shar_joint_human_knee(_shar_joint_at(js, 0), 1, 2);
+    shar_joint_human_shoulder(_shar_joint_at(js, 1), 0, 99);
+    var ta, ea = shar_skeleton_visualization_add_joints(&v, js, 1, &wt);
+    assert(is_ok(ta) == 1 && shar_skeleton_visualization_joint_count(&v) == 1, "the knee is added");
+    var k: *SharJointViz = shar_skeleton_visualization_joint_at(&v, 0);
+    var z: f32 = f32_from(0.0);
+    assert_eq(close3(k.position_x, k.position_y, k.position_z, f32_from(0.1), f32_from(0.45), z), 1,
+        "at its child bone's origin, the knee");
+    assert(text_is(k.joint_type, k.joint_type_len, "Hinge") == 1 && k.dof == 1, "a hinge, one degree of freedom");
+    var tb, eb = shar_skeleton_visualization_add_joints(&v, _shar_joint_at(js, 1), 1, &wt);
+    assert_eq(shar_skeleton_visualization_joint_count(&v), 2, "a second call appends");
+    var sh: *SharJointViz = shar_skeleton_visualization_joint_at(&v, 1);
+    assert_eq(close3(sh.position_x, sh.position_y, sh.position_z, z, z, z), 1, "a child with no transform: the origin");
+    assert(text_is(sh.joint_type, sh.joint_type_len, "Ball") == 1 && sh.dof == 3, "a ball, three degrees of freedom");
+    var c: SharSkeletonVisualization;
+    var tcl, ecl = shar_skeleton_visualization_clone(&c, &v);
+    assert(shar_skeleton_visualization_joint_count(&c) == 2 && shar_skeleton_visualization_eq(&c, &v) == 1,
+        "a clone carries the joint markers too");
+    shar_skeleton_visualization_drop(&c);
+    var bad: *SharJoint = _shar_joint_at(js, 2);
+    shar_joint_human_knee(bad, 1, 2);
+    bad.joint_type = SHAR_JOINT_TYPE_COUNT;
+    var tc, ec = shar_skeleton_visualization_add_joints(&v, js, 3, &wt);
+    assert(tc == Err && ec == SHAR_ERR_INVALID_JOINT, "a type that is no member is refused");
+    assert_eq(shar_skeleton_visualization_joint_count(&v), 2, "and nothing of the call is kept");
+    shar_skeleton_visualization_drop(&v);
+    shar_skeleton_drop(&s);
+    shar_world_transforms_drop(&wt);
+    return 0;
+}
+
+# rust src/integration/soorat.rs: muscle_overlay_uses_attachment_offsets
+fn muscles() {
+    test_group("soorat: muscle markers");
+    var s: SharSkeleton;
+    var wt: SharWorldTransforms;
+    leg(&s, &wt);
+    var ms = alloc(2 * sizeof(SharMuscle));
+    var quad: *SharMuscle = _shar_muscle_at(ms, 0);
+    shar_muscle_new(quad, "quad", 4, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(5000.0), f32_from(0.3));
+    var z: f32 = f32_from(0.0);
+    var oo: SharVec3;
+    var io: SharVec3;
+    shar_vec3_new(&oo, z, f32_from(-0.1), f32_from(0.05));
+    shar_vec3_new(&io, z, f32_from(-0.05), f32_from(0.04));
+    shar_muscle_with_attachments(quad, &oo, &io);
+    var o: SharMuscleOverlay;
+    var t, e = shar_muscle_overlay_from_muscles(&o, ms, 1, &wt);
+    var m: *SharMuscleViz = shar_muscle_overlay_muscle_at(&o, 0);
+    var tol: f32 = f32_from(0.00001);
+    var dy: f32 = m.origin_y - f32_from(0.8);
+    var dz: f32 = m.origin_z - f32_from(0.05);
+    var ey: f32 = m.insertion_y - f32_from(0.4);
+    var ez: f32 = m.insertion_z - f32_from(0.04);
+    var ady: f32 = _shar_abs(dy);
+    var adz: f32 = _shar_abs(dz);
+    var aey: f32 = _shar_abs(ey);
+    var aez: f32 = _shar_abs(ez);
+    assert(ady < tol && adz < tol, "the origin carries its offset: 0.1 m below the hip, 5 cm forward");
+    assert(aey < tol && aez < tol, "so does the insertion, below the knee");
+    assert_eq(text_is(m.group, m.group_len, "Extensor"), 1, "the group's name is Extensor");
+    var c: SharMuscleOverlay;
+    var tc, ec = shar_muscle_overlay_clone(&c, &o);
+    assert_eq(shar_muscle_overlay_eq(&c, &o), 1, "a clone equals its original");
+    var cm: *SharMuscleViz = shar_muscle_overlay_muscle_at(&c, 0);
+    var om: *SharMuscleViz = shar_muscle_overlay_muscle_at(&o, 0);
+    var nz: f32 = -z;
+    om.origin_x = z;
+    cm.origin_x = nz;
+    var eqz = shar_muscle_overlay_eq(&c, &o);
+    var nan: f32 = z / z;
+    cm.origin_x = nan;
+    var eqn = shar_muscle_overlay_eq(&c, &c);
+    cm.origin_x = z;
+    assert_eq(eqz, 1, "−0 equals +0, as Rust's derived PartialEq compares floats");
+    assert_eq(eqn, 0, "a NaN equals nothing, its own overlay included");
+    cm.group_len = 7;
+    assert_eq(shar_muscle_overlay_eq(&c, &o), 0, "a different group name is a difference");
+    shar_muscle_overlay_drop(&c);
+    shar_muscle_overlay_drop(&o);
+    var bad: *SharMuscle = _shar_muscle_at(ms, 1);
+    shar_muscle_new(bad, "odd", 3, 0, 1, SHAR_MUSCLE_GROUP_COUNT, f32_from(100.0), f32_from(0.2));
+    memset(&o, 171, sizeof(SharMuscleOverlay));
+    var keep: SharMuscleOverlay;
+    memcpy(&keep, &o, sizeof(SharMuscleOverlay));
+    var tb, eb = shar_muscle_overlay_from_muscles(&o, ms, 2, &wt);
+    assert(tb == Err && eb == SHAR_ERR_COMPUTATION_ERROR, "a group that is no member is refused");
+    assert_eq(memeq(&o, &keep, sizeof(SharMuscleOverlay)), 1, "out as it was");
+    shar_skeleton_drop(&s);
+    shar_world_transforms_drop(&wt);
+    return 0;
+}
+
+# The other refusals: a gait type or body plan that is no member, out as it was.
+fn refusals() {
+    test_group("soorat: refusals");
+    var g: SharGait;
+    var tg, eg = shar_gait_human_run(&g);
+    g.gait_type = SHAR_GAIT_TYPE_COUNT;
+    var v: SharGaitCycleVisualization;
+    memset(&v, 171, sizeof(SharGaitCycleVisualization));
+    var keep: SharGaitCycleVisualization;
+    memcpy(&keep, &v, sizeof(SharGaitCycleVisualization));
+    var t, e = shar_gait_cycle_visualization_from_gait(&v, &g);
+    assert(t == Err && e == SHAR_ERR_INVALID_GAIT, "a gait type that is no member is refused");
+    assert_eq(memeq(&v, &keep, sizeof(SharGaitCycleVisualization)), 1, "out as it was");
+    shar_gait_drop(&g);
+    var bp: SharBodyPlanVisualization;
+    memset(&bp, 171, sizeof(SharBodyPlanVisualization));
+    var bk: SharBodyPlanVisualization;
+    memcpy(&bk, &bp, sizeof(SharBodyPlanVisualization));
+    var tb, eb = shar_body_plan_visualization_from_body_plan(&bp, SHAR_BODY_PLAN_COUNT);
+    assert(tb == Err && eb == SHAR_ERR_INVALID_SKELETON, "a body plan that is no member is refused");
+    assert_eq(memeq(&bp, &bk, sizeof(SharBodyPlanVisualization)), 1, "out as it was");
+    var t2, e2 = shar_body_plan_visualization_from_body_plan(&bp, 0 - 1);
+    assert(t2 == Err, "so is −1");
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    body_plans();
+    gaits();
+    gait_by_hand();
+    manual();
+    segments();
+    joints();
+    muscles();
+    refusals();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

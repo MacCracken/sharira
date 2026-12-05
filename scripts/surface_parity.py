@@ -39,10 +39,9 @@ root = Path(sys.argv[1]).resolve()
 # The modules whose milestone has come.
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
           "body", "ik", "muscle", "fatigue", "bioenergetics", "gait", "biomechanics",
-          "bridge"]
+          "bridge", "integration/soorat"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "integration/soorat": "M6",
 }
 WIRING = {
     "lib": "module declarations, re-exports (`pub use hisab` is not carried, D16) and the features: the [lib] lists",
@@ -80,6 +79,14 @@ TYPES = {
     "Gait": ("SharGait", "gait"),
     "GaitController": ("SharGaitController", "gait_controller"),
     "FootPlacement": ("SharFootPlacement", "foot_placement"),
+    "SkeletonVisualization": ("SharSkeletonVisualization", "skeleton_visualization"),
+    "BoneSegment": ("SharBoneSegment", "bone_segment"),
+    "JointViz": ("SharJointViz", "joint_viz"),
+    "MuscleOverlay": ("SharMuscleOverlay", "muscle_overlay"),
+    "MuscleViz": ("SharMuscleViz", "muscle_viz"),
+    "GaitCycleVisualization": ("SharGaitCycleVisualization", "gait_cycle_visualization"),
+    "LimbTrack": ("SharLimbTrack", "limb_track"),
+    "BodyPlanVisualization": ("SharBodyPlanVisualization", "body_plan_visualization"),
 }
 # Rust item -> the Cyrius names that carry it ("fn x", "const X", "enum X", "struct X", "member X"), where the rules
 # give none.
@@ -103,6 +110,31 @@ MAPPED = {
 # Items of a PORTED module that a later part of its milestone delivers, with that part: counted and listed, never
 # silently passed. An entry whose name is defined is stale, and so is one naming no Rust item.
 LATER = {
+    # soorat's JSON and Debug (M6 part 2b).
+    "integration/soorat::SkeletonVisualization: Serialize": "M6 part 2b",
+    "integration/soorat::SkeletonVisualization: Deserialize": "M6 part 2b",
+    "integration/soorat::SkeletonVisualization: Debug": "M6 part 2b",
+    "integration/soorat::BoneSegment: Serialize": "M6 part 2b",
+    "integration/soorat::BoneSegment: Deserialize": "M6 part 2b",
+    "integration/soorat::BoneSegment: Debug": "M6 part 2b",
+    "integration/soorat::JointViz: Serialize": "M6 part 2b",
+    "integration/soorat::JointViz: Deserialize": "M6 part 2b",
+    "integration/soorat::JointViz: Debug": "M6 part 2b",
+    "integration/soorat::MuscleOverlay: Serialize": "M6 part 2b",
+    "integration/soorat::MuscleOverlay: Deserialize": "M6 part 2b",
+    "integration/soorat::MuscleOverlay: Debug": "M6 part 2b",
+    "integration/soorat::MuscleViz: Serialize": "M6 part 2b",
+    "integration/soorat::MuscleViz: Deserialize": "M6 part 2b",
+    "integration/soorat::MuscleViz: Debug": "M6 part 2b",
+    "integration/soorat::GaitCycleVisualization: Serialize": "M6 part 2b",
+    "integration/soorat::GaitCycleVisualization: Deserialize": "M6 part 2b",
+    "integration/soorat::GaitCycleVisualization: Debug": "M6 part 2b",
+    "integration/soorat::LimbTrack: Serialize": "M6 part 2b",
+    "integration/soorat::LimbTrack: Deserialize": "M6 part 2b",
+    "integration/soorat::LimbTrack: Debug": "M6 part 2b",
+    "integration/soorat::BodyPlanVisualization: Serialize": "M6 part 2b",
+    "integration/soorat::BodyPlanVisualization: Deserialize": "M6 part 2b",
+    "integration/soorat::BodyPlanVisualization: Debug": "M6 part 2b",
 }
 # Public scalar constants: the Rust types src/constants.cyr carries (an integer as `const`, an f32 as a typed `var`).
 SCALAR = ("f32", "f64", "u32", "u64", "usize")

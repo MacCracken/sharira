@@ -69,6 +69,17 @@ fn _shar64_world_transforms_slot(wt: *Shar64WorldTransforms, id): i64 {
     return k;
 }
 
+# Bone id's world matrix in wt, read in place: valid until wt is next computed into or dropped; 0 when the bone has
+# no transform. `WorldTransforms::matrix` returns a copy, and reading it in place gives the same bits without the
+# stdlib's byte-at-a-time copy (the soorat builders read every bone's matrix).
+#must_use
+fn _shar64_world_transforms_matrix_ref(wt: *Shar64WorldTransforms, id): *Shar64Mat4 {
+    var k = _shar64_world_transforms_slot(wt, id);
+    if (k < 0) { return 0; }
+    var mats: *SharArray = _shar64_world_transforms_matrices_at(wt);
+    return _shar64_mat4_at(mats.data, k);
+}
+
 # out = bone id's world position (its matrix's column 3, xyz): 1; 0, out untouched, when the bone has no transform.
 # Mirrors `WorldTransforms::position`.
 fn shar64_world_transforms_position(out: *Shar64Vec3, wt: *Shar64WorldTransforms, id): i64 {
