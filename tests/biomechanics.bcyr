@@ -1,0 +1,238 @@
+# sharira — src/biomechanics.cyr's benches, the twins of sharira 1.2.0's `center_of_mass_100`,
+# `ground_reaction_force`, `support_polygon_4`, `zero_moment_point`, `stability_margin` and `balance_margin_1d`
+# (M5 part 3), as rust-old/benches/benchmarks.rs builds them: 100 masses 1 + 0.1·i at (0.1·i, 0.05·i, 0); 70 kg under
+# 9.81 m/s² at a duty factor of 0.6; the four feet of the quad test (into the caller's array, where Rust collects a
+# Vec); the center of mass at (0.5, 1, 0.3) accelerating at (0.5, 0, 0); the point (0.3, 0.2) in the square of side 2;
+# 0.5 between 0 and 1. Each result is folded into a sum so nothing is dropped unread; the floor is the same loop with
+# no call. scripts/gen_f64.py transforms this file into tests/f64/; comments here name no precision. Results go to
+# docs/benchmarks-rust-v-cyrius.md.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/str_debug_data.cyr"
+include "src/error.cyr"
+include "src/fmtf.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/biomechanics.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
+
+var bench_sink: f32 = 0.0;
+
+# The bench's masses, its 100 positions and four contacts, the hull's vertices and the square (on the heap: the
+# bench's static data stays under the compiler's advisory).
+var _b_masses: f32[100];
+var _b_pos = 0;
+var _b_feet = 0;
+var _b_hull = 0;
+var _b_square = 0;
+
+# The floor: the loop and the sum, no call.
+fn bench_floor(n) {
+    var bn = bench_new("biomechanics loop only, the floor (f32)");
+    var x: f32 = f32_from(0.75);
+    var acc: f32 = f32_from(0.0);
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        acc = acc + x;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# center_of_mass_100.
+fn bench_com(n) {
+    var acc: f32 = f32_from(0.0);
+    var com: SharVec3;
+    var bn = bench_new("center_of_mass_100 (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        shar_center_of_mass(&com, &_b_masses, 100, _b_pos, 100);
+        var x: f32 = com.x;
+        acc = acc + x;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# ground_reaction_force.
+fn bench_grf(n) {
+    var m: f32 = f32_from(70.0);
+    var g: f32 = f32_from(9.81);
+    var d: f32 = f32_from(0.6);
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("ground_reaction_force (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var f: f32 = shar_ground_reaction_force(m, g, d);
+        acc = acc + f;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# support_polygon_4.
+fn bench_hull(n) {
+    var count = 0;
+    var bn = bench_new("support_polygon_4 (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var t, h = shar_support_polygon(_b_feet, 4, _b_hull, 4);
+        count = count + h;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    if (count > 0) { bench_sink = bench_sink + f32_from(1.0); }
+    bench_report(bn);
+    return 0;
+}
+
+# zero_moment_point.
+fn bench_zmp(n) {
+    var com: SharVec3;
+    var a: SharVec3;
+    shar_vec3_new(&com, f32_from(0.5), f32_from(1.0), f32_from(0.3));
+    shar_vec3_new(&a, f32_from(0.5), f32_from(0.0), f32_from(0.0));
+    var g: f32 = f32_from(9.81);
+    var z: SharVec2;
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("zero_moment_point (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var some = shar_zero_moment_point(&z, &com, &a, g);
+        var x: f32 = z.x;
+        if (some == 1) { acc = acc + x; }
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# stability_margin.
+fn bench_margin(n) {
+    var p: SharVec2;
+    shar_vec2_new(&p, f32_from(0.3), f32_from(0.2));
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("stability_margin (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var s: f32 = shar_stability_margin(&p, _b_square, 4);
+        acc = acc + s;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# balance_margin_1d.
+fn bench_balance(n) {
+    var x: f32 = f32_from(0.5);
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var acc: f32 = f32_from(0.0);
+    var bn = bench_new("balance_margin_1d (f32)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var b: f32 = shar_balance_margin(x, lo, hi);
+        acc = acc + b;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
+# Builds the inputs and runs the benches.
+fn main() {
+    alloc_init();
+    _b_pos = alloc(100 * sizeof(SharVec3));
+    _b_feet = alloc(4 * sizeof(SharVec3));
+    _b_hull = alloc(4 * sizeof(SharVec2));
+    _b_square = alloc(4 * sizeof(SharVec2));
+    var one: f32 = f32_from(1.0);
+    var tenth: f32 = f32_from(0.1);
+    var twentieth: f32 = f32_from(0.05);
+    var zero: f32 = f32_from(0.0);
+    var i = 0;
+    while (i < 100) {
+        var fi: f32 = _shar_of_int(i);
+        var dm: f32 = fi * tenth;
+        _b_masses[i] = one + dm;
+        var y: f32 = fi * twentieth;
+        shar_vec3_new(_shar_vec3_at(_b_pos, i), dm, y, zero);
+        i = i + 1;
+    }
+    var fx: f32 = f32_from(0.1);
+    var fz: f32 = f32_from(0.2);
+    shar_vec3_new(_shar_vec3_at(_b_feet, 0), -fx, zero, -fz);
+    shar_vec3_new(_shar_vec3_at(_b_feet, 1), fx, zero, -fz);
+    shar_vec3_new(_shar_vec3_at(_b_feet, 2), fx, zero, fz);
+    shar_vec3_new(_shar_vec3_at(_b_feet, 3), -fx, zero, fz);
+    shar_vec2_new(_shar_vec2_at(_b_square, 0), -one, -one);
+    shar_vec2_new(_shar_vec2_at(_b_square, 1), one, -one);
+    shar_vec2_new(_shar_vec2_at(_b_square, 2), one, one);
+    shar_vec2_new(_shar_vec2_at(_b_square, 3), -one, one);
+    bench_floor(1000000);
+    bench_com(1000000);
+    bench_grf(1000000);
+    bench_hull(1000000);
+    bench_zmp(1000000);
+    bench_margin(1000000);
+    bench_balance(1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

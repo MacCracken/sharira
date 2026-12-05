@@ -40,6 +40,7 @@ include "src/ik.cyr"
 include "src/gait_shared.cyr"
 include "src/gait_data.cyr"
 include "src/gait.cyr"
+include "src/biomechanics.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 var bench_sink = 0;

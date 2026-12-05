@@ -92,6 +92,7 @@ include "src/ik.cyr"
 include "src/gait_shared.cyr"
 include "src/gait_data.cyr"
 include "src/gait.cyr"
+include "src/biomechanics.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
 include "src/bioenergetics_data.cyr"
@@ -109,6 +110,7 @@ include "src/f64/fatigue.cyr"
 include "src/f64/body.cyr"
 include "src/f64/ik.cyr"
 include "src/f64/gait.cyr"
+include "src/f64/biomechanics.cyr"
 include "src/f64/layout_data.cyr"
 include "src/f64/bioenergetics.cyr"
 include "src/f64/layout_bio_data.cyr"
@@ -5711,6 +5713,237 @@ fn _par_gait(fp, fl): i64 {
     return r;
 }
 
+# ── biomechanics rows (M5 part 3: src/biomechanics.cyr and its generated twin) ─────────────────────────
+
+# A row's masses (typed, as center_of_mass takes them), its points, and the outputs and aliased copies.
+var _par_bm_m: f32[128];
+var _par_bm_m64: f64[128];
+var _par_bm_a[4096];
+var _par_bm_b[4096];
+var _par_bm_c[4096];
+
+# One f32-tier biomechanics row; 0 when fp, fl names none of its functions, -1 when an aliased call disagrees, a
+# refusal leaves out written or the hull leaves scratch claimed.
+fn _par_bm32(fp, fl): i64 {
+    if (_par_eq(fp, fl, "biomechanics::center_of_mass") == 1) {
+        var nm = _par_in(0);
+        _par_vin(&_par_bm_m, 1, nm);
+        var np = _par_in(1 + nm);
+        _par_vin(&_par_bm_b, 2 + nm, 3 * np);
+        var com: SharVec3;
+        shar_center_of_mass(&com, &_par_bm_m, nm, &_par_bm_b, np);
+        if (np > 0) {
+            memcpy(&_par_bm_c, &_par_bm_b, 12 * np);
+            shar_center_of_mass(_shar_vec3_at(&_par_bm_c, 0), &_par_bm_m, nm, &_par_bm_c, np);
+            if (memeq(&_par_bm_c, &com, 12) == 0) { return 0 - 1; }
+        }
+        _par_vout(&com, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::support_polygon") == 1) {
+        var n = _par_in(0);
+        _par_vin(&_par_bm_a, 1, 3 * n);
+        var t, h = shar_support_polygon(&_par_bm_a, n, &_par_bm_b, 2 * n);
+        if (t == Err) { return 0 - 1; }
+        memcpy(&_par_bm_c, &_par_bm_a, 12 * n);
+        var t2, h2 = shar_support_polygon(&_par_bm_c, n, &_par_bm_c, 2 * n);
+        if (t2 == Err || h2 != h) { return 0 - 1; }
+        if (memeq(&_par_bm_c, &_par_bm_b, 8 * h) == 0) { return 0 - 1; }
+        if (_shar_scratch_claimed() != 0) { return 0 - 1; }
+        _par_got_seq(h);
+        _par_vout(&_par_bm_b, 2 * h);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::zero_moment_point") == 1) {
+        var c: SharVec3;
+        var a: SharVec3;
+        _par_vin(&c, 0, 3);
+        _par_vin(&a, 3, 3);
+        var gv: f32 = _par_in(6);
+        var z: SharVec2;
+        var keep: SharVec2;
+        memset(&z, 171, 8);
+        memset(&keep, 171, 8);
+        var some = shar_zero_moment_point(&z, &c, &a, gv);
+        memcpy(&_par_bm_c, &c, 12);
+        var some2 = shar_zero_moment_point(_shar_vec2_at(&_par_bm_c, 0), _shar_vec3_at(&_par_bm_c, 0), &a, gv);
+        if (some2 != some) { return 0 - 1; }
+        if (some == 1) {
+            if (memeq(&_par_bm_c, &z, 8) == 0) { return 0 - 1; }
+            _par_vout(&z, 2);
+        } else {
+            if (memeq(&_par_bm_c, &c, 12) == 0 || memeq(&z, &keep, 8) == 0) { return 0 - 1; }
+            _par_got_none();
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::stability_margin") == 1) {
+        var pt: SharVec2;
+        _par_vin(&pt, 0, 2);
+        var n = _par_in(2);
+        _par_vin(&_par_bm_a, 3, 2 * n);
+        var s: f32 = shar_stability_margin(&pt, &_par_bm_a, n);
+        _par_got_g(load32(&s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::polygon_signed_area") == 1) {
+        var n = _par_in(0);
+        _par_vin(&_par_bm_a, 1, 2 * n);
+        var s: f32 = _shar_polygon_signed_area(&_par_bm_a, n);
+        _par_got_g(load32(&s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::point_to_segment_distance") == 1) {
+        var p: SharVec2;
+        var a: SharVec2;
+        var b: SharVec2;
+        _par_vin(&p, 0, 2);
+        _par_vin(&a, 2, 2);
+        _par_vin(&b, 4, 2);
+        var s: f32 = _shar_point_to_segment_distance(&p, &a, &b);
+        _par_got_g(load32(&s));
+        return 1;
+    }
+    var x: f32 = _par_in(0);
+    var y: f32 = _par_in(1);
+    var z: f32 = _par_in(2);
+    if (_par_eq(fp, fl, "biomechanics::ground_reaction_force") == 1) {
+        var r: f32 = shar_ground_reaction_force(x, y, z);
+        _par_got_g(load32(&r));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::ground_reaction_force_per_limb") == 1) {
+        var r: f32 = shar_ground_reaction_force_per_limb(x, y, z, _par_in(3));
+        _par_got_g(load32(&r));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::cost_of_transport") == 1) {
+        var r: f32 = shar_cost_of_transport(x, y, z);
+        _par_got_g(load32(&r));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics::balance_margin") == 1) {
+        var r: f32 = shar_balance_margin(x, y, z);
+        _par_got_g(load32(&r));
+        return 1;
+    }
+    return 0;
+}
+
+# One f64-tier biomechanics row (`biomechanics64::…`), as _par_bm32.
+fn _par_bm64(fp, fl): i64 {
+    if (_par_eq(fp, fl, "biomechanics64::center_of_mass") == 1) {
+        var nm = _par_in(0);
+        _par_vin64(&_par_bm_m64, 1, nm);
+        var np = _par_in(1 + nm);
+        _par_vin64(&_par_bm_b, 2 + nm, 3 * np);
+        var com: Shar64Vec3;
+        shar64_center_of_mass(&com, &_par_bm_m64, nm, &_par_bm_b, np);
+        if (np > 0) {
+            memcpy(&_par_bm_c, &_par_bm_b, 24 * np);
+            shar64_center_of_mass(_shar64_vec3_at(&_par_bm_c, 0), &_par_bm_m64, nm, &_par_bm_c, np);
+            if (memeq(&_par_bm_c, &com, 24) == 0) { return 0 - 1; }
+        }
+        _par_vout64(&com, 3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::support_polygon") == 1) {
+        var n = _par_in(0);
+        _par_vin64(&_par_bm_a, 1, 3 * n);
+        var t, h = shar64_support_polygon(&_par_bm_a, n, &_par_bm_b, 2 * n);
+        if (t == Err) { return 0 - 1; }
+        memcpy(&_par_bm_c, &_par_bm_a, 24 * n);
+        var t2, h2 = shar64_support_polygon(&_par_bm_c, n, &_par_bm_c, 2 * n);
+        if (t2 == Err || h2 != h) { return 0 - 1; }
+        if (memeq(&_par_bm_c, &_par_bm_b, 16 * h) == 0) { return 0 - 1; }
+        if (_shar_scratch_claimed() != 0) { return 0 - 1; }
+        _par_got_seq(h);
+        _par_vout64(&_par_bm_b, 2 * h);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::zero_moment_point") == 1) {
+        var c: Shar64Vec3;
+        var a: Shar64Vec3;
+        _par_vin64(&c, 0, 3);
+        _par_vin64(&a, 3, 3);
+        var gv: f64 = _par_in(6);
+        var z: Shar64Vec2;
+        var keep: Shar64Vec2;
+        memset(&z, 171, 16);
+        memset(&keep, 171, 16);
+        var some = shar64_zero_moment_point(&z, &c, &a, gv);
+        memcpy(&_par_bm_c, &c, 24);
+        var some2 = shar64_zero_moment_point(_shar64_vec2_at(&_par_bm_c, 0), _shar64_vec3_at(&_par_bm_c, 0), &a, gv);
+        if (some2 != some) { return 0 - 1; }
+        if (some == 1) {
+            if (memeq(&_par_bm_c, &z, 16) == 0) { return 0 - 1; }
+            _par_vout64(&z, 2);
+        } else {
+            if (memeq(&_par_bm_c, &c, 24) == 0 || memeq(&z, &keep, 16) == 0) { return 0 - 1; }
+            _par_got_none();
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::stability_margin") == 1) {
+        var pt: Shar64Vec2;
+        _par_vin64(&pt, 0, 2);
+        var n = _par_in(2);
+        _par_vin64(&_par_bm_a, 3, 2 * n);
+        var s: f64 = shar64_stability_margin(&pt, &_par_bm_a, n);
+        _par_got_f(s);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::polygon_signed_area") == 1) {
+        var n = _par_in(0);
+        _par_vin64(&_par_bm_a, 1, 2 * n);
+        var s: f64 = _shar64_polygon_signed_area(&_par_bm_a, n);
+        _par_got_f(s);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::point_to_segment_distance") == 1) {
+        var p: Shar64Vec2;
+        var a: Shar64Vec2;
+        var b: Shar64Vec2;
+        _par_vin64(&p, 0, 2);
+        _par_vin64(&a, 2, 2);
+        _par_vin64(&b, 4, 2);
+        var s: f64 = _shar64_point_to_segment_distance(&p, &a, &b);
+        _par_got_f(s);
+        return 1;
+    }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "biomechanics64::ground_reaction_force") == 1) {
+        var r: f64 = shar64_ground_reaction_force(x, y, z);
+        _par_got_f(r);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::ground_reaction_force_per_limb") == 1) {
+        var r: f64 = shar64_ground_reaction_force_per_limb(x, y, z, _par_in(3));
+        _par_got_f(r);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::cost_of_transport") == 1) {
+        var r: f64 = shar64_cost_of_transport(x, y, z);
+        _par_got_f(r);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "biomechanics64::balance_margin") == 1) {
+        var r: f64 = shar64_balance_margin(x, y, z);
+        _par_got_f(r);
+        return 1;
+    }
+    return 0;
+}
+
+# One `biomechanics` row.
+fn _par_biomechanics(fp, fl): i64 {
+    var r = _par_bm32(fp, fl);
+    if (r == 0) { r = _par_bm64(fp, fl); }
+    return r;
+}
+
 # ── ik rows (M3: src/ik.cyr and its generated twin) ───────────────────────────────────────────────
 
 # Appends a joint: its name, type, bones, limits, stiffness and damping (jt_joint_out's order).
@@ -6437,6 +6670,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "fatigue") == 1) { return _par_fatigue(fp, fl); }
     if (_par_eq(mp, ml, "bioenergetics") == 1) { return _par_bioenergetics(fp, fl); }
     if (_par_eq(mp, ml, "gait") == 1) { return _par_gait(fp, fl); }
+    if (_par_eq(mp, ml, "biomechanics") == 1) { return _par_biomechanics(fp, fl); }
     return 0;
 }
 

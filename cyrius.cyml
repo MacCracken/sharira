@@ -85,6 +85,7 @@ modules = [
     "src/gait_shared.cyr",
     "src/gait_data.cyr",
     "src/gait.cyr",
+    "src/biomechanics.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
 ]
@@ -134,6 +135,7 @@ modules = [
     "src/gait_shared.cyr",
     "src/gait_data.cyr",
     "src/gait.cyr",
+    "src/biomechanics.cyr",
     "src/layout_shared_data.cyr",
     "src/layout_data.cyr",
     "src/bioenergetics_data.cyr",

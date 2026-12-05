@@ -38,10 +38,9 @@ root = Path(sys.argv[1]).resolve()
 
 # The modules whose milestone has come.
 PORTED = ["error", "logging", "skeleton", "joint", "pose", "preset", "allometry", "morphology", "kinematics",
-          "body", "ik", "muscle", "fatigue", "bioenergetics", "gait"]
+          "body", "ik", "muscle", "fatigue", "bioenergetics", "gait", "biomechanics"]
 # The rest, with their milestone (port plan §4.1).
 SCHEDULED = {
-    "biomechanics": "M5",
     "bridge": "M6", "integration/soorat": "M6",
 }
 WIRING = {

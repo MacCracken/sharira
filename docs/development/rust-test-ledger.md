@@ -7,13 +7,13 @@
 > of its milestone ports (listed below). The golden corpus (`tests/golden/`) checks every ported function on its
 > grid besides. The example (`rust-old/examples/basic.rs`) ports at M7 as `docs/examples/basic.cyr`.
 
-**244 Rust tests** (242 unit and integration, 2 doc): 194 ported; 21 at M5, 29 at M6.
+**244 Rust tests** (242 unit and integration, 2 doc): 215 ported; 29 at M6.
 
 | Rust file | Tests | Doc tests | Ported | Due, unported | Later part | Later (milestone) |
 |---|---:|---:|---:|---:|---:|---|
 | `src/allometry.rs` | 14 | 0 | 14 | 0 | 0 | — |
 | `src/bioenergetics.rs` | 7 | 0 | 7 | 0 | 0 | — |
-| `src/biomechanics.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M5) |
+| `src/biomechanics.rs` | 19 | 0 | 19 | 0 | 0 | — |
 | `src/body.rs` | 10 | 0 | 10 | 0 | 0 | — |
 | `src/bridge.rs` | 19 | 0 | 0 | 0 | 0 | 19 (M6) |
 | `src/error.rs` | 1 | 0 | 1 | 0 | 0 | — |
@@ -29,8 +29,8 @@
 | `src/pose.rs` | 8 | 0 | 8 | 0 | 0 | — |
 | `src/preset.rs` | 6 | 0 | 6 | 0 | 0 | — |
 | `src/skeleton.rs` | 12 | 0 | 12 | 0 | 0 | — |
-| `tests/integration.rs` | 6 | 0 | 4 | 0 | 0 | 2 (M5) |
-| **Total** | **242** | **2** | **194** | **0** | **0** | |
+| `tests/integration.rs` | 6 | 0 | 6 | 0 | 0 | — |
+| **Total** | **242** | **2** | **215** | **0** | **0** | |
 
 ## Where each is ported
 
@@ -57,6 +57,25 @@
 | `src/bioenergetics.rs` `test_met_from_activity` | `tests/bioenergetics.tcyr` `basics` |
 | `src/bioenergetics.rs` `test_recovery_slowed_when_anaerobic` | `tests/bioenergetics.tcyr` `ticks` |
 | `src/bioenergetics.rs` `test_tick_modulates_fatigue_rates` | `tests/bioenergetics.tcyr` `ticks` |
+| `src/biomechanics.rs` `balance_stable` | `tests/biomechanics.tcyr` `forces` |
+| `src/biomechanics.rs` `balance_unstable` | `tests/biomechanics.tcyr` `forces` |
+| `src/biomechanics.rs` `com_empty_returns_zero` | `tests/biomechanics.tcyr` `mass_center` |
+| `src/biomechanics.rs` `com_two_equal_masses` | `tests/biomechanics.tcyr` `mass_center` |
+| `src/biomechanics.rs` `com_weighted` | `tests/biomechanics.tcyr` `mass_center` |
+| `src/biomechanics.rs` `cot_walking` | `tests/biomechanics.tcyr` `forces` |
+| `src/biomechanics.rs` `grf_per_limb_shares_load` | `tests/biomechanics.tcyr` `forces` |
+| `src/biomechanics.rs` `grf_walking` | `tests/biomechanics.tcyr` `forces` |
+| `src/biomechanics.rs` `stability_margin_centered` | `tests/biomechanics.tcyr` `stability` |
+| `src/biomechanics.rs` `stability_margin_empty_polygon` | `tests/biomechanics.tcyr` `stability` |
+| `src/biomechanics.rs` `stability_margin_on_edge` | `tests/biomechanics.tcyr` `stability` |
+| `src/biomechanics.rs` `stability_margin_outside` | `tests/biomechanics.tcyr` `stability` |
+| `src/biomechanics.rs` `stability_margin_outside_is_euclidean` | `tests/biomechanics.tcyr` `stability` |
+| `src/biomechanics.rs` `support_polygon_empty` | `tests/biomechanics.tcyr` `polygons` |
+| `src/biomechanics.rs` `support_polygon_quad` | `tests/biomechanics.tcyr` `polygons` |
+| `src/biomechanics.rs` `support_polygon_with_interior_points` | `tests/biomechanics.tcyr` `polygons` |
+| `src/biomechanics.rs` `zmp_freefall_returns_none` | `tests/biomechanics.tcyr` `zmp` |
+| `src/biomechanics.rs` `zmp_stationary` | `tests/biomechanics.tcyr` `zmp` |
+| `src/biomechanics.rs` `zmp_with_acceleration` | `tests/biomechanics.tcyr` `zmp` |
 | `src/body.rs` `add_joint_and_muscle` | `tests/body.tcyr` `joints_and_muscles` |
 | `src/body.rs` `bone_positions_match_fk` | `tests/body.tcyr` `positions` |
 | `src/body.rs` `com_is_weighted_average` | `tests/body.tcyr` `positions` |
@@ -226,7 +245,9 @@
 | `src/skeleton.rs` `total_mass` | `tests/skeleton.tcyr` `lookups` |
 | `src/skeleton.rs` `validate_accepts_well_formed` | `tests/skeleton.tcyr` `validation` |
 | `src/skeleton.rs` `validate_rejects_malformed` | `tests/skeleton.tcyr` `validation` |
+| `tests/integration.rs` `biomechanics_edge_cases` | `tests/biomechanics.tcyr` `edge_cases` |
 | `tests/integration.rs` `chain_to_root_traversal` | `tests/skeleton.tcyr` `integration_chain` |
+| `tests/integration.rs` `full_body_assembly` | `tests/biomechanics.tcyr` `assembly` |
 | `tests/integration.rs` `gait_presets_valid` | `tests/gait.tcyr` `integration` |
 | `tests/integration.rs` `muscle_force_curve` | `tests/muscle.tcyr` `force_curve` |
 | `tests/integration.rs` `serde_roundtrip` | `tests/gait.tcyr` `integration` |

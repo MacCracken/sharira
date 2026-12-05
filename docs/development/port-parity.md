@@ -2361,3 +2361,98 @@ once the transition is done, and inlines away; minimum of three runs, quiet: `fk
 
 **The gates:** every step exits 0 in 810 s (load average 2–3), with the same parity line on all four runs (293,366
 rows) and the static-data advisory five times on each; coverage 606 of 606.
+
+## 36. M5 part 3: biomechanics, and M5 complete (2026-12-04)
+
+**What.** biomechanics.rs in both tiers: `center_of_mass`, `ground_reaction_force` and `_per_limb`,
+`cost_of_transport`, `balance_margin`, `support_polygon`, `zero_moment_point` and `stability_margin`, with the private
+`polygon_signed_area` and `point_to_segment_distance` that 1.2.0's margin calls. No new type: the slices are a pointer
+and a count (an `&[f32]` a typed `*f32`, which the transform makes `*f64`), the hull's Vec goes into the caller's array
+with its count as the Ok payload (ADR 002 row 7), and the ZMP's Option is a 1 / 0 return with out left as it was.
+
+**The hull** is hisab 1.4's `convex_hull_2d` (Andrew's monotone chain), transcribed (D16): hisab 3.5.0's decides each
+turn exactly, on f64 handles, which near collinear points is another hull than 1.2.0's rounded cross products. Three
+things the transcription had to settle:
+- **Non-finite points** (D11, ADR 002 row 11). A contact is dropped when its x or z, the ground-plane point the hull
+  sorts, is NaN or ±∞; y never enters the hull, so a non-finite y is kept as 1.2.0 keeps it.
+- **Ties.** On finite points the comparison is a total order, so any correct sort gives 1.2.0's hull, except for
+  which of two points equal but for a zero's sign a vertex carries: 1.2.0's unstable sort leaves that unspecified. The
+  port sorts stably (insertion-sorted runs of 16, then bottom-up merges: UPSTREAM(L11), with the controller's), so the
+  first in input order is the vertex, and the model's sort (Python's, stable) agrees.
+- **The chain's length.** Near the largest finite coordinates a difference overflows, a turn is `inf − inf` = NaN,
+  and `NaN <= 0` pops nothing, so the chain keeps up to 2n − 1 points, as 1.2.0's does: three points at the largest
+  power of two give four vertices in either precision. The first draft documented "a cap of n holds them all" and the
+  harness passed cap n; the 49 drawn clouds near the maximum failed on that (at 0 ulp: the harness's aliased run read
+  past the n it had written), and the contract now says 2n − 1.
+
+**Rows**, class A, both tiers (the corpus is 302,162):
+
+| Rows | per tier |
+|---|---|
+| `center_of_mass`: the tests' and bench's bodies, slices of different lengths, totals at 0, −0 and below, NaN and ±∞ masses and positions, overflow, 140 drawn bodies of up to 24 | 171 |
+| `ground_reaction_force` over a grid of masses, gravities and duty factors with ±0, NaN, ±∞, subnormals and the maximum | 648 |
+| `ground_reaction_force_per_limb`, the same at 0, 1–6, 255, 256, 1,000, −1, −255 and i64::MAX limbs | 768 |
+| `cost_of_transport` over a grid, products that overflow and underflow to 0 | 504 |
+| `balance_margin` over a 10³ grid of specials | 1,000 |
+| `support_polygon`: 0–2 points, the tests' and bench's, collinear and duplicate runs, signed-zero ties both ways, points at the largest power of two and the subnormal scale, eight non-finite kinds at each of six positions, alone, paired and among others, and drawn clouds of 2–64 points at six scales | 286 |
+| `zero_moment_point`: the tests' and bench's, the denominator at and either side of ±1e-8, ±0, NaN, ±∞, and 240 drawn | 272 |
+| `stability_margin`: the tests' squares both ways at 18 points, 0–2 vertices, triangles both ways, degenerate and collinear polygons, a −0 area, NaN and ∞ vertices, an edge of 1e-12 (skipped) and one of 1e-9 (not) whose normals point out, and 110 drawn hulls of both windings at their vertex, an edge midpoint, the centroid and drawn points | 623 (f64 653) |
+| `polygon_signed_area`, `point_to_segment_distance` | 11, 100 |
+
+Every earlier row is unchanged and in its place: the regenerated digests differ only in the new `biomechanics.tsv` and
+`modules.txt`, every earlier module's file byte-identical.
+
+**It bites.** Twenty-seven mutations, one at a time, replaying the module's rows and the suite:
+
+| Mutation | Rows that fail | Suite assertions that fail |
+|---|---|---|
+| center of mass: a zero total proceeds | 12 | 2 |
+| center of mass: the lengths unchecked | 22 | 1 |
+| center of mass: multiplied by 1 / total | 106 | 0 |
+| force: a zero duty factor divides | 504 | 1 |
+| force: a NaN duty factor divides | 252 | 1 |
+| force: the u8 not saturated | 40 | 1 |
+| force: g / (n·β) first | 120 | 0 |
+| cost: a zero distance divides | 140 | 1 |
+| balance: min's operands swapped | 8 | 0 |
+| hull: a non-finite z kept | 53 | 3 |
+| hull: collinear points kept (`<` for `<=`) | 512 | 15 |
+| hull: the insertion's ties reversed | 25 | 2 |
+| hull: the merge's ties taking the right run | 3 | 0 |
+| hull: sorted on y first | 281 | 2 |
+| hull: `lower_len` without its + 1 | 407 | 13 |
+| hull: the last point not popped | 528 | 16 |
+| ZMP: \|d\| = 1e-8 counted as free fall | 8 | 0 |
+| ZMP: the sign of d tested, not its size | 217 | 0 |
+| ZMP: c.y·(a.x / d) | 41 | 0 |
+| signed area: not halved | 16 | 0 |
+| margin: a zero area taken as clockwise | 12 | 0 |
+| margin: short normals not skipped | 4 | 0 |
+| margin: the inside min's operands swapped | 58 | 0 |
+| margin: outside measured by the edge lines | 229 | 1 |
+| margin: the outside fold's operands swapped | — | — |
+| segment: t unclamped | 302 | 2 |
+| segment: no short-segment branch | 42 | 0 |
+
+The outside fold's swap is equivalent: it folds segment distances, which are lengths (never −0), from +∞, and Rust's
+min gives the same result for a NaN on either side. The skip of short normals first survived: an edge of zero length
+gives 0/0 = NaN, which the min drops anyway, so only an edge strictly between 0 and 1e-10 tells; rows with an edge of
+1e-12 and one of 1e-9, each with its normal pointing out of the polygon (inside for one, outside for the other), now
+catch it. The merge's ties are the one hull mutation the suite misses: its clouds are at most 16 points but for the
+1,000-point parabola, which has no ties; the drawn clouds of 24 to 64 points with signed zeros catch it.
+
+**Tests.** `tests/biomechanics.tcyr` ports biomechanics.rs's 19 tests and integration.rs's `full_body_assembly` and
+`biomechanics_edge_cases`: 82 assertions per tier, with a short caller array (the count still the hull's, nothing
+past cap written), out aliasing the contacts, the scratch given back, a 1,000-point hull in a scrambled order (every
+point of z = x² a vertex, in order: the sort's merges), both orders of a signed-zero tie, a NaN height kept, the
+overflowing hull's four vertices from three points, the ZMP's out untouched in free fall, and +∞ for a polygon whose
+edges all lack a normal. The Rust test ledger stands at 215 of 244; surface parity 8 of 8 for biomechanics.
+
+**Benches**, under outside load (another session held most of the 16 cores; `fk_biped_20` alongside at 10.2 µs, 2.4×
+its quiet figure, in the f32 tier and 14.2 µs in the f64 one): `center_of_mass_100` 4,451 ns, `ground_reaction_force`
+35, `support_polygon_4` 1,353, `zero_moment_point` 32, `stability_margin` 497, `balance_margin_1d` 19 (f64: 4,871, 40,
+2,734, 41, 601, 23), against Rust's 138, 1, 45, 14, 14 and 1 ns; due to be taken again quiet.
+
+**The gates:** every step exits 0 in 2,285 s under that load (load average 17–27), with the same parity line on all
+four runs (302,162 rows) and the static-data advisory five times on each, only from rasayan's suites; coverage 622 of
+622. M5 is complete: gait.rs's and biomechanics.rs's 52 tests, both integration tests of each, and all 11 benches.

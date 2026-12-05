@@ -17372,6 +17372,442 @@ fn shar_gait_controller_debug(sb, c: *SharGaitController, alt, depth): i64 {
     return w + _shar_dbg_struct_end(sb, alt, depth, 6);
 }
 
+# --- biomechanics.cyr ---
+
+# biomechanics.cyr — whole-body biomechanics: sharira 1.2.0's `biomechanics.rs` (M5 part 3): the center of mass, the
+# ground reaction force, the cost of transport, the 1D balance margin, the support polygon (hisab 1.4's
+# `convex_hull_2d`, transcribed: D16), the Zero Moment Point and the stability margin. A Y-up world, the ground the
+# plane y = 0, SI units (m, kg, N, s).
+#
+# **Slices.** Rust's `&[f32]` is a pointer to n consecutive f32 values (`*f32`), its `&[Vec3]` / `&[Vec2]` a pointer to
+# n `SharVec3` / `SharVec2` records; each comes with its count, and a count of 0 or less is the empty slice (ADR 002
+# row 8).
+#
+# **Returns.** `support_polygon`'s Vec<Vec2> goes into the caller's array, its vertex count the Ok payload (ADR 002
+# row 7; at most 2n − 1 vertices for n contacts). `zero_moment_point`'s Option<Vec2> writes out and returns 1, or
+# returns 0 and leaves out as it was.
+#
+# **The hull.** A contact point with a NaN or ±∞ x or z is dropped first (D11, ADR 002 row 11: 1.2.0's
+# `sort_unstable_by(partial_cmp…)` has no total order over it, and may panic). The rest are sorted on x, then y, by a
+# stable merge sort (a local stand-in, UPSTREAM(L11): the stdlib's one sort is an unstable introsort over a vec). On
+# finite points the comparison is a total order, so the hull is 1.2.0's, and points equal but for a zero's sign keep
+# their input order, where 1.2.0's unstable sort leaves unspecified which one a vertex carries. hisab 3.5.0's
+# `convex_hull_2d` decides each turn exactly, on f64 handles, which near collinear points is another hull than 1.2.0's
+# rounded cross products, so the monotone chain is hisab 1.4's, transcribed. Its scratch (the sorted points, the
+# merge's buffer and the chain) comes from the work-table pool (D8), so after the first call at a size it allocates
+# nothing.
+#
+# **Order.** Every operation is 1.2.0's, in its order: glam's Vec2 and Vec3 arithmetic through src/vecmath.cyr (D15),
+# Rust's `min`, `clamp` and `abs` through `_shar_min`, `_shar_clamp` and `_shar_abs` (NaN semantics), `f32: Sum` as a
+# fold from −0.0.
+#
+# The f64 tier (`shar64_*`) is generated from this file by scripts/gen_f64.py.
+
+# Center of mass Σ(mᵢ·pᵢ) / Σmᵢ of the n_masses masses at masses and the n_positions positions at positions (SharVec3
+# records), into out: (0, 0, 0) when the counts differ or are not positive, or when the masses' sum is not positive
+# (a NaN sum is not). The sum is Rust's `f32: Sum` (from −0.0, in order); the weighted positions add up from +0, in
+# order, and the total divides each component. Every input is read before out is written. Mirrors
+# `biomechanics::center_of_mass`.
+fn shar_center_of_mass(out: *SharVec3, masses: *f32, n_masses, positions, n_positions) {
+    var zero: f32 = f32_from(0.0);
+    if (n_masses != n_positions || n_masses <= 0) {
+        shar_vec3_zero(out);
+        return 0;
+    }
+    var total: f32 = -zero;
+    var i = 0;
+    while (i < n_masses) {
+        var mi: f32 = masses[i];
+        total = total + mi;
+        i = i + 1;
+    }
+    if (total <= zero) {
+        shar_vec3_zero(out);
+        return 0;
+    }
+    var com: SharVec3;
+    shar_vec3_zero(&com);
+    var wp: SharVec3;
+    i = 0;
+    while (i < n_masses) {
+        var mw: f32 = masses[i];
+        shar_vec3_scale(&wp, _shar_vec3_at(positions, i), mw);
+        shar_vec3_add(&com, &com, &wp);
+        i = i + 1;
+    }
+    shar_vec3_div(out, &com, total);
+    return 0;
+}
+
+# Mean vertical ground reaction force (N) of a body on one limb at a time, during stance: m·g / β, Rust's
+# `ground_reaction_force_per_limb(mass_kg, gravity, duty_factor, 1)`; 0 for a NaN or non-positive duty factor. Returns
+# the bits. Mirrors `biomechanics::ground_reaction_force`.
+#must_use
+fn shar_ground_reaction_force(mass_kg: f32, gravity: f32, duty_factor: f32): i64 {  # f32
+    var f: f32 = shar_ground_reaction_force_per_limb(mass_kg, gravity, duty_factor, 1);
+    return f;
+}
+
+# Mean vertical ground reaction force (N) on each of limb_count limbs during its stance, m·g / (n·β) (Alexander 1984):
+# limb_count is Rust's u8, saturated into 0 … 255 (ADR 002 row 8); 0 for a NaN or non-positive duty factor or no limb.
+# Returns the bits. Mirrors `biomechanics::ground_reaction_force_per_limb`.
+#must_use
+fn shar_ground_reaction_force_per_limb(mass_kg: f32, gravity: f32, duty_factor: f32, limb_count): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var n = limb_count;
+    if (n < 0) { n = 0; }
+    if (n > 255) { n = 255; }
+    if (_shar_is_nan(duty_factor) == 1 || duty_factor <= zero || n == 0) { return zero; }
+    var nf: f32 = _shar_of_int(n);
+    var w: f32 = mass_kg * gravity;
+    var d: f32 = nf * duty_factor;
+    var f: f32 = w / d;
+    return f;
+}
+
+# Cost of transport, J/(kg·m): energy / (mass · distance), 0 for a non-positive mass or distance (a NaN is neither).
+# Divide by g for the dimensionless form. Returns the bits. Mirrors `biomechanics::cost_of_transport`.
+#must_use
+fn shar_cost_of_transport(energy_j: f32, mass_kg: f32, distance_m: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    if (mass_kg <= zero || distance_m <= zero) { return zero; }
+    var md: f32 = mass_kg * distance_m;
+    var c: f32 = energy_j / md;
+    return c;
+}
+
+# Balance margin in one dimension: the distance from the center of mass's projection to the nearer end of the support,
+# (x − min).min(max − x) with Rust's min; positive is stable, negative falling. Returns the bits. Mirrors
+# `biomechanics::balance_margin`.
+#must_use
+fn shar_balance_margin(com_x: f32, support_min_x: f32, support_max_x: f32): i64 {  # f32
+    var to_min: f32 = com_x - support_min_x;
+    var to_max: f32 = support_max_x - com_x;
+    var b: f32 = _shar_min(to_min, to_max);
+    return b;
+}
+
+# ── the support polygon: hisab 1.4's convex_hull_2d (geo/collision.rs:22), transcribed ──
+
+# 1 when a sorts strictly before b in the hull's order: x, then y (1.2.0's `partial_cmp` chain, a total order on the
+# finite points the hull keeps); else 0.
+#must_use
+fn _shar_hull_less(a: *SharVec2, b: *SharVec2): i64 {
+    var ax: f32 = a.x;
+    var bx: f32 = b.x;
+    if (ax < bx) { return 1; }
+    if (bx < ax) { return 0; }
+    var ay: f32 = a.y;
+    var by: f32 = b.y;
+    if (ay < by) { return 1; }
+    return 0;
+}
+
+# Sorts the n points at p (SharVec2 records) into the hull's order, stably, with tmp (room for n points) as the merge's
+# buffer: insertion-sorted runs of 16 points, then bottom-up merges that take the right run's point only when it
+# sorts strictly first, so equal points keep their order. Returns where the sorted points are, p or tmp. UPSTREAM(L11):
+# the stdlib has no stable sort.
+fn _shar_hull_sort(p, tmp, n): i64 {
+    var run = 16;
+    var key: SharVec2;
+    var lo = 0;
+    while (lo < n) {
+        var hi = lo + run;
+        if (hi > n) { hi = n; }
+        var i = lo + 1;
+        while (i < hi) {
+            memcpy(&key, _shar_vec2_at(p, i), sizeof(SharVec2));
+            var j = i;
+            while (j > lo) {
+                if (_shar_hull_less(&key, _shar_vec2_at(p, j - 1)) == 0) { break; }
+                memcpy(_shar_vec2_at(p, j), _shar_vec2_at(p, j - 1), sizeof(SharVec2));
+                j = j - 1;
+            }
+            memcpy(_shar_vec2_at(p, j), &key, sizeof(SharVec2));
+            i = i + 1;
+        }
+        lo = hi;
+    }
+    var src = p;
+    var dst = tmp;
+    var width = run;
+    while (width < n) {
+        lo = 0;
+        while (lo < n) {
+            var mid = lo + width;
+            if (mid > n) { mid = n; }
+            var end = mid + width;
+            if (end > n) { end = n; }
+            var a = lo;
+            var b = mid;
+            var k = lo;
+            while (k < end) {
+                var right = 0;
+                if (a >= mid) { right = 1; }
+                if (right == 0 && b < end) {
+                    right = _shar_hull_less(_shar_vec2_at(src, b), _shar_vec2_at(src, a));
+                }
+                if (right == 1) {
+                    memcpy(_shar_vec2_at(dst, k), _shar_vec2_at(src, b), sizeof(SharVec2));
+                    b = b + 1;
+                } else {
+                    memcpy(_shar_vec2_at(dst, k), _shar_vec2_at(src, a), sizeof(SharVec2));
+                    a = a + 1;
+                }
+                k = k + 1;
+            }
+            lo = end;
+        }
+        var swap = src;
+        src = dst;
+        dst = swap;
+        width = 2 * width;
+    }
+    return src;
+}
+
+# The hull's turn test, hisab 1.4's `cross` closure: (a.x − o.x)·(b.y − o.y) − (a.y − o.y)·(b.x − o.x). Returns the
+# bits.
+#must_use
+fn _shar_hull_cross(o: *SharVec2, a: *SharVec2, b: *SharVec2): i64 {  # f32
+    var ox: f32 = o.x;
+    var oy: f32 = o.y;
+    var ax: f32 = a.x;
+    var ay: f32 = a.y;
+    var bx: f32 = b.x;
+    var by: f32 = b.y;
+    var dax: f32 = ax - ox;
+    var dby: f32 = by - oy;
+    var day: f32 = ay - oy;
+    var dbx: f32 = bx - ox;
+    var l: f32 = dax * dby;
+    var r: f32 = day * dbx;
+    var c: f32 = l - r;
+    return c;
+}
+
+# Pushes p onto the chain of h points at hull, first popping its last point while it holds at least floor points and
+# its last two turn to p clockwise or not at all (cross <= 0; a NaN cross pops nothing). Returns the new length.
+fn _shar_hull_push(hull, h, floor, p: *SharVec2): i64 {
+    var zero: f32 = f32_from(0.0);
+    while (h >= floor) {
+        var c: f32 = _shar_hull_cross(_shar_vec2_at(hull, h - 2), _shar_vec2_at(hull, h - 1), p);
+        if (c <= zero) {
+            h = h - 1;
+        } else {
+            break;
+        }
+    }
+    memcpy(_shar_vec2_at(hull, h), p, sizeof(SharVec2));
+    return h + 1;
+}
+
+# The support polygon of the n contact points at contacts (SharVec3 records): each projected onto the XZ ground plane
+# as (x, z), those with a NaN or ±∞ coordinate there dropped (D11), then their convex hull, counter-clockwise from the
+# least x (then z), collinear points left out; fewer than two points come back as they are (hisab 1.4). Writes the
+# first cap vertices into out (SharVec2 records) and returns Ok(count), so a count past cap says how many did not fit;
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the scratch can't be had, out untouched. The count is at most n while the cross
+# products stay finite; near the largest finite coordinates a difference overflows, a NaN turn pops nothing, and the
+# chain keeps up to 2n − 1 points, as 1.2.0's does, so a cap of 2n − 1 always holds them all. Every input is read
+# before out is written. Mirrors `biomechanics::support_polygon` (ADR 002 rows 7 and 11).
+fn shar_support_polygon(contacts, n, out, cap): Result {
+    if (n <= 0) { return Ok(0); }
+    if (n > _SHAR_ARR_MAX_BYTES / (4 * sizeof(SharVec2))) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var buf, slot = _shar_scratch_take(4 * n * sizeof(SharVec2));
+    if (buf == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
+    var m = 0;
+    var i = 0;
+    while (i < n) {
+        var c: *SharVec3 = _shar_vec3_at(contacts, i);
+        var x: f32 = c.x;
+        var z: f32 = c.z;
+        if (_shar_is_finite(x) == 1 && _shar_is_finite(z) == 1) {
+            shar_vec2_new(_shar_vec2_at(buf, m), x, z);
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    var hull = buf;
+    var h = m;
+    if (m >= 2) {
+        var pts = _shar_hull_sort(buf, buf + n * sizeof(SharVec2), m);
+        hull = buf + 2 * n * sizeof(SharVec2);
+        h = 0;
+        var k = 0;
+        while (k < m) {
+            h = _shar_hull_push(hull, h, 2, _shar_vec2_at(pts, k));
+            k = k + 1;
+        }
+        var lower_len = h + 1;
+        k = m - 1;
+        while (k >= 0) {
+            h = _shar_hull_push(hull, h, lower_len, _shar_vec2_at(pts, k));
+            k = k - 1;
+        }
+        h = h - 1;
+    }
+    var w = h;
+    if (w > cap) { w = cap; }
+    if (w > 0) { memcpy(out, hull, w * sizeof(SharVec2)); }
+    _shar_scratch_give(buf, slot);
+    return Ok(h);
+}
+
+# ── the Zero Moment Point ──
+
+# The Zero Moment Point of a body whose center of mass is at com, accelerating at com_acceleration under gravity (a
+# magnitude, m/s², along −Y), in the point-mass (cart-table) model, its angular momentum neglected: with d = gravity +
+# a.y, (c.x − c.y·a.x / d, c.z − c.y·a.z / d) on the ground plane, written to out with 1 returned; 0 and out untouched
+# when |d| < 1e-8 (free fall; a NaN d is not). Every input is read before out is written. Mirrors
+# `biomechanics::zero_moment_point`.
+#must_use
+fn shar_zero_moment_point(out: *SharVec2, com: *SharVec3, com_acceleration: *SharVec3, gravity: f32): i64 {
+    var ay: f32 = com_acceleration.y;
+    var denom: f32 = gravity + ay;
+    var ad: f32 = _shar_abs(denom);
+    var eps: f32 = f32_from(0.00000001);
+    if (ad < eps) { return 0; }
+    var cx: f32 = com.x;
+    var cy: f32 = com.y;
+    var cz: f32 = com.z;
+    var ax: f32 = com_acceleration.x;
+    var az: f32 = com_acceleration.z;
+    var px: f32 = cy * ax;
+    var qx: f32 = px / denom;
+    var zx: f32 = cx - qx;
+    var pz: f32 = cy * az;
+    var qz: f32 = pz / denom;
+    var zz: f32 = cz - qz;
+    shar_vec2_new(out, zx, zz);
+    return 1;
+}
+
+# ── stability ──
+
+# The private `polygon_signed_area`: Σ (a.x·b.y − b.x·a.y) over the n edges from +0, in order, then · 0.5 (positive
+# counter-clockwise, negative clockwise; a tiny negative sum can halve to −0). Returns the bits.
+#must_use
+fn _shar_polygon_signed_area(polygon, n): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var area: f32 = zero;
+    var i = 0;
+    while (i < n) {
+        var a: *SharVec2 = _shar_vec2_at(polygon, i);
+        var b: *SharVec2 = _shar_vec2_at(polygon, (i + 1) % n);
+        var ax: f32 = a.x;
+        var ay: f32 = a.y;
+        var bx: f32 = b.x;
+        var by: f32 = b.y;
+        var l: f32 = ax * by;
+        var r: f32 = bx * ay;
+        var t: f32 = l - r;
+        area = area + t;
+        i = i + 1;
+    }
+    var s: f32 = area * half;
+    return s;
+}
+
+# The private `point_to_segment_distance`: |p − a| when |b − a|² < 1e-10; else the distance from p to a + t·(b − a),
+# t the projection (p − a)·(b − a) / |b − a|² clamped to [0, 1] (Rust's clamp: NaN stays). Returns the bits.
+#must_use
+fn _shar_point_to_segment_distance(point: *SharVec2, a: *SharVec2, b: *SharVec2): i64 {  # f32
+    var ab: SharVec2;
+    shar_vec2_sub(&ab, b, a);
+    var ab_sq: f32 = shar_vec2_dot(&ab, &ab);
+    var pa: SharVec2;
+    shar_vec2_sub(&pa, point, a);
+    var eps: f32 = f32_from(0.0000000001);
+    if (ab_sq < eps) {
+        var d0: f32 = shar_vec2_length(&pa);
+        return d0;
+    }
+    var proj: f32 = shar_vec2_dot(&pa, &ab);
+    var q: f32 = proj / ab_sq;
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var t: f32 = _shar_clamp(q, zero, one);
+    var closest: SharVec2;
+    shar_vec2_scale(&closest, &ab, t);
+    shar_vec2_add(&closest, a, &closest);
+    var off: SharVec2;
+    shar_vec2_sub(&off, point, &closest);
+    var d: f32 = shar_vec2_length(&off);
+    return d;
+}
+
+# Stability margin, the signed distance (m) from point to the boundary of the convex polygon of n vertices at polygon
+# (SharVec2 records, either winding): inside, the distance to the nearest edge's line; outside, minus the Euclidean
+# distance to the polygon (its nearest edge or vertex); 0 on an edge. The signed area's sign picks each edge's inward
+# normal (`>= 0`: the left one), and an edge whose normal is shorter than 1e-10 is skipped. One vertex gives minus the
+# distance to it, two minus the distance to their segment, none −∞. Returns the bits. Mirrors
+# `biomechanics::stability_margin`.
+#must_use
+fn shar_stability_margin(point: *SharVec2, polygon, n): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var inf: f32 = one / zero;
+    if (n <= 0) {
+        var ninf: f32 = -inf;
+        return ninf;
+    }
+    var d: SharVec2;
+    if (n == 1) {
+        shar_vec2_sub(&d, point, _shar_vec2_at(polygon, 0));
+        var l1: f32 = shar_vec2_length(&d);
+        var m1: f32 = -l1;
+        return m1;
+    }
+    if (n == 2) {
+        var v0: *SharVec2 = _shar_vec2_at(polygon, 0);
+        var l2: f32 = _shar_point_to_segment_distance(point, v0, _shar_vec2_at(polygon, 1));
+        var m2: f32 = -l2;
+        return m2;
+    }
+    var signed_area: f32 = _shar_polygon_signed_area(polygon, n);
+    var eps: f32 = f32_from(0.0000000001);
+    var min_distance: f32 = inf;
+    var edge: SharVec2;
+    var normal: SharVec2;
+    var i = 0;
+    while (i < n) {
+        var a: *SharVec2 = _shar_vec2_at(polygon, i);
+        shar_vec2_sub(&edge, _shar_vec2_at(polygon, (i + 1) % n), a);
+        var ex: f32 = edge.x;
+        var ey: f32 = edge.y;
+        if (signed_area >= zero) {
+            shar_vec2_new(&normal, -ey, ex);
+        } else {
+            shar_vec2_new(&normal, ey, -ex);
+        }
+        var normal_len: f32 = shar_vec2_length(&normal);
+        var skip = 0;
+        if (normal_len < eps) { skip = 1; }
+        if (skip == 0) {
+            shar_vec2_sub(&d, point, a);
+            var dp: f32 = shar_vec2_dot(&d, &normal);
+            var signed_dist: f32 = dp / normal_len;
+            min_distance = _shar_min(min_distance, signed_dist);
+        }
+        i = i + 1;
+    }
+    if (min_distance < zero) {
+        var outside: f32 = inf;
+        i = 0;
+        while (i < n) {
+            var p0: *SharVec2 = _shar_vec2_at(polygon, i);
+            var p1: *SharVec2 = _shar_vec2_at(polygon, (i + 1) % n);
+            var sd: f32 = _shar_point_to_segment_distance(point, p0, p1);
+            outside = _shar_min(outside, sd);
+            i = i + 1;
+        }
+        var mo: f32 = -outside;
+        return mo;
+    }
+    return min_distance;
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.

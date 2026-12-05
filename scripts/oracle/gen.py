@@ -6522,12 +6522,413 @@ def gait_controller_debug_rows(both, rng):
         for st in [gc_preset(T, c) for c in GC_PRESETS] + [gc_draw(T, rng, 2) for _ in range(6)]:
             both(f"Debug<GaitController{d}>", gc_tokens(T, st), gc_value(st, T.width))
 
+
+# ── biomechanics (M5 part 3): rust-old/src/biomechanics.rs, with hisab 1.4's convex_hull_2d transcribed (D16) ──
+
+def bm_lit(T, text):
+    """A literal of biomechanics.rs at the tier's precision (D9 proves none double-rounds through binary64)."""
+    return T.rnd(float(text))
+
+
+def bm_finite(x):
+    return x == x and not math.isinf(x)
+
+
+def bm_com(T, P, masses, positions):
+    """`center_of_mass` (biomechanics.rs:14): the zero vector for slices of different lengths or empty ones; the
+    masses' `f32: Sum` (a fold from −0.0 in order); the zero vector when that is not positive (a NaN total is not); then
+    Σ m·p from `Vec3::ZERO` (+0) in order (`f32 * Vec3`, `+=`), divided by the total (`Vec3 / f32`)."""
+    if len(masses) != len(positions) or not masses:
+        return (0.0, 0.0, 0.0)
+    total = -0.0
+    for m in masses:
+        total = T.rnd(total + m)
+    if total <= 0.0:
+        return (0.0, 0.0, 0.0)
+    com = (0.0, 0.0, 0.0)
+    for m, p in zip(masses, positions):
+        com = gl.vec3_add(P, com, gl.vec3_scale(P, p, m))
+    return gl.vec3_div(P, com, total)
+
+
+def bm_grf_per_limb(T, mass, gravity, duty, limbs):
+    """`ground_reaction_force_per_limb` (biomechanics.rs:54): limb_count a u8 (ADR 002 row 8: saturated into 0 … 255);
+    +0 for a NaN or non-positive duty factor or no limb; else m·g / (n·β), each step rounded."""
+    n = min(max(limbs, 0), 255)
+    if duty != duty or duty <= 0.0 or n == 0:
+        return 0.0
+    r = T.rnd
+    return r(gl._div(r(mass * gravity), r(float(n) * duty)))
+
+
+def bm_cot(T, energy, mass, distance):
+    """`cost_of_transport` (biomechanics.rs:72): +0 for a non-positive mass or distance (NaN passes); else
+    E / (m·d), the product able to underflow to 0."""
+    if mass <= 0.0 or distance <= 0.0:
+        return 0.0
+    r = T.rnd
+    return r(gl._div(energy, r(mass * distance)))
+
+
+def bm_balance(T, com_x, lo, hi):
+    """`balance_margin` (biomechanics.rs:82): (x − lo).min(hi − x), Rust's min (a NaN right operand gives the left)."""
+    r = T.rnd
+    return rmin(r(com_x - lo), r(hi - com_x))
+
+
+def bm_hull(T, contacts):
+    """`support_polygon` (biomechanics.rs:97): the contacts projected to (x, z), those with a NaN or ±∞ coordinate
+    dropped (D11, ADR 002 row 11; y never enters), then hisab 1.4's `convex_hull_2d` (geo/collision.rs:22): fewer than
+    2 points as they are; a sort on x then y (finite points only, so a total order: points equal but for a zero's sign
+    keep their order, Python's sort being stable as the port's is); Andrew's monotone chain, popping while
+    cross(o, a, b) = (a.x − o.x)·(b.y − o.y) − (a.y − o.y)·(b.x − o.x) <= 0, the lower hull then the upper one from
+    `lower_len = len + 1`; the last point popped."""
+    r = T.rnd
+    pts = [(c[0], c[2]) for c in contacts if bm_finite(c[0]) and bm_finite(c[2])]
+    if len(pts) < 2:
+        return pts
+    pts = sorted(pts)
+
+    def cross(o, a, b):
+        return r(r(r(a[0] - o[0]) * r(b[1] - o[1])) - r(r(a[1] - o[1]) * r(b[0] - o[0])))
+
+    hull = []
+    for p in pts:
+        while len(hull) >= 2 and cross(hull[-2], hull[-1], p) <= 0.0:
+            hull.pop()
+        hull.append(p)
+    lower_len = len(hull) + 1
+    for p in reversed(pts):
+        while len(hull) >= lower_len and cross(hull[-2], hull[-1], p) <= 0.0:
+            hull.pop()
+        hull.append(p)
+    hull.pop()
+    return hull
+
+
+def bm_zmp(T, com, acc, gravity):
+    """`zero_moment_point` (biomechanics.rs:118): denom = g + a.y; None when |denom| < 1e-8 (a NaN is not); else
+    (c.x − c.y·a.x / denom, c.z − c.y·a.z / denom), left to right."""
+    r = T.rnd
+    denom = r(gravity + acc[1])
+    if abs(denom) < bm_lit(T, "1e-8"):
+        return None
+    zx = r(com[0] - r(gl._div(r(com[1] * acc[0]), denom)))
+    zz = r(com[2] - r(gl._div(r(com[1] * acc[2]), denom)))
+    return (zx, zz)
+
+
+def bm_signed_area(T, poly):
+    """The private `polygon_signed_area` (biomechanics.rs:192): Σ (a.x·b.y − b.x·a.y) over the edges from +0, then
+    · 0.5 (which can turn a tiny negative sum into −0)."""
+    r = T.rnd
+    n = len(poly)
+    area = 0.0
+    for k in range(n):
+        a, b = poly[k], poly[(k + 1) % n]
+        area = r(area + r(r(a[0] * b[1]) - r(b[0] * a[1])))
+    return r(area * 0.5)
+
+
+def bm_seg_dist(T, P, pt, a, b):
+    """The private `point_to_segment_distance` (biomechanics.rs:206): |p − a| when |ab|² < 1e-10; else t =
+    ((p − a)·ab / |ab|²) clamped to [0, 1] (NaN stays), the closest point a + t·ab, and |p − closest|."""
+    ab = gl.vec2_sub(P, b, a)
+    ab_sq = gl.vec2_dot(P, ab, ab)
+    pa = gl.vec2_sub(P, pt, a)
+    if ab_sq < bm_lit(T, "1e-10"):
+        return gl.vec2_length(P, pa)
+    t = rclamp(T.rnd(gl._div(gl.vec2_dot(P, pa, ab), ab_sq)), 0.0, 1.0)
+    closest = gl.vec2_add(P, a, gl.vec2_scale(P, ab, t))
+    return gl.vec2_length(P, gl.vec2_sub(P, pt, closest))
+
+
+def bm_margin(T, P, pt, poly):
+    """`stability_margin` (biomechanics.rs:142): −∞ for no vertex; −|p − v| for one, −distance to the segment for
+    two; else the signed area's sign picks the inward normal (`>= 0.0`: the left one, (−e.y, e.x)), edges whose normal
+    is shorter than 1e-10 are skipped, and the least signed distance from +∞ (Rust's min); when that is negative, minus
+    the least distance to an edge (a fold from +∞ with Rust's min)."""
+    n = len(poly)
+    if n == 0:
+        return -INF
+    if n == 1:
+        return -gl.vec2_length(P, gl.vec2_sub(P, pt, poly[0]))
+    if n == 2:
+        return -bm_seg_dist(T, P, pt, poly[0], poly[1])
+    sa = bm_signed_area(T, poly)
+    eps = bm_lit(T, "1e-10")
+    md = INF
+    for k in range(n):
+        a, b = poly[k], poly[(k + 1) % n]
+        e = gl.vec2_sub(P, b, a)
+        normal = (-e[1], e[0]) if sa >= 0.0 else (e[1], -e[0])
+        nl = gl.vec2_length(P, normal)
+        if nl < eps:
+            continue
+        md = rmin(md, T.rnd(gl._div(gl.vec2_dot(P, gl.vec2_sub(P, pt, a), normal), nl)))
+    if md < 0.0:
+        out = INF
+        for k in range(n):
+            out = rmin(out, bm_seg_dist(T, P, pt, poly[k], poly[(k + 1) % n]))
+        return -out
+    return md
+
+
+def bm_points(T, pts, width):
+    """A sequence of points as row tokens: its length, then each point's coordinates."""
+    out = [g.v(len(pts))]
+    for p in pts:
+        out += [T.tok(x) for x in p[:width]]
+    return out
+
+
+def bm_cloud(T, rng, n, kind):
+    """n contact points: 0 uniform in a 2 m square (y drawn too), 1 on a small integer grid (duplicates and collinear
+    runs), 2 near a circle (most on the hull), 3 from ±0 and a few values (signed-zero ties), 4 at the subnormal
+    scale (cross products underflow), 5 near the largest finite (they overflow)."""
+    r = T.rnd
+    out = []
+    for _ in range(n):
+        if kind == 0:
+            p = (rng.uniform(-1.0, 1.0), rng.uniform(0.0, 0.1), rng.uniform(-1.0, 1.0))
+        elif kind == 1:
+            p = (float(rng.int(-3, 3)), 0.0, float(rng.int(-3, 3)))
+        elif kind == 2:
+            a = rng.uniform(0.0, 6.283185307179586)
+            rad = 1.0 if rng.int(0, 3) else rng.uniform(0.2, 1.0)
+            p = (rad * math.cos(a), 0.0, rad * math.sin(a))
+        elif kind == 3:
+            vals = [0.0, -0.0, 1.0, -1.0, 0.5]
+            p = (vals[rng.int(0, 4)], 0.0, vals[rng.int(0, 4)])
+        elif kind == 4:
+            p = (T.sub * rng.int(-6, 6), 0.0, T.sub * rng.int(-6, 6))
+        else:
+            p = (T.max * rng.uniform(-1.0, 1.0), 0.0, T.max * rng.uniform(-1.0, 1.0))
+        out.append(tuple(r(x) for x in p))
+    return out
+
+
+def biomechanics_rows():
+    """biomechanics.rs (M5 part 3), both tiers (`biomechanics::…` / `biomechanics64::…`): center_of_mass over the
+    tests' and bench's inputs, slices of different lengths, totals at and below 0, NaN and ±∞ anywhere and drawn
+    bodies; ground_reaction_force (and per limb, at 0 … 255 limbs and outside) and cost_of_transport over grids of
+    specials, products that overflow and underflow; balance_margin over a grid; support_polygon over the tests' and
+    bench's contacts, 0–2 points, duplicates, collinear runs, signed-zero ties, a NaN or ±∞ point at every position
+    (D11) and drawn clouds of up to 64 points at every scale; zero_moment_point at and around |denom| = 1e-8;
+    stability_margin on the tests' squares, 0–2 vertices, both windings, degenerate polygons, a −0 area, an edge just
+    shorter and one longer than 1e-10 whose normal points out, drawn hulls and points inside, on and off them; the private polygon_signed_area and point_to_segment_distance. Class A."""
+    m = g.Module("biomechanics")
+    rng = Rng(0x62696f6d)  # "biom"
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        r = T.rnd
+        P = gl.Prec(T.width)
+        tok = T.tok
+
+        def com_row(ms, ps):
+            ms = [r(x) for x in ms]
+            ps = [tuple(r(x) for x in p) for p in ps]
+            ins = [g.v(len(ms))] + [tok(x) for x in ms] + bm_points(T, ps, 3)
+            m.row(f"biomechanics{d}::center_of_mass", "A", ins, [tok(x) for x in bm_com(T, P, ms, ps)])
+
+        z3 = (0.0, 0.0, 0.0)
+        com_row([1.0, 1.0], [z3, (2.0, 0.0, 0.0)])
+        com_row([3.0, 1.0], [z3, (4.0, 0.0, 0.0)])
+        com_row([], [])
+        com_row([5.0, 4.0, 3.0, 4.0, 3.0], [z3, (-0.1, -0.1, 0.0), (0.0, -0.45, 0.0), (0.1, -0.1, 0.0),
+                                            (0.0, -0.45, 0.0)])
+        com_row([r(1.0 + r(float(k) * r(0.1))) for k in range(100)],
+                [(r(float(k) * r(0.1)), r(float(k) * r(0.05)), 0.0) for k in range(100)])
+        p1, p2 = (1.0, 2.0, 3.0), (-4.0, 0.5, 2.0)
+        for ms, ps in [([1.0], []), ([], [p1]), ([1.0, 2.0], [p1]), ([1.0], [p1, p2]), ([0.0], [p1]), ([-0.0], [p1]),
+                       ([-0.0, -0.0], [p1, p2]), ([0.0, -0.0], [p1, p2]), ([-1.0, 0.5], [p1, p2]),
+                       ([1.0, -1.0], [p1, p2]), ([-INF], [p1]), ([T.sub, -T.sub], [p1, p2]), ([NAN, 1.0], [p1, p2]),
+                       ([1.0, NAN], [p1, p2]), ([1.0], [(NAN, 0.0, 1.0)]), ([INF], [p1]), ([INF, 1.0], [p1, p2]),
+                       ([T.max, T.max], [p1, p2]), ([T.sub], [p1]), ([T.sub], [(T.max, 1.0, -0.0)]),
+                       ([2.0, 3.0], [(INF, 0.0, 0.0), (-INF, 0.0, 0.0)]), ([1.0], [(-0.0, -0.0, -0.0)]),
+                       ([2.0, -1.0], [p1, p2]), ([1.0, 1.0], [(T.max, 0.0, 0.0), (T.max, 0.0, 0.0)]),
+                       ([0.5], [(-0.0, 0.0, -1.0)]), ([1e-30, 1e-30], [p1, p2])]:
+            com_row(ms, ps)
+        pool = [0.0, -0.0, -1.0, NAN, INF, -INF, T.sub, T.max, 1e-30]
+        for _ in range(140):
+            n = rng.int(1, 24)
+            ms = [pool[rng.int(0, len(pool) - 1)] if rng.int(0, 11) == 0 else rng.uniform(0.01, 50.0)
+                  for _ in range(n)]
+            ps = [tuple(pool[rng.int(0, len(pool) - 1)] if rng.int(0, 19) == 0 else rng.uniform(-2.0, 2.0)
+                        for _ in range(3)) for _ in range(n + (rng.int(-1, 1) if rng.int(0, 9) == 0 else 0))]
+            com_row(ms, ps)
+
+        masses = [70.0, 0.0, -0.0, -5.0, NAN, INF, T.max, T.sub, 1e-30]
+        gravs = [9.81, 0.0, -9.81, NAN, INF, 1.62]
+        duties = [0.6, 0.35, 0.0, -0.0, -0.1, NAN, INF, -INF, T.sub, 1.0, 1.5, T.max]
+        for ma in masses:
+            for gv in gravs:
+                for du in duties:
+                    ins = [tok(r(ma)), tok(r(gv)), tok(r(du))]
+                    m.row(f"biomechanics{d}::ground_reaction_force", "A", ins,
+                          [tok(bm_grf_per_limb(T, r(ma), r(gv), r(du), 1))])
+        for ma in [70.0, NAN, T.max, 0.5]:
+            for gv in [9.81, INF]:
+                for du in [0.6, 0.35, 0.0, -0.0, NAN, T.sub, INF, 0.25]:
+                    for n in [0, 1, 2, 3, 4, 6, 255, 256, 1000, -1, -255, I64_MAX]:
+                        ins = [tok(r(ma)), tok(r(gv)), tok(r(du)), g.i(n)]
+                        m.row(f"biomechanics{d}::ground_reaction_force_per_limb", "A", ins,
+                              [tok(bm_grf_per_limb(T, r(ma), r(gv), r(du), n))])
+        for e in [240.0, 0.0, -0.0, -100.0, NAN, INF, T.max]:
+            for ma in [70.0, 0.0, -0.0, -1.0, NAN, INF, T.sub, 1e-30]:
+                for di in [1.0, 0.0, -0.0, -1.0, NAN, INF, T.sub, 1e-30, T.max]:
+                    ins = [tok(r(e)), tok(r(ma)), tok(r(di))]
+                    m.row(f"biomechanics{d}::cost_of_transport", "A", ins, [tok(bm_cot(T, r(e), r(ma), r(di)))])
+        vals = [0.5, 1.5, 0.0, -0.0, 1.0, -1.0, NAN, INF, -INF, T.sub]
+        for x in vals:
+            for lo in vals:
+                for hi in vals:
+                    m.row(f"biomechanics{d}::balance_margin", "A", [tok(r(x)), tok(r(lo)), tok(r(hi))],
+                          [tok(bm_balance(T, r(x), r(lo), r(hi)))])
+
+        def hull_row(cs):
+            cs = [tuple(r(x) for x in c) for c in cs]
+            m.row(f"biomechanics{d}::support_polygon", "A", bm_points(T, cs, 3), bm_points(T, bm_hull(T, cs), 2))
+            return cs
+
+        quad = [(-0.1, 0.0, -0.2), (0.1, 0.0, -0.2), (0.1, 0.0, 0.2), (-0.1, 0.0, 0.2)]
+        boxed = [(-1.0, 0.0, -1.0), (1.0, 0.0, -1.0), (1.0, 0.0, 1.0), (-1.0, 0.0, 1.0), z3]
+        a3, b3, c3 = (0.0, 0.0, 0.0), (1.0, 0.5, 1.0), (2.0, 0.0, 2.0)
+        fixed = [[], [p1], [p1, p1], [p1, p2], [p2, p1], quad, boxed, list(reversed(quad)),
+                 [a3, b3, c3], [c3, b3, a3], [b3, a3, c3, b3, a3], [(1.0, 0.0, 0.0), (1.0, 0.0, 2.0), (1.0, 0.0, 1.0)],
+                 [(0.0, 0.0, 3.0), (2.0, 0.0, 3.0), (1.0, 0.0, 3.0)], [p1] * 5,
+                 [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 0.0, 2.0), (0.0, 0.0, 2.0), (1.0, 0.0, 0.0),
+                  (2.0, 0.0, 1.0), (1.0, 0.0, 2.0), (0.0, 0.0, 1.0)],
+                 [(0.0, 0.0, 0.0), (-0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
+                 [(-0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
+                 [(0.0, 0.0, -0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 1.0), (1.0, 0.0, -1.0), (-0.0, 0.0, -0.0)],
+                 [(1.0, 0.0, 1.0), (-0.0, 0.0, -0.0), (0.0, 0.0, 0.0), (-1.0, 0.0, 1.0)],
+                 [(T.max, 0.0, 0.0), (-T.max, 0.0, 0.0), (0.0, 0.0, T.max), (0.0, 0.0, -T.max)],
+                 [(T.max, 0.0, T.max), (-T.max, 0.0, -T.max), (T.max, 0.0, -T.max), (0.5, 0.0, 0.5)],
+                 [(T.sub, 0.0, 0.0), (0.0, 0.0, T.sub), (-T.sub, 0.0, 0.0), (0.0, 0.0, -T.sub), (0.0, 0.0, 0.0)],
+                 [(T.sub, 0.0, T.sub), (2.0 * T.sub, 0.0, 3.0 * T.sub), (1.0, 0.0, 1.0)]]
+        big = 1.0
+        while r(big * 2.0) != INF:
+            big = r(big * 2.0)
+        fixed += [[(-big, 0.0, big), (0.0, 0.0, -big), (big, 0.0, big)], [(big, 0.0, -big), (-big, 0.0, -big)],
+                  [(-big, 0.0, big), (0.0, 0.0, -big), (big, 0.0, big), (0.0, 0.0, 0.0), (-big, 0.0, -big)]]
+        for cs in fixed:
+            hull_row(cs)
+        bads = [(NAN, 0.0, 0.0), (0.0, 0.0, NAN), (INF, 0.0, 0.0), (0.0, 0.0, -INF), (-INF, 0.0, INF),
+                (0.0, NAN, 0.0), (0.0, INF, 0.5), (T.qnan_neg, 0.0, 0.0)]
+        for bad in bads:
+            for at in range(len(boxed) + 1):
+                hull_row(boxed[:at] + [bad] + boxed[at:])
+            hull_row([bad])
+            hull_row([bad, bad])
+            hull_row([bad, p1])
+            hull_row([p1, bad, p2])
+        for kind in range(6):
+            for n in [2, 3, 4, 5, 6, 8, 12, 16, 24, 33, 64]:
+                for _ in range(3 if n <= 16 else 2):
+                    cs = bm_cloud(T, rng, n, kind)
+                    if rng.int(0, 5) == 0:
+                        cs.insert(rng.int(0, n), bads[rng.int(0, len(bads) - 1)])
+                    hull_row(cs)
+
+        def zmp_row(c, a, gv):
+            c, a, gv = tuple(r(x) for x in c), tuple(r(x) for x in a), r(gv)
+            z = bm_zmp(T, c, a, gv)
+            m.row(f"biomechanics{d}::zero_moment_point", "A", [tok(x) for x in c + a] + [tok(gv)],
+                  [g.NONE] if z is None else [tok(z[0]), tok(z[1])])
+
+        zmp_row((0.5, 1.0, 0.3), z3, 9.81)
+        zmp_row((0.0, 1.0, 0.0), (2.0, 0.0, 0.0), 9.81)
+        zmp_row((0.0, 1.0, 0.0), (0.0, -9.81, 0.0), 9.81)
+        zmp_row((0.5, 1.0, 0.3), (0.5, 0.0, 0.0), 9.81)
+        eps = bm_lit(T, "1e-8")
+        for den in [eps, T.next_up(eps), T.next_down(eps), -eps, -T.next_down(eps), -T.next_up(eps), 0.0, -0.0,
+                    T.sub, NAN, INF, -INF, 1.0, -1.0]:
+            for gv in [0.0, -0.0]:
+                zmp_row((0.25, 1.0, -0.5), (1.5, den, -2.0), gv)
+        cpool = [0.0, -0.0, 1.0, -1.0, 0.9, NAN, INF, -INF, T.max, T.sub]
+        for _ in range(240):
+            pk = [cpool[rng.int(0, len(cpool) - 1)] if rng.int(0, 5) == 0 else rng.uniform(-3.0, 3.0)
+                  for _ in range(7)]
+            zmp_row(tuple(pk[0:3]), tuple(pk[3:6]), [9.81, 1.62, 0.0, -9.81, pk[6]][rng.int(0, 4)])
+
+        def margin_row(pt, poly):
+            pt = tuple(r(x) for x in pt)
+            poly = [tuple(r(x) for x in v) for v in poly]
+            m.row(f"biomechanics{d}::stability_margin", "A", [tok(pt[0]), tok(pt[1])] + bm_points(T, poly, 2),
+                  [tok(bm_margin(T, P, pt, poly))])
+
+        sq = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        cw = list(reversed(sq))
+        for pt in [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (3.0, 0.0), (0.5, 0.0), (0.3, 0.2), (-0.0, -0.0),
+                   (1.0, 1.0), (-1.0, 0.5), (0.0, -3.0), (NAN, 0.0), (INF, 0.0), (0.0, -INF), (T.max, T.max),
+                   (T.sub, -T.sub), (0.999, 0.999), (1.0001, 0.0)]:
+            margin_row(pt, sq)
+            margin_row(pt, cw)
+        margin_row((0.0, 0.0), [])
+        margin_row((NAN, 1.0), [])
+        tri = [(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]
+        seg = [(0.0, 0.0), (2.0, 0.0)]
+        for pt in [(1.0, 1.0), (-1.0, 0.0), (3.0, 0.0), (1.0, -2.0), (0.0, 0.0), (2.0, 0.0), (5.0, 5.0), (NAN, 0.0),
+                   (0.5, 0.5), (4.0, 3.0)]:
+            margin_row(pt, [(1.0, 1.0)])
+            margin_row(pt, seg)
+            margin_row(pt, [(1.0, 1.0), (1.0, 1.0)])
+            margin_row(pt, [(0.0, 0.0), (0.0, 0.00001)])
+            margin_row(pt, tri)
+            margin_row(pt, list(reversed(tri)))
+            margin_row(pt, [(1.0, 1.0)] * 3)
+            margin_row(pt, [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])
+            margin_row(pt, [(0.0, 0.0), (0.0, 0.0), (4.0, 0.0), (0.0, 3.0)])
+            margin_row(pt, [(0.0, 0.0), (1.0, 0.0), (2.0, -T.sub)])
+            margin_row(pt, [(0.0, 0.0), (2.0, -T.sub), (1.0, 0.0)])
+            margin_row(pt, [(0.0, 0.0), (NAN, 0.0), (0.0, 3.0)])
+            margin_row(pt, [(0.0, 0.0), (INF, 0.0), (0.0, 3.0)])
+            margin_row(pt, [(0.0, 0.0), (0.0, 1e-12), (4.0, 0.0), (0.0, 3.0)])
+            margin_row(pt, [(0.0, 0.0), (0.0, 1e-9), (4.0, 0.0), (0.0, 3.0)])
+        for _ in range(110):
+            kind = rng.int(0, 5)
+            hull = bm_hull(T, bm_cloud(T, rng, rng.int(3, 24), kind))
+            if len(hull) < 3:
+                continue
+            if rng.int(0, 1):
+                hull = list(reversed(hull))
+            k0 = rng.int(0, len(hull) - 1)
+            hull = hull[k0:] + hull[:k0]
+            v0, v1 = hull[0], hull[1]
+            sx = sum(v[0] for v in hull)
+            sz = sum(v[1] for v in hull)
+            pts = [v0, (r(0.5 * v0[0] + 0.5 * v1[0]), r(0.5 * v0[1] + 0.5 * v1[1])),
+                   (r(sx / len(hull)), r(sz / len(hull))),
+                   (rng.uniform(-1.5, 1.5), rng.uniform(-1.5, 1.5)), (rng.uniform(-9.0, 9.0), rng.uniform(-9.0, 9.0))]
+            for pt in pts:
+                margin_row(pt, hull)
+
+        for poly in [[], [(1.0, 2.0)], seg, sq, cw, tri, [(0.0, 0.0), (1.0, 0.0), (2.0, -T.sub)],
+                     [(0.0, 0.0), (2.0, -T.sub), (1.0, 0.0)], [(NAN, 0.0), (1.0, 1.0), (0.0, 1.0)],
+                     [(T.max, T.max), (-T.max, T.max), (0.0, -T.max)], [(-0.0, -0.0), (-0.0, 1.0), (1.0, -0.0)]]:
+            poly = [tuple(r(x) for x in v) for v in poly]
+            m.row(f"biomechanics{d}::polygon_signed_area", "A", bm_points(T, poly, 2), [tok(bm_signed_area(T, poly))])
+        spts = [(0.5, 1.0), (-1.0, 0.0), (3.0, 0.0), (0.0, 0.0), (2.0, 0.0), (1.0, -0.0), (NAN, 0.0), (INF, 1.0),
+                (-0.0, -0.0), (T.max, 0.0)]
+        segs = [((0.0, 0.0), (2.0, 0.0)), ((2.0, 0.0), (0.0, 0.0)), ((1.0, 1.0), (1.0, 1.0)),
+                ((0.0, 0.0), (0.0, 0.00001)), ((0.0, 0.0), (0.0, 0.001)), ((-1.0, -1.0), (1.0, 1.0)),
+                ((0.0, 0.0), (NAN, 0.0)), ((0.0, 0.0), (INF, 0.0)), ((T.max, 0.0), (-T.max, 0.0)),
+                ((-0.0, 0.0), (0.0, 1.0))]
+        for pt in spts:
+            for a, b in segs:
+                pt2, a2, b2 = tuple(r(x) for x in pt), tuple(r(x) for x in a), tuple(r(x) for x in b)
+                m.row(f"biomechanics{d}::point_to_segment_distance", "A", [tok(x) for x in pt2 + a2 + b2],
+                      [tok(bm_seg_dist(T, P, pt2, a2, b2))])
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
            ("morphology", morphology_rows), ("kinematics", kinematics_rows), ("body", body_rows), ("ik", ik_rows),
            ("muscle", muscle_rows), ("fatigue", fatigue_rows), ("bioenergetics", bioenergetics_rows),
-           ("gait", gait_rows)]
+           ("gait", gait_rows), ("biomechanics", biomechanics_rows)]
 
 
 def outputs():

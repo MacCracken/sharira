@@ -53,6 +53,11 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M5 part 3): the biomechanics model (`bm_*`: the center of mass, the forces, the hull as hisab 1.4 writes
+  it, the ZMP, the signed area, the segment distance and the stability margin) and its rows, `biomechanics::…` and
+  `biomechanics64::…`. Every earlier generated file and row is unchanged.
+- **Ledgers** (M5 part 3): `surface_parity.py` and `rust_test_ledger.py` count biomechanics as ported; L11 lists the
+  hull's sort beside the controller's.
 - **gen.py** (M5 part 2): a constructor written as `Self::new(vec![(speed, gait), …], duration)` from literals is preset
   data too (`MODULE_FN_DATA`): each local `let x = Gait { … }` literal under its name, the speeds as one array per
   tier, the duration; `MODULE_FIELDS` gains GaitController. Every earlier generated file and row is unchanged.
@@ -86,6 +91,15 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **biomechanics** (M5 part 3), both tiers, which completes M5: `shar_center_of_mass` (the masses an f32 array, the
+  positions `SharVec3` records, each with its count), `shar_ground_reaction_force` and `_per_limb` (the u8 limb count
+  saturated into 0 … 255: ADR 002 row 8), `shar_cost_of_transport`, `shar_balance_margin`, `shar_support_polygon`
+  (hisab 1.4's monotone-chain `convex_hull_2d` transcribed, D16; a contact with a NaN or ±∞ x or z dropped first, D11,
+  ADR 002 row 11; a stable merge sort, UPSTREAM(L11), so of points equal but for a zero's sign the first is the vertex;
+  the vertices into the caller's array and their count as the Ok payload, ADR 002 row 7, up to 2n − 1 where the
+  turns overflow as in 1.2.0; scratch from the work-table pool), `shar_zero_moment_point` (1 with out written, or 0
+  with out as it was), `shar_stability_margin`. biomechanics.rs's 19 tests and integration.rs's `full_body_assembly`
+  and `biomechanics_edge_cases` ported (215 of 244). 8,796 rows, all at 0 ulp; the corpus is 302,162.
 - **gait: the controller** (M5 part 2), both tiers: `SharGaitController` (its gaits an owned array of
   `SharGaitEntry` records, Rust's `(f32, Gait)` pairs) with `new` and `add` (each pair moved in at its place in a
   stable insertion sort on `total_cmp`'s key, the order 1.2.0's `sort_by` gives: ADR 002 row 20, UPSTREAM(L11)), the

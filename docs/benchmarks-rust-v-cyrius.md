@@ -26,12 +26,12 @@ and IK skeletons before their modules existed.
 | muscle_current_force | 8 | 134 | 101 | muscle (M4) |
 | muscle_force_at_with_velocity | 6 | 131 | 98 | muscle (M4) |
 | muscle_activation_update | 12 | 22 | 23 | muscle (M4) |
-| center_of_mass_100 | 138 | — | — | biomechanics (M5) |
-| ground_reaction_force | 1 | — | — | biomechanics (M5) |
-| support_polygon_4 | 45 | — | — | biomechanics (M5) |
-| zero_moment_point | 14 | — | — | biomechanics (M5) |
-| stability_margin | 14 | — | — | biomechanics (M5) |
-| balance_margin_1d | 1 | — | — | biomechanics (M5) |
+| center_of_mass_100 | 138 | 4,451* | 4,871* | biomechanics (M5) |
+| ground_reaction_force | 1 | 35* | 40* | biomechanics (M5) |
+| support_polygon_4 | 45 | 1,353* | 2,734* | biomechanics (M5) |
+| zero_moment_point | 14 | 32* | 41* | biomechanics (M5) |
+| stability_margin | 14 | 497* | 601* | biomechanics (M5) |
+| balance_margin_1d | 1 | 19* | 23* | biomechanics (M5) |
 | gait_limb_phase | 4 | 43 | 46 | gait (M5) |
 | gait_speed | 0 | 9 | 10 | gait (M5) |
 | gait_blend | 61 | 395 | 435 | gait (M5) |
@@ -137,6 +137,18 @@ other speedup is claimed.
 later one returns at the progress test, as Rust's does. Rust's measures 0 ns (inlined to nothing); the port's 7 ns is
 the call, the field reads and the NaN and progress tests (minimum of three runs, quiet: `fk_biped_20` alongside at
 4.36 µs).
+
+**Biomechanics (M5 part 3, 2026-12-04), measured under outside load (\*).** `tests/biomechanics.bcyr` times 1.2.0's
+six biomechanics benches on their inputs: the 100 masses `1 + 0.1·i` at `(0.1·i, 0.05·i, 0)`, 70 kg at a duty factor
+of 0.6, the quad test's four feet (into the caller's array, where Rust collects a Vec), the ZMP of (0.5, 1, 0.3) under
+(0.5, 0, 0), the point (0.3, 0.2) in the square of side 2, and 0.5 between 0 and 1. Another session held most of the
+machine's 16 cores for the whole part (load average 15–27), and `fk_biped_20`, run alongside each pass, read 10.2–12.2
+µs in the f32 tier and 14.2–17.0 µs in the f64 one against its quiet 4.25–4.36 µs: these figures are the lowest of
+five f32 runs and three f64 ones, 2.4× (f32) to 3.3× (f64) above what a quiet machine would show, and are due to be
+taken again quiet. Scaled by the control they sit 12–15× above Rust's (the center of mass, the hull, the margin), the
+band of the other modules: every field read and float operation goes through memory, a call costs about 3 ns, and the
+hull's 4-point case is mostly its scratch claim (two atomic operations), its filter and sort calls, and the stdlib's
+byte-at-a-time `memcpy` for each point it moves. No speedup is claimed.
 
 ## Cyrius only: the bioenergetics coupling (M4)
 
