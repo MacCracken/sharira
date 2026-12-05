@@ -1,6 +1,7 @@
 # 005 — Two precision tiers, f32 first
 
-**Status**: Accepted; probe P6's measurements appended (M0 part 3b, 2026-12-02)
+**Status**: Accepted; probe P6's measurements appended (M0 part 3b, 2026-12-02); the class F (1) report appended
+(M7 part 2, 2026-12-05)
 **Date**: 2026-12-02
 
 ## Context
@@ -66,7 +67,8 @@ rust for time being".
    and glam's SSE2 order), and the f64 tier against the f32 tier, with every discrete flip listed here at M8.
    *(As built, M1b part 3b: the SSE2 order is `glam_sse2.py`. Its first discrete flip is measured: on near-equal unit
    quaternions the SSE2 `dot` can land on the other side of `slerp`'s 1 − EPSILON test, so x86_64 1.2.0 takes the
-   other branch; port-parity.md §16.)*
+   other branch; port-parity.md §16.)* *(As built, M7 part 2: `scripts/oracle/class_f.py` measures every row of the
+   corpus that 1.2.0 has, below.)*
 6. **Names and bundles**: enum members, error codes and integer constants are `SHAR_*`, shared. `[lib]` and
    `[lib.bio]` are the f32 tier; `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` arrive with the f64 tier.
 
@@ -121,3 +123,53 @@ half the frames advance nothing) and the gait clock past a day of simulated time
 f64 tier removes both: binary64's ulp at 10⁶ s is 1.2·10⁻¹⁰ s. The precision guide (M8, `docs/guides/precision.md`)
 points long-running consumers there, and a consumer on the f32 tier can wrap its clock (pass `time_s` modulo a
 multiple of the cycle) without leaving 1.2.0's API.
+
+## Class F (1): 2.0.0 against Rust 1.2.0's own bits (M7 part 2, 2026-12-05)
+
+**Method.** `scripts/oracle/class_f.py` runs gen.py's row builders a second time with 1.2.0's two x86_64 differences
+in place: glibc's transcendentals (`libm_model.py`: `expf`, `logf`, `sinf`, `cosf`, `acosf`, `atan2f`, `powf`, and in
+the f64 islands and rasayan 1.2's energy model glibc's `pow`, `exp`, `log` and `expm1`) for the correctly rounded
+ones, and glam's SSE2 order for `Quat`, `Vec4` and `Mat4` (`glam_sse2.py`'s `REPLACES`) for the scalar path. A row's
+inputs are drawn with the reference's functions, since 1.2.0 receives them as data; its output is computed with
+1.2.0's. Every row 1.2.0 has (the f32 tier and its f64 islands; not the f64 tier) is then compared with the golden
+corpus, which is the f32 tier's bits on every target. Nothing runs Rust: this is 1.2.0 as glibc 2.44 and glam 0.29.3's
+SSE2 source define it. NEON (1.2.0 on aarch64) is not modelled (port plan §3.1). `scripts/oracle/class_f.expected`
+records the comparison, and every gate run reproduces it (on a host with another glibc it is not compared).
+
+**The totals.** Of **202,495** rows of 1.2.0's, **199,346 (98.45 %) are the same bits**. 3,128 (1.54 %) differ only in
+float outputs, 2 Debug texts print such a float, and **19 rows flip** a discrete result. Every difference has one of
+two causes: a glibc function misrounding (by 1 ulp, at the primitive), or glam's SSE2 order. Nowhere else does 2.0.0
+compute a bit 1.2.0 does not.
+
+| Cause | Rows of 1.2.0's that differ (of those compared) | Largest difference |
+|---|---|---|
+| glibc's `logf`, `sinf`, `cosf` misround the primitive rows (`expf`, `acosf`, `atan2f`, `powf` never do) | `ln` 5 of 532, `sin` 4 of 428, `cos` 13 of 432, `sin_cos` 15 of 436 | 1 ulp |
+| … through glam's constructors (`sin_cos` of a half angle) | `from_rotation_x`, `_y`, `_z` 6 of 314 each; `from_axis_angle` 6 of 670; `from_euler` 38 of 716 | 1–2 ulp; 32 ulp (1.2·10⁻⁷) in `from_euler`'s products |
+| … through joint clamping (Euler angles) and `acos` | `JointLimits::clamp_rotation` 41 of 900, `Joint::clamp_rotation` 37 of 900; `rotation_between` 1 of 400 | 1.2·10⁻⁷ |
+| … through fatigue's closed-form endurance (`ln`) | `time_to_exhaustion` 4 of 812 | 2 ulp (1.5·10⁻⁵ s) |
+| glibc's binary64 functions in the f64 islands | `AllometricParams::bone_mass` 1 of 321 (`pow`); `MetabolicCoupling::tick` 1 of 1,500 (rasayan's `expm1` / `log`) | 1 ulp |
+| glam's SSE2 order: `Vec4::dot`'s pairwise sum, `normalize` dividing by the length, rtm's `quat_mul`, `slerp`'s `m128_sin` | `Quat::normalize` 143 of 413, `Quat::dot` 152 of 764, `Quat::mul` 330 of 764, `Quat::slerp` 718 of 1,045 | 2 ulp on unit quaternions; 271 ulp (2.4·10⁻⁷) in `slerp`; up to 256 ulp on the far-from-unit inputs |
+| … through blending (`slerp`) | `Pose::blend` 502 of 700 | 2.98·10⁻⁷ |
+| … through FK (`Quat * Quat` in each bone's frame) | `forward_kinematics` and `matrix` 26 of 169 and 168, `position` 10, `rotation` 21, `world_center_of_mass` 3 of 224; `Body` scripts 4 of 184 | up to 1,280 ulp; 8·10³¹ in absolute terms on the drawn skeletons whose values reach f32's limit |
+| … through IK (FK, `rotation_between`, the shortest arc) | `to_pose` 178 of 626, `solve_two_bone` 380 of 1,609, `solve_fabrik` 414 of 2,305 | 1.4·10⁻⁵ in `to_pose`'s rotations; 2.4 and 1.6 at most in the solvers' outputs (an ulp count is no measure near zero, where a component can change sign) |
+| … through soorat's builders (FK) | `from_skeleton` 20 of 254, `add_joints` 8 of 372, `from_muscles` 9 of 186 | as FK |
+
+**Every flip** (`class_f.expected` lists each with its golden file and line):
+- **`Pose::blend`, 1 row** (`pose.tsv:3159`). 1.2.0 keeps a blended rotation only when it is more than 10⁻⁶ from the
+  identity. This row's slot 0 blends to z = 1.0000001·10⁻⁶ in the f32 tier and is kept; glam's SSE2 `slerp` gives
+  exactly 10⁻⁶, so 1.2.0 leaves the slot unset. The row is one of those placed on that threshold.
+- **`solve_two_bone`, 2 rows** (`ik.tsv:6943–6944`). Targets placed an ulp beyond reach − 10⁻⁶: the f32 tier finds
+  them out of reach (None), and 1.2.0, whose chain geometry came out of SSE2 FK a little longer, solves them. Both
+  rows are the reach test's deliberate edge.
+- **`solve_fabrik`, 16 rows** (`ik.tsv:10781–10797`, one skeleton under 16 targets). A drawn ill-valued skeleton whose
+  `head` bone sits at (3.4·10³⁸, 3.4·10³⁸, −3.4·10³⁸), f32's limit: its FK overflows, and the two orders overflow
+  differently. The f32 tier returns a pose, and 1.2.0 None.
+- **`Debug<WorldTransforms>`, 2 texts** (`debug.tsv:27961`, `:27966`): the matrices of FK under a rotated root, printed,
+  differ in the last digit of a few entries, from the same SSE2 products.
+
+**Reading.** The f32 tier is 1.2.0 on x86_64 Linux wherever glibc rounds correctly and glam's scalar order equals its
+SSE2 order, which is 98.45 % of the corpus's rows, chosen to concentrate on edges. Where they differ, 2.0.0 gives the
+accurate bits (correctly rounded, the same on every target) and 1.2.0 gave the host's. No consumer-visible behaviour
+changes except at a decision edge, where an ulp moves a verdict: the identity threshold of `Pose::blend`, IK's reach
+test, and a skeleton at f32's overflow limit. A consumer that needs 1.x's exact x86_64 bits on those edges cannot get
+them from 2.0.0, and 1.x never gave them on aarch64 (NEON) either.

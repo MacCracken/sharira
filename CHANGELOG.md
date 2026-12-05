@@ -53,6 +53,9 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M7 part 2): vecmath's gimbal-lock and near-pair `slerp` inputs are drawn in named helpers
+  (`gimbal_quat`, `near_pair`), so class F can tell an input from an output; every row is unchanged.
+- **gates.sh** (M7 part 2): `class_f.py --check` (measured, never gated: on a host with another glibc it says so).
 - **Fuzz harness** (M7 part 1): skeleton building from arbitrary bone tables, each input a table of up to 24 bones
   (ids, parents, lengths, masses, positions and rotations from a pool of specials), then every query, FK, the center
   of mass, soorat's visualization, an IK chain with both solvers, and the skeleton's JSON and Debug; a loosened cycle
@@ -118,6 +121,11 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **The class F (1) report** (M7 part 2), in ADR 005: 2.0.0's f32 tier against Rust 1.2.0's own x86_64 bits, row by
+  row over the corpus (`scripts/oracle/class_f.py`). Of 202,495 rows of 1.2.0's, 199,346 (98.45 %) are the same bits;
+  the rest differ only where glibc misrounds a transcendental by 1 ulp or glam's SSE2 order rounds differently, and
+  19 rows flip a verdict, each at a deliberate decision edge (the blend's identity threshold, IK's reach test) or on a
+  skeleton at f32's overflow limit. The record (`scripts/oracle/class_f.expected`) is reproduced in every gate run.
 - **The example** (M7 part 1): `docs/examples/basic.cyr`, rust-old/examples/basic.rs ported on the `[lib]` bundle
   (`dist/sharira.cyr`) as a consumer takes it: a leg skeleton, the knee, the quadriceps' Hill forces, the human walk,
   fatigue's endurance, two-bone IK and the posed body's center of mass, printed line for line. It must print

@@ -96,6 +96,9 @@ PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --check
 PAT='gen_f64|warn|error' run python3 -I -B scripts/gen_f64.py . --build
 # Class F, measured and never gated: where Rust 1.2.0's glibc bits differ from the reference.
 PAT='misrounded' TAILN=10 run python3 -I -B scripts/oracle/libm_model.py --report .
+# Class F (1), measured and never gated: every row of 1.2.0's in the corpus under glibc and glam's SSE2 order
+# (ADR 005); the check is that scripts/oracle/class_f.expected's record is reproduced.
+PAT='class_f|Traceback' run python3 -I -B scripts/oracle/class_f.py --check .
 # Class F: glam's SSE2 order (1.2.0 on x86_64) against the scalar path, P4's first 2·10⁴ inputs per operation
 # reproduce scripts/probes/p4_sse2.expected's counts (the full run: --check without --blocks, about 3 minutes).
 PAT='p4_sse2|differ|Traceback' run python3 -I -B scripts/probes/p4_sse2.py --check --blocks 2

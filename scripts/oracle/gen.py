@@ -2005,11 +2005,15 @@ def vecmath_rows():
         # to_euler: unit quaternions, the gimbal lock (y within a few ulps of ±π/2, where cy <= 16·EPSILON picks the
         # second branch), and non-unit or special ones.
         tq = list(fixedq) + [unit_quat() for _ in range(500)] + [vec(4) for _ in range(100)]
+
+        def gimbal_quat(yy):
+            """An input near the gimbal lock: the quaternion of drawn x and z about y = yy."""
+            return gl.quat_from_euler_xyz(P, R(rng.uniform(-pi, pi)), yy, R(rng.uniform(-pi, pi)))
         for _ in range(150):
             yy = half_pi if rng.unit() < 0.5 else -half_pi
             for _ in range(rng.int(0, 3)):
                 yy = t.next_up(yy) if rng.unit() < 0.5 else t.next_down(yy)
-            tq.append(gl.quat_from_euler_xyz(P, R(rng.uniform(-pi, pi)), yy, R(rng.uniform(-pi, pi))))
+            tq.append(gimbal_quat(yy))
         tq += [(0.0, R(math.sqrt(0.5)), 0.0, R(math.sqrt(0.5))), (0.0, -R(math.sqrt(0.5)), 0.0, R(math.sqrt(0.5)))]
         lock = 0
         for q in tq:
@@ -2063,10 +2067,14 @@ def vecmath_rows():
             s = R(rng.uniform(0.0, 1.0))
             sl += [(a, a, s), (a, gl.quat_neg(P, a), s)]
         lerp_hits = 0
+
+        def near_pair(a, k):
+            """An input k radians from a: a turned about a drawn axis."""
+            return gl.quat_mul_quat(P, gl.quat_from_axis_angle(P, unit3(), R(k)), a)
         for _ in range(300):
             a = unit_quat()
             k = rng.log_uniform(-9, -1) if t.width == 64 else rng.log_uniform(-5, -1)
-            b = gl.quat_mul_quat(P, gl.quat_from_axis_angle(P, unit3(), R(k)), a)
+            b = near_pair(a, k)
             if rng.unit() < 0.3:
                 b = gl.quat_neg(P, b)
             sl.append((a, b, R(rng.uniform(0.0, 1.0))))

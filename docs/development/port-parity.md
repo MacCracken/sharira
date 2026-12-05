@@ -2804,3 +2804,32 @@ fails 1,995.
 aarch64 and PE; one parity line (321,910 rows) on all four runs, the static-data advisory five times on each, only from
 rasayan's suites; the fuzz harness's 50,000 skeletons and 2,305 soorat structures; coverage 774 of 774. Part 2 is the
 class F (1) report.
+
+## 41. M7 part 2: class F (1), 2.0.0 against Rust 1.2.0's own bits (2026-12-05)
+
+The report itself is ADR 005's last section; this records how it is measured.
+
+**One model, two sets of functions.** `scripts/oracle/class_f.py` imports gen.py and swaps, in place, the reference's
+correctly rounded functions for glibc's (the tier's `exp` … `atan2`, mpfr_ref's binary32 and binary64 ones, `pow`) and
+glam.py's scalar path for `glam_sse2.py`'s SSE2 forms (by `REPLACES`, routed by precision), then reruns every row
+builder. 1.2.0's value of a row is thus the reference model's own formula, in its own order, with only those two
+differences. The rows 1.2.0 has are the f32 tier's and its f64 islands'; the f64 tier's (a `…64` name, glam's `D`
+types, the f64-only primitives) are left out.
+
+**Inputs stay the reference's.** A builder that draws an input through a function under comparison (a unit
+quaternion normalized, a rotation built from angles, a target placed from a chain's FK) would otherwise draw a
+different input, and the row could not be compared. A swapped function therefore walks the stack, and while one of
+gen.py's input-drawing helpers is on it (`sk_random`, `fk_root_draw`, `pose_draw_quat`, `unit_quat`, …), or a builder
+calls `ik_geometry` itself to place targets, it computes the reference's value. Two of vecmath's inputs were drawn in
+the builder's own body; they moved into named helpers (`gimbal_quat`, `near_pair`), every row unchanged (`gen.py
+--check`). The first run, before this rule, left thousands of rows uncompared; the record has none.
+
+**The record** is `scripts/oracle/class_f.expected`: a line per function with any row that differs (rows, equal, off
+in float bits, the largest distance in ulps and in value, texts, flips) and every flip and text with its golden file
+and line. `class_f.py --check` reproduces it in every gate run, in about 3.5 minutes. It names the glibc it was
+recorded with (2.44), and a host with another one is not compared, since its misroundings may differ.
+
+**The gates:** every step exits 0 in 1,138 s on the first run (the class F check is the new 3.5 minutes): the corpus
+current, class F's record reproduced, the example identical on three targets, one parity line (321,910 rows) on all four
+runs with the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of 774.
+Part 3 is the release.

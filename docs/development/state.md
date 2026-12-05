@@ -56,7 +56,21 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M6 part 2a: soorat's structures and builders | done 2026-12-05 |
 | M6 part 2b: soorat's JSON and Debug | done 2026-12-05: **M6 complete** |
 | M7 part 1: the example and the skeleton fuzz | done 2026-12-05 |
-| M7 parts 2–3 (the class F report, the release docs, 2.0.0), M8 (2.1.0, f64 tier) | — |
+| M7 part 2: the class F (1) report | done 2026-12-05 |
+| M7 part 3 (the release docs, 2.0.0), M8 (2.1.0, f64 tier) | — |
+
+**M7 part 2, 2026-12-05** (ADR 005, `port-parity.md` §41):
+- **Class F (1):** `scripts/oracle/class_f.py` reruns gen.py's row builders with glibc's transcendentals and glam's
+  SSE2 order (inputs still drawn with the reference's functions) and compares every row 1.2.0 has with the corpus. Of
+  202,495, 199,346 (98.45 %) are the same bits; 3,128 differ only in float outputs, each downstream of a glibc
+  misrounding (`ln`, `sin`, `cos` by 1 ulp; `pow` and rasayan's `expm1` / `log` once each) or glam's SSE2 order
+  (`Quat::dot`, `normalize`, `mul`, `slerp`); 2 Debug texts print such a float; 19 rows flip, at the blend's identity
+  threshold (1), IK's reach test (2), and one skeleton at f32's overflow limit under FABRIK (16). ADR 005 holds the
+  report; `scripts/oracle/class_f.expected` the record, which every gate run reproduces.
+- **Gates:** every step exits 0 in 1,138 s on the first run (the class F check is the new 3.5 minutes): the corpus
+  current, class F's record reproduced, the example identical on three targets, one parity line (321,910 rows) on all
+  four runs with the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of
+  774.
 
 **M7 part 1, 2026-12-05** (`port-parity.md` §40):
 - **The example:** `docs/examples/basic.cyr`, rust-old's `basic.rs` on the `[lib]` bundle as a consumer takes it,
@@ -725,8 +739,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M7 part 2: the class F (1) report in ADR 005, where the f32 tier's bits differ from 1.2.0's as `libm_model.py` and
-`glam_sse2.py` model them. Then part 3, the release:
+M7 part 3, the release:
 `docs/guides/migration-2.0.md` (ADR 002's rows, the bits-in-an-`i64` returns, D4's names, the bundles); README, usage
 guide and architecture overview rewritten for Cyrius; the benchmark record's 35 twins taken again together on a quiet
 machine; then `VERSION` 2.0.0.
