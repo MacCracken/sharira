@@ -53,6 +53,12 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **Fuzz harness** (M7 part 1): skeleton building from arbitrary bone tables, each input a table of up to 24 bones
+  (ids, parents, lengths, masses, positions and rotations from a pool of specials), then every query, FK, the center
+  of mass, soorat's visualization, an IK chain with both solvers, and the skeleton's JSON and Debug; a loosened cycle
+  guard and an IK scratch leak each fail it.
+- **gen.py** (M7 part 1): `example_basic` writes `docs/examples/basic.expected`; `gen.py --check` keeps it current.
+- **gates.sh** (M7 part 1): the reserved example step runs `scripts/example.sh`.
 - **gen.py** (M6 part 2b): soorat's text model (`so_json`, `so_read`, `so_value`, `so_docs`, the field names read
   from soorat.rs) and its rows at the end of the JSON and Debug modules; every earlier row of both is unchanged and in
   its place.
@@ -112,6 +118,11 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **The example** (M7 part 1): `docs/examples/basic.cyr`, rust-old/examples/basic.rs ported on the `[lib]` bundle
+  (`dist/sharira.cyr`) as a consumer takes it: a leg skeleton, the knee, the quadriceps' Hill forces, the human walk,
+  fatigue's endurance, two-bone IK and the posed body's center of mass, printed line for line. It must print
+  `docs/examples/basic.expected`, which gen.py writes from the reference models, and `scripts/example.sh` checks that
+  on x86_64 ELF, aarch64 and PE in the gates.
 - **soorat: the text** (M6 part 2b), both tiers, which completes M6: JSON both ways and Debug for soorat.rs's eight
   structures, as serde's derive and the derived Debug write and read them (each `[f32; 3]` an array, ADR 002 row 23;
   Strings escaped and read as UTF-8; `u8`, `u16` and `usize` in range; bools); a record's String read into the

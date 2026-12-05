@@ -1,0 +1,10 @@
+Skeleton: human (3 bones, 23.0 kg)
+Knee: Hinge, 1 DOF
+Quadriceps force at rest length: 4000 N
+Quadriceps force while shortening: 1273 N
+Walk speed: 1.40 m/s
+Limb phase at t=0.0: Stance
+Limb phase at t=0.8: Swing
+Endurance at 50% MVC: 126 s
+Center of mass: [-0.057, 0.878, 0.073]
+Knee after IK: [-0.100, 0.599, 0.334]

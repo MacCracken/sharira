@@ -55,7 +55,20 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M6 part 1: the bridges (the impetus, ushma and dravya conversions) | done 2026-12-05 |
 | M6 part 2a: soorat's structures and builders | done 2026-12-05 |
 | M6 part 2b: soorat's JSON and Debug | done 2026-12-05: **M6 complete** |
-| M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M7 part 1: the example and the skeleton fuzz | done 2026-12-05 |
+| M7 parts 2–3 (the class F report, the release docs, 2.0.0), M8 (2.1.0, f64 tier) | — |
+
+**M7 part 1, 2026-12-05** (`port-parity.md` §40):
+- **The example:** `docs/examples/basic.cyr`, rust-old's `basic.rs` on the `[lib]` bundle as a consumer takes it,
+  prints `docs/examples/basic.expected` (gen.py, from the reference models) line for line, on the first run, on x86_64
+  ELF, aarch64 and PE; `scripts/example.sh` is its gate step.
+- **The skeleton fuzz:** every input is also a bone table of up to 24 bones (ids, parents, lengths, masses, positions,
+  rotations from a pool of specials), built and run through every query, FK, the center of mass, soorat's
+  visualization, an IK chain with both solvers, and its JSON and Debug, each contract kept; a loosened cycle guard
+  fails it on 9,744 inputs and an IK scratch leak on 1,995.
+- **Gates:** every step exits 0 in 968 s on the first run: the example identical to its expected output on ELF, aarch64
+  and PE; one parity line (321,910 rows) on all four runs, the static-data advisory five times on each, only from
+  rasayan's suites; the fuzz harness's 50,000 skeletons and 2,305 soorat structures; coverage 774 of 774.
 
 **M6 part 2b, 2026-12-05** (`port-parity.md` §39), **M6 complete**:
 - **soorat's text:** JSON both ways and Debug for the eight structures, both tiers, as serde's derive and the derived
@@ -712,8 +725,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M7, release 2.0.0 (the f32 tier), in parts: `docs/examples/basic.cyr` and its `.expected` (rust-old's `basic.rs`);
-skeleton building from arbitrary bone tables in the fuzz harness; the class F (1) report in ADR 005;
+M7 part 2: the class F (1) report in ADR 005, where the f32 tier's bits differ from 1.2.0's as `libm_model.py` and
+`glam_sse2.py` model them. Then part 3, the release:
 `docs/guides/migration-2.0.md` (ADR 002's rows, the bits-in-an-`i64` returns, D4's names, the bundles); README, usage
 guide and architecture overview rewritten for Cyrius; the benchmark record's 35 twins taken again together on a quiet
 machine; then `VERSION` 2.0.0.

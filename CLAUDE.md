@@ -64,14 +64,15 @@ python3 -I -B scripts/oracle/debug_xcheck.py .    # the Debug models against rus
 python3 -I -B scripts/oracle/layout.py --check .  # the field-address helpers and the layout test are current
 python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives against MPFR, ELF + aarch64
 python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree
+bash scripts/example.sh                           # docs/examples/basic.cyr prints its .expected on ELF, aarch64, PE
 ```
 
-Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr` and the golden corpus
-(`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`, `src/f64/layout_data.cyr`, `src/layout_bio_data.cyr`,
-`src/f64/layout_bio_data.cyr`, `tests/layout.tcyr` and `tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`,
-`src/crmath_data.cyr` (`vendor_crmath.py`); `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr`
-(`vendor_fmtf.py`); everything else under `src/f64/` and `tests/f64/`, the transformed suites and benches
-(`gen_f64.py`).
+Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr`, the golden corpus and
+`docs/examples/basic.expected` (`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`,
+`src/f64/layout_data.cyr`, `src/layout_bio_data.cyr`, `src/f64/layout_bio_data.cyr`, `tests/layout.tcyr` and
+`tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
+`src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); everything else under `src/f64/`
+and `tests/f64/`, the transformed suites and benches (`gen_f64.py`).
 
 ## Development Process
 

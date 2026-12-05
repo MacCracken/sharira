@@ -7589,6 +7589,51 @@ def soorat_debug_rows(both, rng):
                 both(f"Debug<{ty}{d}>", so_tokens(ty, T, v), so_value(ty, v, T.width))
 
 
+# ── the example (M7 part 1): rust-old/examples/basic.rs's output, from the reference models ──
+
+def example_basic():
+    """docs/examples/basic.expected: what rust-old/examples/basic.rs prints, line for line, each value from the f32
+    tier's reference models (the tier 2.0.0 ships: every float rounded as 1.2.0's f32 code rounds it, the
+    transcendentals correctly rounded), each float formatted as Rust's `{:.N}` writes it. docs/examples/basic.cyr must
+    print exactly this on every target."""
+    T, P = T32, gl.Prec(32)
+    r = T.rnd
+    ident = gl.IDENTITY
+    bones = [(0, b"pelvis", None, r(0.2), r(10.0), (0.0, 0.0, 0.0), ident),
+             (1, b"femur_l", 0, r(0.45), r(8.0), (r(-0.1), r(-0.1), 0.0), ident),
+             (2, b"tibia_l", 1, r(0.4), r(5.0), (0.0, r(-0.45), 0.0), ident)]
+    out = [f"Skeleton: human ({len(bones)} bones, {rust_fixed(sk_total_mass(T, bones), 1)} kg)"]
+    knee = joint_preset(T, "human_knee", 1, 2)
+    kind = jt_names().index(knee[1].split("::")[-1]) if isinstance(knee[1], str) else knee[1]
+    out.append(f"Knee: {jt_names()[kind]}, {JT_DOF[kind]} DOF")
+    quad = mu_new(T, b"quadriceps", 1, 2, mu_group_names().index("Extensor"), r(5000.0), r(0.3))
+    quad[6] = mu_unit_clamp(r(0.8))
+    out.append(f"Quadriceps force at rest length: {rust_fixed(mu_force_at(T, quad, r(0.3), 0.0), 0)} N")
+    out.append(f"Quadriceps force while shortening: {rust_fixed(mu_force_at(T, quad, r(0.3), r(-3.0)), 0)} N")
+    walk = ga_preset(T, "human_walk")
+    phases = gait_enum_names("GaitPhase")
+    out.append(f"Walk speed: {rust_fixed(ga_cycle_speed(T, walk[4]), 2)} m/s")
+    out.append(f"Limb phase at t=0.0: {phases[ga_phase(T, walk, 0, 0.0)]}")
+    out.append(f"Limb phase at t=0.8: {phases[ga_phase(T, walk, 0, r(0.8))]}")
+    out.append(f"Endurance at 50% MVC: {rust_fixed(fs_tte(T, fs_fresh(T), r(0.5)), 0)} s")
+    if sk_validate(bones) is not None:
+        raise SystemExit("gen: example: basic.rs's skeleton does not validate")
+    hip = r(1.0)
+    target = (r(-0.1), r(r(hip - r(0.1)) - r(0.7)), r(0.3))
+    pole = (r(-0.1), hip, r(1.0))
+    root = (0.0, hip, 0.0)
+    ids, joints = ik_from_skeleton(bones, 1, 2)
+    pose = ik_solve_two_bone(T, P, bones, ids, joints, target, pole, root, ident)
+    if pose is None:
+        raise SystemExit("gen: example: basic.rs's target is out of reach")
+    wt = fk_model(P, bones, pose, root, ident)
+    com = world_com_model(T, P, bones, wt)
+    knee_pos = wt_position(wt, 2)
+    out.append("Center of mass: [" + ", ".join(rust_fixed(x, 3) for x in com) + "]")
+    out.append("Knee after IK: [" + ", ".join(rust_fixed(x, 3) for x in knee_pos) + "]")
+    return "\n".join(out) + "\n"
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
            ("joint", joint_rows), ("pose", pose_rows), ("preset", preset_rows), ("allometry", allometry_rows),
@@ -7611,6 +7656,7 @@ def outputs():
     for module in MODULE_DATA:
         out[f"src/{module}_data.cyr"] = module_data(module)
     out["tests/parity_const.cyr"] = parity_const()
+    out["docs/examples/basic.expected"] = example_basic()
     out["tests/golden/modules.txt"] = (
         "# sharira golden corpus: one module per line; tests/parity.tcyr replays each\n"
         + "".join(f"{name}\n" for name, _ in MODULES))

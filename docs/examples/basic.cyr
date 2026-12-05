@@ -1,0 +1,212 @@
+# sharira — docs/examples/basic.cyr: rust-old/examples/basic.rs, ported (M7 part 1). A minimal leg: a skeleton, a
+# knee joint, a quadriceps on the Hill model, the human walk, fatigue's endurance, two-bone IK placing the foot, and
+# the posed body's center of mass, printed line for line as basic.rs prints them. docs/examples/basic.expected
+# (scripts/oracle/gen.py, from the reference models) is what it must print; scripts/gates.sh checks it on x86_64 ELF,
+# PE and aarch64.
+#
+# It takes the [lib] bundle as a consumer does: `dist/sharira.cyr`, with the stdlib from cyrius.cyml. An f32 comes back
+# as its bits in an i64, so each is bound to a typed local (`var x: f32 = shar_…(…)`); text goes into a caller's
+# buffer through `shar_sb_on`. Rust's `{:.N}` is the library's exact printer, `_shar_text_fixed`: the stdlib's
+# `fmt_float_buf` rounds the last digit differently (port plan §10, ledger L17).
+#
+#     cyrius build docs/examples/basic.cyr build/basic && ./build/basic
+
+include "dist/sharira.cyr"
+
+# The line being written: a builder over a 256-byte buffer.
+var _ex_hdr[24];
+var _ex_buf[256];
+
+# A builder for the next line, empty.
+fn line() {
+    return shar_sb_on(&_ex_hdr, &_ex_buf, 256);
+}
+
+# Appends the C string s.
+fn put(sb, s) {
+    return _shar_sb_cstr(sb, s);
+}
+
+# Appends x as Rust's `{:.prec$}` writes it.
+fn put_fixed(sb, x: f32, prec) {
+    return _shar_text_fixed(sb, x, prec);
+}
+
+# Appends the vector as `[x, y, z]`, each to three decimals.
+fn put_vec3(sb, v: *SharVec3) {
+    var x: f32 = v.x;
+    var y: f32 = v.y;
+    var z: f32 = v.z;
+    put(sb, "[");
+    put_fixed(sb, x, 3);
+    put(sb, ", ");
+    put_fixed(sb, y, 3);
+    put(sb, ", ");
+    put_fixed(sb, z, 3);
+    return put(sb, "]");
+}
+
+# Prints the line in sb and a newline.
+fn emit(sb) {
+    print(&_ex_buf, load64(sb + 8));
+    println("");
+    return 0;
+}
+
+# Reports a failed step and returns 1.
+fn fail(what) {
+    print("basic: ", 7);
+    println(what);
+    return 1;
+}
+
+# Runs the example: 0, or 1 (with the step that failed) when one does.
+fn main() {
+    alloc_init();
+    var z: f32 = f32_from(0.0);
+
+    # Build a minimal biped skeleton
+    var skeleton: SharSkeleton;
+    var ts, es = shar_skeleton_new(&skeleton, "human", 5);
+    if (ts == Err) { return fail("no skeleton"); }
+    var b: SharBone;
+    var at: SharVec3;
+    shar_bone_new(&b, 0, "pelvis", 6, f32_from(0.2), f32_from(10.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(&skeleton, &b);
+    shar_bone_new(&b, 1, "femur_l", 7, f32_from(0.45), f32_from(8.0), 0);
+    shar_vec3_new(&at, f32_from(-0.1), f32_from(-0.1), z);
+    shar_bone_with_position(&b, &at);
+    var t1, e1 = shar_skeleton_add_bone(&skeleton, &b);
+    shar_bone_new(&b, 2, "tibia_l", 7, f32_from(0.4), f32_from(5.0), 1);
+    shar_vec3_new(&at, z, f32_from(-0.45), z);
+    shar_bone_with_position(&b, &at);
+    var t2, e2 = shar_skeleton_add_bone(&skeleton, &b);
+    if (t0 == Err || t1 == Err || t2 == Err) { return fail("no bones"); }
+
+    var sb = line();
+    put(sb, "Skeleton: ");
+    _shar_sb_fit(sb, skeleton.name, skeleton.name_len);
+    put(sb, " (");
+    _shar_jw_u64(sb, shar_skeleton_bone_count(&skeleton));
+    put(sb, " bones, ");
+    var mass: f32 = shar_skeleton_total_mass(&skeleton);
+    put_fixed(sb, mass, 1);
+    put(sb, " kg)");
+    emit(sb);
+
+    # Attach a joint
+    var knee: SharJoint;
+    shar_joint_human_knee(&knee, 1, 2);
+    sb = line();
+    put(sb, "Knee: ");
+    shar_joint_type_debug(sb, knee.joint_type);
+    put(sb, ", ");
+    _shar_jw_u64(sb, shar_joint_type_degrees_of_freedom(knee.joint_type));
+    put(sb, " DOF");
+    emit(sb);
+
+    # Attach a muscle with full Hill model
+    var quad: SharMuscle;
+    shar_muscle_new(&quad, "quadriceps", 10, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(5000.0), f32_from(0.3));
+    shar_muscle_set_activation(&quad, f32_from(0.8));
+    var force: f32 = shar_muscle_current_force(&quad, f32_from(0.3));
+    sb = line();
+    put(sb, "Quadriceps force at rest length: ");
+    put_fixed(sb, force, 0);
+    put(sb, " N");
+    emit(sb);
+
+    # Force-velocity: shortening reduces force
+    var shortening_force: f32 = shar_muscle_force_at(&quad, f32_from(0.3), f32_from(-3.0));
+    sb = line();
+    put(sb, "Quadriceps force while shortening: ");
+    put_fixed(sb, shortening_force, 0);
+    put(sb, " N");
+    emit(sb);
+
+    # Walk gait
+    var walk: SharGait;
+    var tw, ew = shar_gait_human_walk(&walk);
+    if (tw == Err) { return fail("no gait"); }
+    var speed: f32 = shar_gait_speed(&walk);
+    sb = line();
+    put(sb, "Walk speed: ");
+    put_fixed(sb, speed, 2);
+    put(sb, " m/s");
+    emit(sb);
+    sb = line();
+    put(sb, "Limb phase at t=0.0: ");
+    shar_gait_phase_debug(sb, shar_gait_limb_phase(&walk, 0, z));
+    emit(sb);
+    sb = line();
+    put(sb, "Limb phase at t=0.8: ");
+    shar_gait_phase_debug(sb, shar_gait_limb_phase(&walk, 0, f32_from(0.8)));
+    emit(sb);
+
+    # Fatigue: how long can the quadriceps hold 50% of maximum?
+    var fatigue: SharFatigueState;
+    shar_fatigue_state_fresh(&fatigue);
+    var endurance: f32 = shar_fatigue_state_time_to_exhaustion(&fatigue, f32_from(0.5));
+    sb = line();
+    put(sb, "Endurance at 50% MVC: ");
+    put_fixed(sb, endurance, 0);
+    put(sb, " s");
+    emit(sb);
+
+    # Two-bone IK: place the foot (tip of the tibia) 30 cm forward of the hip.
+    var tv, ev = shar_skeleton_validate(&skeleton);
+    if (tv == Err) { return fail("the skeleton is not well formed"); }
+    var chain: SharIKChain;
+    var tc, found = shar_ik_chain_from_skeleton(&chain, &skeleton, 1, 2);
+    if (tc == Err || found != 1) { return fail("no leg chain"); }
+    var hip_height: f32 = f32_from(1.0);
+    var ty: f32 = hip_height - f32_from(0.1);
+    ty = ty - f32_from(0.7);
+    var tp: SharVec3;
+    shar_vec3_new(&tp, f32_from(-0.1), ty, f32_from(0.3));
+    var pole: SharVec3;
+    shar_vec3_new(&pole, f32_from(-0.1), hip_height, f32_from(1.0));
+    var target: SharIKTarget;
+    shar_ik_target_new(&target, &tp, 0, &pole);
+    var root: SharVec3;
+    shar_vec3_new(&root, z, hip_height, z);
+    var identity: SharQuat;
+    shar_quat_identity(&identity);
+    var pose: SharPose;
+    var tr, er = shar_pose_rest(&pose, 0);
+    var tk, solved = shar_solve_two_bone(&pose, &chain, &target, &skeleton, &root, &identity);
+    if (tr == Err || tk == Err || solved != 1) { return fail("the target is out of reach"); }
+
+    # World-space center of mass of the posed body (forward kinematics).
+    var body: SharBody;
+    var tb, eb = shar_body_new(&body, &skeleton);
+    if (tb == Err) { return fail("no body"); }
+    var tj, ej = shar_body_add_joint(&body, &knee);
+    shar_body_set_pose(&body, &pose);
+    var tu, eu = shar_body_update(&body, &root, &identity);
+    if (tj == Err || tu == Err) { return fail("the body did not update"); }
+    var com: SharVec3;
+    if (shar_body_center_of_mass(&com, &body) == 1) {
+        sb = line();
+        put(sb, "Center of mass: ");
+        put_vec3(sb, &com);
+        emit(sb);
+    }
+    var knee_pos: SharVec3;
+    if (shar_body_bone_world_position(&knee_pos, &body, 2) == 1) {
+        sb = line();
+        put(sb, "Knee after IK: ");
+        put_vec3(sb, &knee_pos);
+        emit(sb);
+    }
+
+    shar_body_drop(&body);
+    shar_ik_chain_drop(&chain);
+    shar_gait_drop(&walk);
+    shar_pose_drop(&pose);
+    shar_skeleton_drop(&skeleton);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

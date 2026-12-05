@@ -473,6 +473,127 @@ fn fuzz_soorat_owners(data, len) {
     return 0;
 }
 
+# Skeleton building from arbitrary bone tables (M7 part 1). The values a byte picks: zeros of both signs, ordinary
+# lengths and offsets, NaN, both infinities, the largest and a subnormal f32, and huge and tiny ones.
+var _fz_sk_pool: f32[16];
+var _fz_sk_ids: i64[32];
+var _fz_sk_hdr[24];
+
+# The f32 a byte picks from the pool.
+fn fz_sk_val(c) {
+    var x: f32 = _fz_sk_pool[c % 16];
+    return x;
+}
+
+# A skeleton from one input, 8 bytes a bone (up to 24): an id (a byte past 239 is 65535), a parent (a byte past 249 is
+# none, past 239 is 65535), a length, a mass, a position's three coordinates and a rotation (the identity, a quarter
+# turn, an unnormalized one or a NaN), each from the pool, and a name of up to 7 of the input's bytes. Then every query,
+# FK at rest, the world center of mass, soorat's visualization, an IK chain between two of its ids with both solvers,
+# and its JSON and Debug. Counts a fault where a contract breaks: the bone count is the number added, chain_to_root
+# stops within count + 1 (the cycle guard), FK and soorat give one entry per bone, the solvers give their scratch back,
+# validate answers Ok, InvalidSkeleton or BoneNotFound, and the JSON written reads back to the same text.
+fn fuzz_skeleton(data, len) {
+    var n = len / 8;
+    if (n > 24) { n = 24; }
+    var s: SharSkeleton;
+    var t, e = shar_skeleton_new(&s, data, len % 8);
+    if (t == Err) {
+        _fz_bad = _fz_bad + 1;
+        return 0;
+    }
+    var b: SharBone;
+    var v: SharVec3;
+    var q: SharQuat;
+    var k = 0;
+    while (k < n) {
+        var p = data + 8 * k;
+        var id = load8(p);
+        if (id > 239) { id = 65535; }
+        var parent = load8(p + 1);
+        if (parent > 249) { parent = SHAR_BONE_NONE; } elif (parent > 239) { parent = 65535; }
+        shar_bone_new(&b, id, p + 7, load8(p) % 8, fz_sk_val(load8(p + 2)), fz_sk_val(load8(p + 3)), parent);
+        shar_vec3_new(&v, fz_sk_val(load8(p + 4)), fz_sk_val(load8(p + 5)), fz_sk_val(load8(p + 6)));
+        shar_bone_with_position(&b, &v);
+        var rk = load8(p + 7) % 4;
+        var one: f32 = f32_from(1.0);
+        var half: f32 = f32_from(0.70710677);
+        var z: f32 = f32_from(0.0);
+        if (rk == 1) { shar_quat_new(&q, z, z, half, half); }
+        if (rk == 2) { shar_quat_new(&q, one, one, z, one); }
+        if (rk == 3) { shar_quat_new(&q, z / z, z, z, one); }
+        if (rk != 0) { shar_bone_with_rotation(&b, &q); }
+        var ta, ea = shar_skeleton_add_bone(&s, &b);
+        if (ta == Err) { _fz_bad = _fz_bad + 1; }
+        _fz_sk_ids[k] = load8(p);
+        k = k + 1;
+    }
+    if (shar_skeleton_bone_count(&s) != n) { _fz_bad = _fz_bad + 1; }
+    var tv, ev = shar_skeleton_validate(&s);
+    if (tv == Err && ev != SHAR_ERR_INVALID_SKELETON && ev != SHAR_ERR_BONE_NOT_FOUND) { _fz_bad = _fz_bad + 1; }
+    var out[208];
+    k = 0;
+    while (k <= n) {
+        var id = 7;
+        if (k < n) { id = shar_skeleton_bone_at(&s, k).id; }
+        if (shar_skeleton_chain_to_root(&s, id, &out, 26) > n + 1) { _fz_bad = _fz_bad + 1; }
+        if (shar_skeleton_children(&s, id, &out, 26) > n) { _fz_bad = _fz_bad + 1; }
+        var d: SharVec3;
+        if (k < n && shar_skeleton_bone_direction(&s, id, &d) != 1) { _fz_bad = _fz_bad + 1; }
+        k = k + 1;
+    }
+    if (shar_skeleton_roots(&s, &out, 26) > n) { _fz_bad = _fz_bad + 1; }
+    var tm: f32 = shar_skeleton_total_mass(&s);
+    var pose: SharPose;
+    var tp, ep = shar_pose_rest(&pose, n);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var root: SharVec3;
+    shar_vec3_zero(&root);
+    var ident: SharQuat;
+    shar_quat_identity(&ident);
+    var tf, ef = shar_forward_kinematics(&wt, &s, &pose, &root, &ident);
+    if (tf == Err || shar_world_transforms_len(&wt) != n) { _fz_bad = _fz_bad + 1; }
+    var com: SharVec3;
+    shar_world_center_of_mass(&com, &s, &wt);
+    var viz: SharSkeletonVisualization;
+    var tz, ez = shar_skeleton_visualization_from_skeleton(&viz, &s, &wt);
+    if (tz == Err || shar_skeleton_visualization_bone_count(&viz) != n) { _fz_bad = _fz_bad + 1; }
+    if (tz != Err) { shar_skeleton_visualization_drop(&viz); }
+    if (n >= 2) {
+        var chain: SharIKChain;
+        var tc, found = shar_ik_chain_from_skeleton(&chain, &s, _fz_sk_ids[0], _fz_sk_ids[n - 1]);
+        if (tc == Err) { _fz_bad = _fz_bad + 1; }
+        if (tc != Err && found == 1) {
+            var target: SharIKTarget;
+            var tpos: SharVec3;
+            shar_vec3_new(&tpos, fz_sk_val(load8(data)), fz_sk_val(load8(data + 1)), fz_sk_val(load8(data + 2)));
+            shar_ik_target_new(&target, &tpos, 0, &tpos);
+            var t2, s2 = shar_solve_two_bone(&pose, &chain, &target, &s, &root, &ident);
+            var t3, s3 = shar_solve_fabrik(&pose, &chain, &target, &s, &root, &ident, 10, f32_from(0.001));
+            if (_shar_scratch_claimed() != 0) { _fz_bad = _fz_bad + 1; }
+            shar_ik_chain_drop(&chain);
+        }
+    }
+    var sb = shar_sb_on(&_fz_sk_hdr, _fz_so_out, 8192);
+    var w = shar_skeleton_to_json(sb, &s);
+    if (w > 8192) {
+        _fz_cut = _fz_cut + 1;
+    } else {
+        var back: SharSkeleton;
+        var tb, eb = shar_skeleton_from_json(_fz_so_out, w, &back);
+        if (tb != Err) {
+            var w2 = shar_skeleton_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &back);
+            if (w2 != w || memeq(_fz_so_out, _fz_so_out2, w) == 0) { _fz_bad = _fz_bad + 1; }
+            shar_skeleton_drop(&back);
+        }
+    }
+    shar_skeleton_debug(shar_sb_on(&_fz_sk_hdr, _fz_so_out, 8192), &s, 1, 0);
+    shar_world_transforms_drop(&wt);
+    shar_pose_drop(&pose);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
 # Runs 50,000 inputs; 0 when every reader and writer kept its contract.
 fn main() {
     alloc_init();
@@ -482,6 +603,27 @@ fn main() {
     _fz_so_names = alloc(80);
     _fz_so_out = alloc(8192);
     _fz_so_out2 = alloc(8192);
+    _fz_sk_pool[0] = f32_from(0.0);
+    var nz: f32 = f32_from(0.0);
+    _fz_sk_pool[1] = -nz;
+    _fz_sk_pool[2] = f32_from(1.0);
+    _fz_sk_pool[3] = f32_from(-1.0);
+    _fz_sk_pool[4] = f32_from(0.1);
+    _fz_sk_pool[5] = f32_from(0.45);
+    _fz_sk_pool[6] = f32_from(2.5);
+    _fz_sk_pool[7] = f32_from(-0.3);
+    var zz: f32 = f32_from(0.0);
+    var nan: f32 = zz / zz;
+    var big: f32 = f32_from(3.0);
+    var inf: f32 = f32_from(1.0) / zz;
+    _fz_sk_pool[8] = nan;
+    _fz_sk_pool[9] = inf;
+    _fz_sk_pool[10] = -inf;
+    _fz_sk_pool[11] = f32_to(0x7F7FFFFF);
+    _fz_sk_pool[12] = f32_to(0x00000001);
+    _fz_sk_pool[13] = f32_from(100000000000000000000000000000.0);
+    _fz_sk_pool[14] = f32_from(0.000000000000000000000000000001);
+    _fz_sk_pool[15] = big;
     _fz_json_out = alloc(8192);
     store64(seeds, "debug");
     store64(seeds + 8, "sharira=trace");
@@ -541,6 +683,7 @@ fn main() {
         fuzz_json(buf, n);
         fuzz_debug(buf, n);
         fuzz_soorat(buf, n);
+        fuzz_skeleton(buf, n);
         i = i + 1;
     }
     if (_fz_bad != 0) {
@@ -556,6 +699,7 @@ fn main() {
     fmt_int(_fz_json_num);
     print(", soorat structures read: ", 26);
     fmt_int(_fz_so_read);
+    print(", skeletons built: 50000", 24);
     println(")");
     return 0;
 }

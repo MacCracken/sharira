@@ -2757,3 +2757,50 @@ item of 1.2.0 with its Cyrius name.
 static-data advisory five times on each, only from rasayan's suites; the fuzz harness reads 2,305 soorat structures;
 coverage 774 of 774. M6 is complete: bridge.rs and soorat.rs whole, every test of 1.2.0 ported, and every benchmark
 twinned. M7 releases the f32 tier as 2.0.0.
+
+## 40. M7 part 1: the example and the skeleton fuzz (2026-12-05)
+
+**The example.** `docs/examples/basic.cyr` is rust-old's `examples/basic.rs`, step for step: a three-bone leg
+(pelvis, femur, tibia), the human knee, a quadriceps at 80% activation on the Hill model, at rest length and
+shortening at 3 m/s, the human walk's speed and limb 0's phase at 0 s and 0.8 s, fatigue's endurance at 50% MVC, the
+skeleton validated, the leg chain and a two-bone solve placing the foot 30 cm forward under a pole in front of the
+knee, and the posed body's center of mass and knee. It takes the `[lib]` bundle, `dist/sharira.cyr`, as a consumer
+does. Each f32 comes back as its bits in an i64 and is bound to a typed local; Rust's `{:.N}` is the library's exact
+printer, since the stdlib's `fmt_float_buf` rounds the last digit differently (L17).
+
+What it must print is `docs/examples/basic.expected`, which gen.py writes from the reference models (`example_basic`:
+the skeleton's mass, the knee preset, `mu_force_at`, the gait's speed and phase, `fs_tte`, `ik_solve_two_bone`, FK and
+the world center of mass, each formatted by `rust_fixed`), so `gen.py --check` keeps it current. It printed exactly
+that on its first run:
+
+```
+Skeleton: human (3 bones, 23.0 kg)
+Knee: Hinge, 1 DOF
+Quadriceps force at rest length: 4000 N
+Quadriceps force while shortening: 1273 N
+Walk speed: 1.40 m/s
+Limb phase at t=0.0: Stance
+Limb phase at t=0.8: Swing
+Endurance at 50% MVC: 126 s
+Center of mass: [-0.057, 0.878, 0.073]
+Knee after IK: [-0.100, 0.599, 0.334]
+```
+
+`scripts/example.sh` builds it warning-free and runs it on x86_64 ELF, aarch64 (qemu) and PE (wine), against the
+file, in every gate run.
+
+**The skeleton fuzz.** The fuzz harness now also reads every input as a bone table: eight bytes a bone, up to 24, each
+giving an id (past 239: 65535), a parent (past 249: none; past 239: 65535), a length, a mass and a position from a
+pool of ±0, ordinary values, NaN, both infinities, the largest and a subnormal f32, and huge and tiny ones, a rotation
+(the identity, a quarter turn, an unnormalized one or NaN) and a name from the input's bytes. Each skeleton runs
+through every query, FK at rest, the world center of mass, soorat's visualization, an IK chain between two of its ids
+with both solvers, and its JSON and Debug. The contracts: the bone count is what was added; `chain_to_root` stops
+within count + 1 on any parent cycle; FK and soorat give one entry per bone; validate answers Ok, InvalidSkeleton or
+BoneNotFound; the solvers give their scratch back; and the JSON written reads back to the same text. All 50,000 keep
+them. To see it bite, a cycle guard loosened by three fails 9,744 inputs, and an IK geometry that keeps its scratch
+fails 1,995.
+
+**The gates:** every step exits 0 in 968 s on the first run: the example identical to its expected output on ELF,
+aarch64 and PE; one parity line (321,910 rows) on all four runs, the static-data advisory five times on each, only from
+rasayan's suites; the fuzz harness's 50,000 skeletons and 2,305 soorat structures; coverage 774 of 774. Part 2 is the
+class F (1) report.
