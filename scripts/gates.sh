@@ -109,8 +109,9 @@ bw=$(grep -i warning "$OUT/step.out" | grep -viE "$KNOWN" | wc -l)
 echo "sharira warning lines (build): $bw"
 [ "$bw" -eq 0 ] || FAILED+=("cyrius build ($bw warning lines)")
 PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
-# The example (M7 part 1): rust-old/examples/basic.rs ported, its output against the reference models' on every target.
-PAT='example' TAILN=5 run bash scripts/example.sh
+# The examples: rust-old/examples/basic.rs ported (M7 part 1) and its leg in both tiers through [lib.dual] (M8), each
+# output against the reference models' on every target.
+PAT='example' TAILN=7 run bash scripts/example.sh
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
 for t in '' --bounds --win --aarch64; do

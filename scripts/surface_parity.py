@@ -6,7 +6,8 @@
 jantu's scripts/surface_parity.py (mastishk's, rasayan 2.0.1's and ushma's before it), with sharira's names (D4),
 modules and milestones (port plan §4.1). For each Rust module whose milestone has come (PORTED), it lists
 rust-old/src/<module>.rs's public items before `#[cfg(test)]` and checks that src/*.cyr defines the name D4's rules
-give (the f32 tier, which 2.0.0 ships; the f64 tier's `shar64_` twins are generated, and gen_f64.py --check covers them):
+give in the f32 tier, and then that the f64 tier (2.1.0) carries each one: as its generated twin in src/f64/ when an
+f32-tier module defines it, or as itself when a file both tiers share defines it, with no f32 in its signature:
 
 - `pub fn f`                                -> `fn shar_f(` (`fn shar_log_f(` in logging)
 - `impl T { pub fn m }`                     -> `fn shar_<t>_m(`, with <t> from TYPES
@@ -29,6 +30,9 @@ WIRING (module declarations, which Cyrius's flat namespace and the [lib] lists r
 a later part of its milestone delivers are LATER: listed with that part, never silently passed; so is one that needs
 a later milestone's type (Body's muscles, M4). Exits 1 on a missing name, an unaccounted file, a stale LATER entry or a
 MAPPED entry that names no Rust item. Nothing here runs Rust (ADR 001).
+
+The f64 names come from scripts/gen_f64.py's own rename (`twin`: `shar64_`, `Shar64`; a float constant's `SHAR64_`),
+so a consumer of [lib.f64] reaches every Rust public item by the name the transform gives it.
 """
 import re
 import sys
@@ -256,6 +260,7 @@ def variant_defined(spec, enum="SharErrorCode"):
 missing = 0
 seen_mapped = set()
 seen_later = set()
+resolved = []
 for module in PORTED:
     items = rust_items(module)
     found = 0
@@ -289,6 +294,7 @@ for module in PORTED:
             print(f"MISSING  {key}: {', '.join(absent)}")
         else:
             found += 1
+            resolved.append((module, key, kind, names))
     tail = f" ({later} due at a later part)" if later else ""
     print(f"{module:<20} {found} of {len(items)} Rust public items have their Cyrius names{tail}")
 for key in sorted(set(LATER) - seen_later):
@@ -300,6 +306,81 @@ for key in sorted(set(MAPPED) - seen_mapped):
         continue  # mapped ahead of its milestone; checked once the module is PORTED
     missing += 1
     print(f"STALE    MAPPED names {key}, which is no public Rust item")
+# The f64 tier (2.1.0, M8): every name above, in a consumer of [lib.f64]. A name an f32-tier module defines has its
+# twin, the transform's rename, in that module's src/f64/ file; an f32 constant has its SHAR64_ var; any other name is
+# defined in a file both tiers share and serves both, so its definition names no f32 (it would hand an f64 consumer
+# the wrong width). An enum member or error code is shared: the transform never renames one.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gen_f64  # noqa: E402
+
+TIERS = set(gen_f64.tier_modules(str(root)))
+FLOATS = gen_f64.float_constants(str(root))
+DEF = re.compile(r"^(?:fn (\w+)\(|struct (\w+)\b|enum (\w+)\b|(?:const|var) (\w+)\s*(?::\s*[\w\[\]]+\s*)?=)", re.M)
+
+
+def definitions(paths):
+    """{name: (path, the definition's text: a fn's signature line(s), a struct's or enum's body, a global's line)}."""
+    where = {}
+    for path in paths:
+        text = path.read_text()
+        for m in DEF.finditer(text):
+            name = next(g for g in m.groups() if g)
+            if m.group(2) or m.group(3):
+                end = text.find("\n}", m.end())
+            else:
+                end = text.find("\n", text.find("{", m.end()) if m.group(1) else m.end())
+            where.setdefault(name, (path, text[m.start():end]))
+    return where
+
+
+src32 = sorted((root / "src").glob("*.cyr"))
+where32 = definitions(src32)
+where64 = definitions(sorted((root / "src/f64").glob("*.cyr")))
+member_file = {}
+for path in src32:
+    for m in re.finditer(r"^enum \w+ \{(.*?)^\}", path.read_text(), re.M | re.S):
+        for member in re.findall(r"^\s+(\w+)\s*=\s*\d+;", m.group(1), re.M):
+            member_file.setdefault(member, path)
+
+
+def f64_name(kind, spec):
+    """("twin" | "shared", the f64 tier's spec), or ("MISSING", why)."""
+    head, name = spec.split(" ", 1)
+    if kind in ("variant", "member") or head == "member" or (head == "const" and name in member_file):
+        path = member_file.get(name)
+        if path is None or path.stem in TIERS:
+            return "MISSING", f"{spec}: an enum member outside a shared file"
+        return "shared", spec
+    if head == "const" and name.startswith("SHAR_") and name[len("SHAR_"):] in FLOATS:
+        other = "SHAR64_" + name[len("SHAR_"):]
+        if other in where32 and re.search(r":\s*f64\b", where32[other][1]):
+            return "twin", f"var {other}"
+        return "MISSING", f"{spec}: no `var {other}: f64`"
+    path, text = where32[name]
+    if path.stem in TIERS:
+        other = gen_f64.twin(name)
+        hit = where64.get(other)
+        if hit and hit[0].name == path.name:
+            return "twin", f"{head} {other}"
+        return "MISSING", f"{spec}: no {head} {other} in src/f64/{path.name}"
+    if re.search(r"\bf32\b", text):
+        return "MISSING", f"{spec}: src/{path.name} serves both tiers, but its definition names an f32"
+    return "shared", spec
+
+
+twins = shared = 0
+for module, key, kind, names in resolved:
+    results = [f64_name(kind, spec) for spec in names]
+    bad = [why for state, why in results if state == "MISSING"]
+    if bad:
+        missing += 1
+        print(f"MISSING  {key} (f64 tier): {'; '.join(bad)}")
+    elif any(state == "twin" for state, _ in results):
+        twins += 1
+    else:
+        shared += 1
+print(f"{'f64 tier':<20} {twins + shared} of {len(resolved)} items reach [lib.f64]: {twins} by their generated "
+      f"twins, {shared} shared by both tiers")
 # Public scalar constants are generated for every module at once (src/constants.cyr), so they are checked everywhere.
 consts = 0
 for module in SCHEDULED:

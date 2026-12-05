@@ -2857,3 +2857,38 @@ the tag.
 bundles current at 2.0.0, the example identical on three targets, one parity line (321,910 rows) on all four runs with
 the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of 774. M7 is
 complete: 2.0.0, the f32 tier, is ready to tag. M8 (2.1.0) ships the f64 tier.
+
+## 43. M8 part 1: the f64 bundles, and both tiers in one program (2026-12-05)
+
+**The bundles.** `cyrius.cyml` gains `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` below a GENERATED line, written by
+`scripts/gen_f64.py` from `[lib]` and `[lib.bio]`: a module added to `[lib]` reaches all three, and `--check` fails on
+a stale manifest. `[lib.f64]` is `[lib]` with each f32-tier file replaced by its twin in `src/f64/` (the 16 modules and
+the f64 layout helpers) and the shared files as they are; `[lib.bio64]` is `[lib.bio]` the same way; `[lib.dual]` is
+`[lib]` and then the twins in the same order, 59 files with the shared ones once. `cyrius distlib` writes
+`dist/sharira-f64.cyr`, `sharira-bio64.cyr` and `sharira-dual.cyr` (20,532, 20,849 and 31,108 lines; `[lib]`'s is
+20,501), each with `[lib]`'s 11 stdlib leaves, and the bio64 bundle leaves rasayan's nine `ry_*` names to its consumer
+as `[lib.bio]` does. `gen_f64.py --build` compiles the three (the dual one is new) and refuses any warning; only the
+bio64 build prints the static-data advisory, since it includes rasayan's bundle as `[lib.bio]`'s suites do.
+
+**Both tiers in one program.** `docs/examples/dual.cyr` takes `dist/sharira-dual.cyr` as a consumer does and computes
+basic.rs's leg twice, in the f32 tier and then the f64 tier, printing each value as Rust's `{:?}` writes it. Its
+expected text is gen.py's: the example's model is now `example_leg(T)`, run at each precision (`basic.expected` is
+unchanged). `scripts/example.sh` checks both examples on x86_64 ELF, aarch64 and PE, and the dual one printed its
+expected text on the first run on all three. The second block shows what the f64 tier carries: the endurance at 50 %
+MVC is 125.657196 s in f32 and 125.65721414045308 s in f64, the knee after IK 0.59854376 m high against
+0.5985436739181671; the skeleton's mass, the force at rest length and the walk speed print the same digits in both.
+
+**DCE across the tiers.** `basic.cyr` built on `[lib.dual]` instead of `[lib]` compiles to the same instructions
+(674,544 bytes, `objdump` identical); only the recorded `.text` size differs, by 8 bytes of trailing padding. A program
+on `[lib.dual]` that calls one tier carries none of the other's code.
+
+**Every Rust item in the f64 tier.** `scripts/surface_parity.py` now follows each of the 346 Rust public items' Cyrius
+names into the f64 tier, with gen_f64.py's own rename. 269 reach `[lib.f64]` through a generated twin in the matching
+`src/f64/` file (`shar64_*`, `Shar64*`, or an f32 constant's `SHAR64_` var). The other 77 are precision-free names in a
+file both tiers share (the enums and their members, the error codes, logging, the body plans), and each is checked to
+name no f32 in its definition. A removed twin, or an f32 in a shared signature, fails the check.
+
+**The gates:** every step exits 0 in 1,214 s on the first run: the corpus current, class F's record reproduced, the
+five bundles current, both examples identical to their expected text on ELF, aarch64 and PE, one parity line (321,910
+rows, both tiers) on all four runs with the static-data advisory five times on each, only from rasayan's suites;
+surface parity 0 missing; the fuzz ok; coverage 774 of 774. Part 2 is the class F (2) report and the precision guide.

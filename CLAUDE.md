@@ -55,7 +55,7 @@ python3 -I -B scripts/vendor_crmath.py . --check  # src/crmath*.cyr against kimi
 python3 -I -B scripts/vendor_str_debug.py . --check # src/str_debug_data.cyr against pravash's tag
 python3 -I -B scripts/vendor_fmtf.py . --check     # src/fmtf.cyr against selah's tag
 python3 -I -B scripts/gen_f64.py . --check        # src/f64/ and tests/f64/ are the transform of the f32 tier
-python3 -I -B scripts/gen_f64.py . --build        # the f64 tier compiles, warning-free, as [lib.f64] will take it
+python3 -I -B scripts/gen_f64.py . --build        # [lib.f64], [lib.bio64] and [lib.dual] compile, warning-free
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
 python3 -I -B scripts/oracle/glam_sse2.py         # glam's SSE2 path (1.2.0 on x86_64, class F), self-checks
 python3 -I -B scripts/oracle/logging_xcheck.py .  # SHARIRA_LOG's forms against Rust's filter (rasayan's record)
@@ -64,17 +64,17 @@ python3 -I -B scripts/oracle/debug_xcheck.py .    # the Debug models against rus
 python3 -I -B scripts/oracle/layout.py --check .  # the field-address helpers and the layout test are current
 python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives against MPFR, ELF + aarch64
 python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree
-bash scripts/example.sh                           # docs/examples/basic.cyr prints its .expected on ELF, aarch64, PE
+bash scripts/example.sh                           # each docs/examples/*.cyr prints its .expected on ELF, aarch64, PE
 python3 -I -B scripts/oracle/class_f.py --check .  # class F (1): 1.2.0's x86_64 bits against the corpus (ADR 005)
 ```
 
 Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr`, the golden corpus and
-`docs/examples/basic.expected` (`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`,
+`docs/examples/*.expected` (`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`,
 `src/f64/layout_data.cyr`, `src/layout_bio_data.cyr`, `src/f64/layout_bio_data.cyr`, `tests/layout.tcyr` and
 `tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
 `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); `scripts/oracle/class_f.expected`
-(`class_f.py --write`); everything else under `src/f64/` and `tests/f64/`, the transformed suites and benches
-(`gen_f64.py`).
+(`class_f.py --write`); everything else under `src/f64/` and `tests/f64/`, the transformed suites and benches, and
+`cyrius.cyml`'s `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` below its GENERATED line (`gen_f64.py`).
 
 ## Development Process
 
@@ -244,8 +244,8 @@ build may ever print it. The benches compile warning-free too.
 - **Strided record arrays and direct indexing over `hashmap`** (Rust's "Vec arena over HashMap"). Never iterate a
   `hashmap`: its seed is random per process.
 - **Bundles for optional stacks.** `[lib]` is the f32 tier with `soorat` and `logging` (DCE drops what a consumer
-  never calls); `[lib.bio]` adds `bioenergetics` on rasayan. `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` arrive with
-  the f64 tier.
+  never calls); `[lib.bio]` adds `bioenergetics` on rasayan. `[lib.f64]` and `[lib.bio64]` are the same lists in the
+  f64 tier, and `[lib.dual]` takes both tiers; `gen_f64.py` writes those three from `[lib]` and `[lib.bio]`.
 
 ### Logging, errors and memory
 

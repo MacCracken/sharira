@@ -1,0 +1,18 @@
+f32 tier (shar_*):
+  Skeleton: 3 bones, 23.0 kg
+  Quadriceps force at rest length: 4000.0 N
+  Quadriceps force while shortening: 1272.7273 N
+  Walk speed: 1.4 m/s
+  Limb phase at t=0.8: Swing
+  Endurance at 50% MVC: 125.657196 s
+  Center of mass: [-0.056521736, 0.8779443, 0.07263085]
+  Knee after IK: [-0.1, 0.59854376, 0.33410192]
+f64 tier (shar64_*):
+  Skeleton: 3 bones, 23.0 kg
+  Quadriceps force at rest length: 4000.0 N
+  Quadriceps force while shortening: 1272.7272727272725 N
+  Walk speed: 1.4 m/s
+  Limb phase at t=0.8: Swing
+  Endurance at 50% MVC: 125.65721414045308 s
+  Center of mass: [-0.05652173913043478, 0.877944276938732, 0.07263084908892532]
+  Knee after IK: [-0.1, 0.5985436739181671, 0.33410190580905647]

@@ -7599,31 +7599,31 @@ def soorat_debug_rows(both, rng):
 
 # ── the example (M7 part 1): rust-old/examples/basic.rs's output, from the reference models ──
 
-def example_basic():
-    """docs/examples/basic.expected: what rust-old/examples/basic.rs prints, line for line, each value from the f32
-    tier's reference models (the tier 2.0.0 ships: every float rounded as 1.2.0's f32 code rounds it, the
-    transcendentals correctly rounded), each float formatted as Rust's `{:.N}` writes it. docs/examples/basic.cyr must
-    print exactly this on every target."""
-    T, P = T32, gl.Prec(32)
+def example_leg(T):
+    """rust-old/examples/basic.rs's leg in one tier's reference models: the skeleton, the knee, the quadriceps' forces,
+    the walk, fatigue's endurance at 50 % MVC, and two-bone IK placing the foot, with the posed body's center of mass
+    and knee. Every float is the tier's: rounded as its code rounds it, the transcendentals correctly rounded at its
+    precision."""
+    P = gl.Prec(T.width)
     r = T.rnd
     ident = gl.IDENTITY
     bones = [(0, b"pelvis", None, r(0.2), r(10.0), (0.0, 0.0, 0.0), ident),
              (1, b"femur_l", 0, r(0.45), r(8.0), (r(-0.1), r(-0.1), 0.0), ident),
              (2, b"tibia_l", 1, r(0.4), r(5.0), (0.0, r(-0.45), 0.0), ident)]
-    out = [f"Skeleton: human ({len(bones)} bones, {rust_fixed(sk_total_mass(T, bones), 1)} kg)"]
+    v = {"bones": len(bones), "mass": sk_total_mass(T, bones)}
     knee = joint_preset(T, "human_knee", 1, 2)
     kind = jt_names().index(knee[1].split("::")[-1]) if isinstance(knee[1], str) else knee[1]
-    out.append(f"Knee: {jt_names()[kind]}, {JT_DOF[kind]} DOF")
+    v["knee"] = f"{jt_names()[kind]}, {JT_DOF[kind]} DOF"
     quad = mu_new(T, b"quadriceps", 1, 2, mu_group_names().index("Extensor"), r(5000.0), r(0.3))
     quad[6] = mu_unit_clamp(r(0.8))
-    out.append(f"Quadriceps force at rest length: {rust_fixed(mu_force_at(T, quad, r(0.3), 0.0), 0)} N")
-    out.append(f"Quadriceps force while shortening: {rust_fixed(mu_force_at(T, quad, r(0.3), r(-3.0)), 0)} N")
+    v["force"] = mu_force_at(T, quad, r(0.3), 0.0)
+    v["shortening"] = mu_force_at(T, quad, r(0.3), r(-3.0))
     walk = ga_preset(T, "human_walk")
     phases = gait_enum_names("GaitPhase")
-    out.append(f"Walk speed: {rust_fixed(ga_cycle_speed(T, walk[4]), 2)} m/s")
-    out.append(f"Limb phase at t=0.0: {phases[ga_phase(T, walk, 0, 0.0)]}")
-    out.append(f"Limb phase at t=0.8: {phases[ga_phase(T, walk, 0, r(0.8))]}")
-    out.append(f"Endurance at 50% MVC: {rust_fixed(fs_tte(T, fs_fresh(T), r(0.5)), 0)} s")
+    v["speed"] = ga_cycle_speed(T, walk[4])
+    v["phase0"] = phases[ga_phase(T, walk, 0, 0.0)]
+    v["phase08"] = phases[ga_phase(T, walk, 0, r(0.8))]
+    v["endurance"] = fs_tte(T, fs_fresh(T), r(0.5))
     if sk_validate(bones) is not None:
         raise SystemExit("gen: example: basic.rs's skeleton does not validate")
     hip = r(1.0)
@@ -7635,12 +7635,52 @@ def example_basic():
     if pose is None:
         raise SystemExit("gen: example: basic.rs's target is out of reach")
     wt = fk_model(P, bones, pose, root, ident)
-    com = world_com_model(T, P, bones, wt)
-    knee_pos = wt_position(wt, 2)
-    out.append("Center of mass: [" + ", ".join(rust_fixed(x, 3) for x in com) + "]")
-    out.append("Knee after IK: [" + ", ".join(rust_fixed(x, 3) for x in knee_pos) + "]")
-    return "\n".join(out) + "\n"
+    v["com"] = world_com_model(T, P, bones, wt)
+    v["knee_pos"] = wt_position(wt, 2)
+    return v
 
+
+def example_basic():
+    """docs/examples/basic.expected: what rust-old/examples/basic.rs prints, line for line, each value from the f32
+    tier's reference models (example_leg: the tier 2.0.0 ships, every float rounded as 1.2.0's f32 code rounds it, the
+    transcendentals correctly rounded), each float formatted as Rust's `{:.N}` writes it. docs/examples/basic.cyr must
+    print exactly this on every target."""
+    v = example_leg(T32)
+    return "\n".join([
+        f"Skeleton: human ({v['bones']} bones, {rust_fixed(v['mass'], 1)} kg)",
+        f"Knee: {v['knee']}",
+        f"Quadriceps force at rest length: {rust_fixed(v['force'], 0)} N",
+        f"Quadriceps force while shortening: {rust_fixed(v['shortening'], 0)} N",
+        f"Walk speed: {rust_fixed(v['speed'], 2)} m/s",
+        f"Limb phase at t=0.0: {v['phase0']}",
+        f"Limb phase at t=0.8: {v['phase08']}",
+        f"Endurance at 50% MVC: {rust_fixed(v['endurance'], 0)} s",
+        "Center of mass: [" + ", ".join(rust_fixed(x, 3) for x in v["com"]) + "]",
+        "Knee after IK: [" + ", ".join(rust_fixed(x, 3) for x in v["knee_pos"]) + "]"]) + "\n"
+
+
+def example_dual():
+    """docs/examples/dual.expected: docs/examples/dual.cyr's two blocks (M8), basic.rs's leg (example_leg) in the f32
+    tier and then in the f64 tier, each float as Rust's `{:?}` writes it at its tier's width (rustsrc.debug_float: the
+    shortest text that reads back to the same float). dual.cyr takes both tiers from the [lib.dual] bundle in one
+    program and must print exactly this on every target."""
+    out = []
+    for T, head in ((T32, "f32 tier (shar_*):"), (T64, "f64 tier (shar64_*):")):
+        v = example_leg(T)
+
+        def d(x, width=T.width):
+            return rs.debug_float(x, width)
+
+        out += [head,
+                f"  Skeleton: {v['bones']} bones, {d(v['mass'])} kg",
+                f"  Quadriceps force at rest length: {d(v['force'])} N",
+                f"  Quadriceps force while shortening: {d(v['shortening'])} N",
+                f"  Walk speed: {d(v['speed'])} m/s",
+                f"  Limb phase at t=0.8: {v['phase08']}",
+                f"  Endurance at 50% MVC: {d(v['endurance'])} s",
+                "  Center of mass: [" + ", ".join(d(x) for x in v["com"]) + "]",
+                "  Knee after IK: [" + ", ".join(d(x) for x in v["knee_pos"]) + "]"]
+    return "\n".join(out) + "\n"
 
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),
            ("json", json_rows), ("debug", debug_rows), ("vecmath", vecmath_rows), ("skeleton", skeleton_rows),
@@ -7665,6 +7705,7 @@ def outputs():
         out[f"src/{module}_data.cyr"] = module_data(module)
     out["tests/parity_const.cyr"] = parity_const()
     out["docs/examples/basic.expected"] = example_basic()
+    out["docs/examples/dual.expected"] = example_dual()
     out["tests/golden/modules.txt"] = (
         "# sharira golden corpus: one module per line; tests/parity.tcyr replays each\n"
         + "".join(f"{name}\n" for name, _ in MODULES))

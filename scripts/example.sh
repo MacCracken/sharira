@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The example's gate (M7 part 1): docs/examples/basic.cyr, rust-old/examples/basic.rs ported, builds warning-free and
-# prints docs/examples/basic.expected (scripts/oracle/gen.py, from the reference models) exactly, on x86_64 ELF,
-# aarch64 (qemu) and x86_64 PE (wine), one target at a time.
+# The examples' gate: each docs/examples/<name>.cyr builds warning-free and prints docs/examples/<name>.expected
+# (scripts/oracle/gen.py, from the reference models) exactly, on x86_64 ELF, aarch64 (qemu) and x86_64 PE (wine), one
+# target at a time. basic.cyr (M7 part 1) is rust-old/examples/basic.rs ported, on the [lib] bundle; dual.cyr (M8) is
+# its leg in both tiers in one program, on the [lib.dual] bundle.
 #
 #     bash scripts/example.sh
 #
@@ -11,37 +12,40 @@ set -u
 cd "$(dirname "$0")/.."
 OUT=build/example
 mkdir -p "$OUT"
-SRC=docs/examples/basic.cyr
-WANT=docs/examples/basic.expected
 FAILED=()
 
-for t in elf aarch64 pe; do
-    case $t in elf) flag=""; bin="$OUT/basic"; cmd=("$bin") ;;
-        aarch64) flag="--aarch64"; bin="$OUT/basic-a64"; cmd=(qemu-aarch64 "$bin") ;;
-        pe) flag="--win"; bin="$OUT/basic.exe"; cmd=(wine "$bin") ;; esac
-    if ! cyrius build $flag "$SRC" "$bin" > "$OUT/$t.build" 2>&1; then
-        FAILED+=("build ($t)")
-        grep -vE '^note' "$OUT/$t.build" | head -3
-        continue
-    fi
-    w=$(grep -c 'warning' "$OUT/$t.build")
-    [ "$w" -eq 0 ] || FAILED+=("build ($t): $w warning lines")
-    "${cmd[@]}" > "$OUT/$t.out" 2> "$OUT/$t.err"
-    rc=$?
-    tr -d '\r' < "$OUT/$t.out" > "$OUT/$t.txt"
-    if [ "$t" = pe ] && [ "$rc" -eq 0 ] && [ "$(wc -l < "$OUT/$t.txt")" -lt "$(wc -l < "$WANT")" ]; then
-        echo "example (pe): the output was cut short (exit 0): running it once more"
-        "${cmd[@]}" > "$OUT/$t.out" 2> "$OUT/$t.err"
+for ex in basic dual; do
+    SRC=docs/examples/$ex.cyr
+    WANT=docs/examples/$ex.expected
+    for t in elf aarch64 pe; do
+        case $t in elf) flag=""; bin="$OUT/$ex"; cmd=("$bin") ;;
+            aarch64) flag="--aarch64"; bin="$OUT/$ex-a64"; cmd=(qemu-aarch64 "$bin") ;;
+            pe) flag="--win"; bin="$OUT/$ex.exe"; cmd=(wine "$bin") ;; esac
+        log="$OUT/$ex-$t"
+        if ! cyrius build $flag "$SRC" "$bin" > "$log.build" 2>&1; then
+            FAILED+=("$ex: build ($t)")
+            grep -vE '^note' "$log.build" | head -3
+            continue
+        fi
+        w=$(grep -c 'warning' "$log.build")
+        [ "$w" -eq 0 ] || FAILED+=("$ex: build ($t): $w warning lines")
+        "${cmd[@]}" > "$log.out" 2> "$log.err"
         rc=$?
-        tr -d '\r' < "$OUT/$t.out" > "$OUT/$t.txt"
-    fi
-    if [ "$rc" -eq 0 ] && cmp -s "$OUT/$t.txt" "$WANT"; then
-        echo "example ($t): identical to docs/examples/basic.expected ($(wc -l < "$WANT") lines)"
-    else
-        echo "example ($t): exit $rc; first difference:"
-        diff "$OUT/$t.txt" "$WANT" | head -4
-        FAILED+=("run ($t)")
-    fi
+        tr -d '\r' < "$log.out" > "$log.txt"
+        if [ "$t" = pe ] && [ "$rc" -eq 0 ] && [ "$(wc -l < "$log.txt")" -lt "$(wc -l < "$WANT")" ]; then
+            echo "example $ex (pe): the output was cut short (exit 0): running it once more"
+            "${cmd[@]}" > "$log.out" 2> "$log.err"
+            rc=$?
+            tr -d '\r' < "$log.out" > "$log.txt"
+        fi
+        if [ "$rc" -eq 0 ] && cmp -s "$log.txt" "$WANT"; then
+            echo "example $ex ($t): identical to $WANT ($(wc -l < "$WANT") lines)"
+        else
+            echo "example $ex ($t): exit $rc; first difference:"
+            diff "$log.txt" "$WANT" | head -4
+            FAILED+=("$ex: run ($t)")
+        fi
+    done
 done
 
 if [ "${#FAILED[@]}" -gt 0 ]; then

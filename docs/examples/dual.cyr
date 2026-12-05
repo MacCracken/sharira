@@ -1,0 +1,338 @@
+# sharira — docs/examples/dual.cyr: both precision tiers in one program (M8). rust-old/examples/basic.rs's leg, as
+# docs/examples/basic.cyr builds it, computed once in the f32 tier (`shar_*`, 1.2.0's types) and once in the f64 tier
+# (`shar64_*`), each value printed as Rust's `{:?}` writes it: the shortest text that reads back to the same float, so
+# the two blocks show each tier's precision. docs/examples/dual.expected (scripts/oracle/gen.py, from the reference
+# models at each precision) is what it must print; scripts/gates.sh checks it on x86_64 ELF, PE and aarch64.
+#
+# It takes the [lib.dual] bundle as a consumer does: `dist/sharira-dual.cyr`, both tiers with the files they share
+# once. The tiers' names never collide (`SharSkeleton`, `Shar64Skeleton`); the enums, the error codes, logging and the
+# IK scratch pool are shared. An f32 comes back as its bits in an i64, so each is bound to a typed local
+# (`var x: f32 = shar_…(…)`); an f64 is returned as an f64.
+#
+#     cyrius build docs/examples/dual.cyr build/dual && ./build/dual
+
+include "dist/sharira-dual.cyr"
+
+# The line being written: a builder over a 256-byte buffer.
+var _ex_hdr[24];
+var _ex_buf[256];
+
+# A builder for the next line, empty.
+fn line() {
+    return shar_sb_on(&_ex_hdr, &_ex_buf, 256);
+}
+
+# Appends the C string s.
+fn put(sb, s) {
+    return _shar_sb_cstr(sb, s);
+}
+
+# Appends an f32 as Rust's `{:?}` writes it.
+fn put32(sb, x: f32) {
+    return _shar_fmt_f32_debug(sb, x);
+}
+
+# Appends an f64 as Rust's `{:?}` writes it.
+fn put64(sb, x: f64) {
+    return _shar_fmt_f64_debug(sb, x);
+}
+
+# Appends an f32-tier vector as `[x, y, z]`.
+fn put_vec32(sb, v: *SharVec3) {
+    var x: f32 = v.x;
+    var y: f32 = v.y;
+    var z: f32 = v.z;
+    put(sb, "[");
+    put32(sb, x);
+    put(sb, ", ");
+    put32(sb, y);
+    put(sb, ", ");
+    put32(sb, z);
+    return put(sb, "]");
+}
+
+# Appends an f64-tier vector as `[x, y, z]`.
+fn put_vec64(sb, v: *Shar64Vec3) {
+    var x: f64 = v.x;
+    var y: f64 = v.y;
+    var z: f64 = v.z;
+    put(sb, "[");
+    put64(sb, x);
+    put(sb, ", ");
+    put64(sb, y);
+    put(sb, ", ");
+    put64(sb, z);
+    return put(sb, "]");
+}
+
+# Prints the line in sb and a newline.
+fn emit(sb) {
+    print(&_ex_buf, load64(sb + 8));
+    println("");
+    return 0;
+}
+
+# Prints the C string s as a line.
+fn say(s) {
+    var sb = line();
+    put(sb, s);
+    return emit(sb);
+}
+
+# Reports a failed step and returns 1.
+fn fail(what) {
+    print("dual: ", 6);
+    println(what);
+    return 1;
+}
+
+# basic.rs's leg in the f32 tier, printed as its block: 0, or 1 (with the step that failed).
+fn leg32() {
+    var z: f32 = f32_from(0.0);
+    var skeleton: SharSkeleton;
+    var ts, es = shar_skeleton_new(&skeleton, "human", 5);
+    if (ts == Err) { return fail("no f32 skeleton"); }
+    var b: SharBone;
+    var at: SharVec3;
+    shar_bone_new(&b, 0, "pelvis", 6, f32_from(0.2), f32_from(10.0), SHAR_BONE_NONE);
+    var t0, e0 = shar_skeleton_add_bone(&skeleton, &b);
+    shar_bone_new(&b, 1, "femur_l", 7, f32_from(0.45), f32_from(8.0), 0);
+    shar_vec3_new(&at, f32_from(-0.1), f32_from(-0.1), z);
+    shar_bone_with_position(&b, &at);
+    var t1, e1 = shar_skeleton_add_bone(&skeleton, &b);
+    shar_bone_new(&b, 2, "tibia_l", 7, f32_from(0.4), f32_from(5.0), 1);
+    shar_vec3_new(&at, z, f32_from(-0.45), z);
+    shar_bone_with_position(&b, &at);
+    var t2, e2 = shar_skeleton_add_bone(&skeleton, &b);
+    if (t0 == Err || t1 == Err || t2 == Err) { return fail("no f32 bones"); }
+    say("f32 tier (shar_*):");
+    var sb = line();
+    put(sb, "  Skeleton: ");
+    _shar_jw_u64(sb, shar_skeleton_bone_count(&skeleton));
+    put(sb, " bones, ");
+    var mass: f32 = shar_skeleton_total_mass(&skeleton);
+    put32(sb, mass);
+    put(sb, " kg");
+    emit(sb);
+
+    var quad: SharMuscle;
+    shar_muscle_new(&quad, "quadriceps", 10, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(5000.0), f32_from(0.3));
+    shar_muscle_set_activation(&quad, f32_from(0.8));
+    var force: f32 = shar_muscle_current_force(&quad, f32_from(0.3));
+    sb = line();
+    put(sb, "  Quadriceps force at rest length: ");
+    put32(sb, force);
+    put(sb, " N");
+    emit(sb);
+    var shortening: f32 = shar_muscle_force_at(&quad, f32_from(0.3), f32_from(-3.0));
+    sb = line();
+    put(sb, "  Quadriceps force while shortening: ");
+    put32(sb, shortening);
+    put(sb, " N");
+    emit(sb);
+
+    var walk: SharGait;
+    var tw, ew = shar_gait_human_walk(&walk);
+    if (tw == Err) { return fail("no f32 gait"); }
+    var speed: f32 = shar_gait_speed(&walk);
+    sb = line();
+    put(sb, "  Walk speed: ");
+    put32(sb, speed);
+    put(sb, " m/s");
+    emit(sb);
+    sb = line();
+    put(sb, "  Limb phase at t=0.8: ");
+    shar_gait_phase_debug(sb, shar_gait_limb_phase(&walk, 0, f32_from(0.8)));
+    emit(sb);
+
+    var fatigue: SharFatigueState;
+    shar_fatigue_state_fresh(&fatigue);
+    var endurance: f32 = shar_fatigue_state_time_to_exhaustion(&fatigue, f32_from(0.5));
+    sb = line();
+    put(sb, "  Endurance at 50% MVC: ");
+    put32(sb, endurance);
+    put(sb, " s");
+    emit(sb);
+
+    var tv, ev = shar_skeleton_validate(&skeleton);
+    if (tv == Err) { return fail("the f32 skeleton is not well formed"); }
+    var chain: SharIKChain;
+    var tc, found = shar_ik_chain_from_skeleton(&chain, &skeleton, 1, 2);
+    if (tc == Err || found != 1) { return fail("no f32 leg chain"); }
+    var hip_height: f32 = f32_from(1.0);
+    var ty: f32 = hip_height - f32_from(0.1);
+    ty = ty - f32_from(0.7);
+    var tp: SharVec3;
+    shar_vec3_new(&tp, f32_from(-0.1), ty, f32_from(0.3));
+    var pole: SharVec3;
+    shar_vec3_new(&pole, f32_from(-0.1), hip_height, f32_from(1.0));
+    var target: SharIKTarget;
+    shar_ik_target_new(&target, &tp, 0, &pole);
+    var root: SharVec3;
+    shar_vec3_new(&root, z, hip_height, z);
+    var identity: SharQuat;
+    shar_quat_identity(&identity);
+    var pose: SharPose;
+    var tr, er = shar_pose_rest(&pose, 0);
+    var tk, solved = shar_solve_two_bone(&pose, &chain, &target, &skeleton, &root, &identity);
+    if (tr == Err || tk == Err || solved != 1) { return fail("the f32 target is out of reach"); }
+
+    var knee: SharJoint;
+    shar_joint_human_knee(&knee, 1, 2);
+    var body: SharBody;
+    var tb, eb = shar_body_new(&body, &skeleton);
+    if (tb == Err) { return fail("no f32 body"); }
+    var tj, ej = shar_body_add_joint(&body, &knee);
+    shar_body_set_pose(&body, &pose);
+    var tu, eu = shar_body_update(&body, &root, &identity);
+    if (tj == Err || tu == Err) { return fail("the f32 body did not update"); }
+    var com: SharVec3;
+    var knee_pos: SharVec3;
+    if (shar_body_center_of_mass(&com, &body) != 1) { return fail("no f32 center of mass"); }
+    if (shar_body_bone_world_position(&knee_pos, &body, 2) != 1) { return fail("no f32 knee"); }
+    sb = line();
+    put(sb, "  Center of mass: ");
+    put_vec32(sb, &com);
+    emit(sb);
+    sb = line();
+    put(sb, "  Knee after IK: ");
+    put_vec32(sb, &knee_pos);
+    emit(sb);
+
+    shar_body_drop(&body);
+    shar_ik_chain_drop(&chain);
+    shar_gait_drop(&walk);
+    shar_pose_drop(&pose);
+    shar_skeleton_drop(&skeleton);
+    return 0;
+}
+
+# The same leg in the f64 tier, printed as its block: 0, or 1 (with the step that failed).
+fn leg64() {
+    var skeleton: Shar64Skeleton;
+    var ts, es = shar64_skeleton_new(&skeleton, "human", 5);
+    if (ts == Err) { return fail("no f64 skeleton"); }
+    var b: Shar64Bone;
+    var at: Shar64Vec3;
+    shar64_bone_new(&b, 0, "pelvis", 6, 0.2, 10.0, SHAR_BONE_NONE);
+    var t0, e0 = shar64_skeleton_add_bone(&skeleton, &b);
+    shar64_bone_new(&b, 1, "femur_l", 7, 0.45, 8.0, 0);
+    shar64_vec3_new(&at, -0.1, -0.1, 0.0);
+    shar64_bone_with_position(&b, &at);
+    var t1, e1 = shar64_skeleton_add_bone(&skeleton, &b);
+    shar64_bone_new(&b, 2, "tibia_l", 7, 0.4, 5.0, 1);
+    shar64_vec3_new(&at, 0.0, -0.45, 0.0);
+    shar64_bone_with_position(&b, &at);
+    var t2, e2 = shar64_skeleton_add_bone(&skeleton, &b);
+    if (t0 == Err || t1 == Err || t2 == Err) { return fail("no f64 bones"); }
+    say("f64 tier (shar64_*):");
+    var sb = line();
+    put(sb, "  Skeleton: ");
+    _shar_jw_u64(sb, shar64_skeleton_bone_count(&skeleton));
+    put(sb, " bones, ");
+    var mass: f64 = shar64_skeleton_total_mass(&skeleton);
+    put64(sb, mass);
+    put(sb, " kg");
+    emit(sb);
+
+    var quad: Shar64Muscle;
+    shar64_muscle_new(&quad, "quadriceps", 10, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, 5000.0, 0.3);
+    shar64_muscle_set_activation(&quad, 0.8);
+    var force: f64 = shar64_muscle_current_force(&quad, 0.3);
+    sb = line();
+    put(sb, "  Quadriceps force at rest length: ");
+    put64(sb, force);
+    put(sb, " N");
+    emit(sb);
+    var shortening: f64 = shar64_muscle_force_at(&quad, 0.3, -3.0);
+    sb = line();
+    put(sb, "  Quadriceps force while shortening: ");
+    put64(sb, shortening);
+    put(sb, " N");
+    emit(sb);
+
+    var walk: Shar64Gait;
+    var tw, ew = shar64_gait_human_walk(&walk);
+    if (tw == Err) { return fail("no f64 gait"); }
+    var speed: f64 = shar64_gait_speed(&walk);
+    sb = line();
+    put(sb, "  Walk speed: ");
+    put64(sb, speed);
+    put(sb, " m/s");
+    emit(sb);
+    sb = line();
+    put(sb, "  Limb phase at t=0.8: ");
+    shar_gait_phase_debug(sb, shar64_gait_limb_phase(&walk, 0, 0.8));
+    emit(sb);
+
+    var fatigue: Shar64FatigueState;
+    shar64_fatigue_state_fresh(&fatigue);
+    var endurance: f64 = shar64_fatigue_state_time_to_exhaustion(&fatigue, 0.5);
+    sb = line();
+    put(sb, "  Endurance at 50% MVC: ");
+    put64(sb, endurance);
+    put(sb, " s");
+    emit(sb);
+
+    var tv, ev = shar64_skeleton_validate(&skeleton);
+    if (tv == Err) { return fail("the f64 skeleton is not well formed"); }
+    var chain: Shar64IKChain;
+    var tc, found = shar64_ik_chain_from_skeleton(&chain, &skeleton, 1, 2);
+    if (tc == Err || found != 1) { return fail("no f64 leg chain"); }
+    var hip_height: f64 = 1.0;
+    var ty: f64 = hip_height - 0.1;
+    ty = ty - 0.7;
+    var tp: Shar64Vec3;
+    shar64_vec3_new(&tp, -0.1, ty, 0.3);
+    var pole: Shar64Vec3;
+    shar64_vec3_new(&pole, -0.1, hip_height, 1.0);
+    var target: Shar64IKTarget;
+    shar64_ik_target_new(&target, &tp, 0, &pole);
+    var root: Shar64Vec3;
+    shar64_vec3_new(&root, 0.0, hip_height, 0.0);
+    var identity: Shar64Quat;
+    shar64_quat_identity(&identity);
+    var pose: Shar64Pose;
+    var tr, er = shar64_pose_rest(&pose, 0);
+    var tk, solved = shar64_solve_two_bone(&pose, &chain, &target, &skeleton, &root, &identity);
+    if (tr == Err || tk == Err || solved != 1) { return fail("the f64 target is out of reach"); }
+
+    var knee: Shar64Joint;
+    shar64_joint_human_knee(&knee, 1, 2);
+    var body: Shar64Body;
+    var tb, eb = shar64_body_new(&body, &skeleton);
+    if (tb == Err) { return fail("no f64 body"); }
+    var tj, ej = shar64_body_add_joint(&body, &knee);
+    shar64_body_set_pose(&body, &pose);
+    var tu, eu = shar64_body_update(&body, &root, &identity);
+    if (tj == Err || tu == Err) { return fail("the f64 body did not update"); }
+    var com: Shar64Vec3;
+    var knee_pos: Shar64Vec3;
+    if (shar64_body_center_of_mass(&com, &body) != 1) { return fail("no f64 center of mass"); }
+    if (shar64_body_bone_world_position(&knee_pos, &body, 2) != 1) { return fail("no f64 knee"); }
+    sb = line();
+    put(sb, "  Center of mass: ");
+    put_vec64(sb, &com);
+    emit(sb);
+    sb = line();
+    put(sb, "  Knee after IK: ");
+    put_vec64(sb, &knee_pos);
+    emit(sb);
+
+    shar64_body_drop(&body);
+    shar64_ik_chain_drop(&chain);
+    shar64_gait_drop(&walk);
+    shar64_pose_drop(&pose);
+    shar64_skeleton_drop(&skeleton);
+    return 0;
+}
+
+# Runs the example: the f32 block, then the f64 block; 0, or 1 (with the step that failed) when one does.
+fn main() {
+    alloc_init();
+    if (leg32() != 0) { return 1; }
+    return leg64();
+}
+
+var r = main();
+sys_exit_group(r);

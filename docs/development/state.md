@@ -58,7 +58,23 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M7 part 1: the example and the skeleton fuzz | done 2026-12-05 |
 | M7 part 2: the class F (1) report | done 2026-12-05 |
 | M7 part 3: the release docs, the benchmark record, 2.0.0 | done 2026-12-05: **M7 complete** |
-| M8 (2.1.0, f64 tier) | — |
+| M8 part 1: the f64 bundles (`[lib.f64]`, `[lib.bio64]`, `[lib.dual]`), both tiers in one program | done 2026-12-05 |
+| M8 part 2: the class F (2) report and the precision guide | — |
+| M8 part 3: the release docs, 2.1.0 | — |
+
+**M8 part 1, 2026-12-05** (`port-parity.md` §43):
+- **Bundles:** `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` in `cyrius.cyml`, below a GENERATED line that
+  `scripts/gen_f64.py` writes from `[lib]` and `[lib.bio]` (and `--check` keeps current); `dist/sharira-f64.cyr`,
+  `sharira-bio64.cyr` and `sharira-dual.cyr` beside the two 2.0.0 bundles. `gen_f64.py --build` compiles all three
+  warning-free. `basic.cyr` built on `[lib.dual]` has `[lib]`'s instructions exactly: DCE drops the tier a program
+  doesn't call.
+- **Both tiers in one program:** `docs/examples/dual.cyr` computes basic.rs's leg in each tier from `[lib.dual]` and
+  prints `docs/examples/dual.expected` (gen.py's models at both precisions) on the first run, on ELF, aarch64 and PE.
+- **Surface parity:** every Rust public item reaches `[lib.f64]`, 269 through their generated twins and 77 as names
+  both tiers share, checked to name no f32.
+- **Gates:** every step exits 0 in 1,214 s on the first run: the corpus current, class F's record reproduced, the five
+  bundles current, both examples identical on three targets, one parity line (321,910 rows) on all four runs with the
+  static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of 774.
 
 **M7 part 3, 2026-12-05** (`port-parity.md` §42), **M7 complete: 2.0.0**:
 - **Docs:** the README, `docs/guides/getting-started.md` and `SECURITY.md` rewritten for the Cyrius library;
@@ -726,7 +742,11 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
   foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the vector layer (`vecmath`), and the ported
   modules with their shared and generated files: skeleton, joint, pose, preset, allometry, morphology, kinematics,
   muscle, fatigue, body, ik, gait, biomechanics, bridge, soorat, and the layout helpers. `src/f64/` holds the f64 tier's
-  16 generated modules (bioenergetics among them) and its layout helpers.
+  16 generated modules (bioenergetics among them) and its layout helpers. `[lib.f64]` and `[lib.bio64]` are `[lib]`'s
+  and `[lib.bio]`'s lists with those twins, and `[lib.dual]` takes both tiers (59 files), all three written by
+  `scripts/gen_f64.py`; `dist/` holds the five bundles.
+- **Examples:** `docs/examples/basic.cyr` (rust-old's `basic.rs`, on `[lib]`) and `docs/examples/dual.cyr` (its leg
+  in both tiers, on `[lib.dual]`), each with its `.expected` from gen.py.
 
 ## Tests
 
@@ -753,6 +773,6 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M8, release 2.1.0 (the f64 tier): `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` from the generated `src/f64/`; the f64
-corpus already passes at 0 ulp on three targets, so the work is the bundles, both tiers linked together, the class F
-(2) report (f64 against f32, every flip listed, with P6's table) and `docs/guides/precision.md`.
+M8 part 2: the class F (2) report (the f64 tier against the f32 tier over the corpus, every flip listed, with P6's
+table in both tiers) and `docs/guides/precision.md`. Then part 3, the 2.1.0 release: the README, the guides and the
+architecture overview for the f64 tier and its bundles, `VERSION` 2.1.0.

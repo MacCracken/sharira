@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- **Bundles** (M8 part 1; D1, D5): `[lib.f64]` (`dist/sharira-f64.cyr`: the f64 tier, every f32-tier module's
+  generated `shar64_*` twin with the shared files), `[lib.bio64]` (`dist/sharira-bio64.cyr`, the same on rasayan
+  2.0.1) and `[lib.dual]` (`dist/sharira-dual.cyr`: both tiers in one program, the shared files once).
+  `scripts/gen_f64.py` writes their lists into `cyrius.cyml` from `[lib]` and `[lib.bio]`, `--check` keeps them
+  current, and `--build` compiles all three warning-free. With `dce = true` a program on `[lib.dual]` that calls one
+  tier carries none of the other's code.
+- **Example** (M8 part 1): `docs/examples/dual.cyr`, basic.rs's leg computed in both tiers from `[lib.dual]`, each
+  value as Rust's `{:?}` writes it. It prints `docs/examples/dual.expected` (gen.py's models at both precisions) on
+  x86_64 ELF, aarch64 and PE, and `scripts/example.sh` checks both examples.
+- **Surface parity** (M8 part 1): `scripts/surface_parity.py` also checks that every Rust public item reaches
+  `[lib.f64]`: 269 through their generated twins, and 77 (the enums, error codes, logging, body plans) as names both
+  tiers share, with no f32 in their definitions.
+
 ## [2.0.0] - 2026-12-05
 
 sharira in Cyrius: the port of the Rust crate 1.2.0, its f32 tier (2.1.0 adds the f64 tier, `shar64_*`). Plan of
