@@ -53,6 +53,13 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   that depends on the target: the layout tests cross it on ELF and aarch64, not on PE), and is left out of the
   cross-target diff; the request is drafted for cyrius (`docs/development/issues/`). The bench step now fails on a
   compiler warning, as the test steps do.
+- **gen.py** (M6 part 2b): soorat's text model (`so_json`, `so_read`, `so_value`, `so_docs`, the field names read
+  from soorat.rs) and its rows at the end of the JSON and Debug modules; every earlier row of both is unchanged and in
+  its place.
+- **Fuzz harness** (M6 part 2b): it takes `[lib]`'s whole list and reads every input as each of soorat's eight
+  structures (eight soorat seeds join the 32): each reader keeps its contract, writes nothing past a record's buffer,
+  and what it reads writes JSON that reads back to the same text.
+- **Ledgers** (M6 part 2b): soorat's LATER entries are gone; surface parity and the Rust-test ledger are complete.
 - **gen.py** (M6 part 2a): the soorat model (`so_*`: the five builders over the kinematics, muscle and gait models)
   and its rows, `soorat::…` and `soorat64::…`. Every earlier generated file and row is unchanged.
 - **layout.py** (M6 part 2a): a generated line still past 120 characters once its last argument wraps (soorat's
@@ -105,6 +112,12 @@ The Cyrius port (2.0.0: the f32 tier; 2.1.0: the f64 tier). Plan of record:
   was.
 
 ### Added
+- **soorat: the text** (M6 part 2b), both tiers, which completes M6: JSON both ways and Debug for soorat.rs's eight
+  structures, as serde's derive and the derived Debug write and read them (each `[f32; 3]` an array, ADR 002 row 23;
+  Strings escaped and read as UTF-8; `u8`, `u16` and `usize` in range; bools); a record's String read into the
+  caller's buffer, an owner into storage of its own; the field names in the new shared `src/soorat_shared.cyr`.
+  `body_plan_serializes` ported: all 244 of 1.2.0's tests now are, and every Rust public item has its Cyrius name.
+  The fuzz harness reads each input as every soorat structure. 2,798 rows, all at 0 ulp; the corpus is 321,910.
 - **soorat: the structures and builders** (M6 part 2a), both tiers: soorat.rs's eight structs (`SharBoneSegment`,
   `SharJointViz`, `SharSkeletonVisualization`, `SharMuscleViz`, `SharMuscleOverlay`, `SharLimbTrack`,
   `SharGaitCycleVisualization`, `SharBodyPlanVisualization`), each `[f32; 3]` as three fields (ADR 002 row 23, L9);

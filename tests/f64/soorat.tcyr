@@ -49,6 +49,7 @@ include "src/gait_data.cyr"
 include "src/f64/gait.cyr"
 include "src/f64/biomechanics.cyr"
 include "src/f64/bridge.cyr"
+include "src/soorat_shared.cyr"
 include "src/f64/soorat.cyr"
 include "src/layout_shared_data.cyr"
 include "src/f64/layout_data.cyr"
@@ -508,6 +509,109 @@ fn refusals() {
     return 0;
 }
 
+# ── text ──
+
+# The text tests' builder header and its 4 KiB buffer (on the heap: the suite's static data stays small).
+var _t_hdr[24];
+var _t_buf = 0;
+
+# A builder over the text buffer.
+fn sbuf() {
+    if (_t_buf == 0) { _t_buf = alloc(4096); }
+    return shar_sb_on(&_t_hdr, _t_buf, 4096);
+}
+
+# rust src/integration/soorat.rs: body_plan_serializes
+fn text() {
+    test_group("soorat: JSON and Debug");
+    var bp: Shar64BodyPlanVisualization;
+    var t, e = shar64_body_plan_visualization_from_body_plan(&bp, SHAR_BODY_PLAN_HEXAPOD);
+    var n = shar64_body_plan_visualization_to_json(sbuf(), &bp);
+    assert(n > 0, "a hexapod's visualization serializes");
+    var want = "{\"plan_type\":\"Hexapod\",\"limb_count\":6,\"can_fly\":false,\"can_swim\":false,\"joint_count\":18}";
+    assert_eq(text_is(_t_buf, n, want), 1, "as serde_json writes it");
+    var back: Shar64BodyPlanVisualization;
+    var tb, eb = shar64_body_plan_visualization_from_json(_t_buf, n, &back);
+    assert(is_ok(tb) == 1 && shar64_body_plan_visualization_eq(&back, &bp) == 1, "and reads back equal");
+    shar64_body_plan_visualization_drop(&back);
+    n = shar64_body_plan_visualization_debug(sbuf(), &bp, 0, 0);
+    var dwant = "BodyPlanVisualization { plan_type: \"Hexapod\", limb_count: 6, can_fly: false, can_swim: false, ";
+    assert_eq(memeq(_t_buf, dwant, strlen(dwant)), 1, "its Debug is the derive's");
+    shar64_body_plan_visualization_drop(&bp);
+    var bad = "{\"plan_type\":\"X\",\"limb_count\":256,\"can_fly\":false,\"can_swim\":false,\"joint_count\":1}";
+    memset(&back, 171, sizeof(Shar64BodyPlanVisualization));
+    var keep: Shar64BodyPlanVisualization;
+    memcpy(&keep, &back, sizeof(Shar64BodyPlanVisualization));
+    var tr, er = shar64_body_plan_visualization_from_json(bad, strlen(bad), &back);
+    assert(tr == Err && er == SHAR_ERR_DESERIALIZE, "a limb count past u8 is refused");
+    assert_eq(memeq(&back, &keep, sizeof(Shar64BodyPlanVisualization)), 1, "out as it was");
+
+    var s: Shar64Skeleton;
+    var wt: Shar64WorldTransforms;
+    leg(&s, &wt);
+    var v: Shar64SkeletonVisualization;
+    var tv, ev = shar64_skeleton_visualization_from_skeleton(&v, &s, &wt);
+    var js = alloc(sizeof(Shar64Joint));
+    shar64_joint_human_knee(js, 1, 2);
+    var tj, ej = shar64_skeleton_visualization_add_joints(&v, js, 1, &wt);
+    n = shar64_skeleton_visualization_to_json(sbuf(), &v);
+    var r: Shar64SkeletonVisualization;
+    var t2, e2 = shar64_skeleton_visualization_from_json(_t_buf, n, &r);
+    assert(is_ok(t2) == 1 && shar64_skeleton_visualization_eq(&r, &v) == 1, "the leg's visualization round-trips");
+    var rs: *Shar64BoneSegment = shar64_skeleton_visualization_bone_at(&r, 1);
+    var own = 0;
+    if (rs.name < _t_buf || rs.name >= _t_buf + 4096) { own = 1; }
+    assert(text_is(rs.name, rs.name_len, "femur") == 1 && own == 1, "its names are its own, not the document's");
+    n = shar64_skeleton_visualization_debug(sbuf(), &v, 1, 0);
+    var alt = "SkeletonVisualization {\n    bones: [\n        BoneSegment {\n            start: [\n";
+    assert_eq(memeq(_t_buf, alt, strlen(alt)), 1, "its alternate Debug nests the derive's way");
+    shar64_skeleton_visualization_drop(&r);
+    var broken = "{\"bones\":[],\"joints\":[{\"position\":[0,0,0],\"joint_type\":\"Ball\",\"dof\":256}]}";
+    memset(&r, 171, sizeof(Shar64SkeletonVisualization));
+    var rk: Shar64SkeletonVisualization;
+    memcpy(&rk, &r, sizeof(Shar64SkeletonVisualization));
+    var t3, e3 = shar64_skeleton_visualization_from_json(broken, strlen(broken), &r);
+    assert(t3 == Err && e3 == SHAR_ERR_DESERIALIZE, "one marker serde refuses refuses the visualization");
+    assert_eq(memeq(&r, &rk, sizeof(Shar64SkeletonVisualization)), 1, "out as it was");
+
+    var seg: *Shar64BoneSegment = shar64_skeleton_visualization_bone_at(&v, 1);
+    n = shar64_bone_segment_to_json(sbuf(), seg);
+    var names[8];
+    memset(&names, 171, 8);
+    var one: Shar64BoneSegment;
+    memset(&one, 171, sizeof(Shar64BoneSegment));
+    var ok: Shar64BoneSegment;
+    memcpy(&ok, &one, sizeof(Shar64BoneSegment));
+    var t4, e4 = shar64_bone_segment_from_json(_t_buf, n, &one, &names, 4);
+    assert(t4 == Err && e4 == SHAR_ERR_BUFFER_TOO_SMALL, "a name longer than the caller's buffer is refused");
+    assert(memeq(&one, &ok, sizeof(Shar64BoneSegment)) == 1 && load8(&names) == 171, "out and the buffer as they were");
+    var t5, e5 = shar64_bone_segment_from_json(_t_buf, n, &one, &names, 5);
+    assert(is_ok(t5) == 1 && one.name == &names && shar64_bone_segment_eq(&one, seg) == 1, "five bytes fit femur");
+    shar64_skeleton_visualization_drop(&v);
+    shar64_skeleton_drop(&s);
+    shar64_world_transforms_drop(&wt);
+
+    var tr6: Shar64LimbTrack;
+    var doc = "{\"limb_index\":18446744073709551615,\"phase_offset\":0.5,\"duty_factor\":-0.0}";
+    var t6, e6 = shar64_limb_track_from_json(doc, strlen(doc), &tr6);
+    assert(is_ok(t6) == 1 && tr6.limb_index == 0 - 1, "the largest usize reads, as its word");
+    n = shar64_limb_track_to_json(sbuf(), &tr6);
+    assert_eq(text_is(_t_buf, n, doc), 1, "and writes back unsigned, the −0 kept");
+    var mv: Shar64MuscleViz;
+    memset(&mv, 0, sizeof(Shar64MuscleViz));
+    var z: f64 = 0.0;
+    var nan: f64 = z / z;
+    mv.max_force = nan;
+    mv.group = "Rotator";
+    mv.group_len = 7;
+    n = shar64_muscle_viz_debug(sbuf(), &mv, 0, 0);
+    var mwant = "activation: 0.0, group: \"Rotator\", max_force: NaN }";
+    assert(n > strlen(mwant) && text_is(_t_buf + n - strlen(mwant), strlen(mwant), mwant) == 1, "a NaN's Debug is NaN");
+    n = shar64_muscle_viz_to_json(sbuf(), &mv);
+    assert_eq(text_has(_t_buf, n, "\"max_force\":null"), 1, "and its JSON null, as serde_json writes it");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -519,6 +623,7 @@ fn main() {
     joints();
     muscles();
     refusals();
+    text();
     return assert_summary();
 }
 

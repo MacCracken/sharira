@@ -2665,3 +2665,95 @@ five times on each, only from rasayan's suites; coverage 726 of 726. The first r
 layout tests had lines past 120 characters (soorat's long struct names; layout.py's wrapping now breaks after the call's
 parenthesis when moving the last argument is not enough, every earlier line unchanged), and `push_track` was never run
 (coverage 724 of 726; the suite now builds a gait visualization by hand). Part 2b, soorat's text, completes M6.
+
+## 39. M6 part 2b: soorat's text, and M6 complete (2026-12-05)
+
+**What.** The derived `Serialize`, `Deserialize` and `Debug` of soorat.rs's eight structures, in both tiers:
+`shar_<type>_to_json`, `_from_json` and `_debug` for `BoneSegment`, `JointViz`, `SkeletonVisualization`, `MuscleViz`,
+`MuscleOverlay`, `LimbTrack`, `GaitCycleVisualization` and `BodyPlanVisualization`. Their field names are
+`src/soorat_shared.cyr`'s (shared by both tiers, so linking both defines each once); gen.py's model reads the same
+names from soorat.rs's struct declarations, so a misspelling shows in the rows.
+
+**Forms.**
+- **Writers** follow serde_json: the fields in Rust's order, each `[f32; 3]` an array of three numbers (row 23),
+  each Vec an array, a String escaped (bytes that are not UTF-8 written as U+FFFD, as `String::from_utf8_lossy`
+  reads them), `u8` / `u16` / `usize` unsigned, bools `true` / `false`, a non-finite float `null`.
+- **Readers** take serde's derive's two forms, a map by field name (unknown members skipped, every field once) or a
+  sequence in field order, and refuse a missing or null field, an `[f32; 3]` that is not exactly three numbers, a
+  String that is not UTF-8, an integer outside its Rust type (`dof` and `limb_count` past 255, `joint_count` past
+  65535, a `limb_index` past 2⁶⁴ − 1), a fraction or a sign where an integer belongs, and a bool that is not one. A
+  record's String is decoded into the caller's buffer (Rust's String, the caller's here; `BufferTooSmall` when it
+  doesn't fit), as the bone's and the muscle's readers do; an owner is read into owned storage, every text copied into
+  its arena, and a refused element refuses the whole. The target is left as it was on Err.
+- **Debug** is the derive's, `{:?}` and `{:#?}`: an `[f32; 3]` a list (`[0.0, 0.5, 0.0]`), a String quoted and escaped
+  as Rust's `{:?}` escapes it, each struct named as in Rust in both tiers.
+
+**Rows**, class A, both tiers (the corpus is 321,910). The values are the builders' outputs on the tests' leg and the
+bench's skeleton, the gait presets and every body plan, and drawn ones with ±0, NaN, ±∞, subnormals, the largest finite
+float, integers at their edges and names with quotes, backslashes, controls, astral characters and bytes that are not
+UTF-8. Each value is written (`json::…::to_json`), its Debug taken both ways (`Debug<…>`), and its text read in
+twelve to seventeen forms (`json::…::from_json`): as written, its keys reversed, as a sequence, with an unknown member,
+a field missing, one null, the first of the wrong kind, a short sequence, the type's own edges (above) and a name that
+is not UTF-8. Of the 1,227 documents read per tier, about a third read and the rest are refused, each as the model
+says.
+
+| Rows | per tier |
+|---|---|
+| `json::…::to_json` (13, 11, 10, 12, 8, 7, 13 and 12 values) | 86 |
+| `json::…::from_json` | 1,227 |
+| `Debug<…>`, each `{:?}` and `{:#?}` | 86 |
+
+All 2,798 were ok on the first run. The JSON and Debug modules' files grew only at their ends: generated without
+soorat's rows, both match their committed digests.
+
+**It bites.** Twenty-six mutations, one at a time, replaying the JSON and Debug rows, the suite and the fuzz
+harness; every one is caught:
+
+| Mutation | Rows that fail | Suite assertions that fail | Fuzz |
+|---|---|---|---|
+| segment json: the mass key misspelled | 39 | the suite stops | ok |
+| segment json: start written from end | 32 | 1 | ok |
+| [f32; 3] json: y twice | 97 | 2 | ok |
+| segment read: start and end slots swapped | 141 | 2 | fails |
+| segment read: an exact fit refused | 0 | 1 | ok |
+| joint read: dof up to 256 | 17 | 2 | ok |
+| joint json: dof one more | 33 | 1 | fails |
+| joint debug: type name escaped as JSON | 3 | 0 | ok |
+| skeleton read: joints from the bones list | 88 | the suite stops | ok |
+| skeleton read: a refused segment skipped | 37 | 0 | ok |
+| skeleton debug: segments a level shallower | 14 | 1 | ok |
+| segment debug: coordinates a level shallower | 40 | 0 | ok |
+| muscle read: activation and max force swapped | 130 | 0 | fails |
+| muscle debug: the type misnamed | 36 | 0 | ok |
+| overlay read: an empty list refused | 46 | 0 | ok |
+| overlay json: no comma after the first | 5 | 0 | ok |
+| track read: a u32 index | 27 | 2 | ok |
+| track json: the index signed | 11 | 1 | ok |
+| gait read: duration and speed swapped | 121 | 0 | ok |
+| gait json: stride before duration | 26 | 0 | ok |
+| gait debug: the tracks field misnamed | 26 | 0 | ok |
+| body plan read: a u8 joint count | 48 | 0 | ok |
+| body plan read: the flags swapped | 70 | 0 | ok |
+| body plan json: swims as it flies | 10 | 0 | ok |
+| body plan debug: flags as integers | 24 | 1 | ok |
+| skeleton json: joints key misspelled | 20 | the suite stops | ok |
+
+The exact-fit refusal is the one only the suite sees: the harness reads records into a 4 KiB buffer. The fuzz
+harness's fixed-point check catches three on its own, each a reader or writer that moves a value between fields.
+
+**The fuzz harness** now takes `[lib]`'s whole list and reads each of its 50,000 inputs as every soorat structure
+(eight seeds added, in both forms): a reader answers Ok or one of the errors its contract allows, a record's reader
+writes nothing past the room it was given (16 guard bytes), every value read writes JSON and both Debug forms that fit,
+and its JSON read back writes the same text again. About 2,300 structures read per run, every contract kept.
+
+**Tests.** `tests/soorat.tcyr` adds `body_plan_serializes`, the last of 1.2.0's 244 tests: **the Rust test ledger stands
+at 244 of 244**. With it, 97 assertions per tier: the hexapod's text, its reading back and its Debug, a limb count past
+u8 refused with out as it was, the leg's visualization round-tripping into storage of its own, its alternate Debug, a
+refused marker refusing the whole, a name one byte too long for the caller's buffer and one that fits exactly, the
+largest usize read and written back, a NaN's Debug and JSON. Surface parity 45 of 45 for soorat, every Rust public
+item of 1.2.0 with its Cyrius name.
+
+**The gates:** every step exits 0 in 954 s on the first run, one parity line (321,910 rows) on all four runs, the
+static-data advisory five times on each, only from rasayan's suites; the fuzz harness reads 2,305 soorat structures;
+coverage 774 of 774. M6 is complete: bridge.rs and soorat.rs whole, every test of 1.2.0 ported, and every benchmark
+twinned. M7 releases the f32 tier as 2.0.0.

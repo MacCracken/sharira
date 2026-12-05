@@ -1637,6 +1637,7 @@ def json_rows():
     bioenergetics_json_rows(m, Rng(0x62696A73))  # "bijs"
     gait_json_rows(m, Rng(0x67616A73))  # "gajs"
     gait_controller_json_rows(m, Rng(0x67636A73))  # "gcjs"
+    soorat_json_rows(m, Rng(0x736F6A73))  # "sojs"
     return m
 
 
@@ -1835,6 +1836,7 @@ def debug_rows():
     bioenergetics_debug_rows(both, Rng(0x62696462))  # "bidb"
     gait_debug_rows(both, Rng(0x67616462))  # "gadb"
     gait_controller_debug_rows(both, Rng(0x67636462))  # "gcdb"
+    soorat_debug_rows(both, Rng(0x736F6462))  # "sodb"
     return m
 
 
@@ -7334,6 +7336,257 @@ def soorat_rows():
                 out = [g.err("InvalidSkeleton")]
             m.row(f"soorat{d}::from_body_plan", "A", [g.i(k)], out)
     return m
+
+
+# ── soorat's text (M6 part 2b): serde's derive and the derived Debug of the eight structures ──
+# Values: a segment (start, end, name bytes, mass), a joint marker (position, type name bytes, dof), a skeleton
+# visualization (segments, markers), a muscle marker (origin, insertion, activation, group bytes, max force), an
+# overlay (markers), a track (limb index, phase offset, duty factor), a gait cycle visualization (type bytes, duration,
+# stride length, speed, tracks), a body plan visualization (plan bytes, limb count, can fly, can swim, joint count).
+
+SO_TYPES = ["BoneSegment", "JointViz", "SkeletonVisualization", "MuscleViz", "MuscleOverlay", "LimbTrack",
+            "GaitCycleVisualization", "BodyPlanVisualization"]
+
+
+def so_fields(ty):
+    """A soorat struct's field names in declaration order, read from soorat.rs."""
+    body = rs.block(rs.module_src("integration/soorat"), rf"pub struct {ty}\b[^{{]*\{{")
+    return re.findall(r"pub (\w+)\s*:", body)
+
+
+def so_jarr3(v, w):
+    return "[" + ",".join(rs.json_float(x, w) for x in v) + "]"
+
+
+def so_jstr(b):
+    return json_str(rs.from_utf8_lossy(b))
+
+
+def so_jbool(b):
+    return "true" if b else "false"
+
+
+def so_parts(ty, v, w):
+    """[(field, its JSON text)] of value v of type ty, in field order, as serde's derive writes them."""
+    f = rs.json_float
+    if ty == "BoneSegment":
+        vals = [so_jarr3(v[0], w), so_jarr3(v[1], w), so_jstr(v[2]), f(v[3], w)]
+    elif ty == "JointViz":
+        vals = [so_jarr3(v[0], w), so_jstr(v[1]), str(v[2])]
+    elif ty == "SkeletonVisualization":
+        vals = ["[" + ",".join(so_json("BoneSegment", s, w) for s in v[0]) + "]",
+                "[" + ",".join(so_json("JointViz", j, w) for j in v[1]) + "]"]
+    elif ty == "MuscleViz":
+        vals = [so_jarr3(v[0], w), so_jarr3(v[1], w), f(v[2], w), so_jstr(v[3]), f(v[4], w)]
+    elif ty == "MuscleOverlay":
+        vals = ["[" + ",".join(so_json("MuscleViz", m, w) for m in v[0]) + "]"]
+    elif ty == "LimbTrack":
+        vals = [str(v[0]), f(v[1], w), f(v[2], w)]
+    elif ty == "GaitCycleVisualization":
+        vals = [so_jstr(v[0]), f(v[1], w), f(v[2], w), f(v[3], w),
+                "[" + ",".join(so_json("LimbTrack", t, w) for t in v[4]) + "]"]
+    else:
+        vals = [so_jstr(v[0]), str(v[1]), so_jbool(v[2]), so_jbool(v[3]), str(v[4])]
+    return list(zip(so_fields(ty), vals))
+
+
+def so_json(ty, v, w):
+    return "{" + ",".join(f'"{k}":{x}' for k, x in so_parts(ty, v, w)) + "}"
+
+
+def so_rd_str(node):
+    return node.encode("utf-8") if isinstance(node, str) and is_utf8_text(node) else None
+
+
+def so_rd_list(node, ty, w):
+    if not isinstance(node, list):
+        return None
+    out = [so_read(ty, e, w) for e in node]
+    return None if any(x is None for x in out) else out
+
+
+def so_read(ty, v, w):
+    """A value of type ty from a document's node by serde's derive (a struct as a map or a sequence; `[f32; 3]` exactly
+    three numbers; a String UTF-8; u8, u16 and usize integers in range; a bool true or false), or None."""
+    f = serde_struct(v, so_fields(ty))
+    if f is None:
+        return None
+    num = lambda x: json_node_float(x, w)  # noqa: E731
+    if ty == "BoneSegment":
+        out = (json_node_floats(f[0], 3, w), json_node_floats(f[1], 3, w), so_rd_str(f[2]), num(f[3]))
+    elif ty == "JointViz":
+        out = (json_node_floats(f[0], 3, w), so_rd_str(f[1]), json_node_uint(f[2], 255))
+    elif ty == "SkeletonVisualization":
+        out = (so_rd_list(f[0], "BoneSegment", w), so_rd_list(f[1], "JointViz", w))
+    elif ty == "MuscleViz":
+        out = (json_node_floats(f[0], 3, w), json_node_floats(f[1], 3, w), num(f[2]), so_rd_str(f[3]), num(f[4]))
+    elif ty == "MuscleOverlay":
+        out = (so_rd_list(f[0], "MuscleViz", w),)
+    elif ty == "LimbTrack":
+        out = (json_node_uint(f[0], U64_MAX), num(f[1]), num(f[2]))
+    elif ty == "GaitCycleVisualization":
+        out = (so_rd_str(f[0]), num(f[1]), num(f[2]), num(f[3]), so_rd_list(f[4], "LimbTrack", w))
+    else:
+        out = (so_rd_str(f[0]), json_node_uint(f[1], 255), f[2] if isinstance(f[2], bool) else None,
+               f[3] if isinstance(f[3], bool) else None, json_node_uint(f[4], 65535))
+    return None if any(x is None for x in out) else out
+
+
+def so_tokens(ty, T, v):
+    """A value as row tokens, in field order (each `[f32; 3]` as three floats, a Vec as its count then its elements)."""
+    t = T.tok
+    if ty == "BoneSegment":
+        return [t(x) for x in tuple(v[0]) + tuple(v[1])] + [g.sb(v[2]), t(v[3])]
+    if ty == "JointViz":
+        return [t(x) for x in v[0]] + [g.sb(v[1]), g.i(v[2])]
+    if ty == "SkeletonVisualization":
+        return ([g.v(len(v[0]))] + [x for s in v[0] for x in so_tokens("BoneSegment", T, s)] + [g.v(len(v[1]))]
+                + [x for j in v[1] for x in so_tokens("JointViz", T, j)])
+    if ty == "MuscleViz":
+        return [t(x) for x in tuple(v[0]) + tuple(v[1])] + [t(v[2]), g.sb(v[3]), t(v[4])]
+    if ty == "MuscleOverlay":
+        return [g.v(len(v[0]))] + [x for m in v[0] for x in so_tokens("MuscleViz", T, m)]
+    if ty == "LimbTrack":
+        return [g.i(ga_signed(v[0])), t(v[1]), t(v[2])]
+    if ty == "GaitCycleVisualization":
+        return ([g.sb(v[0]), t(v[1]), t(v[2]), t(v[3]), g.v(len(v[4]))]
+                + [x for k in v[4] for x in so_tokens("LimbTrack", T, k)])
+    return [g.sb(v[0]), g.i(v[1]), g.b(v[2]), g.b(v[3]), g.i(v[4])]
+
+
+def so_value(ty, v, w):
+    """The derived Debug's model of a value (rustsrc.debug_render): `[f32; 3]` a list, a String quoted, the integers
+    and bools plain, the struct's own name in both tiers."""
+    kind = "f32" if w == 32 else "f64"
+    arr = lambda x: ("list", [(kind, c) for c in x])  # noqa: E731
+    s = lambda b: ("str", rs.from_utf8_lossy(b))  # noqa: E731
+    if ty == "BoneSegment":
+        vals = [arr(v[0]), arr(v[1]), s(v[2]), (kind, v[3])]
+    elif ty == "JointViz":
+        vals = [arr(v[0]), s(v[1]), ("int", v[2])]
+    elif ty == "SkeletonVisualization":
+        vals = [("list", [so_value("BoneSegment", x, w) for x in v[0]]),
+                ("list", [so_value("JointViz", x, w) for x in v[1]])]
+    elif ty == "MuscleViz":
+        vals = [arr(v[0]), arr(v[1]), (kind, v[2]), s(v[3]), (kind, v[4])]
+    elif ty == "MuscleOverlay":
+        vals = [("list", [so_value("MuscleViz", x, w) for x in v[0]])]
+    elif ty == "LimbTrack":
+        vals = [("int", v[0]), (kind, v[1]), (kind, v[2])]
+    elif ty == "GaitCycleVisualization":
+        vals = [s(v[0]), (kind, v[1]), (kind, v[2]), (kind, v[3]), ("list", [so_value("LimbTrack", x, w) for x in v[4]])]
+    else:
+        vals = [s(v[0]), ("int", v[1]), ("bool", v[2]), ("bool", v[3]), ("int", v[4])]
+    return ("struct", ty, list(zip(so_fields(ty), vals)))
+
+
+SO_NAMES = [b"femur", b"", "é中".encode(), b'a "b" \\ c', b"tab\tnl\n\x01", b"\xff\xfe", "😀".encode(), b"Hinge"]
+
+
+def so_draws(T, P, rng):
+    """{type: [values]}: the builders' outputs on the tests' leg and the bench's skeleton, the gait presets and every
+    body plan, and drawn values with ±0, NaN, ±∞, subnormals and the largest finite, every kind of name (escapes,
+    controls, bytes that are not UTF-8, astral characters), integers at their edges."""
+    r = T.rnd
+    pool = [0.0, -0.0, 1.0, -1.5, NAN, INF, -INF, T.sub, T.max, r(0.1), r(1e-30), r(70.0)]
+
+    def fl():
+        return pool[rng.int(0, len(pool) - 1)] if rng.int(0, 2) == 0 else r(rng.uniform(-5.0, 5.0))
+
+    def v3():
+        return (fl(), fl(), fl())
+
+    def nm():
+        return SO_NAMES[rng.int(0, len(SO_NAMES) - 1)]
+    lname, lbones = so_leg(T)
+    lwt = fk_model(P, lbones, [], (0.0, r(1.0), 0.0), gl.IDENTITY)
+    bname, bbones = fk_chain(T, 20)
+    bwt = fk_model(P, bbones, [], (0.0, 0.0, 0.0), gl.IDENTITY)
+    lsegs, bsegs = so_segments(P, lbones, lwt), so_segments(P, bbones, bwt)
+    ljs = so_joints(lwt, [(1, 2), (0, 99), (4, 0)])
+    quad = mu_new(T, b"quad", 1, 2, 1, r(5000.0), r(0.3))
+    quad[10], quad[11] = (0.0, r(-0.1), r(0.05)), (0.0, r(-0.05), r(0.04))
+    segs = lsegs + [(v3(), v3(), nm(), fl()) for _ in range(10)]
+    jvs = ljs + [(v3(), nm(), (0, 1, 2, 3, 255)[rng.int(0, 4)]) for _ in range(8)]
+    mvs = so_muscles(P, lwt, [quad]) + so_muscles(P, bwt, so_bench_muscles(T))[:3]
+    mvs += [(v3(), v3(), fl(), nm(), fl()) for _ in range(8)]
+    lts = [(k, fl(), fl()) for k in range(4)] + [(U64_MAX, 0.5, 0.25), (1 << 63, -0.0, NAN), (7, INF, T.sub)]
+    skvs = [(lsegs, ljs), (bsegs[:6], []), ([], []), ([], jvs[3:5])]
+    skvs += [([segs[rng.int(0, len(segs) - 1)] for _ in range(rng.int(0, 3))],
+              [jvs[rng.int(0, len(jvs) - 1)] for _ in range(rng.int(0, 2))]) for _ in range(6)]
+    mos = [(mvs[:1],), (mvs[1:4],), ([],)] + [([mvs[rng.int(0, len(mvs) - 1)] for _ in range(rng.int(0, 3))],)
+                                              for _ in range(5)]
+    gaits = [ga_preset(T, c) for c in ("human_walk", "quadruped_trot", "quadruped_gallop")]
+    gaits += [ga_draw(T, rng, 4) for _ in range(5)]
+    gnames = gait_enum_names("GaitType")
+    gcvs = [(gnames[gt[1]].encode(), gt[4][1], gt[4][3], ga_cycle_speed(T, gt[4]),
+             [(k, o, gt[4][2]) for k, o in enumerate(gt[4][4])]) for gt in gaits]
+    gcvs += [(nm(), fl(), fl(), fl(), lts[rng.int(0, 3):rng.int(4, 7)]) for _ in range(4)] + [(b"", 0.0, 0.0, 0.0, [])]
+    names, limbs, jcount = bp_names(), bp_table("limb_count"), bp_table("typical_joint_count")
+    fly, swim = bp_matches("can_fly"), bp_matches("can_swim")
+    bpvs = [(n.encode(), limbs[k], k in fly, k in swim, jcount[k]) for k, n in enumerate(names)]
+    bpvs += [(nm(), (0, 255, 6)[k % 3], k % 2 == 0, k % 3 == 0, (0, 65535, 300)[k % 3]) for k in range(4)]
+    return {"BoneSegment": segs, "JointViz": jvs, "SkeletonVisualization": skvs, "MuscleViz": mvs,
+            "MuscleOverlay": mos, "LimbTrack": lts, "GaitCycleVisualization": gcvs, "BodyPlanVisualization": bpvs}
+
+
+def so_docs(ty, v, w):
+    """Documents to read for a written value: its text, its keys reversed, the sequence form, an unknown member, a
+    field missing, a field null, the first field of the wrong kind, and the type's own refusals and edges."""
+    parts = so_parts(ty, v, w)
+    obj = lambda ps: "{" + ",".join(f'"{k}":{x}' for k, x in ps) + "}"  # noqa: E731
+    docs = [obj(parts), obj(parts[::-1]), "[" + ",".join(x for _, x in parts) + "]",
+            obj(parts[:1] + [("zz", '[1,{"a":null}]')] + parts[1:]), obj(parts[1:]),
+            obj(parts[:-1] + [(parts[-1][0], "null")]), obj([(parts[0][0], "true")] + parts[1:]),
+            "[" + ",".join(x for _, x in parts[:-1]) + "]"]
+    alt = {
+        "BoneSegment": [("start", "[1,2]"), ("end", "[1,2,3,4]"), ("start", '[1,"2",3]'), ("name", "7"),
+                        ("name", '"\\u00e9\\n"'), ("mass", '"1.0"'), ("mass", "1e400"), ("start", "[0,-0,5e-324]")],
+        "JointViz": [("dof", "256"), ("dof", "-1"), ("dof", "1.0"), ("dof", "255"), ("joint_type", '"\\u0041"'),
+                     ("position", "[]")],
+        "SkeletonVisualization": [("bones", "{}"), ("joints", '[{"position":[0,0,0],"joint_type":"Ball"}]'),
+                                  ("bones", "[[[0,0,0],[0,1,0],\"x\",1.0]]"), ("joints", "[]")],
+        "MuscleViz": [("activation", "null"), ("group", '"Flexor"'), ("origin", "[0,0]"), ("max_force", "500")],
+        "MuscleOverlay": [("muscles", "[1]"), ("muscles", "[]"), ("muscles", "null")],
+        "LimbTrack": [("limb_index", "18446744073709551615"), ("limb_index", "18446744073709551616"),
+                      ("limb_index", "-1"), ("limb_index", "1.5"), ("phase_offset", "-0.0")],
+        "GaitCycleVisualization": [("gait_type", "1"), ("limb_tracks", '[{"limb_index":0,"phase_offset":0.5}]'),
+                                   ("limb_tracks", "[[2,0.5,0.6]]"), ("speed", "-1e-45")],
+        "BodyPlanVisualization": [("limb_count", "256"), ("joint_count", "65536"), ("joint_count", "65535"),
+                                  ("can_fly", "1"), ("can_swim", '"true"'), ("can_fly", "null"), ("limb_count", "0")],
+    }[ty]
+    for k, x in alt:
+        docs.append(obj([(f, x if f == k else y) for f, y in parts]))
+    return [d.encode() for d in docs] + [obj(parts)[:-1].encode() + b',"name":"\xff"}']
+
+
+def soorat_json_rows(m, rng):
+    """soorat's JSON (M6 part 2b), both tiers (`json::BoneSegment::…` / `json::BoneSegment64::…`, …): each of the eight
+    structures written, and read on each text written and its variants (so_docs)."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        w = T.width
+        draws = so_draws(T, P, rng)
+        for ty in SO_TYPES:
+            for v in draws[ty]:
+                m.row(f"json::{ty}{d}::to_json", "A", so_tokens(ty, T, v), [g.s(so_json(ty, v, w))])
+                for doc in so_docs(ty, v, w):
+                    rr = json_read_node(doc, lambda node, width: so_read(ty, node, width), w)
+                    m.row(f"json::{ty}{d}::from_json", "A", [g.sb(doc)],
+                          [g.err("Deserialize")] if rr is None else so_tokens(ty, T, rr))
+
+
+def soorat_debug_rows(both, rng):
+    """soorat's derived Debug (M6 part 2b), both tiers (`Debug<BoneSegment>` / `Debug<BoneSegment64>`, …): each value
+    so_draws gives, `{:?}` and `{:#?}`."""
+    for T in TIERS:
+        P = gl.Prec(T.width)
+        d = "" if T.width == 32 else "64"
+        draws = so_draws(T, P, rng)
+        for ty in SO_TYPES:
+            for v in draws[ty]:
+                both(f"Debug<{ty}{d}>", so_tokens(ty, T, v), so_value(ty, v, T.width))
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("error", error_rows), ("logging", logging_rows),

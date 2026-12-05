@@ -1,7 +1,7 @@
 # soorat.cyr — visualization data for soorat: sharira 1.2.0's `integration/soorat.rs` (M6 part 2a: the structures
 # and their builders; part 2b: their JSON and Debug), on the owned storage of src/owned.cyr (D8, ADR 007). It is in
 # [lib], where 1.2.0 puts it behind the `soorat-compat` feature: a consumer that never calls it carries none of it
-# (DCE, D5).
+# (DCE, D5). Its field-name lists are src/soorat_shared.cyr's.
 #
 # **Records.** Each of Rust's eight structs is a struct here with Rust's fields in Rust's order. Each `[f32; 3]` is
 # three consecutive f32 fields (`start_x`, `start_y`, `start_z`), which have the array's layout. A `String` is a pointer
@@ -825,4 +825,774 @@ fn shar_body_plan_visualization_eq(a: *SharBodyPlanVisualization, b: *SharBodyPl
     if (a.limb_count != b.limb_count || a.can_fly != b.can_fly || a.can_swim != b.can_swim) { return 0; }
     if (a.joint_count != b.joint_count) { return 0; }
     return 1;
+}
+
+# ── text (M6 part 2b): serde's derive and the derived Debug ──
+#
+# A writer appends serde_json's text of the struct, its fields in Rust's order, each `[f32; 3]` an array of three
+# numbers and each Vec an array (a non-finite float is `null`, as serde_json writes it); it returns its length. A
+# reader takes serde's derive's forms, a map by field name (unknown members skipped) or a sequence in field order,
+# and refuses anything else with SHAR_ERR_DESERIALIZE: a missing or null field, an `[f32; 3]` that is not three
+# numbers, a String that is no UTF-8 string, an integer outside its Rust type (u8, u16, usize), a bool that is not
+# `true` or `false`. A record's String is read into the caller's buffer (Rust's String, the caller's here:
+# SHAR_ERR_BUFFER_TOO_SMALL when it doesn't fit); an owner is read into owned storage, its texts in its arena. Either
+# way the target is left as it was on Err. Debug is the derived `{:?}` (alt 0) or `{:#?}` (alt 1) at depth.
+
+# Appends the `[f32; 3]` (x, y, z) as serde_json writes it: `[x,y,z]`. Returns its length.
+fn _shar_soorat_jw3(sb, x: f32, y: f32, z: f32): i64 {
+    var v: SharVec3;
+    shar_vec3_new(&v, x, y, z);
+    return _shar_jw_nums(sb, &v, 3);
+}
+
+# Appends the `[f32; 3]` (x, y, z) at depth as `{:?}` writes it: `[x, y, z]`. Returns its length.
+fn _shar_soorat_dbg3(sb, alt, depth, x: f32, y: f32, z: f32): i64 {
+    var v: SharVec3;
+    shar_vec3_new(&v, x, y, z);
+    return _shar_dbg_nums(sb, alt, depth, &v, 3);
+}
+
+# ── text: BoneSegment ──
+
+# Appends the segment as serde_json writes a BoneSegment: `{"start":[0.0,0.0,0.0],"end":[0.0,0.5,0.0],"name":"femur",
+# "mass":2.0}`. Returns its length. Rust: `serde_json::to_string(&segment)`.
+fn shar_bone_segment_to_json(sb, s: *SharBoneSegment): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "start", 1);
+    w = w + _shar_soorat_jw3(sb, s.start_x, s.start_y, s.start_z);
+    w = w + _shar_jw_key(sb, "end", 0);
+    w = w + _shar_soorat_jw3(sb, s.end_x, s.end_y, s.end_z);
+    w = w + _shar_jw_key(sb, "name", 0);
+    w = w + _shar_jw_str(sb, s.name, s.name_len);
+    w = w + _shar_jw_key(sb, "mass", 0);
+    var m: f32 = s.mass;
+    w = w + _shar_jw_num(sb, m);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the BoneSegment node v into *out, its name as a pointer into the document (also into *np, its length into
+# *nn): 1, or 0 for a node serde refuses, *out then partly written.
+#must_use
+fn _shar_bone_segment_read(doc, v, out: *SharBoneSegment, np, nn): i64 {
+    var slots[32];
+    if (_shar_jr_struct(v, _SHAR_BONE_SEGMENT_FIELDS, 4, &slots) == 0) { return 0; }
+    var st: SharVec3;
+    var en: SharVec3;
+    var m: f32 = f32_from(0.0);
+    if (_shar_jr_nums(doc, load64(&slots), &st, 3) == 0) { return 0; }
+    if (_shar_jr_nums(doc, load64(&slots + 8), &en, 3) == 0) { return 0; }
+    if (_shar_jr_str(load64(&slots + 16), np, nn) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 24), &m) == 0) { return 0; }
+    _shar_bone_segment_put(out, &st, &en);
+    out.name = load64(np);
+    out.name_len = load64(nn);
+    out.mass = m;
+    return 1;
+}
+
+# Reads a BoneSegment document, the n bytes at text, into *out, its name's bytes decoded into the caller's buffer (cap
+# bytes at buf, which out.name then points into): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses,
+# Err(SHAR_ERR_BUFFER_TOO_SMALL) for a name longer than cap, Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had;
+# *out and buf are then untouched. Rust: `serde_json::from_slice::<BoneSegment>(text)`.
+fn shar_bone_segment_from_json(text, n, out: *SharBoneSegment, buf, cap): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharBoneSegment;
+    var np[8];
+    var nn[8];
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_bone_segment_read(&doc, _shar_json_root(&doc), &rec, &np, &nn) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    if (e == SHAR_ERR_NONE && load64(&nn) > cap) { e = SHAR_ERR_BUFFER_TOO_SMALL; }
+    if (e == SHAR_ERR_NONE) {
+        memcpy(buf, load64(&np), load64(&nn));
+        rec.name = buf;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharBoneSegment));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the segment at depth: `BoneSegment { start: [0.0, 0.0, 0.0], end: [0.0, 0.5, 0.0], name:
+# "femur", mass: 2.0 }`; alternate, each field and each coordinate on its own lines. Returns its length. Rust:
+# `format!("{:?}", segment)`.
+fn shar_bone_segment_debug(sb, s: *SharBoneSegment, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "BoneSegment");
+    w = w + _shar_dbg_field(sb, alt, depth, "start", 1);
+    w = w + _shar_soorat_dbg3(sb, alt, depth + 1, s.start_x, s.start_y, s.start_z);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "end", 0);
+    w = w + _shar_soorat_dbg3(sb, alt, depth + 1, s.end_x, s.end_y, s.end_z);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "name", 0);
+    w = w + _shar_debug_str(sb, s.name, s.name_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "mass", 0);
+    var m: f32 = s.mass;
+    w = w + _shar_dbg_num(sb, m);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 4);
+}
+
+# ── text: JointViz ──
+
+# Appends the joint marker as serde_json writes a JointViz: `{"position":[0.0,0.5,0.0],"joint_type":"Hinge","dof":1}`.
+# Returns its length. Rust: `serde_json::to_string(&joint)`.
+fn shar_joint_viz_to_json(sb, j: *SharJointViz): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "position", 1);
+    w = w + _shar_soorat_jw3(sb, j.position_x, j.position_y, j.position_z);
+    w = w + _shar_jw_key(sb, "joint_type", 0);
+    w = w + _shar_jw_str(sb, j.joint_type, j.joint_type_len);
+    w = w + _shar_jw_key(sb, "dof", 0);
+    w = w + _shar_jw_u64(sb, j.dof);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the JointViz node v into *out, its type name as a pointer into the document (also into *np, its length into
+# *nn), `dof` a u8: 1, or 0 for a node serde refuses, *out then partly written.
+#must_use
+fn _shar_joint_viz_read(doc, v, out: *SharJointViz, np, nn): i64 {
+    var slots[24];
+    if (_shar_jr_struct(v, _SHAR_JOINT_VIZ_FIELDS, 3, &slots) == 0) { return 0; }
+    var p: SharVec3;
+    var dof = 0;
+    if (_shar_jr_nums(doc, load64(&slots), &p, 3) == 0) { return 0; }
+    if (_shar_jr_str(load64(&slots + 8), np, nn) == 0) { return 0; }
+    if (_shar_jr_uint(load64(&slots + 16), 255, &dof) == 0) { return 0; }
+    _shar_joint_viz_put(out, &p);
+    out.joint_type = load64(np);
+    out.joint_type_len = load64(nn);
+    out.dof = dof;
+    return 1;
+}
+
+# Reads a JointViz document, the n bytes at text, into *out, its type name's bytes decoded into the caller's buffer
+# (cap bytes at buf, which out.joint_type then points into): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses (a `dof` outside u8 among them), Err(SHAR_ERR_BUFFER_TOO_SMALL) for a name longer than cap,
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had; *out and buf are then untouched. Rust:
+# `serde_json::from_slice::<JointViz>(text)`.
+fn shar_joint_viz_from_json(text, n, out: *SharJointViz, buf, cap): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharJointViz;
+    var np[8];
+    var nn[8];
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_joint_viz_read(&doc, _shar_json_root(&doc), &rec, &np, &nn) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    if (e == SHAR_ERR_NONE && load64(&nn) > cap) { e = SHAR_ERR_BUFFER_TOO_SMALL; }
+    if (e == SHAR_ERR_NONE) {
+        memcpy(buf, load64(&np), load64(&nn));
+        rec.joint_type = buf;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharJointViz));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the joint marker at depth: `JointViz { position: [0.0, 0.5, 0.0], joint_type: "Hinge",
+# dof: 1 }`; alternate, each field and each coordinate on its own lines. Returns its length. Rust:
+# `format!("{:?}", joint)`.
+fn shar_joint_viz_debug(sb, j: *SharJointViz, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "JointViz");
+    w = w + _shar_dbg_field(sb, alt, depth, "position", 1);
+    w = w + _shar_soorat_dbg3(sb, alt, depth + 1, j.position_x, j.position_y, j.position_z);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "joint_type", 0);
+    w = w + _shar_debug_str(sb, j.joint_type, j.joint_type_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "dof", 0);
+    w = w + _shar_dbg_u64(sb, j.dof);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 3);
+}
+
+# ── text: SkeletonVisualization ──
+
+# Appends the visualization as serde_json writes a SkeletonVisualization: `{"bones":[{…}],"joints":[{…}]}`. Returns its
+# length. Rust: `serde_json::to_string(&viz)`.
+fn shar_skeleton_visualization_to_json(sb, v: *SharSkeletonVisualization): i64 {
+    var bones: *SharArray = _shar_skeleton_visualization_bones_at(v);
+    var joints: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "bones", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < bones.len) {
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        w = w + shar_bone_segment_to_json(sb, _shar_bone_segment_at(bones.data, i));
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    w = w + _shar_jw_key(sb, "joints", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    i = 0;
+    while (i < joints.len) {
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        w = w + shar_joint_viz_to_json(sb, _shar_joint_viz_at(joints.data, i));
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the SkeletonVisualization node v into out as a new visualization that owns its records and texts:
+# SHAR_ERR_NONE; SHAR_ERR_DESERIALIZE for a node serde refuses, SHAR_ERR_OUT_OF_MEMORY when the storage can't be had;
+# out is then untouched and nothing is kept.
+#must_use
+fn _shar_skeleton_visualization_read(doc, v, out: *SharSkeletonVisualization): i64 {
+    var slots[16];
+    if (_shar_jr_struct(v, _SHAR_SKELETON_VISUALIZATION_FIELDS, 2, &slots) == 0) { return SHAR_ERR_DESERIALIZE; }
+    var lb = load64(&slots);
+    var lj = load64(&slots + 8);
+    var nb = _shar_jr_len(lb);
+    var nj = _shar_jr_len(lj);
+    if (nb < 0 || nj < 0) { return SHAR_ERR_DESERIALIZE; }
+    var c: SharSkeletonVisualization;
+    shar_skeleton_visualization_new(&c);
+    var e = _shar_arr_reserve(_shar_skeleton_visualization_bones_at(&c), nb);
+    if (e == SHAR_ERR_NONE) { e = _shar_arr_reserve(_shar_skeleton_visualization_joints_at(&c), nj); }
+    var np[8];
+    var nn[8];
+    var seg: SharBoneSegment;
+    var jv: SharJointViz;
+    var i = 0;
+    while (e == SHAR_ERR_NONE && i < nb) {
+        if (_shar_bone_segment_read(doc, bayan_json_v_arr_get(lb, i), &seg, &np, &nn) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var t, x = shar_skeleton_visualization_push_bone(&c, &seg);
+            if (t == Err) { e = x; }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (e == SHAR_ERR_NONE && i < nj) {
+        if (_shar_joint_viz_read(doc, bayan_json_v_arr_get(lj, i), &jv, &np, &nn) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var t2, x2 = shar_skeleton_visualization_push_joint(&c, &jv);
+            if (t2 == Err) { e = x2; }
+        }
+        i = i + 1;
+    }
+    if (e != SHAR_ERR_NONE) {
+        shar_skeleton_visualization_drop(&c);
+        return e;
+    }
+    memcpy(out, &c, sizeof(SharSkeletonVisualization));
+    return SHAR_ERR_NONE;
+}
+
+# Reads a SkeletonVisualization document, the n bytes at text, into out as a new visualization that owns its records
+# and texts (dropped with shar_skeleton_visualization_drop): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses (any segment or joint marker it refuses among them), Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the
+# storage can't be had; out is then untouched and nothing is kept. Rust:
+# `serde_json::from_slice::<SkeletonVisualization>(text)`.
+fn shar_skeleton_visualization_from_json(text, n, out: *SharSkeletonVisualization): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharSkeletonVisualization;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) { e = _shar_skeleton_visualization_read(&doc, _shar_json_root(&doc), &c); }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &c, sizeof(SharSkeletonVisualization));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the visualization at depth: `SkeletonVisualization { bones: [BoneSegment { … }],
+# joints: [JointViz { … }] }`; alternate, each field, each record and each of its fields on their own lines. Returns
+# its length. Rust: `format!("{:?}", viz)`.
+fn shar_skeleton_visualization_debug(sb, v: *SharSkeletonVisualization, alt, depth): i64 {
+    var bones: *SharArray = _shar_skeleton_visualization_bones_at(v);
+    var joints: *SharArray = _shar_skeleton_visualization_joints_at(v);
+    var w = _shar_dbg_text(sb, "SkeletonVisualization");
+    w = w + _shar_dbg_field(sb, alt, depth, "bones", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < bones.len) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + shar_bone_segment_debug(sb, _shar_bone_segment_at(bones.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, bones.len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "joints", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    i = 0;
+    while (i < joints.len) {
+        var jfirst = 0;
+        if (i == 0) { jfirst = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, jfirst);
+        w = w + shar_joint_viz_debug(sb, _shar_joint_viz_at(joints.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, joints.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 2);
+}
+
+# ── text: MuscleViz ──
+
+# Appends the muscle marker as serde_json writes a MuscleViz: `{"origin":[0.0,1.0,0.0],"insertion":[0.0,0.5,0.0],
+# "activation":0.7,"group":"Flexor","max_force":500.0}`. Returns its length. Rust: `serde_json::to_string(&muscle)`.
+fn shar_muscle_viz_to_json(sb, m: *SharMuscleViz): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "origin", 1);
+    w = w + _shar_soorat_jw3(sb, m.origin_x, m.origin_y, m.origin_z);
+    w = w + _shar_jw_key(sb, "insertion", 0);
+    w = w + _shar_soorat_jw3(sb, m.insertion_x, m.insertion_y, m.insertion_z);
+    w = w + _shar_jw_key(sb, "activation", 0);
+    var a: f32 = m.activation;
+    w = w + _shar_jw_num(sb, a);
+    w = w + _shar_jw_key(sb, "group", 0);
+    w = w + _shar_jw_str(sb, m.group, m.group_len);
+    w = w + _shar_jw_key(sb, "max_force", 0);
+    var f: f32 = m.max_force;
+    w = w + _shar_jw_num(sb, f);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the MuscleViz node v into *out, its group name as a pointer into the document (also into *np, its length into
+# *nn): 1, or 0 for a node serde refuses, *out then partly written.
+#must_use
+fn _shar_muscle_viz_read(doc, v, out: *SharMuscleViz, np, nn): i64 {
+    var slots[40];
+    if (_shar_jr_struct(v, _SHAR_MUSCLE_VIZ_FIELDS, 5, &slots) == 0) { return 0; }
+    var o: SharVec3;
+    var p: SharVec3;
+    var a: f32 = f32_from(0.0);
+    var f: f32 = f32_from(0.0);
+    if (_shar_jr_nums(doc, load64(&slots), &o, 3) == 0) { return 0; }
+    if (_shar_jr_nums(doc, load64(&slots + 8), &p, 3) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 16), &a) == 0) { return 0; }
+    if (_shar_jr_str(load64(&slots + 24), np, nn) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 32), &f) == 0) { return 0; }
+    var ox: f32 = o.x;
+    var oy: f32 = o.y;
+    var oz: f32 = o.z;
+    var px: f32 = p.x;
+    var py: f32 = p.y;
+    var pz: f32 = p.z;
+    out.origin_x = ox;
+    out.origin_y = oy;
+    out.origin_z = oz;
+    out.insertion_x = px;
+    out.insertion_y = py;
+    out.insertion_z = pz;
+    out.activation = a;
+    out.group = load64(np);
+    out.group_len = load64(nn);
+    out.max_force = f;
+    return 1;
+}
+
+# Reads a MuscleViz document, the n bytes at text, into *out, its group name's bytes decoded into the caller's buffer
+# (cap bytes at buf, which out.group then points into): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses,
+# Err(SHAR_ERR_BUFFER_TOO_SMALL) for a name longer than cap, Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had;
+# *out and buf are then untouched. Rust: `serde_json::from_slice::<MuscleViz>(text)`.
+fn shar_muscle_viz_from_json(text, n, out: *SharMuscleViz, buf, cap): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharMuscleViz;
+    var np[8];
+    var nn[8];
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_muscle_viz_read(&doc, _shar_json_root(&doc), &rec, &np, &nn) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    if (e == SHAR_ERR_NONE && load64(&nn) > cap) { e = SHAR_ERR_BUFFER_TOO_SMALL; }
+    if (e == SHAR_ERR_NONE) {
+        memcpy(buf, load64(&np), load64(&nn));
+        rec.group = buf;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharMuscleViz));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the muscle marker at depth: `MuscleViz { origin: [0.0, 1.0, 0.0], insertion: [0.0, 0.5,
+# 0.0], activation: 0.7, group: "Flexor", max_force: 500.0 }`; alternate, each field and each coordinate on its own
+# lines. Returns its length. Rust: `format!("{:?}", muscle)`.
+fn shar_muscle_viz_debug(sb, m: *SharMuscleViz, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "MuscleViz");
+    w = w + _shar_dbg_field(sb, alt, depth, "origin", 1);
+    w = w + _shar_soorat_dbg3(sb, alt, depth + 1, m.origin_x, m.origin_y, m.origin_z);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "insertion", 0);
+    w = w + _shar_soorat_dbg3(sb, alt, depth + 1, m.insertion_x, m.insertion_y, m.insertion_z);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "activation", 0);
+    var a: f32 = m.activation;
+    w = w + _shar_dbg_num(sb, a);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "group", 0);
+    w = w + _shar_debug_str(sb, m.group, m.group_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "max_force", 0);
+    var f: f32 = m.max_force;
+    w = w + _shar_dbg_num(sb, f);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 5);
+}
+
+# ── text: MuscleOverlay ──
+
+# Appends the overlay as serde_json writes a MuscleOverlay: `{"muscles":[{…}]}`. Returns its length. Rust:
+# `serde_json::to_string(&overlay)`.
+fn shar_muscle_overlay_to_json(sb, o: *SharMuscleOverlay): i64 {
+    var arr: *SharArray = _shar_muscle_overlay_muscles_at(o);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "muscles", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < arr.len) {
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        w = w + shar_muscle_viz_to_json(sb, _shar_muscle_viz_at(arr.data, i));
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a MuscleOverlay document, the n bytes at text, into out as a new overlay that owns its markers and their
+# group names (dropped with shar_muscle_overlay_drop): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses
+# (any marker it refuses among them), Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had; out is
+# then untouched and nothing is kept. Rust: `serde_json::from_slice::<MuscleOverlay>(text)`.
+fn shar_muscle_overlay_from_json(text, n, out: *SharMuscleOverlay): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharMuscleOverlay;
+    shar_muscle_overlay_new(&c);
+    var e = _shar_json_open(&doc, text, n);
+    var slots[8];
+    var list = 0;
+    var nm = 0 - 1;
+    if (e == SHAR_ERR_NONE) {
+        if (_shar_jr_struct(_shar_json_root(&doc), _SHAR_MUSCLE_OVERLAY_FIELDS, 1, &slots) == 1) {
+            list = load64(&slots);
+            nm = _shar_jr_len(list);
+        }
+        if (nm < 0) { e = SHAR_ERR_DESERIALIZE; }
+    }
+    if (e == SHAR_ERR_NONE) { e = _shar_arr_reserve(_shar_muscle_overlay_muscles_at(&c), nm); }
+    var np[8];
+    var nn[8];
+    var mv: SharMuscleViz;
+    var i = 0;
+    while (e == SHAR_ERR_NONE && i < nm) {
+        if (_shar_muscle_viz_read(&doc, bayan_json_v_arr_get(list, i), &mv, &np, &nn) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var t, x = shar_muscle_overlay_push_muscle(&c, &mv);
+            if (t == Err) { e = x; }
+        }
+        i = i + 1;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) {
+        shar_muscle_overlay_drop(&c);
+        return Err(e);
+    }
+    memcpy(out, &c, sizeof(SharMuscleOverlay));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the overlay at depth: `MuscleOverlay { muscles: [MuscleViz { … }] }`; alternate, each
+# marker and each of its fields on their own lines. Returns its length. Rust: `format!("{:?}", overlay)`.
+fn shar_muscle_overlay_debug(sb, o: *SharMuscleOverlay, alt, depth): i64 {
+    var arr: *SharArray = _shar_muscle_overlay_muscles_at(o);
+    var w = _shar_dbg_text(sb, "MuscleOverlay");
+    w = w + _shar_dbg_field(sb, alt, depth, "muscles", 1);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < arr.len) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + shar_muscle_viz_debug(sb, _shar_muscle_viz_at(arr.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, arr.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 1);
+}
+
+# ── text: LimbTrack ──
+
+# Appends the track as serde_json writes a LimbTrack: `{"limb_index":0,"phase_offset":0.5,"duty_factor":0.6}`.
+# Returns its length. Rust: `serde_json::to_string(&track)`.
+fn shar_limb_track_to_json(sb, t: *SharLimbTrack): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "limb_index", 1);
+    w = w + _shar_jw_u64(sb, t.limb_index);
+    w = w + _shar_jw_key(sb, "phase_offset", 0);
+    var o: f32 = t.phase_offset;
+    w = w + _shar_jw_num(sb, o);
+    w = w + _shar_jw_key(sb, "duty_factor", 0);
+    var d: f32 = t.duty_factor;
+    w = w + _shar_jw_num(sb, d);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the LimbTrack node v into *out, `limb_index` a usize: 1, or 0 for a node serde refuses, *out then partly
+# written.
+#must_use
+fn _shar_limb_track_read(doc, v, out: *SharLimbTrack): i64 {
+    var slots[24];
+    if (_shar_jr_struct(v, _SHAR_LIMB_TRACK_FIELDS, 3, &slots) == 0) { return 0; }
+    var idx = 0;
+    var o: f32 = f32_from(0.0);
+    var d: f32 = f32_from(0.0);
+    if (_shar_jr_uint(load64(&slots), 0 - 1, &idx) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 8), &o) == 0) { return 0; }
+    if (_shar_jr_num(doc, load64(&slots + 16), &d) == 0) { return 0; }
+    out.limb_index = idx;
+    out.phase_offset = o;
+    out.duty_factor = d;
+    return 1;
+}
+
+# Reads a LimbTrack document, the n bytes at text, into *out: Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses (a limb index that is no usize among them), Err(SHAR_ERR_OUT_OF_MEMORY) when the tree can't be had; *out is
+# then untouched. Rust: `serde_json::from_slice::<LimbTrack>(text)`.
+fn shar_limb_track_from_json(text, n, out: *SharLimbTrack): Result {
+    var doc[_SHAR_JSON_DOC];
+    var rec: SharLimbTrack;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE && _shar_limb_track_read(&doc, _shar_json_root(&doc), &rec) == 0) {
+        e = SHAR_ERR_DESERIALIZE;
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &rec, sizeof(SharLimbTrack));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the track at depth: `LimbTrack { limb_index: 0, phase_offset: 0.5, duty_factor: 0.6 }`;
+# alternate, each field on its own line. Returns its length. Rust: `format!("{:?}", track)`.
+fn shar_limb_track_debug(sb, t: *SharLimbTrack, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "LimbTrack");
+    w = w + _shar_dbg_field(sb, alt, depth, "limb_index", 1);
+    w = w + _shar_dbg_u64(sb, t.limb_index);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "phase_offset", 0);
+    var o: f32 = t.phase_offset;
+    w = w + _shar_dbg_num(sb, o);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "duty_factor", 0);
+    var d: f32 = t.duty_factor;
+    w = w + _shar_dbg_num(sb, d);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 3);
+}
+
+# ── text: GaitCycleVisualization ──
+
+# Appends the visualization as serde_json writes a GaitCycleVisualization: `{"gait_type":"Walk","duration":1.0,
+# "stride_length":1.4,"speed":1.4,"limb_tracks":[{…}]}`. Returns its length. Rust: `serde_json::to_string(&viz)`.
+fn shar_gait_cycle_visualization_to_json(sb, v: *SharGaitCycleVisualization): i64 {
+    var arr: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(v);
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "gait_type", 1);
+    w = w + _shar_jw_str(sb, v.gait_type, v.gait_type_len);
+    w = w + _shar_jw_key(sb, "duration", 0);
+    var d: f32 = v.duration;
+    w = w + _shar_jw_num(sb, d);
+    w = w + _shar_jw_key(sb, "stride_length", 0);
+    var s: f32 = v.stride_length;
+    w = w + _shar_jw_num(sb, s);
+    w = w + _shar_jw_key(sb, "speed", 0);
+    var sp: f32 = v.speed;
+    w = w + _shar_jw_num(sb, sp);
+    w = w + _shar_jw_key(sb, "limb_tracks", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < arr.len) {
+        if (i > 0) { w = w + _shar_sb_byte(sb, 44); }
+        w = w + shar_limb_track_to_json(sb, _shar_limb_track_at(arr.data, i));
+        i = i + 1;
+    }
+    w = w + _shar_sb_byte(sb, 93);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads the GaitCycleVisualization node v into out as a new visualization that owns its name and tracks:
+# SHAR_ERR_NONE; SHAR_ERR_DESERIALIZE for a node serde refuses, SHAR_ERR_OUT_OF_MEMORY when the storage can't be had;
+# out is then untouched and nothing is kept.
+#must_use
+fn _shar_gait_cycle_visualization_read(doc, v, out: *SharGaitCycleVisualization): i64 {
+    var slots[40];
+    var np[8];
+    var nn[8];
+    var d: f32 = f32_from(0.0);
+    var s: f32 = f32_from(0.0);
+    var sp: f32 = f32_from(0.0);
+    if (_shar_jr_struct(v, _SHAR_GAIT_CYCLE_VISUALIZATION_FIELDS, 5, &slots) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_str(load64(&slots), &np, &nn) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, load64(&slots + 8), &d) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, load64(&slots + 16), &s) == 0) { return SHAR_ERR_DESERIALIZE; }
+    if (_shar_jr_num(doc, load64(&slots + 24), &sp) == 0) { return SHAR_ERR_DESERIALIZE; }
+    var list = load64(&slots + 32);
+    var n = _shar_jr_len(list);
+    if (n < 0) { return SHAR_ERR_DESERIALIZE; }
+    var c: SharGaitCycleVisualization;
+    var t, te = shar_gait_cycle_visualization_new(&c, load64(&np), load64(&nn), d, s, sp);
+    if (t == Err) { return te; }
+    var e = _shar_arr_reserve(_shar_gait_cycle_visualization_limb_tracks_at(&c), n);
+    var rec: SharLimbTrack;
+    var i = 0;
+    while (e == SHAR_ERR_NONE && i < n) {
+        if (_shar_limb_track_read(doc, bayan_json_v_arr_get(list, i), &rec) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var tp, xp = shar_gait_cycle_visualization_push_track(&c, &rec);
+            if (tp == Err) { e = xp; }
+        }
+        i = i + 1;
+    }
+    if (e != SHAR_ERR_NONE) {
+        shar_gait_cycle_visualization_drop(&c);
+        return e;
+    }
+    memcpy(out, &c, sizeof(SharGaitCycleVisualization));
+    return SHAR_ERR_NONE;
+}
+
+# Reads a GaitCycleVisualization document, the n bytes at text, into out as a new visualization that owns its name and
+# tracks (dropped with shar_gait_cycle_visualization_drop): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde
+# refuses (any track it refuses among them), Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had;
+# out is then untouched and nothing is kept. Rust: `serde_json::from_slice::<GaitCycleVisualization>(text)`.
+fn shar_gait_cycle_visualization_from_json(text, n, out: *SharGaitCycleVisualization): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharGaitCycleVisualization;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) { e = _shar_gait_cycle_visualization_read(&doc, _shar_json_root(&doc), &c); }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &c, sizeof(SharGaitCycleVisualization));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the visualization at depth: `GaitCycleVisualization { gait_type: "Walk", duration: 1.0,
+# stride_length: 1.4, speed: 1.4, limb_tracks: [LimbTrack { … }] }`; alternate, each field, each track and each of
+# its fields on their own lines. Returns its length. Rust: `format!("{:?}", viz)`.
+fn shar_gait_cycle_visualization_debug(sb, v: *SharGaitCycleVisualization, alt, depth): i64 {
+    var arr: *SharArray = _shar_gait_cycle_visualization_limb_tracks_at(v);
+    var w = _shar_dbg_text(sb, "GaitCycleVisualization");
+    w = w + _shar_dbg_field(sb, alt, depth, "gait_type", 1);
+    w = w + _shar_debug_str(sb, v.gait_type, v.gait_type_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "duration", 0);
+    var d: f32 = v.duration;
+    w = w + _shar_dbg_num(sb, d);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "stride_length", 0);
+    var s: f32 = v.stride_length;
+    w = w + _shar_dbg_num(sb, s);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "speed", 0);
+    var sp: f32 = v.speed;
+    w = w + _shar_dbg_num(sb, sp);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "limb_tracks", 0);
+    w = w + _shar_sb_byte(sb, 91);
+    var i = 0;
+    while (i < arr.len) {
+        var first = 0;
+        if (i == 0) { first = 1; }
+        w = w + _shar_dbg_item(sb, alt, depth + 1, first);
+        w = w + shar_limb_track_debug(sb, _shar_limb_track_at(arr.data, i), alt, depth + 2);
+        w = w + _shar_dbg_next(sb, alt);
+        i = i + 1;
+    }
+    w = w + _shar_dbg_list_end(sb, alt, depth + 1, arr.len);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 5);
+}
+
+# ── text: BodyPlanVisualization ──
+
+# Appends the visualization as serde_json writes a BodyPlanVisualization: `{"plan_type":"Hexapod","limb_count":6,
+# "can_fly":false,"can_swim":false,"joint_count":30}`. Returns its length. Rust: `serde_json::to_string(&viz)`.
+fn shar_body_plan_visualization_to_json(sb, v: *SharBodyPlanVisualization): i64 {
+    var w = _shar_sb_byte(sb, 123);
+    w = w + _shar_jw_key(sb, "plan_type", 1);
+    w = w + _shar_jw_str(sb, v.plan_type, v.plan_type_len);
+    w = w + _shar_jw_key(sb, "limb_count", 0);
+    w = w + _shar_jw_u64(sb, v.limb_count);
+    w = w + _shar_jw_key(sb, "can_fly", 0);
+    w = w + _shar_jw_bool(sb, v.can_fly);
+    w = w + _shar_jw_key(sb, "can_swim", 0);
+    w = w + _shar_jw_bool(sb, v.can_swim);
+    w = w + _shar_jw_key(sb, "joint_count", 0);
+    w = w + _shar_jw_u64(sb, v.joint_count);
+    return w + _shar_sb_byte(sb, 125);
+}
+
+# Reads a BodyPlanVisualization document, the n bytes at text, into out as a new visualization that owns its name
+# (dropped with shar_body_plan_visualization_drop): Ok(0); Err(SHAR_ERR_DESERIALIZE) for a document serde refuses (a
+# limb count outside u8, a joint count outside u16, a flag that is not `true` or `false` among them),
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the tree or the storage can't be had; out is then untouched. Rust:
+# `serde_json::from_slice::<BodyPlanVisualization>(text)`.
+fn shar_body_plan_visualization_from_json(text, n, out: *SharBodyPlanVisualization): Result {
+    var doc[_SHAR_JSON_DOC];
+    var c: SharBodyPlanVisualization;
+    var e = _shar_json_open(&doc, text, n);
+    if (e == SHAR_ERR_NONE) {
+        var slots[40];
+        var np[8];
+        var nn[8];
+        var limbs = 0;
+        var fly = 0;
+        var swim = 0;
+        var joints = 0;
+        var root = _shar_json_root(&doc);
+        if (_shar_jr_struct(root, _SHAR_BODY_PLAN_VISUALIZATION_FIELDS, 5, &slots) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } elif (_shar_jr_str(load64(&slots), &np, &nn) == 0 || _shar_jr_uint(load64(&slots + 8), 255, &limbs) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } elif (_shar_jr_bool(load64(&slots + 16), &fly) == 0 || _shar_jr_bool(load64(&slots + 24), &swim) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } elif (_shar_jr_uint(load64(&slots + 32), 65535, &joints) == 0) {
+            e = SHAR_ERR_DESERIALIZE;
+        } else {
+            var t, te = shar_body_plan_visualization_new(&c, load64(&np), load64(&nn), limbs, fly, swim, joints);
+            if (t == Err) { e = te; }
+        }
+    }
+    _shar_json_close(&doc);
+    if (e != SHAR_ERR_NONE) { return Err(e); }
+    memcpy(out, &c, sizeof(SharBodyPlanVisualization));
+    return Ok(0);
+}
+
+# Appends the derived Debug of the visualization at depth: `BodyPlanVisualization { plan_type: "Bipedal", limb_count: 2,
+# can_fly: false, can_swim: false, joint_count: 20 }`; alternate, each field on its own line. Returns its length.
+# Rust: `format!("{:?}", viz)`.
+fn shar_body_plan_visualization_debug(sb, v: *SharBodyPlanVisualization, alt, depth): i64 {
+    var w = _shar_dbg_text(sb, "BodyPlanVisualization");
+    w = w + _shar_dbg_field(sb, alt, depth, "plan_type", 1);
+    w = w + _shar_debug_str(sb, v.plan_type, v.plan_type_len);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "limb_count", 0);
+    w = w + _shar_dbg_u64(sb, v.limb_count);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "can_fly", 0);
+    w = w + _shar_dbg_bool(sb, v.can_fly);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "can_swim", 0);
+    w = w + _shar_dbg_bool(sb, v.can_swim);
+    w = w + _shar_dbg_next(sb, alt);
+    w = w + _shar_dbg_field(sb, alt, depth, "joint_count", 0);
+    w = w + _shar_dbg_u64(sb, v.joint_count);
+    w = w + _shar_dbg_next(sb, alt);
+    return w + _shar_dbg_struct_end(sb, alt, depth, 5);
 }

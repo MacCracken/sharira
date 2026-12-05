@@ -5,8 +5,9 @@
 # insertions, deletions, truncations, case flips). M1a part 2: SHARIRA_LOG, which comes from the environment, and the
 # text writers that read a caller's bytes (Rust's Display and `{:?}` of a String, ShariraError's Display and Debug).
 # M1a part 3b: the JSON readers (src/json.cyr's pre-pass, document and readers), each input opened as a document and
-# read as every kind. M1a part 4: the float Debug writers. Skeleton building from arbitrary bone tables and the soorat
-# builders join with their modules.
+# read as every kind. M1a part 4: the float Debug writers. M6 part 2b: soorat's eight readers, each input read as
+# every soorat structure (so the harness takes [lib]'s whole list). Skeleton building from arbitrary bone tables joins
+# with M7.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -19,6 +20,38 @@ include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/owned.cyr"
+include "src/vecmath.cyr"
+include "src/skeleton_shared.cyr"
+include "src/skeleton.cyr"
+include "src/joint_shared.cyr"
+include "src/joint_data.cyr"
+include "src/joint.cyr"
+include "src/pose_shared.cyr"
+include "src/pose.cyr"
+include "src/preset.cyr"
+include "src/allometry_data.cyr"
+include "src/allometry.cyr"
+include "src/morphology_shared.cyr"
+include "src/morphology_data.cyr"
+include "src/morphology.cyr"
+include "src/kinematics.cyr"
+include "src/muscle_shared.cyr"
+include "src/muscle_data.cyr"
+include "src/muscle.cyr"
+include "src/fatigue_data.cyr"
+include "src/fatigue.cyr"
+include "src/body.cyr"
+include "src/ik.cyr"
+include "src/gait_shared.cyr"
+include "src/gait_data.cyr"
+include "src/gait.cyr"
+include "src/biomechanics.cyr"
+include "src/bridge.cyr"
+include "src/soorat_shared.cyr"
+include "src/soorat.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout_data.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
@@ -244,12 +277,211 @@ fn fuzz_debug(data, len) {
     return 0;
 }
 
+# soorat's readers (M6 part 2b): the 80-byte name buffer a record's reader may fill (64 bytes of room, then 16 that
+# must stay 0xAA) and the two 8 KiB builders a value read is written back into.
+var _fz_so_names = 0;
+var _fz_so_hdr[24];
+var _fz_so_out = 0;
+var _fz_so_hdr2[24];
+var _fz_so_out2 = 0;
+var _fz_so_read = 0;
+
+# 1 when a reader's Err is one its contract allows (with_buf: a record's, which may also find its name too long).
+fn fz_so_err_ok(e, with_buf): i64 {
+    if (e == SHAR_ERR_DESERIALIZE) { return 1; }
+    if (with_buf == 1 && e == SHAR_ERR_BUFFER_TOO_SMALL) { return 1; }
+    return 0;
+}
+
+# Counts a fault unless the name buffer's last 16 bytes are still 0xAA.
+fn fz_so_guard() {
+    var k = 64;
+    while (k < 80) {
+        if (load8(_fz_so_names + k) != 170) { _fz_bad = _fz_bad + 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# A value read was written as the n bytes at _fz_so_out: m is the length the same type's reader-then-writer gave on
+# them (or -1 when the text did not read back: a float that wrote `null`). Counts a fault unless n is in range and the
+# rewrite, when there is one, is the same text.
+fn fz_so_fixed(n, m) {
+    if (n <= 0 || n > 8192) { _fz_bad = _fz_bad + 1; }
+    if (m >= 0 && (m != n || memeq(_fz_so_out, _fz_so_out2, n) == 0)) { _fz_bad = _fz_bad + 1; }
+    return 0;
+}
+
+# Counts a fault unless the Debug forms of a value read fit and are not empty.
+fn fz_so_dbg(a, b) {
+    if (a <= 0 || a > 8192 || b <= 0 || b > 8192) { _fz_bad = _fz_bad + 1; }
+    return 0;
+}
+
+# soorat's eight readers on one input: each reads it or refuses it as its contract says, never writes a record's name
+# past the room it was given, and a value it reads writes JSON and Debug that fit, and JSON that reads back to the
+# same text (writing is a fixed point after one read).
+fn fuzz_soorat(data, len) {
+    memset(_fz_so_names, 170, 80);
+    var seg: SharBoneSegment;
+    var t0, e0 = shar_bone_segment_from_json(data, len, &seg, _fz_so_names, 64);
+    fz_so_guard();
+    if (t0 == Err) {
+        if (fz_so_err_ok(e0, 1) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        var n0 = shar_bone_segment_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &seg);
+        var s2: SharBoneSegment;
+        var b2 = alloc(n0 + 1);
+        var m0 = 0 - 1;
+        var t0b, e0b = shar_bone_segment_from_json(_fz_so_out, n0, &s2, b2, n0);
+        if (t0b != Err) { m0 = shar_bone_segment_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &s2); }
+        fz_so_fixed(n0, m0);
+        fz_so_dbg(shar_bone_segment_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &seg, 0, 0),
+            shar_bone_segment_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &seg, 1, 0));
+    }
+    memset(_fz_so_names, 170, 80);
+    var jv: SharJointViz;
+    var t1, e1 = shar_joint_viz_from_json(data, len, &jv, _fz_so_names, 64);
+    fz_so_guard();
+    if (t1 == Err) {
+        if (fz_so_err_ok(e1, 1) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        if (jv.dof < 0 || jv.dof > 255) { _fz_bad = _fz_bad + 1; }
+        var n1 = shar_joint_viz_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &jv);
+        var j2: SharJointViz;
+        var b3 = alloc(n1 + 1);
+        var m1 = 0 - 1;
+        var t1b, e1b = shar_joint_viz_from_json(_fz_so_out, n1, &j2, b3, n1);
+        if (t1b != Err) { m1 = shar_joint_viz_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &j2); }
+        fz_so_fixed(n1, m1);
+        fz_so_dbg(shar_joint_viz_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &jv, 0, 0),
+            shar_joint_viz_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &jv, 1, 0));
+    }
+    memset(_fz_so_names, 170, 80);
+    var mv: SharMuscleViz;
+    var t3, e3 = shar_muscle_viz_from_json(data, len, &mv, _fz_so_names, 64);
+    fz_so_guard();
+    if (t3 == Err) {
+        if (fz_so_err_ok(e3, 1) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        var n3 = shar_muscle_viz_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &mv);
+        var m2: SharMuscleViz;
+        var b4 = alloc(n3 + 1);
+        var mm = 0 - 1;
+        var t3b, e3b = shar_muscle_viz_from_json(_fz_so_out, n3, &m2, b4, n3);
+        if (t3b != Err) { mm = shar_muscle_viz_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &m2); }
+        fz_so_fixed(n3, mm);
+        fz_so_dbg(shar_muscle_viz_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &mv, 0, 0),
+            shar_muscle_viz_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &mv, 1, 0));
+    }
+    var tr: SharLimbTrack;
+    var t5, e5 = shar_limb_track_from_json(data, len, &tr);
+    if (t5 == Err) {
+        if (fz_so_err_ok(e5, 0) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        var n5 = shar_limb_track_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &tr);
+        var tr2: SharLimbTrack;
+        var m5 = 0 - 1;
+        var t5b, e5b = shar_limb_track_from_json(_fz_so_out, n5, &tr2);
+        if (t5b != Err) { m5 = shar_limb_track_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &tr2); }
+        fz_so_fixed(n5, m5);
+    }
+    fuzz_soorat_owners(data, len);
+    return 0;
+}
+
+# The four owners' readers on one input, as fuzz_soorat's records: what reads writes back to a fixed point, Debug
+# fits, and every value read is dropped.
+fn fuzz_soorat_owners(data, len) {
+    var v: SharSkeletonVisualization;
+    var t2, e2 = shar_skeleton_visualization_from_json(data, len, &v);
+    if (t2 == Err) {
+        if (fz_so_err_ok(e2, 0) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        var n2 = shar_skeleton_visualization_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &v);
+        var v2: SharSkeletonVisualization;
+        var m2 = 0 - 1;
+        var t2b, e2b = shar_skeleton_visualization_from_json(_fz_so_out, n2, &v2);
+        if (t2b != Err) {
+            m2 = shar_skeleton_visualization_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &v2);
+            shar_skeleton_visualization_drop(&v2);
+        }
+        fz_so_fixed(n2, m2);
+        fz_so_dbg(shar_skeleton_visualization_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &v, 0, 0),
+            shar_skeleton_visualization_debug(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &v, 1, 0));
+        shar_skeleton_visualization_drop(&v);
+    }
+    var o: SharMuscleOverlay;
+    var t4, e4 = shar_muscle_overlay_from_json(data, len, &o);
+    if (t4 == Err) {
+        if (fz_so_err_ok(e4, 0) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        var n4 = shar_muscle_overlay_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &o);
+        var o2: SharMuscleOverlay;
+        var m4 = 0 - 1;
+        var t4b, e4b = shar_muscle_overlay_from_json(_fz_so_out, n4, &o2);
+        if (t4b != Err) {
+            m4 = shar_muscle_overlay_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &o2);
+            shar_muscle_overlay_drop(&o2);
+        }
+        fz_so_fixed(n4, m4);
+        shar_muscle_overlay_drop(&o);
+    }
+    var gv: SharGaitCycleVisualization;
+    var t6, e6 = shar_gait_cycle_visualization_from_json(data, len, &gv);
+    if (t6 == Err) {
+        if (fz_so_err_ok(e6, 0) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        var n6 = shar_gait_cycle_visualization_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &gv);
+        var g2: SharGaitCycleVisualization;
+        var m6 = 0 - 1;
+        var t6b, e6b = shar_gait_cycle_visualization_from_json(_fz_so_out, n6, &g2);
+        if (t6b != Err) {
+            m6 = shar_gait_cycle_visualization_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &g2);
+            shar_gait_cycle_visualization_drop(&g2);
+        }
+        fz_so_fixed(n6, m6);
+        shar_gait_cycle_visualization_drop(&gv);
+    }
+    var bp: SharBodyPlanVisualization;
+    var t7, e7 = shar_body_plan_visualization_from_json(data, len, &bp);
+    if (t7 == Err) {
+        if (fz_so_err_ok(e7, 0) == 0) { _fz_bad = _fz_bad + 1; }
+    } else {
+        _fz_so_read = _fz_so_read + 1;
+        if (bp.limb_count > 255 || bp.joint_count > 65535 || bp.can_fly > 1 || bp.can_swim > 1) {
+            _fz_bad = _fz_bad + 1;
+        }
+        var n7 = shar_body_plan_visualization_to_json(shar_sb_on(&_fz_so_hdr, _fz_so_out, 8192), &bp);
+        var b2: SharBodyPlanVisualization;
+        var m7 = 0 - 1;
+        var t7b, e7b = shar_body_plan_visualization_from_json(_fz_so_out, n7, &b2);
+        if (t7b != Err) {
+            m7 = shar_body_plan_visualization_to_json(shar_sb_on(&_fz_so_hdr2, _fz_so_out2, 8192), &b2);
+            shar_body_plan_visualization_drop(&b2);
+        }
+        fz_so_fixed(n7, m7);
+        shar_body_plan_visualization_drop(&bp);
+    }
+    return 0;
+}
+
 # Runs 50,000 inputs; 0 when every reader and writer kept its contract.
 fn main() {
     alloc_init();
     var cap = 4096;
     var buf = alloc(cap + 1);
-    var seeds = alloc(8 * 32);
+    var seeds = alloc(8 * 40);
+    _fz_so_names = alloc(80);
+    _fz_so_out = alloc(8192);
+    _fz_so_out2 = alloc(8192);
     _fz_json_out = alloc(8192);
     store64(seeds, "debug");
     store64(seeds + 8, "sharira=trace");
@@ -283,6 +515,14 @@ fn main() {
     store64(seeds + 232, "\"a\\u0000\\ud83d\\ude00 \\\"q\\\" \xc3\xa9\"");
     store64(seeds + 240, "[1.7976931348623157e308,5e-324,-0.0,0.016666668]");
     store64(seeds + 248, "true");
+    store64(seeds + 256, "{\"start\":[0.0,0.9,0.0],\"end\":[0.1,0.45,0.0],\"name\":\"femur\",\"mass\":4.0}");
+    store64(seeds + 264, "{\"position\":[0.1,0.45,0.0],\"joint_type\":\"Hinge\",\"dof\":1}");
+    store64(seeds + 272, "{\"bones\":[[[0,1,0],[0,0.8,0],\"pelvis\",10.0]],\"joints\":[]}");
+    store64(seeds + 280, "[[0,1,0],[0,0.5,0],0.7,\"Flexor\",500]");
+    store64(seeds + 288, "{\"muscles\":[[[0,0,0],[1,2,3],1,\"\",1e39]]}");
+    store64(seeds + 296, "{\"limb_index\":18446744073709551615,\"phase_offset\":-0.0,\"duty_factor\":0.6}");
+    store64(seeds + 304, "{\"gait_type\":\"Walk\",\"duration\":1,\"stride_length\":2,\"speed\":1,\"limb_tracks\":[]}");
+    store64(seeds + 312, "[\"Hexapod\",6,false,false,18]");
     var i = 0;
     while (i < 50000) {
         var n = 0;
@@ -294,12 +534,13 @@ fn main() {
                 k = k + 1;
             }
         } else {
-            n = fz_mutate(buf, cap, load64(seeds + 8 * fz_below(32)));
+            n = fz_mutate(buf, cap, load64(seeds + 8 * fz_below(40)));
         }
         fuzz_main(buf, n);
         fuzz_text(buf, n);
         fuzz_json(buf, n);
         fuzz_debug(buf, n);
+        fuzz_soorat(buf, n);
         i = i + 1;
     }
     if (_fz_bad != 0) {
@@ -313,6 +554,8 @@ fn main() {
     fmt_int(_fz_cut);
     print(", JSON numbers read and written back: ", 38);
     fmt_int(_fz_json_num);
+    print(", soorat structures read: ", 26);
+    fmt_int(_fz_so_read);
     println(")");
     return 0;
 }

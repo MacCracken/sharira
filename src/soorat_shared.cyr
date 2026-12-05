@@ -1,0 +1,12 @@
+# soorat_shared.cyr — what both precision tiers of src/soorat.cyr share (M6 part 2b): the field names of soorat.rs's
+# eight structs, in declaration order, which their JSON readers match and their writers and Debug follow. Shared by
+# both tiers (scripts/gen_f64.py never transforms it); gen.py's soorat rows read the same names from soorat.rs.
+
+var _SHAR_BONE_SEGMENT_FIELDS = "start\0end\0name\0mass\0";
+var _SHAR_JOINT_VIZ_FIELDS = "position\0joint_type\0dof\0";
+var _SHAR_SKELETON_VISUALIZATION_FIELDS = "bones\0joints\0";
+var _SHAR_MUSCLE_VIZ_FIELDS = "origin\0insertion\0activation\0group\0max_force\0";
+var _SHAR_MUSCLE_OVERLAY_FIELDS = "muscles\0";
+var _SHAR_LIMB_TRACK_FIELDS = "limb_index\0phase_offset\0duty_factor\0";
+var _SHAR_GAIT_CYCLE_VISUALIZATION_FIELDS = "gait_type\0duration\0stride_length\0speed\0limb_tracks\0";
+var _SHAR_BODY_PLAN_VISUALIZATION_FIELDS = "plan_type\0limb_count\0can_fly\0can_swim\0joint_count\0";

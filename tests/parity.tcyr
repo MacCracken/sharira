@@ -94,6 +94,7 @@ include "src/gait_data.cyr"
 include "src/gait.cyr"
 include "src/biomechanics.cyr"
 include "src/bridge.cyr"
+include "src/soorat_shared.cyr"
 include "src/soorat.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout_data.cyr"
@@ -644,6 +645,13 @@ fn _par_json(fp, fl): i64 {
         if (ak % 100 == 2) { return ra; }
         return _par_text(sb, ra);
     }
+    var sok = _par_sotext_kind(fp, fl);
+    if (sok > 0 && sok % 100 < 20) {
+        var rso = 0;
+        if (sok > 100) { rso = _par_sotext64(sb, sok - 100, 0); } else { rso = _par_sotext32(sb, sok, 0); }
+        if ((sok % 100) % 2 == 0) { return rso; }
+        return _par_text(sb, rso);
+    }
     return _par_json_read(fp, fl);
 }
 
@@ -730,6 +738,9 @@ fn _par_dbg_shape(fp, fl, sb, alt): i64 {
     var ak = _par_altext_kind(fp, fl);
     if (ak > 100) { return _par_altext64(sb, ak - 100, alt); }
     if (ak > 0) { return _par_altext32(sb, ak, alt); }
+    var sod = _par_sotext_kind(fp, fl);
+    if (sod > 100) { return _par_sotext64(sb, sod - 100, alt); }
+    if (sod > 0) { return _par_sotext32(sb, sod, alt); }
     if (_par_eq(fp, fl, "Debug<[f32; 3]>") == 1 || _par_eq(fp, fl, "Debug<Vec<f32>>") == 1) {
         return _shar_dbg_nums(sb, alt, 0, _par_dbg_floats(0, _par_in_n, 0), _par_in_n);
     }
@@ -6601,6 +6612,854 @@ fn _par_so64(fp, fl): i64 {
 fn _par_soorat(fp, fl): i64 {
     var r = _par_so32(fp, fl);
     if (r == 0) { r = _par_so64(fp, fl); }
+    return r;
+}
+
+# ── soorat text rows (M6 part 2b: soorat's JSON and Debug, both tiers) ─────────────────────────────────────────
+
+# The soorat text row fp names: 2t + 1 / 2t + 2 type t's writer / reader (t in SO_TYPES' order: BoneSegment,
+# JointViz, SkeletonVisualization, MuscleViz, MuscleOverlay, LimbTrack, GaitCycleVisualization,
+# BodyPlanVisualization), 21 + t its Debug, plus 100 for the f64 tier's; 0 for another row.
+fn _par_sotext_kind(fp, fl): i64 {
+    if (_par_eq(fp, fl, "json::BoneSegment::to_json") == 1) { return 1; }
+    if (_par_eq(fp, fl, "json::BoneSegment::from_json") == 1) { return 2; }
+    if (_par_eq(fp, fl, "Debug<BoneSegment>") == 1) { return 21; }
+    if (_par_eq(fp, fl, "json::JointViz::to_json") == 1) { return 3; }
+    if (_par_eq(fp, fl, "json::JointViz::from_json") == 1) { return 4; }
+    if (_par_eq(fp, fl, "Debug<JointViz>") == 1) { return 22; }
+    if (_par_eq(fp, fl, "json::SkeletonVisualization::to_json") == 1) { return 5; }
+    if (_par_eq(fp, fl, "json::SkeletonVisualization::from_json") == 1) { return 6; }
+    if (_par_eq(fp, fl, "Debug<SkeletonVisualization>") == 1) { return 23; }
+    if (_par_eq(fp, fl, "json::MuscleViz::to_json") == 1) { return 7; }
+    if (_par_eq(fp, fl, "json::MuscleViz::from_json") == 1) { return 8; }
+    if (_par_eq(fp, fl, "Debug<MuscleViz>") == 1) { return 24; }
+    if (_par_eq(fp, fl, "json::MuscleOverlay::to_json") == 1) { return 9; }
+    if (_par_eq(fp, fl, "json::MuscleOverlay::from_json") == 1) { return 10; }
+    if (_par_eq(fp, fl, "Debug<MuscleOverlay>") == 1) { return 25; }
+    if (_par_eq(fp, fl, "json::LimbTrack::to_json") == 1) { return 11; }
+    if (_par_eq(fp, fl, "json::LimbTrack::from_json") == 1) { return 12; }
+    if (_par_eq(fp, fl, "Debug<LimbTrack>") == 1) { return 26; }
+    if (_par_eq(fp, fl, "json::GaitCycleVisualization::to_json") == 1) { return 13; }
+    if (_par_eq(fp, fl, "json::GaitCycleVisualization::from_json") == 1) { return 14; }
+    if (_par_eq(fp, fl, "Debug<GaitCycleVisualization>") == 1) { return 27; }
+    if (_par_eq(fp, fl, "json::BodyPlanVisualization::to_json") == 1) { return 15; }
+    if (_par_eq(fp, fl, "json::BodyPlanVisualization::from_json") == 1) { return 16; }
+    if (_par_eq(fp, fl, "Debug<BodyPlanVisualization>") == 1) { return 28; }
+    if (_par_eq(fp, fl, "json::BoneSegment64::to_json") == 1) { return 101; }
+    if (_par_eq(fp, fl, "json::BoneSegment64::from_json") == 1) { return 102; }
+    if (_par_eq(fp, fl, "Debug<BoneSegment64>") == 1) { return 121; }
+    if (_par_eq(fp, fl, "json::JointViz64::to_json") == 1) { return 103; }
+    if (_par_eq(fp, fl, "json::JointViz64::from_json") == 1) { return 104; }
+    if (_par_eq(fp, fl, "Debug<JointViz64>") == 1) { return 122; }
+    if (_par_eq(fp, fl, "json::SkeletonVisualization64::to_json") == 1) { return 105; }
+    if (_par_eq(fp, fl, "json::SkeletonVisualization64::from_json") == 1) { return 106; }
+    if (_par_eq(fp, fl, "Debug<SkeletonVisualization64>") == 1) { return 123; }
+    if (_par_eq(fp, fl, "json::MuscleViz64::to_json") == 1) { return 107; }
+    if (_par_eq(fp, fl, "json::MuscleViz64::from_json") == 1) { return 108; }
+    if (_par_eq(fp, fl, "Debug<MuscleViz64>") == 1) { return 124; }
+    if (_par_eq(fp, fl, "json::MuscleOverlay64::to_json") == 1) { return 109; }
+    if (_par_eq(fp, fl, "json::MuscleOverlay64::from_json") == 1) { return 110; }
+    if (_par_eq(fp, fl, "Debug<MuscleOverlay64>") == 1) { return 125; }
+    if (_par_eq(fp, fl, "json::LimbTrack64::to_json") == 1) { return 111; }
+    if (_par_eq(fp, fl, "json::LimbTrack64::from_json") == 1) { return 112; }
+    if (_par_eq(fp, fl, "Debug<LimbTrack64>") == 1) { return 126; }
+    if (_par_eq(fp, fl, "json::GaitCycleVisualization64::to_json") == 1) { return 113; }
+    if (_par_eq(fp, fl, "json::GaitCycleVisualization64::from_json") == 1) { return 114; }
+    if (_par_eq(fp, fl, "Debug<GaitCycleVisualization64>") == 1) { return 127; }
+    if (_par_eq(fp, fl, "json::BodyPlanVisualization64::to_json") == 1) { return 115; }
+    if (_par_eq(fp, fl, "json::BodyPlanVisualization64::from_json") == 1) { return 116; }
+    if (_par_eq(fp, fl, "Debug<BodyPlanVisualization64>") == 1) { return 128; }
+    return 0;
+}
+
+# The buffer a record's reader decodes its name into (on the heap, set up once).
+var _par_so_namebuf = 0;
+
+# The 4 KiB name buffer, allocated on first use.
+fn _par_so_names(): i64 {
+    if (_par_so_namebuf == 0) { _par_so_namebuf = alloc(4096); }
+    return _par_so_namebuf;
+}
+
+# Reads a BoneSegment's 8 inputs at k into s (its name a fresh copy): the index after them, or -1.
+fn _par_so32_seg_at(s: *SharBoneSegment, k): i64 {
+    var st: SharVec3;
+    var en: SharVec3;
+    _par_vin(&st, k, 3);
+    _par_vin(&en, k + 3, 3);
+    _shar_bone_segment_put(s, &st, &en);
+    var lw[8];
+    var np = _par_in_bytes(k + 6, &lw);
+    if (np == 0) { return 0 - 1; }
+    s.name = np;
+    s.name_len = load64(&lw);
+    var m: f32 = _par_in(k + 7);
+    s.mass = m;
+    return k + 8;
+}
+
+# Reads a JointViz's 5 inputs at k into j: the index after them, or -1.
+fn _par_so32_jv_at(j: *SharJointViz, k): i64 {
+    var p: SharVec3;
+    _par_vin(&p, k, 3);
+    _shar_joint_viz_put(j, &p);
+    var lw[8];
+    var np = _par_in_bytes(k + 3, &lw);
+    if (np == 0) { return 0 - 1; }
+    j.joint_type = np;
+    j.joint_type_len = load64(&lw);
+    j.dof = _par_in(k + 4);
+    return k + 5;
+}
+
+# Reads a MuscleViz's 9 inputs at k into mv: the index after them, or -1.
+fn _par_so32_mv_at(mv: *SharMuscleViz, k): i64 {
+    var o: SharVec3;
+    var p: SharVec3;
+    _par_vin(&o, k, 3);
+    _par_vin(&p, k + 3, 3);
+    var ox: f32 = o.x;
+    var oy: f32 = o.y;
+    var oz: f32 = o.z;
+    var px: f32 = p.x;
+    var py: f32 = p.y;
+    var pz: f32 = p.z;
+    var a: f32 = _par_in(k + 6);
+    var f: f32 = _par_in(k + 8);
+    mv.origin_x = ox;
+    mv.origin_y = oy;
+    mv.origin_z = oz;
+    mv.insertion_x = px;
+    mv.insertion_y = py;
+    mv.insertion_z = pz;
+    mv.activation = a;
+    mv.max_force = f;
+    var lw[8];
+    var np = _par_in_bytes(k + 7, &lw);
+    if (np == 0) { return 0 - 1; }
+    mv.group = np;
+    mv.group_len = load64(&lw);
+    return k + 9;
+}
+
+# Reads a LimbTrack's 3 inputs at k into t: the index after them.
+fn _par_so32_lt_at(t: *SharLimbTrack, k): i64 {
+    t.limb_index = _par_in(k);
+    var o: f32 = _par_in(k + 1);
+    var d: f32 = _par_in(k + 2);
+    t.phase_offset = o;
+    t.duty_factor = d;
+    return k + 3;
+}
+
+# Appends a segment's fields to the got list, in the inputs' order.
+fn _par_so32_seg_out(s: *SharBoneSegment) {
+    _par_so_g(s.start_x);
+    _par_so_g(s.start_y);
+    _par_so_g(s.start_z);
+    _par_so_g(s.end_x);
+    _par_so_g(s.end_y);
+    _par_so_g(s.end_z);
+    _par_got_text(s.name, s.name_len);
+    _par_so_g(s.mass);
+    return 0;
+}
+
+# Appends a joint marker's fields.
+fn _par_so32_jv_out(j: *SharJointViz) {
+    _par_so_g(j.position_x);
+    _par_so_g(j.position_y);
+    _par_so_g(j.position_z);
+    _par_got_text(j.joint_type, j.joint_type_len);
+    _par_got_i(j.dof);
+    return 0;
+}
+
+# Appends a muscle marker's fields.
+fn _par_so32_mv_out(mv: *SharMuscleViz) {
+    _par_so_g(mv.origin_x);
+    _par_so_g(mv.origin_y);
+    _par_so_g(mv.origin_z);
+    _par_so_g(mv.insertion_x);
+    _par_so_g(mv.insertion_y);
+    _par_so_g(mv.insertion_z);
+    _par_so_g(mv.activation);
+    _par_got_text(mv.group, mv.group_len);
+    _par_so_g(mv.max_force);
+    return 0;
+}
+
+# Appends a track's fields.
+fn _par_so32_lt_out(t: *SharLimbTrack) {
+    _par_got_i(t.limb_index);
+    _par_so_g(t.phase_offset);
+    _par_so_g(t.duty_factor);
+    return 0;
+}
+
+# Reads a skeleton visualization's inputs at k into v, a new one: the index after them, or -1.
+fn _par_so32_skv_at(v: *SharSkeletonVisualization, k): i64 {
+    shar_skeleton_visualization_new(v);
+    var seg: SharBoneSegment;
+    var jv: SharJointViz;
+    var nb = _par_in(k);
+    var at = k + 1;
+    var i = 0;
+    while (i < nb) {
+        at = _par_so32_seg_at(&seg, at);
+        if (at < 0) { return 0 - 1; }
+        var t, e = shar_skeleton_visualization_push_bone(v, &seg);
+        if (t == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    var nj = _par_in(at);
+    at = at + 1;
+    i = 0;
+    while (i < nj) {
+        at = _par_so32_jv_at(&jv, at);
+        if (at < 0) { return 0 - 1; }
+        var t2, e2 = shar_skeleton_visualization_push_joint(v, &jv);
+        if (t2 == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends a skeleton visualization: its segment count and segments, its marker count and markers.
+fn _par_so32_skv_out(v: *SharSkeletonVisualization) {
+    var nb = shar_skeleton_visualization_bone_count(v);
+    _par_got_seq(nb);
+    var i = 0;
+    while (i < nb) {
+        _par_so32_seg_out(shar_skeleton_visualization_bone_at(v, i));
+        i = i + 1;
+    }
+    var nj = shar_skeleton_visualization_joint_count(v);
+    _par_got_seq(nj);
+    i = 0;
+    while (i < nj) {
+        _par_so32_jv_out(shar_skeleton_visualization_joint_at(v, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Reads an overlay's inputs at k into o, a new one: the index after them, or -1.
+fn _par_so32_mo_at(o: *SharMuscleOverlay, k): i64 {
+    shar_muscle_overlay_new(o);
+    var mv: SharMuscleViz;
+    var n = _par_in(k);
+    var at = k + 1;
+    var i = 0;
+    while (i < n) {
+        at = _par_so32_mv_at(&mv, at);
+        if (at < 0) { return 0 - 1; }
+        var t, e = shar_muscle_overlay_push_muscle(o, &mv);
+        if (t == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends an overlay: its marker count and markers.
+fn _par_so32_mo_out(o: *SharMuscleOverlay) {
+    var n = shar_muscle_overlay_muscle_count(o);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_so32_mv_out(shar_muscle_overlay_muscle_at(o, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Reads a gait cycle visualization's inputs at k into v, a new one: the index after them, or -1.
+fn _par_so32_gcv_at(v: *SharGaitCycleVisualization, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var d: f32 = _par_in(k + 1);
+    var s: f32 = _par_in(k + 2);
+    var sp: f32 = _par_in(k + 3);
+    var t, e = shar_gait_cycle_visualization_new(v, np, load64(&lw), d, s, sp);
+    if (t == Err) { return 0 - 1; }
+    var tr: SharLimbTrack;
+    var n = _par_in(k + 4);
+    var at = k + 5;
+    var i = 0;
+    while (i < n) {
+        at = _par_so32_lt_at(&tr, at);
+        var t2, e2 = shar_gait_cycle_visualization_push_track(v, &tr);
+        if (t2 == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends a gait cycle visualization: its type, duration, stride length, speed, track count and tracks.
+fn _par_so32_gcv_out(v: *SharGaitCycleVisualization) {
+    _par_got_text(v.gait_type, v.gait_type_len);
+    _par_so_g(v.duration);
+    _par_so_g(v.stride_length);
+    _par_so_g(v.speed);
+    var n = shar_gait_cycle_visualization_track_count(v);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_so32_lt_out(shar_gait_cycle_visualization_track_at(v, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Reads a body plan visualization's 5 inputs at k into v, a new one: the index after them, or -1.
+fn _par_so32_bpv_at(v: *SharBodyPlanVisualization, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var t, e = shar_body_plan_visualization_new(v, np, load64(&lw), _par_in(k + 1), _par_in(k + 2), _par_in(k + 3),
+        _par_in(k + 4));
+    if (t == Err) { return 0 - 1; }
+    return k + 5;
+}
+
+# Appends a body plan visualization's fields.
+fn _par_so32_bpv_out(v: *SharBodyPlanVisualization) {
+    _par_got_text(v.plan_type, v.plan_type_len);
+    _par_got_i(v.limb_count);
+    _par_got_i(v.can_fly);
+    _par_got_i(v.can_swim);
+    _par_got_i(v.joint_count);
+    return 0;
+}
+
+# One f32-tier soorat text row: which as _par_sotext_kind's (without the 100). A writer or Debug row builds the value
+# from its inputs (all of them, or -1) and returns the text's length; a reader row appends the value read, or its Err,
+# and returns 1.
+fn _par_sotext32(sb, which, alt): i64 {
+    var t = (which - 1) / 2;
+    var dbg = 0;
+    if (which > 20) {
+        t = which - 21;
+        dbg = 1;
+    }
+    var reading = 0;
+    if (dbg == 0 && which % 2 == 0) { reading = 1; }
+    var dp = 0;
+    var n = 0;
+    if (reading == 1) {
+        var lw[8];
+        dp = _par_in_bytes(0, &lw);
+        if (dp == 0) { return 0 - 1; }
+        n = load64(&lw);
+    }
+    var r = 0 - 1;
+    if (t == 0) {
+        var seg: SharBoneSegment;
+        if (reading == 1) {
+            var t0, e0 = shar_bone_segment_from_json(dp, n, &seg, _par_so_names(), 4096);
+            if (t0 == Err) { _par_got_err(e0); } else { _par_so32_seg_out(&seg); }
+            return 1;
+        }
+        if (_par_so32_seg_at(&seg, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar_bone_segment_debug(sb, &seg, alt, 0); }
+        return shar_bone_segment_to_json(sb, &seg);
+    }
+    if (t == 1) {
+        var jv: SharJointViz;
+        if (reading == 1) {
+            var t1, e1 = shar_joint_viz_from_json(dp, n, &jv, _par_so_names(), 4096);
+            if (t1 == Err) { _par_got_err(e1); } else { _par_so32_jv_out(&jv); }
+            return 1;
+        }
+        if (_par_so32_jv_at(&jv, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar_joint_viz_debug(sb, &jv, alt, 0); }
+        return shar_joint_viz_to_json(sb, &jv);
+    }
+    if (t == 2) {
+        var v: SharSkeletonVisualization;
+        if (reading == 1) {
+            var t2, e2 = shar_skeleton_visualization_from_json(dp, n, &v);
+            if (t2 == Err) {
+                _par_got_err(e2);
+                return 1;
+            }
+            _par_so32_skv_out(&v);
+            shar_skeleton_visualization_drop(&v);
+            return 1;
+        }
+        if (_par_so32_skv_at(&v, 0) == _par_in_n) {
+            if (dbg == 1) { r = shar_skeleton_visualization_debug(sb, &v, alt, 0); }
+            if (dbg == 0) { r = shar_skeleton_visualization_to_json(sb, &v); }
+        }
+        shar_skeleton_visualization_drop(&v);
+        return r;
+    }
+    if (t == 3) {
+        var mv: SharMuscleViz;
+        if (reading == 1) {
+            var t3, e3 = shar_muscle_viz_from_json(dp, n, &mv, _par_so_names(), 4096);
+            if (t3 == Err) { _par_got_err(e3); } else { _par_so32_mv_out(&mv); }
+            return 1;
+        }
+        if (_par_so32_mv_at(&mv, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar_muscle_viz_debug(sb, &mv, alt, 0); }
+        return shar_muscle_viz_to_json(sb, &mv);
+    }
+    if (t == 4) {
+        var o: SharMuscleOverlay;
+        if (reading == 1) {
+            var t4, e4 = shar_muscle_overlay_from_json(dp, n, &o);
+            if (t4 == Err) {
+                _par_got_err(e4);
+                return 1;
+            }
+            _par_so32_mo_out(&o);
+            shar_muscle_overlay_drop(&o);
+            return 1;
+        }
+        if (_par_so32_mo_at(&o, 0) == _par_in_n) {
+            if (dbg == 1) { r = shar_muscle_overlay_debug(sb, &o, alt, 0); }
+            if (dbg == 0) { r = shar_muscle_overlay_to_json(sb, &o); }
+        }
+        shar_muscle_overlay_drop(&o);
+        return r;
+    }
+    if (t == 5) {
+        var tr: SharLimbTrack;
+        if (reading == 1) {
+            var t5, e5 = shar_limb_track_from_json(dp, n, &tr);
+            if (t5 == Err) { _par_got_err(e5); } else { _par_so32_lt_out(&tr); }
+            return 1;
+        }
+        if (_par_so32_lt_at(&tr, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar_limb_track_debug(sb, &tr, alt, 0); }
+        return shar_limb_track_to_json(sb, &tr);
+    }
+    if (t == 6) {
+        var gv: SharGaitCycleVisualization;
+        if (reading == 1) {
+            var t6, e6 = shar_gait_cycle_visualization_from_json(dp, n, &gv);
+            if (t6 == Err) {
+                _par_got_err(e6);
+                return 1;
+            }
+            _par_so32_gcv_out(&gv);
+            shar_gait_cycle_visualization_drop(&gv);
+            return 1;
+        }
+        if (_par_so32_gcv_at(&gv, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { r = shar_gait_cycle_visualization_debug(sb, &gv, alt, 0); }
+        if (dbg == 0) { r = shar_gait_cycle_visualization_to_json(sb, &gv); }
+        shar_gait_cycle_visualization_drop(&gv);
+        return r;
+    }
+    var bp: SharBodyPlanVisualization;
+    if (reading == 1) {
+        var t7, e7 = shar_body_plan_visualization_from_json(dp, n, &bp);
+        if (t7 == Err) {
+            _par_got_err(e7);
+            return 1;
+        }
+        _par_so32_bpv_out(&bp);
+        shar_body_plan_visualization_drop(&bp);
+        return 1;
+    }
+    if (_par_so32_bpv_at(&bp, 0) != _par_in_n) { return 0 - 1; }
+    if (dbg == 1) { r = shar_body_plan_visualization_debug(sb, &bp, alt, 0); }
+    if (dbg == 0) { r = shar_body_plan_visualization_to_json(sb, &bp); }
+    shar_body_plan_visualization_drop(&bp);
+    return r;
+}
+
+# Reads a BoneSegment's 8 inputs at k into s (its name a fresh copy): the index after them, or -1.
+fn _par_so64_seg_at(s: *Shar64BoneSegment, k): i64 {
+    var st: Shar64Vec3;
+    var en: Shar64Vec3;
+    _par_vin64(&st, k, 3);
+    _par_vin64(&en, k + 3, 3);
+    _shar64_bone_segment_put(s, &st, &en);
+    var lw[8];
+    var np = _par_in_bytes(k + 6, &lw);
+    if (np == 0) { return 0 - 1; }
+    s.name = np;
+    s.name_len = load64(&lw);
+    var m: f64 = _par_in(k + 7);
+    s.mass = m;
+    return k + 8;
+}
+
+# Reads a JointViz's 5 inputs at k into j: the index after them, or -1.
+fn _par_so64_jv_at(j: *Shar64JointViz, k): i64 {
+    var p: Shar64Vec3;
+    _par_vin64(&p, k, 3);
+    _shar64_joint_viz_put(j, &p);
+    var lw[8];
+    var np = _par_in_bytes(k + 3, &lw);
+    if (np == 0) { return 0 - 1; }
+    j.joint_type = np;
+    j.joint_type_len = load64(&lw);
+    j.dof = _par_in(k + 4);
+    return k + 5;
+}
+
+# Reads a MuscleViz's 9 inputs at k into mv: the index after them, or -1.
+fn _par_so64_mv_at(mv: *Shar64MuscleViz, k): i64 {
+    var o: Shar64Vec3;
+    var p: Shar64Vec3;
+    _par_vin64(&o, k, 3);
+    _par_vin64(&p, k + 3, 3);
+    var ox: f64 = o.x;
+    var oy: f64 = o.y;
+    var oz: f64 = o.z;
+    var px: f64 = p.x;
+    var py: f64 = p.y;
+    var pz: f64 = p.z;
+    var a: f64 = _par_in(k + 6);
+    var f: f64 = _par_in(k + 8);
+    mv.origin_x = ox;
+    mv.origin_y = oy;
+    mv.origin_z = oz;
+    mv.insertion_x = px;
+    mv.insertion_y = py;
+    mv.insertion_z = pz;
+    mv.activation = a;
+    mv.max_force = f;
+    var lw[8];
+    var np = _par_in_bytes(k + 7, &lw);
+    if (np == 0) { return 0 - 1; }
+    mv.group = np;
+    mv.group_len = load64(&lw);
+    return k + 9;
+}
+
+# Reads a LimbTrack's 3 inputs at k into t: the index after them.
+fn _par_so64_lt_at(t: *Shar64LimbTrack, k): i64 {
+    t.limb_index = _par_in(k);
+    var o: f64 = _par_in(k + 1);
+    var d: f64 = _par_in(k + 2);
+    t.phase_offset = o;
+    t.duty_factor = d;
+    return k + 3;
+}
+
+# Appends a segment's fields to the got list, in the inputs' order.
+fn _par_so64_seg_out(s: *Shar64BoneSegment) {
+    _par_got_f(s.start_x);
+    _par_got_f(s.start_y);
+    _par_got_f(s.start_z);
+    _par_got_f(s.end_x);
+    _par_got_f(s.end_y);
+    _par_got_f(s.end_z);
+    _par_got_text(s.name, s.name_len);
+    _par_got_f(s.mass);
+    return 0;
+}
+
+# Appends a joint marker's fields.
+fn _par_so64_jv_out(j: *Shar64JointViz) {
+    _par_got_f(j.position_x);
+    _par_got_f(j.position_y);
+    _par_got_f(j.position_z);
+    _par_got_text(j.joint_type, j.joint_type_len);
+    _par_got_i(j.dof);
+    return 0;
+}
+
+# Appends a muscle marker's fields.
+fn _par_so64_mv_out(mv: *Shar64MuscleViz) {
+    _par_got_f(mv.origin_x);
+    _par_got_f(mv.origin_y);
+    _par_got_f(mv.origin_z);
+    _par_got_f(mv.insertion_x);
+    _par_got_f(mv.insertion_y);
+    _par_got_f(mv.insertion_z);
+    _par_got_f(mv.activation);
+    _par_got_text(mv.group, mv.group_len);
+    _par_got_f(mv.max_force);
+    return 0;
+}
+
+# Appends a track's fields.
+fn _par_so64_lt_out(t: *Shar64LimbTrack) {
+    _par_got_i(t.limb_index);
+    _par_got_f(t.phase_offset);
+    _par_got_f(t.duty_factor);
+    return 0;
+}
+
+# Reads a skeleton visualization's inputs at k into v, a new one: the index after them, or -1.
+fn _par_so64_skv_at(v: *Shar64SkeletonVisualization, k): i64 {
+    shar64_skeleton_visualization_new(v);
+    var seg: Shar64BoneSegment;
+    var jv: Shar64JointViz;
+    var nb = _par_in(k);
+    var at = k + 1;
+    var i = 0;
+    while (i < nb) {
+        at = _par_so64_seg_at(&seg, at);
+        if (at < 0) { return 0 - 1; }
+        var t, e = shar64_skeleton_visualization_push_bone(v, &seg);
+        if (t == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    var nj = _par_in(at);
+    at = at + 1;
+    i = 0;
+    while (i < nj) {
+        at = _par_so64_jv_at(&jv, at);
+        if (at < 0) { return 0 - 1; }
+        var t2, e2 = shar64_skeleton_visualization_push_joint(v, &jv);
+        if (t2 == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends a skeleton visualization: its segment count and segments, its marker count and markers.
+fn _par_so64_skv_out(v: *Shar64SkeletonVisualization) {
+    var nb = shar64_skeleton_visualization_bone_count(v);
+    _par_got_seq(nb);
+    var i = 0;
+    while (i < nb) {
+        _par_so64_seg_out(shar64_skeleton_visualization_bone_at(v, i));
+        i = i + 1;
+    }
+    var nj = shar64_skeleton_visualization_joint_count(v);
+    _par_got_seq(nj);
+    i = 0;
+    while (i < nj) {
+        _par_so64_jv_out(shar64_skeleton_visualization_joint_at(v, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Reads an overlay's inputs at k into o, a new one: the index after them, or -1.
+fn _par_so64_mo_at(o: *Shar64MuscleOverlay, k): i64 {
+    shar64_muscle_overlay_new(o);
+    var mv: Shar64MuscleViz;
+    var n = _par_in(k);
+    var at = k + 1;
+    var i = 0;
+    while (i < n) {
+        at = _par_so64_mv_at(&mv, at);
+        if (at < 0) { return 0 - 1; }
+        var t, e = shar64_muscle_overlay_push_muscle(o, &mv);
+        if (t == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends an overlay: its marker count and markers.
+fn _par_so64_mo_out(o: *Shar64MuscleOverlay) {
+    var n = shar64_muscle_overlay_muscle_count(o);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_so64_mv_out(shar64_muscle_overlay_muscle_at(o, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Reads a gait cycle visualization's inputs at k into v, a new one: the index after them, or -1.
+fn _par_so64_gcv_at(v: *Shar64GaitCycleVisualization, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var d: f64 = _par_in(k + 1);
+    var s: f64 = _par_in(k + 2);
+    var sp: f64 = _par_in(k + 3);
+    var t, e = shar64_gait_cycle_visualization_new(v, np, load64(&lw), d, s, sp);
+    if (t == Err) { return 0 - 1; }
+    var tr: Shar64LimbTrack;
+    var n = _par_in(k + 4);
+    var at = k + 5;
+    var i = 0;
+    while (i < n) {
+        at = _par_so64_lt_at(&tr, at);
+        var t2, e2 = shar64_gait_cycle_visualization_push_track(v, &tr);
+        if (t2 == Err) { return 0 - 1; }
+        i = i + 1;
+    }
+    return at;
+}
+
+# Appends a gait cycle visualization: its type, duration, stride length, speed, track count and tracks.
+fn _par_so64_gcv_out(v: *Shar64GaitCycleVisualization) {
+    _par_got_text(v.gait_type, v.gait_type_len);
+    _par_got_f(v.duration);
+    _par_got_f(v.stride_length);
+    _par_got_f(v.speed);
+    var n = shar64_gait_cycle_visualization_track_count(v);
+    _par_got_seq(n);
+    var i = 0;
+    while (i < n) {
+        _par_so64_lt_out(shar64_gait_cycle_visualization_track_at(v, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Reads a body plan visualization's 5 inputs at k into v, a new one: the index after them, or -1.
+fn _par_so64_bpv_at(v: *Shar64BodyPlanVisualization, k): i64 {
+    var lw[8];
+    var np = _par_in_bytes(k, &lw);
+    if (np == 0) { return 0 - 1; }
+    var t, e = shar64_body_plan_visualization_new(v, np, load64(&lw), _par_in(k + 1), _par_in(k + 2), _par_in(k + 3),
+        _par_in(k + 4));
+    if (t == Err) { return 0 - 1; }
+    return k + 5;
+}
+
+# Appends a body plan visualization's fields.
+fn _par_so64_bpv_out(v: *Shar64BodyPlanVisualization) {
+    _par_got_text(v.plan_type, v.plan_type_len);
+    _par_got_i(v.limb_count);
+    _par_got_i(v.can_fly);
+    _par_got_i(v.can_swim);
+    _par_got_i(v.joint_count);
+    return 0;
+}
+
+# One f64-tier soorat text row: which as _par_sotext_kind's (without the 100). A writer or Debug row builds the value
+# from its inputs (all of them, or -1) and returns the text's length; a reader row appends the value read, or its Err,
+# and returns 1.
+fn _par_sotext64(sb, which, alt): i64 {
+    var t = (which - 1) / 2;
+    var dbg = 0;
+    if (which > 20) {
+        t = which - 21;
+        dbg = 1;
+    }
+    var reading = 0;
+    if (dbg == 0 && which % 2 == 0) { reading = 1; }
+    var dp = 0;
+    var n = 0;
+    if (reading == 1) {
+        var lw[8];
+        dp = _par_in_bytes(0, &lw);
+        if (dp == 0) { return 0 - 1; }
+        n = load64(&lw);
+    }
+    var r = 0 - 1;
+    if (t == 0) {
+        var seg: Shar64BoneSegment;
+        if (reading == 1) {
+            var t0, e0 = shar64_bone_segment_from_json(dp, n, &seg, _par_so_names(), 4096);
+            if (t0 == Err) { _par_got_err(e0); } else { _par_so64_seg_out(&seg); }
+            return 1;
+        }
+        if (_par_so64_seg_at(&seg, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar64_bone_segment_debug(sb, &seg, alt, 0); }
+        return shar64_bone_segment_to_json(sb, &seg);
+    }
+    if (t == 1) {
+        var jv: Shar64JointViz;
+        if (reading == 1) {
+            var t1, e1 = shar64_joint_viz_from_json(dp, n, &jv, _par_so_names(), 4096);
+            if (t1 == Err) { _par_got_err(e1); } else { _par_so64_jv_out(&jv); }
+            return 1;
+        }
+        if (_par_so64_jv_at(&jv, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar64_joint_viz_debug(sb, &jv, alt, 0); }
+        return shar64_joint_viz_to_json(sb, &jv);
+    }
+    if (t == 2) {
+        var v: Shar64SkeletonVisualization;
+        if (reading == 1) {
+            var t2, e2 = shar64_skeleton_visualization_from_json(dp, n, &v);
+            if (t2 == Err) {
+                _par_got_err(e2);
+                return 1;
+            }
+            _par_so64_skv_out(&v);
+            shar64_skeleton_visualization_drop(&v);
+            return 1;
+        }
+        if (_par_so64_skv_at(&v, 0) == _par_in_n) {
+            if (dbg == 1) { r = shar64_skeleton_visualization_debug(sb, &v, alt, 0); }
+            if (dbg == 0) { r = shar64_skeleton_visualization_to_json(sb, &v); }
+        }
+        shar64_skeleton_visualization_drop(&v);
+        return r;
+    }
+    if (t == 3) {
+        var mv: Shar64MuscleViz;
+        if (reading == 1) {
+            var t3, e3 = shar64_muscle_viz_from_json(dp, n, &mv, _par_so_names(), 4096);
+            if (t3 == Err) { _par_got_err(e3); } else { _par_so64_mv_out(&mv); }
+            return 1;
+        }
+        if (_par_so64_mv_at(&mv, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar64_muscle_viz_debug(sb, &mv, alt, 0); }
+        return shar64_muscle_viz_to_json(sb, &mv);
+    }
+    if (t == 4) {
+        var o: Shar64MuscleOverlay;
+        if (reading == 1) {
+            var t4, e4 = shar64_muscle_overlay_from_json(dp, n, &o);
+            if (t4 == Err) {
+                _par_got_err(e4);
+                return 1;
+            }
+            _par_so64_mo_out(&o);
+            shar64_muscle_overlay_drop(&o);
+            return 1;
+        }
+        if (_par_so64_mo_at(&o, 0) == _par_in_n) {
+            if (dbg == 1) { r = shar64_muscle_overlay_debug(sb, &o, alt, 0); }
+            if (dbg == 0) { r = shar64_muscle_overlay_to_json(sb, &o); }
+        }
+        shar64_muscle_overlay_drop(&o);
+        return r;
+    }
+    if (t == 5) {
+        var tr: Shar64LimbTrack;
+        if (reading == 1) {
+            var t5, e5 = shar64_limb_track_from_json(dp, n, &tr);
+            if (t5 == Err) { _par_got_err(e5); } else { _par_so64_lt_out(&tr); }
+            return 1;
+        }
+        if (_par_so64_lt_at(&tr, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { return shar64_limb_track_debug(sb, &tr, alt, 0); }
+        return shar64_limb_track_to_json(sb, &tr);
+    }
+    if (t == 6) {
+        var gv: Shar64GaitCycleVisualization;
+        if (reading == 1) {
+            var t6, e6 = shar64_gait_cycle_visualization_from_json(dp, n, &gv);
+            if (t6 == Err) {
+                _par_got_err(e6);
+                return 1;
+            }
+            _par_so64_gcv_out(&gv);
+            shar64_gait_cycle_visualization_drop(&gv);
+            return 1;
+        }
+        if (_par_so64_gcv_at(&gv, 0) != _par_in_n) { return 0 - 1; }
+        if (dbg == 1) { r = shar64_gait_cycle_visualization_debug(sb, &gv, alt, 0); }
+        if (dbg == 0) { r = shar64_gait_cycle_visualization_to_json(sb, &gv); }
+        shar64_gait_cycle_visualization_drop(&gv);
+        return r;
+    }
+    var bp: Shar64BodyPlanVisualization;
+    if (reading == 1) {
+        var t7, e7 = shar64_body_plan_visualization_from_json(dp, n, &bp);
+        if (t7 == Err) {
+            _par_got_err(e7);
+            return 1;
+        }
+        _par_so64_bpv_out(&bp);
+        shar64_body_plan_visualization_drop(&bp);
+        return 1;
+    }
+    if (_par_so64_bpv_at(&bp, 0) != _par_in_n) { return 0 - 1; }
+    if (dbg == 1) { r = shar64_body_plan_visualization_debug(sb, &bp, alt, 0); }
+    if (dbg == 0) { r = shar64_body_plan_visualization_to_json(sb, &bp); }
+    shar64_body_plan_visualization_drop(&bp);
     return r;
 }
 

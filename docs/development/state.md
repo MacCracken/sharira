@@ -54,7 +54,22 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M5 part 3: biomechanics (center of mass, forces, the support polygon, ZMP, stability) | done 2026-12-04: **M5 complete** |
 | M6 part 1: the bridges (the impetus, ushma and dravya conversions) | done 2026-12-05 |
 | M6 part 2a: soorat's structures and builders | done 2026-12-05 |
-| M6 part 2b (soorat's JSON and Debug), M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+| M6 part 2b: soorat's JSON and Debug | done 2026-12-05: **M6 complete** |
+| M7 (2.0.0, f32 tier), M8 (2.1.0, f64 tier) | — |
+
+**M6 part 2b, 2026-12-05** (`port-parity.md` §39), **M6 complete**:
+- **soorat's text:** JSON both ways and Debug for the eight structures, both tiers, as serde's derive and the derived
+  Debug write and read them; a record's String into the caller's buffer, an owner into storage of its own; the field
+  names in the new shared `src/soorat_shared.cyr`.
+- **Rows:** 2,798 (json 2,626, debug 172, both tiers), all ok at 0 ulp on the first run (the corpus is 321,910; the
+  JSON and Debug files grew only at their ends, each matching its committed digest without soorat's rows). Twenty-six
+  mutations, every one caught, three by the fuzz harness too. `body_plan_serializes` ported: **the Rust test ledger
+  stands at 244 of 244**, and surface parity has every Rust public item; `tests/soorat.tcyr` 97 assertions per tier.
+- **Fuzz:** the harness takes `[lib]`'s whole list and reads every input as each soorat structure: about 2,300 read
+  per run, each contract kept, what reads writing JSON that reads back to the same text.
+- **Gates:** every step exits 0 in 954 s on the first run, one parity line (321,910 rows) on all four runs, the
+  static-data advisory five times on each, only from rasayan's suites; the fuzz harness reads 2,305 soorat structures;
+  coverage 774 of 774.
 
 **M6 part 2a, 2026-12-05** (`port-parity.md` §38):
 - **soorat:** `src/soorat.cyr`, both tiers: soorat.rs's eight structs with Rust's fields, each `[f32; 3]` as three
@@ -665,7 +680,7 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** `[lib]` lists 42 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
+- **Cyrius port:** `[lib]` lists 43 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
   helpers): the shared math layer (`src/constants.cyr`, `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the
   foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the vector layer (`vecmath`), and the ported
   modules with their shared and generated files: skeleton, joint, pose, preset, allometry, morphology, kinematics,
@@ -677,9 +692,9 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 `cyrius test` runs 41 suites: 24 in `tests/` (the parity harness among them) and their 17 transformed twins in
 `tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
 five on every target since M5 part 1; at M4 part 3 the layout tests stayed under the line on PE). The parity harness
-replays 319,112 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs. The Rust
-test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 243 of 244 (242 unit and integration, 2 doc),
-with nothing due left unported.
+replays 321,910 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs, each also
+read as every soorat structure. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 244
+of 244 (242 unit and integration, 2 doc): every test of 1.2.0 is ported.
 
 ## Dependencies
 
@@ -697,6 +712,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M6 part 2b: soorat's text, each of the eight structures' JSON both ways (serde's derive: the `[f32; 3]` fields as
-arrays, the texts escaped, the readers into owned storage) and Debug, both tiers, with `body_plan_serializes`, the JSON
-rows of every structure and the fuzz of the readers. That completes M6; M7 then releases the f32 tier as 2.0.0.
+M7, release 2.0.0 (the f32 tier), in parts: `docs/examples/basic.cyr` and its `.expected` (rust-old's `basic.rs`);
+skeleton building from arbitrary bone tables in the fuzz harness; the class F (1) report in ADR 005;
+`docs/guides/migration-2.0.md` (ADR 002's rows, the bits-in-an-`i64` returns, D4's names, the bundles); README, usage
+guide and architecture overview rewritten for Cyrius; the benchmark record's 35 twins taken again together on a quiet
+machine; then `VERSION` 2.0.0.
