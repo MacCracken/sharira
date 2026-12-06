@@ -12479,7 +12479,9 @@ struct SharAllometricParams {
 
 # Writes the standard mammalian scaling (McMahon 1975, Alexander 2003) into *out: bone length 0.30 × M^0.33, diameter
 # 0.012 × M^0.36, bone mass 0.061 × M^1.09, muscle force 300 × M^0.67, stride length 1.1 × M^0.38, stride frequency
-# 1.0 × M^−0.17, heart rate 241 × M^−0.25, metabolic rate 3.5 × M^0.75 (Kleiber). Mirrors
+# 1.0 × M^−0.17, heart rate 241 × M^−0.25, metabolic rate 3.5 × M^0.75 (Kleiber). The bone-length exponent 0.33 is
+# geometric similarity (McMahon's elastic similarity gives 0.25), and the stride coefficients give a 70 kg animal a
+# 5.5 m stride at 0.49 Hz, unlike `shar_gait_human_walk` (docs/development/research-2.1.md). Mirrors
 # `AllometricParams::mammalian`.
 fn shar_allometric_params_mammalian(out: *SharAllometricParams) {
     out.bone_length_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_LENGTH_COEFF;
@@ -13884,6 +13886,12 @@ var SHAR64_MUSCLE_NEW_TENDON_STIFFNESS: f64 = 35.0;
 # 3.3 % strain, then its tangent line. Every exp and cos is correctly rounded (`_shar_cr_*`). The constants come from
 # src/constants.cyr and Muscle::new's literals from src/muscle_data.cyr, both generated from muscle.rs's text.
 #
+# **Sources** (docs/development/research-2.1.md, P(-1) part 3). 1.2.0 cites Thelen 2003 throughout. Its active curve
+# is Thelen's; its passive shape factor 4 is De Groote 2016's (Thelen's is 5); its maximum velocity is fixed (Thelen
+# scales it by 0.25 + 0.75·activation); its eccentric slope ratio of 2 is Thelen's assumption, not Katz's measurement;
+# and its tendon pairs De Groote's stiffness 35 with Zajac's 3.3 % strain, which no source does. The model is
+# 1.2.0's, kept; changing it is roadmap work.
+#
 # The f64 tier (`shar64_muscle_*`, `Shar64Muscle`) is generated from this file by scripts/gen_f64.py.
 
 struct SharMuscle {
@@ -13986,8 +13994,9 @@ fn _shar_muscle_active_fl(x: f32): i64 {  # f32
 }
 
 # The passive force-length factor at length ratio x for the strain at which it reaches max force: 0 at or below rest
-# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1). Returns the bits. Mirrors 1.2.0's
-# private `Muscle::passive_force_length`.
+# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1): a shape factor of 4, De Groote
+# 2016's (Thelen 2003, which 1.2.0 cites, sets 5). Returns the bits. Mirrors 1.2.0's private
+# `Muscle::passive_force_length`.
 #must_use
 fn _shar_muscle_passive_fl(x: f32, strain: f32): i64 {  # f32
     var zero: f32 = f32_from(0.0);
@@ -14007,8 +14016,9 @@ fn _shar_muscle_passive_fl(x: f32, strain: f32): i64 {  # f32
 
 # The force-velocity factor at velocity v (rest lengths per second, negative shortening) for max velocity vmax: 1 for
 # a NaN or non-positive vmax or a NaN ratio; shortening, Hill's (1 + v)/(1 − v/K) of v = v/vmax, floored at 0;
-# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. Returns the bits. Mirrors 1.2.0's private
-# `Muscle::force_velocity`.
+# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. vmax does not scale with activation, as
+# Thelen 2003's (0.25 + 0.75·a)·V_max does; C_ecc makes the slope at v = 0 twice the concentric one, Thelen's
+# assumption (citing Katz 1939). Returns the bits. Mirrors 1.2.0's private `Muscle::force_velocity`.
 #must_use
 fn _shar_muscle_force_velocity(v: f32, vmax: f32): i64 {  # f32
     var zero: f32 = f32_from(0.0);
@@ -14134,7 +14144,8 @@ fn shar_muscle_is_antagonist(a: *SharMuscle, b: *SharMuscle): i64 {
 # The tendon's force (N) at tendon_length (m): 0 at or below slack length, for a NaN or non-positive slack length or
 # a NaN length, and when the stiffness makes the normaliser e^(k·0.033) − 1 NaN or non-positive; up to 3.3 % strain
 # Zajac's toe F_max · (e^(k·strain) − 1) / (e^(k·0.033) − 1), past it the tangent line F_max · (1 + slope · (strain −
-# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). Returns the bits. Mirrors `Muscle::tendon_force`.
+# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). The default k = 35 is De Groote 2016's, which there reaches
+# max force at 4.74 % strain, here at Zajac's 3.3 %. Returns the bits. Mirrors `Muscle::tendon_force`.
 #must_use
 fn shar_muscle_tendon_force(m: *SharMuscle, tendon_length: f32): i64 {  # f32
     var zero: f32 = f32_from(0.0);
@@ -14171,7 +14182,9 @@ fn shar_muscle_tendon_force(m: *SharMuscle, tendon_length: f32): i64 {  # f32
 
 # The moment arm (m) of a muscle line about a joint (Rust's joint_pos, joint_axis, origin_world, insertion_world):
 # |((origin − joint) × dir(insertion − origin)) · axis|, the direction normalized or zero, all points in world space
-# and the axis normalized. Returns the bits. Mirrors `Muscle::moment_arm`.
+# and the axis normalized: the line of action's moment about the axis, unsigned (which way the muscle turns the joint
+# is dropped). It is the perpendicular distance to the joint center only when the line is perpendicular to the axis.
+# Returns the bits. Mirrors `Muscle::moment_arm`.
 #must_use
 fn shar_muscle_moment_arm(joint: *SharVec3, axis: *SharVec3, origin: *SharVec3, insertion: *SharVec3): i64 {  # f32
     var d: SharVec3;
@@ -14437,8 +14450,9 @@ fn shar_fatigue_state_with_rates(out: *SharFatigueState, fatigue_rate: f32, reco
     return 0;
 }
 
-# Writes a fresh state to out: every motor unit resting, at the default rates F = 0.009/s and R = 0.002/s. Mirrors
-# `FatigueState::fresh`.
+# Writes a fresh state to out: every motor unit resting, at the default rates F = 0.009/s and R = 0.002/s. Those are
+# 1.2.0's, from no source the P(-1) review found; Frey-Law, Looft & Heitsman 2012's general set is F = 0.00970/s, R =
+# 0.00091/s, with per-joint sets (docs/development/research-2.1.md). Mirrors `FatigueState::fresh`.
 fn shar_fatigue_state_fresh(out: *SharFatigueState) {
     var f: f32 = SHAR_FATIGUE_FATIGUE_STATE_DEFAULT_FATIGUE_RATE;
     var r: f32 = SHAR_FATIGUE_FATIGUE_STATE_DEFAULT_RECOVERY_RATE;
@@ -17882,8 +17896,9 @@ fn shar_support_polygon(contacts, n, out, cap): Result {
 # The Zero Moment Point of a body whose center of mass is at com, accelerating at com_acceleration under gravity (a
 # magnitude, m/s², along −Y), in the point-mass (cart-table) model, its angular momentum neglected: with d = gravity +
 # a.y, (c.x − c.y·a.x / d, c.z − c.y·a.z / d) on the ground plane, written to out with 1 returned; 0 and out untouched
-# when |d| < 1e-8 (free fall; a NaN d is not). Every input is read before out is written. Mirrors
-# `biomechanics::zero_moment_point`.
+# when |d| < 1e-8 (free fall; a NaN d is not). For a point mass it is also the centroidal moment pivot. A point is
+# returned for d < 0 too, where no ground could support the body (docs/development/research-2.1.md). Every input is
+# read before out is written. Mirrors `biomechanics::zero_moment_point`.
 #must_use
 fn shar_zero_moment_point(out: *SharVec2, com: *SharVec3, com_acceleration: *SharVec3, gravity: f32): i64 {
     var ay: f32 = com_acceleration.y;
@@ -18277,8 +18292,8 @@ fn shar_muscle_activation_heat(activation: f32, max_force_n: f32): f64 {
 # ── dravya (materials) ──
 
 # The Young's modulus (Pa) of bone at a density (kg/m³), Carter & Hayes (1977): 3790 × 10⁶ × ρ³ with ρ in g/cm³
-# (density_kg_m3 / 1000); 0 for a density of 0 or less (a NaN gives NaN). Mirrors
-# `bridge::bone_density_to_youngs_modulus`.
+# (density_kg_m3 / 1000), their strain-rate factor ε̇^0.06 taken at 1/s; 0 for a density of 0 or less (a NaN gives
+# NaN). Mirrors `bridge::bone_density_to_youngs_modulus`.
 #must_use
 fn shar_bone_density_to_youngs_modulus(density_kg_m3: f32): f64 {
     var zero: f32 = f32_from(0.0);
@@ -18295,8 +18310,10 @@ fn shar_bone_density_to_youngs_modulus(density_kg_m3: f32): f64 {
     return r;
 }
 
-# The yield strength (Pa) of bone at a density (kg/m³), Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³; 0 for a
-# density of 0 or less (a NaN gives NaN). Mirrors `bridge::bone_density_to_yield_strength`.
+# The yield strength (Pa) of bone at a density (kg/m³), cited to Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³;
+# 0 for a density of 0 or less (a NaN gives NaN). The P(-1) review found no source for this fit, and with the modulus
+# above it implies yield strains well above the 0.7–0.85 % measured (docs/development/research-2.1.md). Mirrors
+# `bridge::bone_density_to_yield_strength`.
 #must_use
 fn shar_bone_density_to_yield_strength(density_kg_m3: f32): f64 {
     var zero: f32 = f32_from(0.0);
@@ -23683,7 +23700,9 @@ struct Shar64AllometricParams {
 
 # Writes the standard mammalian scaling (McMahon 1975, Alexander 2003) into *out: bone length 0.30 × M^0.33, diameter
 # 0.012 × M^0.36, bone mass 0.061 × M^1.09, muscle force 300 × M^0.67, stride length 1.1 × M^0.38, stride frequency
-# 1.0 × M^−0.17, heart rate 241 × M^−0.25, metabolic rate 3.5 × M^0.75 (Kleiber). Mirrors
+# 1.0 × M^−0.17, heart rate 241 × M^−0.25, metabolic rate 3.5 × M^0.75 (Kleiber). The bone-length exponent 0.33 is
+# geometric similarity (McMahon's elastic similarity gives 0.25), and the stride coefficients give a 70 kg animal a
+# 5.5 m stride at 0.49 Hz, unlike `shar64_gait_human_walk` (docs/development/research-2.1.md). Mirrors
 # `AllometricParams::mammalian`.
 fn shar64_allometric_params_mammalian(out: *Shar64AllometricParams) {
     out.bone_length_coeff = SHAR64_ALLOMETRIC_PARAMS_MAMMALIAN_BONE_LENGTH_COEFF;
@@ -24886,6 +24905,12 @@ fn shar64_world_transforms_debug(sb, wt: *Shar64WorldTransforms, alt, depth): i6
 # 3.3 % strain, then its tangent line. Every exp and cos is correctly rounded (`_shar_cr_*`). The constants come from
 # src/constants.cyr and Muscle::new's literals from src/muscle_data.cyr, both generated from muscle.rs's text.
 #
+# **Sources** (docs/development/research-2.1.md, P(-1) part 3). 1.2.0 cites Thelen 2003 throughout. Its active curve
+# is Thelen's; its passive shape factor 4 is De Groote 2016's (Thelen's is 5); its maximum velocity is fixed (Thelen
+# scales it by 0.25 + 0.75·activation); its eccentric slope ratio of 2 is Thelen's assumption, not Katz's measurement;
+# and its tendon pairs De Groote's stiffness 35 with Zajac's 3.3 % strain, which no source does. The model is
+# 1.2.0's, kept; changing it is roadmap work.
+#
 # The f64 tier (`shar64_muscle_*`, `Shar64Muscle`) is generated from this file by scripts/gen_f64.py.
 
 struct Shar64Muscle {
@@ -24988,8 +25013,9 @@ fn _shar64_muscle_active_fl(x: f64): f64 {
 }
 
 # The passive force-length factor at length ratio x for the strain at which it reaches max force: 0 at or below rest
-# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1). Returns the bits. Mirrors 1.2.0's
-# private `Muscle::passive_force_length`.
+# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1): a shape factor of 4, De Groote
+# 2016's (Thelen 2003, which 1.2.0 cites, sets 5). Returns the bits. Mirrors 1.2.0's private
+# `Muscle::passive_force_length`.
 #must_use
 fn _shar64_muscle_passive_fl(x: f64, strain: f64): f64 {
     var zero: f64 = 0.0;
@@ -25009,8 +25035,9 @@ fn _shar64_muscle_passive_fl(x: f64, strain: f64): f64 {
 
 # The force-velocity factor at velocity v (rest lengths per second, negative shortening) for max velocity vmax: 1 for
 # a NaN or non-positive vmax or a NaN ratio; shortening, Hill's (1 + v)/(1 − v/K) of v = v/vmax, floored at 0;
-# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. Returns the bits. Mirrors 1.2.0's private
-# `Muscle::force_velocity`.
+# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. vmax does not scale with activation, as
+# Thelen 2003's (0.25 + 0.75·a)·V_max does; C_ecc makes the slope at v = 0 twice the concentric one, Thelen's
+# assumption (citing Katz 1939). Returns the bits. Mirrors 1.2.0's private `Muscle::force_velocity`.
 #must_use
 fn _shar64_muscle_force_velocity(v: f64, vmax: f64): f64 {
     var zero: f64 = 0.0;
@@ -25136,7 +25163,8 @@ fn shar64_muscle_is_antagonist(a: *Shar64Muscle, b: *Shar64Muscle): i64 {
 # The tendon's force (N) at tendon_length (m): 0 at or below slack length, for a NaN or non-positive slack length or
 # a NaN length, and when the stiffness makes the normaliser e^(k·0.033) − 1 NaN or non-positive; up to 3.3 % strain
 # Zajac's toe F_max · (e^(k·strain) − 1) / (e^(k·0.033) − 1), past it the tangent line F_max · (1 + slope · (strain −
-# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). Returns the bits. Mirrors `Muscle::tendon_force`.
+# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). The default k = 35 is De Groote 2016's, which there reaches
+# max force at 4.74 % strain, here at Zajac's 3.3 %. Returns the bits. Mirrors `Muscle::tendon_force`.
 #must_use
 fn shar64_muscle_tendon_force(m: *Shar64Muscle, tendon_length: f64): f64 {
     var zero: f64 = 0.0;
@@ -25173,7 +25201,9 @@ fn shar64_muscle_tendon_force(m: *Shar64Muscle, tendon_length: f64): f64 {
 
 # The moment arm (m) of a muscle line about a joint (Rust's joint_pos, joint_axis, origin_world, insertion_world):
 # |((origin − joint) × dir(insertion − origin)) · axis|, the direction normalized or zero, all points in world space
-# and the axis normalized. Returns the bits. Mirrors `Muscle::moment_arm`.
+# and the axis normalized: the line of action's moment about the axis, unsigned (which way the muscle turns the joint
+# is dropped). It is the perpendicular distance to the joint center only when the line is perpendicular to the axis.
+# Returns the bits. Mirrors `Muscle::moment_arm`.
 #must_use
 fn shar64_muscle_moment_arm(joint: *Shar64Vec3, axis: *Shar64Vec3, origin: *Shar64Vec3, insertion: *Shar64Vec3): f64 {
     var d: Shar64Vec3;
@@ -25407,8 +25437,9 @@ fn shar64_fatigue_state_with_rates(out: *Shar64FatigueState, fatigue_rate: f64, 
     return 0;
 }
 
-# Writes a fresh state to out: every motor unit resting, at the default rates F = 0.009/s and R = 0.002/s. Mirrors
-# `FatigueState::fresh`.
+# Writes a fresh state to out: every motor unit resting, at the default rates F = 0.009/s and R = 0.002/s. Those are
+# 1.2.0's, from no source the P(-1) review found; Frey-Law, Looft & Heitsman 2012's general set is F = 0.00970/s, R =
+# 0.00091/s, with per-joint sets (docs/development/research-2.1.md). Mirrors `FatigueState::fresh`.
 fn shar64_fatigue_state_fresh(out: *Shar64FatigueState) {
     var f: f64 = SHAR64_FATIGUE_FATIGUE_STATE_DEFAULT_FATIGUE_RATE;
     var r: f64 = SHAR64_FATIGUE_FATIGUE_STATE_DEFAULT_RECOVERY_RATE;
@@ -28576,8 +28607,9 @@ fn shar64_support_polygon(contacts, n, out, cap): Result {
 # The Zero Moment Point of a body whose center of mass is at com, accelerating at com_acceleration under gravity (a
 # magnitude, m/s², along −Y), in the point-mass (cart-table) model, its angular momentum neglected: with d = gravity +
 # a.y, (c.x − c.y·a.x / d, c.z − c.y·a.z / d) on the ground plane, written to out with 1 returned; 0 and out untouched
-# when |d| < 1e-8 (free fall; a NaN d is not). Every input is read before out is written. Mirrors
-# `biomechanics::zero_moment_point`.
+# when |d| < 1e-8 (free fall; a NaN d is not). For a point mass it is also the centroidal moment pivot. A point is
+# returned for d < 0 too, where no ground could support the body (docs/development/research-2.1.md). Every input is
+# read before out is written. Mirrors `biomechanics::zero_moment_point`.
 #must_use
 fn shar64_zero_moment_point(out: *Shar64Vec2, com: *Shar64Vec3, com_acceleration: *Shar64Vec3, gravity: f64): i64 {
     var ay: f64 = com_acceleration.y;
@@ -28973,8 +29005,8 @@ fn shar64_muscle_activation_heat(activation: f64, max_force_n: f64): f64 {
 # ── dravya (materials) ──
 
 # The Young's modulus (Pa) of bone at a density (kg/m³), Carter & Hayes (1977): 3790 × 10⁶ × ρ³ with ρ in g/cm³
-# (density_kg_m3 / 1000); 0 for a density of 0 or less (a NaN gives NaN). Mirrors
-# `bridge::bone_density_to_youngs_modulus`.
+# (density_kg_m3 / 1000), their strain-rate factor ε̇^0.06 taken at 1/s; 0 for a density of 0 or less (a NaN gives
+# NaN). Mirrors `bridge::bone_density_to_youngs_modulus`.
 #must_use
 fn shar64_bone_density_to_youngs_modulus(density_kg_m3: f64): f64 {
     var zero: f64 = 0.0;
@@ -28991,8 +29023,10 @@ fn shar64_bone_density_to_youngs_modulus(density_kg_m3: f64): f64 {
     return r;
 }
 
-# The yield strength (Pa) of bone at a density (kg/m³), Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³; 0 for a
-# density of 0 or less (a NaN gives NaN). Mirrors `bridge::bone_density_to_yield_strength`.
+# The yield strength (Pa) of bone at a density (kg/m³), cited to Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³;
+# 0 for a density of 0 or less (a NaN gives NaN). The P(-1) review found no source for this fit, and with the modulus
+# above it implies yield strains well above the 0.7–0.85 % measured (docs/development/research-2.1.md). Mirrors
+# `bridge::bone_density_to_yield_strength`.
 #must_use
 fn shar64_bone_density_to_yield_strength(density_kg_m3: f64): f64 {
     var zero: f64 = 0.0;

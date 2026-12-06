@@ -13,6 +13,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   and 2.3–2.7 the 1.x milestones as capabilities. The upstream conversions (L1–L17) are a table under Unscheduled.
 - **Benchmarks** (P(-1) part 1): the 2.1.0 baseline, all 137 benches three times, recorded against the 2.0.0 record.
   Every bench sits 3–9 % above the record, its control too, so the record stands.
+- **Research** (P(-1) part 3): `docs/development/research-2.1.md` checks the models against their literature, with
+  the load-bearing claims verified against the papers' text, OpenSim's source or the code:
+  - **muscle:** the passive shape factor 4 is De Groote 2016's, not Thelen's 5; the tendon pairs De Groote's
+    stiffness with Zajac's strain; Thelen's activation-scaled velocity is missing;
+  - **fatigue:** the default rates are in no paper found, and give an 18 % MVC sustainable load against the fitted
+    6–9 % (Frey-Law 2012);
+  - **gait:** the phase spins during controller blends, stance feet skate unless β = ½, and the controller's speed
+    never reaches the cycle;
+  - **joints:** Euler limits, where the literature and physics engines use swing-twist, and the shoulder's y limit
+    cannot bind;
+  - **allometry:** inconsistent stride constants.
+
+  Nothing computed changes. The doc comments these findings disprove are corrected, in `muscle`, `fatigue`,
+  `allometry`, `biomechanics` and `bridge`.
+- **Roadmap** (P(-1) part 3): reshaped by the research. 2.2 is joints, IK, mass and muscle (swing-twist limits,
+  FABRIK's repairs, de Leva segments, the muscle's constants against their sources); 2.3 is locomotion and balance (a
+  phase accumulator, skate-free placements, the capture point); 2.4 is fatigue and energetics (per-joint presets,
+  3CC-r, muscle energetics). The 1.x milestones move to 2.5–2.9.
 
 ### Fixed
 - **BoneIds edited in place** (P(-1) part 2a; ADR 002 row 8). A bone record's `id` and `parent`, a joint's bones and

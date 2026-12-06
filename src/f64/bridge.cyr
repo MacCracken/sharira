@@ -243,8 +243,8 @@ fn shar64_muscle_activation_heat(activation: f64, max_force_n: f64): f64 {
 # ── dravya (materials) ──
 
 # The Young's modulus (Pa) of bone at a density (kg/m³), Carter & Hayes (1977): 3790 × 10⁶ × ρ³ with ρ in g/cm³
-# (density_kg_m3 / 1000); 0 for a density of 0 or less (a NaN gives NaN). Mirrors
-# `bridge::bone_density_to_youngs_modulus`.
+# (density_kg_m3 / 1000), their strain-rate factor ε̇^0.06 taken at 1/s; 0 for a density of 0 or less (a NaN gives
+# NaN). Mirrors `bridge::bone_density_to_youngs_modulus`.
 #must_use
 fn shar64_bone_density_to_youngs_modulus(density_kg_m3: f64): f64 {
     var zero: f64 = 0.0;
@@ -261,8 +261,10 @@ fn shar64_bone_density_to_youngs_modulus(density_kg_m3: f64): f64 {
     return r;
 }
 
-# The yield strength (Pa) of bone at a density (kg/m³), Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³; 0 for a
-# density of 0 or less (a NaN gives NaN). Mirrors `bridge::bone_density_to_yield_strength`.
+# The yield strength (Pa) of bone at a density (kg/m³), cited to Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³;
+# 0 for a density of 0 or less (a NaN gives NaN). The P(-1) review found no source for this fit, and with the modulus
+# above it implies yield strains well above the 0.7–0.85 % measured (docs/development/research-2.1.md). Mirrors
+# `bridge::bone_density_to_yield_strength`.
 #must_use
 fn shar64_bone_density_to_yield_strength(density_kg_m3: f64): f64 {
     var zero: f64 = 0.0;

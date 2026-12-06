@@ -18,8 +18,24 @@ for the port.
 | 1: steps 0–3: the open items read and collected, the sweep, the baseline benchmarks; the roadmap reorganized | done 2026-12-05 |
 | 2a: step 4, the internal deep review (six reviewers, every finding checked), and the library's repairs | done 2026-12-05 |
 | 2b: the review's tooling, gates, CI and guide findings | done 2026-12-05 |
-| 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | — |
+| 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | done 2026-12-05 |
 | 4: steps 6–8: the tests and benchmarks the findings call for, the post-review A/B benchmarks, docs; a 2.1.1 if code changed | — |
+
+**Part 3, 2026-12-05** ([`research-2.1.md`](research-2.1.md)):
+- **The review:** four web-research reviews: the muscle, fatigue and energetics, gait and balance, and joints, IK,
+  segments and scaling. Each claim is tagged read or recalled, and the load-bearing ones were checked here.
+- **Findings:**
+  - the muscle's passive factor and tendon do not match their cited source;
+  - the fatigue defaults are unsourced (sustainable load 18 % MVC against the fitted 6–9 %);
+  - the gait phase spins during blends, and stance feet skate;
+  - Euler joint limits, where the field uses swing-twist;
+  - inconsistent allometric strides.
+- **Changes:** doc comments corrected in five modules (no computation changed). The roadmap now holds 2.2 (joints, IK,
+  mass, muscle), 2.3 (locomotion and balance) and 2.4 (fatigue and energetics), with the 1.x milestones at 2.5–2.9.
+- **Gates:** every step exits 0 in 1,821 s. A first run had failed only `distlib --check`, while the machine's shared
+  `/tmp` quota was full (another project's session temp); cyrius compiles there. Once the space was freed the bundles
+  regenerated cleanly and the rerun passed: one parity line (321,910 rows) on all four runs; both class F records
+  reproduced; coverage 774 of 774.
 
 **Part 2b, 2026-12-05** (`port-parity.md` §48):
 - **Guides:** the getting-started IK snippet freed stack garbage in its own flow, and now runs on a three-bone leg,
@@ -882,8 +898,9 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is tagged; the port is complete. Next is P(-1) part 3, the external research. Then part 4: the bit-identical
-speedups the reviewers measured, proven by A/B (`port-parity.md` §47 lists them), and an allocation-failure hook for
-the out-of-memory paths, then a 2.1.1. The roadmap's
+2.1.0 is tagged; the port is complete. Next is P(-1) part 4: the bit-identical speedups the reviewers measured,
+proven by A/B (`port-parity.md` §47 lists them), and an allocation-failure hook for the out-of-memory paths; then a
+2.1.1. After it, the roadmap's 2.1.x list (detaching the tooling from `rust-old/`, the ADR on how new models are
+specified, a benchmark regression gate), then 2.2. The roadmap's
 2.1.x list follows: detaching the tooling from `rust-old/` before the maintainer deletes it, and the process for new
 models before 2.2.

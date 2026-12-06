@@ -284,8 +284,9 @@ fn shar_support_polygon(contacts, n, out, cap): Result {
 # The Zero Moment Point of a body whose center of mass is at com, accelerating at com_acceleration under gravity (a
 # magnitude, m/s², along −Y), in the point-mass (cart-table) model, its angular momentum neglected: with d = gravity +
 # a.y, (c.x − c.y·a.x / d, c.z − c.y·a.z / d) on the ground plane, written to out with 1 returned; 0 and out untouched
-# when |d| < 1e-8 (free fall; a NaN d is not). Every input is read before out is written. Mirrors
-# `biomechanics::zero_moment_point`.
+# when |d| < 1e-8 (free fall; a NaN d is not). For a point mass it is also the centroidal moment pivot. A point is
+# returned for d < 0 too, where no ground could support the body (docs/development/research-2.1.md). Every input is
+# read before out is written. Mirrors `biomechanics::zero_moment_point`.
 #must_use
 fn shar_zero_moment_point(out: *SharVec2, com: *SharVec3, com_acceleration: *SharVec3, gravity: f32): i64 {
     var ay: f32 = com_acceleration.y;

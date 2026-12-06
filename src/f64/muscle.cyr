@@ -17,6 +17,12 @@
 # 3.3 % strain, then its tangent line. Every exp and cos is correctly rounded (`_shar_cr_*`). The constants come from
 # src/constants.cyr and Muscle::new's literals from src/muscle_data.cyr, both generated from muscle.rs's text.
 #
+# **Sources** (docs/development/research-2.1.md, P(-1) part 3). 1.2.0 cites Thelen 2003 throughout. Its active curve
+# is Thelen's; its passive shape factor 4 is De Groote 2016's (Thelen's is 5); its maximum velocity is fixed (Thelen
+# scales it by 0.25 + 0.75·activation); its eccentric slope ratio of 2 is Thelen's assumption, not Katz's measurement;
+# and its tendon pairs De Groote's stiffness 35 with Zajac's 3.3 % strain, which no source does. The model is
+# 1.2.0's, kept; changing it is roadmap work.
+#
 # The f64 tier (`shar64_muscle_*`, `Shar64Muscle`) is generated from this file by scripts/gen_f64.py.
 
 struct Shar64Muscle {
@@ -119,8 +125,9 @@ fn _shar64_muscle_active_fl(x: f64): f64 {
 }
 
 # The passive force-length factor at length ratio x for the strain at which it reaches max force: 0 at or below rest
-# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1). Returns the bits. Mirrors 1.2.0's
-# private `Muscle::passive_force_length`.
+# length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1): a shape factor of 4, De Groote
+# 2016's (Thelen 2003, which 1.2.0 cites, sets 5). Returns the bits. Mirrors 1.2.0's private
+# `Muscle::passive_force_length`.
 #must_use
 fn _shar64_muscle_passive_fl(x: f64, strain: f64): f64 {
     var zero: f64 = 0.0;
@@ -140,8 +147,9 @@ fn _shar64_muscle_passive_fl(x: f64, strain: f64): f64 {
 
 # The force-velocity factor at velocity v (rest lengths per second, negative shortening) for max velocity vmax: 1 for
 # a NaN or non-positive vmax or a NaN ratio; shortening, Hill's (1 + v)/(1 − v/K) of v = v/vmax, floored at 0;
-# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. Returns the bits. Mirrors 1.2.0's private
-# `Muscle::force_velocity`.
+# lengthening, 1 + (F_len − 1)·v/(v + C_ecc), rising toward F_len = 1.4. vmax does not scale with activation, as
+# Thelen 2003's (0.25 + 0.75·a)·V_max does; C_ecc makes the slope at v = 0 twice the concentric one, Thelen's
+# assumption (citing Katz 1939). Returns the bits. Mirrors 1.2.0's private `Muscle::force_velocity`.
 #must_use
 fn _shar64_muscle_force_velocity(v: f64, vmax: f64): f64 {
     var zero: f64 = 0.0;
@@ -267,7 +275,8 @@ fn shar64_muscle_is_antagonist(a: *Shar64Muscle, b: *Shar64Muscle): i64 {
 # The tendon's force (N) at tendon_length (m): 0 at or below slack length, for a NaN or non-positive slack length or
 # a NaN length, and when the stiffness makes the normaliser e^(k·0.033) − 1 NaN or non-positive; up to 3.3 % strain
 # Zajac's toe F_max · (e^(k·strain) − 1) / (e^(k·0.033) − 1), past it the tangent line F_max · (1 + slope · (strain −
-# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). Returns the bits. Mirrors `Muscle::tendon_force`.
+# 0.033)) of slope k·e^(k·0.033) / (e^(k·0.033) − 1). The default k = 35 is De Groote 2016's, which there reaches
+# max force at 4.74 % strain, here at Zajac's 3.3 %. Returns the bits. Mirrors `Muscle::tendon_force`.
 #must_use
 fn shar64_muscle_tendon_force(m: *Shar64Muscle, tendon_length: f64): f64 {
     var zero: f64 = 0.0;
@@ -304,7 +313,9 @@ fn shar64_muscle_tendon_force(m: *Shar64Muscle, tendon_length: f64): f64 {
 
 # The moment arm (m) of a muscle line about a joint (Rust's joint_pos, joint_axis, origin_world, insertion_world):
 # |((origin − joint) × dir(insertion − origin)) · axis|, the direction normalized or zero, all points in world space
-# and the axis normalized. Returns the bits. Mirrors `Muscle::moment_arm`.
+# and the axis normalized: the line of action's moment about the axis, unsigned (which way the muscle turns the joint
+# is dropped). It is the perpendicular distance to the joint center only when the line is perpendicular to the axis.
+# Returns the bits. Mirrors `Muscle::moment_arm`.
 #must_use
 fn shar64_muscle_moment_arm(joint: *Shar64Vec3, axis: *Shar64Vec3, origin: *Shar64Vec3, insertion: *Shar64Vec3): f64 {
     var d: Shar64Vec3;

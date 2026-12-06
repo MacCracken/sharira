@@ -27,8 +27,12 @@ Every result is correctly rounded and the same bits on every target. Rust 1.2.0 
 
 ## 2.1.x — after the port (no API change)
 
-- [ ] **P(-1) audit of 2.1.0** (in progress, from 2026-12-05): the test and benchmark sweep, the baseline, an internal
-  review of every module, external research on the models, and repairs. Its findings land below as they come.
+- [ ] **P(-1) audit of 2.1.0** (from 2026-12-05):
+  - done: the sweep and baseline (part 1); the internal review and its repairs (parts 2a, 2b: `port-parity.md`
+    §47–§48); the research on the models (part 3: [`research-2.1.md`](research-2.1.md)), whose findings shaped 2.2–2.4
+    below;
+  - left: part 4, the bit-identical speedups the reviewers measured, proven by A/B, and an allocation-failure hook for
+    the out-of-memory paths; then 2.1.1.
 - [ ] **Detach the reference tooling from `rust-old/`**, so the maintainer can delete it:
   - `gen.py` reads 1.2.0's constants, `Default`s, presets and literals from `rust-old/src` through `rustsrc.py`;
     freeze what it reads into a committed spec snapshot, or make the generated tables the source;
@@ -48,31 +52,94 @@ Every result is correctly rounded and the same bits on every target. Rust 1.2.0 
   (`docs/development/issues/2026-12-03-large-static-data-advisory-counts-read-only-tables.md`) in cyrius, and commit
   the 13 filed requests sitting in the sibling repos' working trees.
 
-## 2.2 — the 1.2.0 model backlog (D11)
+## 2.2 — joints, IK, mass and muscle
 
-The model changes 1.2.0 deferred, which change outputs (ADR 005 moved them past the f64 tier). Each one needs a
-reference model from its literature, an ADR, its golden rows in both tiers and its tests. The work comes in two parts;
-2.2.0 ships when both are done, and 2.2.x patches carry repairs.
+1.2.0's model backlog (D11), reshaped by the research ([`research-2.1.md`](research-2.1.md)). Every item changes
+outputs, so each needs a reference model from its literature, an ADR (a new default or opt-in; a change to 1.x's JSON
+waits for 3.0), its golden rows in both tiers and its tests. 2.2.0 ships when both parts are done; 2.2.x patches carry
+repairs.
 
 **Part 1: joints and IK**
-- [ ] DOF enforcement for `Hinge`, `Pivot` and `Saddle` joints in `shar_joint_clamp_rotation`. Today only `Fixed` is
-  enforced, and the others use their limits.
-- [ ] Hinge-aware IK: the two-bone solver bends about a hinge joint's axis instead of the pole plane, so hinge limits
-  clamp meaningfully.
-- [ ] Pole vectors in FABRIK: the interior joints projected onto the bend plane.
+- [ ] **Swing-twist joint limits.**
+  - The mechanism: a joint frame, twist about the bone axis or the hinge axis, swing within an ellipse tested on the
+    quaternion, and each degree of freedom locked, limited or free (Baerlocher & Boulic 2001; PhysX D6; Jolt).
+  - It delivers D11's DOF enforcement for `Hinge`, `Pivot` and `Saddle` in one mechanism, and replaces the per-axis
+    Euler clamp, whose gimbal lock splits the two tiers and leaves the shoulder preset's y limit unbindable.
+  - With it: a geodesic violation measure, and a `Condyloid` type (the wrist, which "Planar" mislabels).
+- [ ] **Hinge-aware two-bone IK**: the knee angle about the hinge axis, then a swivel toward the pole (Tolani,
+  Goswami & Badler 2000).
+- [ ] **FABRIK:**
+  - pole vectors, by projecting the interior joints onto the bend plane (Aristidou & Lasenby 2011);
+  - joint limits applied in every pass;
+  - a perturbation that bends a collinear chain (Aristidou, Chrysanthou & Lasenby 2016);
+  - a stall test, and the remaining error reported;
+  - an optional warm start.
+- [ ] **`rotation_between` in the half-way form**: today an aim under 1.41 mrad is returned as the identity.
+- [ ] **Range-of-motion presets** for the hip, elbow (with pronation), ankle, wrist and spine (Soucie 2011).
 
 **Part 2: mass and muscle**
-- [ ] Segment centers of mass: Dempster or Winter fractions along each bone, in place of point masses at bone origins,
-  in `shar_world_center_of_mass`.
-- [ ] Activation-dependent activation and deactivation time constants (Thelen 2003).
-- [ ] Length-dependent pennation (the constant-thickness model).
+- [ ] **Segment centers of mass and inertia from de Leva 1996**, Dempster / Winter as the alternative, in
+  `shar_world_center_of_mass`. Per-segment inertia tensors for the physics consumers.
+- [ ] **Activation dynamics:** Thelen's activation-dependent time constants (D11). An ADR decides the
+  activation-scaled maximum velocity.
+- [ ] **Pennation and length:** fixed-width pennation (D11), and a musculotendon-length front end (rigid tendon,
+  Millard 2013).
+- [ ] **The muscle's constants against their sources**, in an ADR:
+  - the passive shape factor (4 is De Groote's, 5 Thelen's);
+  - a tendon parameterized by its strain at max force;
+  - per-muscle slack lengths and presets (Arnold 2010, Rajagopal 2016, scaled by Handsfield 2014).
+- [ ] **A signed moment arm**, and joint torque capacity (Σ F_max × moment arm).
+- [ ] **Allometry:**
+  - make the stride coefficients consistent with the gait presets (Heglund & Taylor 1988);
+  - correct the bone-length citation, and add an elastic-similarity preset;
+  - verify the bird heart rate (Calder 1968), Kleiber's coefficient and the bird skeletal mass;
+  - bone strength from one source (Carter & Hayes).
 
-## 2.3 onward — the 1.x roadmap's milestones
+## 2.3 — locomotion and balance
+
+From the research's gait findings. Each is additive (a new function, or one an ADR makes the default).
+- [ ] **A phase accumulator.** A limb's phase is `t/T(t)`, so it spins while the controller blends durations: 43
+  cycles in 0.3 s at t = 100 s.
+- [ ] **Skate-free foot placements:**
+  - the stance foot sweeps β·L, where today it sweeps L/2 and slides except in the trot;
+  - the swing lands at zero vertical speed;
+  - step width and swing height scale with leg length (Donelan, Kram & Kuo 2001; Winter 1992).
+- [ ] **Speed drives the cycle:** stride and frequency from the Froude number, and the duty factor falling with speed
+  (Heglund & Taylor 1988; Patoz 2022).
+- [ ] **A Froude-scaled gait controller:** hysteresis, switching at a touchdown, and blending over cycles rather than a
+  fixed 0.3 s (Kram, Domingo & Ferris 1997).
+- [ ] **Balance:**
+  - the extrapolated center of mass (capture point) and the margin of stability (Hof, Gazendam & Sinke 2005);
+  - capture-point dynamics (Koolen 2012);
+  - a multi-segment ZMP, on 2.2's segment masses;
+  - the ZMP's None when g + a_y < 0 (an ADR 002 row).
+- [ ] **Loads per limb:** load shares and force profiles per limb (dogs carry 60 % on the forelimbs), and separate
+  fore and hind duty factors.
+- [ ] **Presets:** the quadruped duty factors against the literature (all four are high); asymmetric gaits (rotary
+  gallop, bound, pace, tölt) and leads; a support-state query returning `DoubleSupport` and `Flight`.
+- [ ] **A cost-of-transport estimator** (Nudds, Codd & Sellers 2009).
+
+## 2.4 — fatigue and energetics
+
+From the research's fatigue findings. 1.2.0's default rates come from no source found, and give a sustainable load of
+18 % MVC where the fitted data give 6–9 %.
+- [ ] **Joint-region fatigue presets** from Frey-Law, Looft & Heitsman 2012 (seven regions). An ADR decides whether
+  `fresh` moves to the general set (0.00970 / 0.00091).
+- [ ] **3CC-r:** a rest multiplier r (Looft, Herkert & Frey-Law 2018), in the conserving form. With r = 1 the
+  current outputs are reproduced bit for bit.
+- [ ] **A coupling that keeps the caller's rates.** Today `tick` rebuilds them from the defaults. Optionally PCr
+  recovery drives r.
+- [ ] **Endurance tools:** the load sustainable for t seconds (the closed form inverted), and the per-joint power-law
+  curves (Frey Law & Avin 2010).
+- [ ] **Muscle energetics:** Margaria or Minetti & Alexander first, then Umberger 2003 / 2010. The energy rate feeds
+  rasayan's ATP demand (Koelewijn 2019 compares the models).
+
+## 2.5 onward — the 1.x roadmap's milestones
 
 New physiology, each in both tiers, with a reference model from the cited literature. Type and function names below
 are sketches in D4's form, settled in each milestone's ADR.
 
-### 2.3 — Muscle wrapping and proprioception (was 1.3.0)
+### 2.5 — Muscle wrapping and proprioception (was 1.3.0)
 
 **Muscle wrapping** (`muscle`)
 - [ ] `SharWrapPoint`: a via point and the bone it rides on, for a muscle that wraps around a bone
@@ -88,8 +155,9 @@ are sketches in D4's form, settled in each milestone's ADR.
 - [ ] Joint receptors: joint angle and velocity feedback
 - [ ] A body's proprioceptive state: all its sensory feedback, from the body, the previous state and dt
 - [ ] Firing-rate models: linear and sigmoid
+- [ ] Reflex control on the sensors: the muscle-reflex walker of Geyer & Herr 2010
 
-### 2.4 — Respiratory system (was 1.4.0)
+### 2.6 — Respiratory system (was 1.4.0)
 
 - [ ] Lung state: tidal volume, residual volume, vital capacity
 - [ ] The breath cycle: inhale and exhale phases, respiratory rate, cycle duration
@@ -98,8 +166,9 @@ are sketches in D4's form, settled in each milestone's ADR.
   minute ventilation from gas exchange
 - [ ] Breath-by-breath dynamics: the lung state stepped by dt at a demand
 - [ ] VO₂ drives the fatigue model's aerobic supply
+- [ ] Whole-body stamina: the W′-balance model (Skiba 2012)
 
-### 2.5 — Circulatory system (was 1.5.0)
+### 2.7 — Circulatory system (was 1.5.0)
 
 - [ ] Heart state: heart rate, stroke volume, cardiac output (HR × stroke volume, L/min)
 - [ ] Blood pressure: systolic, diastolic, mean arterial
@@ -107,10 +176,10 @@ are sketches in D4's form, settled in each milestone's ADR.
 - [ ] Blood flow's distribution between muscles and organs; O₂ delivery to muscles from flow and hemoglobin
 - [ ] The lactate threshold: the aerobic to anaerobic transition
 - [ ] The baroreceptor reflex: blood pressure regulated through heart rate and vessel tone
-- [ ] Coupled to 2.4: O₂ uptake → blood O₂ → muscle delivery
+- [ ] Coupled to 2.6: O₂ uptake → blood O₂ → muscle delivery
 - [ ] Heart rate and cardiac output scaled with body mass (through allometry)
 
-### 2.6 — Injury and damage (was 1.6.0)
+### 2.8 — Injury and damage (was 1.6.0)
 
 - [ ] Damage per bone, muscle and tendon, accumulated in [0, 1]
 - [ ] Injury types (fracture, sprain, strain, contusion, dislocation), an append-only `SHAR_INJURY_*` enum
@@ -124,7 +193,7 @@ are sketches in D4's form, settled in each milestone's ADR.
 - [ ] Active injuries reduce force capacity
 - [ ] The dravya bridge's bone safety factor drives fracture risk
 
-### 2.7 — Multi-body coordination (was 1.7.0)
+### 2.9 — Multi-body coordination (was 1.7.0)
 
 - [ ] Contact constraints: two bodies linked at contact points
 - [ ] Grasp state: a hand or foot gripping an object (position, force, slip margin)
@@ -134,6 +203,7 @@ are sketches in D4's form, settled in each milestone's ADR.
 - [ ] Gait under load: stride shortening, frequency increase
 - [ ] Loads attached to and detached from a body at a bone and offset
 - [ ] Load carrying accelerates fatigue
+- [ ] A carried load lowers the trot-gallop speed at the same peak force (Farley & Taylor 1991): a peak-GRF gait trigger
 
 ## Unscheduled
 
@@ -163,6 +233,13 @@ are sketches in D4's form, settled in each milestone's ADR.
   order. P9's part two found `Mat4 * Mat4` bit-identical in four f32v4 forms, but 2.5–7× slower than the scalar one at
   the pin, because building the operands costs more than the arithmetic saves (port-parity §17; the ask is filed
   upstream). Waits on that.
+- **Later capabilities** the research found missing ([`research-2.1.md`](research-2.1.md)):
+  - joint torques: a rest angle, a passive moment that stiffens near the limits (Riener & Edrich 1999), damping, soft
+    limits; co-contraction stiffness (Cui 2008);
+  - IK: multi-effector FABRIK, CCD and damped least squares, a best-effort pose for an unreachable target, and twist
+    limits that depend on swing;
+  - the muscle: history dependence, temperature, age and fiber-type presets (Thelen's older-adult set);
+  - animal segment data, a translational degree of freedom for gliding joints.
 - **Consumers**: integration guides for kiran and impetus, when each takes the Cyrius library. impetus 2.0.0 deferred
   its sharira bridge until a Cyrius consumer exists; bhava and kiran use crates.io 1.x.
 
@@ -232,11 +309,11 @@ Sharira does NOT own:
 | Muscle fatigue (3-compartment model) | Yes | -- |
 | Allometric scaling (power laws) | Yes | -- |
 | Morphology variation (parametric) | Yes | -- |
-| Muscle wrapping & proprioception | 2.3 | -- |
-| Respiratory system (VO₂, gas exchange) | 2.4 | -- |
-| Circulatory system (HR, blood flow) | 2.5 | -- |
-| Injury & damage model | 2.6 | -- |
-| Multi-body coordination | 2.7 | -- |
+| Muscle wrapping & proprioception | 2.5 | -- |
+| Respiratory system (VO₂, gas exchange) | 2.6 | -- |
+| Circulatory system (HR, blood flow) | 2.7 | -- |
+| Injury & damage model | 2.8 | -- |
+| Multi-body coordination | 2.9 | -- |
 | Bioenergetics coupling (fatigue rates) | Yes (`[lib.bio]`, `[lib.bio64]`) | rasayan |
 | Cross-library bridges | Yes | -- |
 | Soorat visualization data | Yes | -- |

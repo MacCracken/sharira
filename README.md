@@ -148,8 +148,9 @@ Rust public item has its Cyrius name in each. See
 
 ## Roadmap
 
-See [docs/development/roadmap.md](docs/development/roadmap.md): the model changes 1.2.0's backlog holds (2.2), then
-the 1.x roadmap's milestones, each in both tiers.
+See [docs/development/roadmap.md](docs/development/roadmap.md): joints, IK, mass and muscle (2.2), locomotion and
+balance (2.3), fatigue and energetics (2.4), then the 1.x roadmap's milestones (2.5–2.9), each in both tiers. The
+literature review behind them is [docs/development/research-2.1.md](docs/development/research-2.1.md).
 
 ## License
 

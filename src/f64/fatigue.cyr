@@ -40,8 +40,9 @@ fn shar64_fatigue_state_with_rates(out: *Shar64FatigueState, fatigue_rate: f64, 
     return 0;
 }
 
-# Writes a fresh state to out: every motor unit resting, at the default rates F = 0.009/s and R = 0.002/s. Mirrors
-# `FatigueState::fresh`.
+# Writes a fresh state to out: every motor unit resting, at the default rates F = 0.009/s and R = 0.002/s. Those are
+# 1.2.0's, from no source the P(-1) review found; Frey-Law, Looft & Heitsman 2012's general set is F = 0.00970/s, R =
+# 0.00091/s, with per-joint sets (docs/development/research-2.1.md). Mirrors `FatigueState::fresh`.
 fn shar64_fatigue_state_fresh(out: *Shar64FatigueState) {
     var f: f64 = SHAR64_FATIGUE_FATIGUE_STATE_DEFAULT_FATIGUE_RATE;
     var r: f64 = SHAR64_FATIGUE_FATIGUE_STATE_DEFAULT_RECOVERY_RATE;
