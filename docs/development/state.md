@@ -5,8 +5,8 @@
 
 ## Version
 
-**2.1.0** in `VERSION` (M8 part 3, 2026-12-05): the Cyrius port's f32 tier (since 2.0.0) and f64 tier, which
-completes the port. The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec
+**2.1.1** in `VERSION` (P(-1) part 4c, 2026-12-06): the P(-1) audit of 2.1.0, which completed the port with the f64
+tier (M8 part 3, 2026-12-05) beside the f32 tier (since 2.0.0). The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec
 for the port.
 
 ## After the port: the P(-1) pass on 2.1.0
@@ -21,7 +21,20 @@ for the port.
 | 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | done 2026-12-05 |
 | 4a: steps 7–8: the bit-identical speedups the reviewers measured, each kept only when an A/B proves it | done 2026-12-05 |
 | 4b: step 7: an allocation-failure hook, and tests of every out-of-memory path's promise | done 2026-12-05 |
-| 4c: 2.1.1: the version, the whole bench suite retaken, the docs | — |
+| 4c: 2.1.1: the version, the whole bench suite retaken, the docs | done 2026-12-06 |
+
+**Part 4c, 2026-12-06** (`port-parity.md` §51), **2.1.1**:
+- **The retake:** all 143 benches, three passes on core 3, at the 2.0.0 record's clock. Every table in the benchmark
+  record now holds them. The f32 tier's median is 9.8× Rust's (10.4× at 2.0.0).
+- **Found and fixed:** part 2a's BoneId repair had put a call per bone into four skeleton queries (+27–62 %). Written
+  out, they are within 6 % of 2.0.0 (`bone_direction` 9 % faster), with the same results. `apply_morphology` got the
+  same change (−1.0 %).
+- **Checked against tag 2.1.0, whole tree:** the f64 rows that read over the record are level. The muscle overlay is
+  +5.7 % from code layout; writing out its saturations measured nothing and was reverted.
+- **Release:** `VERSION` and the bundles are 2.1.1, the install snippets take tag 2.1.1, and the CHANGELOG has its
+  `[2.1.1]` section.
+- **Gates:** every step exits 0 (1,184 s, with `TMPDIR` on disk): one parity line on all four runs, both class F
+  records reproduced, the advisory only on rasayan's five suites on every target.
 
 **Part 4b, 2026-12-05** (`port-parity.md` §50):
 - **The hook:** every freelist block in `src/` passes `_shar_alloc` / `_shar_free` (`src/owned.cyr`), and a gate step
@@ -930,8 +943,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is tagged; the port is complete. P(-1) parts 4a and 4b are in: the speedups (`port-parity.md` §49), and the
-allocation hook with its out-of-memory sweeps (§50). Next is 4c, the 2.1.1 release. After it comes the roadmap's 2.1.x
+2.1.1 is ready to tag: the P(-1) audit of 2.1.0 is complete (`port-parity.md` §47–§51). Next is the roadmap's 2.1.x
 list, then 2.2:
 - detaching the tooling from `rust-old/`, before the maintainer deletes it;
 - the ADR on how new models are specified, before 2.2;

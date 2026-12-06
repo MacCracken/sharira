@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-06
+
+The P(-1) audit of 2.1.0 (`CLAUDE.md`'s process, in six parts): an internal review and its repairs, the tooling and
+CI's, research on the models against their literature, bit-identical speedups and tests of every out-of-memory path.
+No public name, type, signature or JSON text changes. Every computed value is 2.1.0's, except where Fixed says
+otherwise: records edited in place to BoneIds out of range, a body given its own pose, and a crafted JSON document
+read in quadratic time. The research's findings that would change a model's results are scheduled for 2.2–2.4 in the
+roadmap.
+
 ### Added
 - **The allocation hook and the out-of-memory sweeps** (P(-1) part 4b; `port-parity.md` §50).
   - Every freelist block in `src/` now passes through `_shar_alloc` / `_shar_free` (`src/owned.cyr`). A suite can
@@ -21,8 +30,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   - Cost while no suite has it on: a call, a load and a branch per allocation and free. `gait_blend` +1.1 % (4 ns),
     the others +0.1–0.5 %, and `soorat_muscle_overlay_19` +4.0 %, of which +3.0 % remains with the hook reduced to a
     plain call (code layout).
+- **Benches** (P(-1) part 4a), in both tiers:
+  - `muscle_force_at_stretched`: the bench muscle past rest length, where the passive curve runs;
+  - `fk_chain_100_posed`: every joint set, so FK reads every pose slot;
+  - `soorat_skeleton_viz_100`: the visualization at 100 bones, where its scan per bone showed.
 
 ### Changed
+- **Version** (P(-1) part 4c): `VERSION` is 2.1.1, and so are the five bundles. The install snippets in the README
+  and the guides take tag 2.1.1.
+- **Benchmarks** (P(-1) part 4c): the whole suite was taken again on the released code (143 benches, both tiers, three
+  passes on one core, at the 2.0.0 record's clock), and every table in `docs/benchmarks-rust-v-cyrius.md` holds it.
+  The f32 tier takes a median 9.8× Rust's time across the 35 twins (10.4× at 2.0.0). The record lists what moved:
+  - the speedups below;
+  - the skeleton's `chain_to_root` and `children` 6 % slower, the cost left of the BoneId repair;
+  - the muscle overlay 5 % slower, from code layout;
+  - three new benches (Added).
 - **Roadmap** (P(-1) part 1): reorganized after the port. The port's milestones and closed backlog items move to
   Completed. 2.1.x lists the post-port work with no API change, among it detaching the reference tooling from
   `rust-old/`, which it still reads, before the maintainer deletes it. 2.2 holds 1.2.0's model backlog in two parts,
@@ -118,9 +140,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   - the JSON reader's refusal of repeated keys.
 
 ### Performance
-Bit-identical speedups (P(-1) part 4a; `port-parity.md` §49). Every result keeps its bits: the parity corpus is
-unchanged at 321,910 rows. Each change is an A/B of both forms in one run, alternating, on one core; the figures are
+Bit-identical speedups (P(-1) parts 4a and 4c; `port-parity.md` §49 and §51). Every result keeps its bits: the
+parity corpus is unchanged at 321,910 rows. Each change is an A/B of both forms in one run, alternating, on one core; the figures are
 minima in ns per call, f32 tier, with the f64 tier where it was measured.
+- **skeleton** (P(-1) part 4c): `get_bone`, `children`, `chain_to_root` and `bone_direction` read a BoneId with the
+  saturation written out, where part 2a's repair (Fixed, above) had added a call per bone. Same results; an A/B
+  against the repair:
+  - `skeleton_children_100` 700 → 455 (−35 %);
+  - `skeleton_bone_direction_100` 775 → 537 (−31 %);
+  - `skeleton_chain_to_root_100` 1,951 → 1,505 (−23 %);
+  - `skeleton_get_bone_100` 14 → 12 (−14 %);
+  - `apply_morphology_20`, the same change, 9,817 → 9,714 (−1.0 %).
 - **crf32:** the binary32 primitives' midpoint test reads the binary64's bits instead of rounding and averaging.
   `tests/crf32.tcyr`, a new suite, holds it to the old test over special values, every constructed midpoint and its
   neighbours, and 400,000 seeded patterns. `fatigue_time_to_exhaustion` 120 → 108 (−10 %); the f64 tier has no
@@ -144,7 +174,8 @@ minima in ns per call, f32 tier, with the f64 tier where it was measured.
   - f64: −26 % and −62 %.
 - **Measured and not taken:**
   - `to_euler` computing only the matrix entries it reads (+0.6 %);
-  - the joint clamp's ∞ computed only for a NaN bound (noise).
+  - the joint clamp's ∞ computed only for a NaN bound (noise);
+  - the muscle overlay's two saturations written out (+0.6 %).
 - **Unchanged code that moved:** `gait_controller_update` reads 7 against 6 ns in the f32 tier (the f64 tier is
   level). Its code is untouched and follows `foot_placements` in the file.
 

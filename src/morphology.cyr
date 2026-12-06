@@ -276,7 +276,10 @@ fn shar_apply_morphology(out: *SharSkeleton, s: *SharSkeleton, m: *SharMorpholog
     var i = 0;
     while (i < n) {
         var b: *SharBone = shar_skeleton_bone_at(s, i);
-        var bid = _shar_bone_id_sat(b.id);
+        # The saturations written out (no call: two a bone): the id into 0 … 65535, a negative parent None.
+        var bid = b.id;
+        if (bid < 0) { bid = 0; }
+        if (bid > SHAR_BONE_ID_MAX) { bid = SHAR_BONE_ID_MAX; }
         var ls: f32 = _shar_morphology_bone_length_scale(m, bid);
         var ms: f32 = _shar_morphology_bone_mass_scale(m, bid);
         var len: f32 = b.length;
@@ -284,8 +287,9 @@ fn shar_apply_morphology(out: *SharSkeleton, s: *SharSkeleton, m: *SharMorpholog
         var len2: f32 = len * ls;
         var mass2: f32 = mass * ms;
         var ps: f32 = f32_from(1.0);
-        var bp = _shar_bone_parent_sat(b.parent);
-        if (bp != SHAR_BONE_NONE) { ps = _shar_morphology_bone_length_scale(m, bp); }
+        var bp = b.parent;
+        if (bp > SHAR_BONE_ID_MAX) { bp = SHAR_BONE_ID_MAX; }
+        if (bp >= 0) { ps = _shar_morphology_bone_length_scale(m, bp); }
         var bone: SharBone;
         shar_bone_new(&bone, b.id, b.name, b.name_len, len2, mass2, b.parent);
         shar_vec3_scale(_shar_bone_local_position_at(&bone), _shar_bone_local_position_at(b), ps);

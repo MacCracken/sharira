@@ -209,14 +209,22 @@ fn shar_skeleton_find_bone(s: *SharSkeleton, name, n): *SharBone {
 #must_use
 fn shar_skeleton_get_bone(s: *SharSkeleton, id): *SharBone {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
-    if (id >= 0 && id < bones.len) {
+    # The saturation written out in both tests (no call: FK, IK and the soorat builders look bones up per bone).
+    if (id < 0 || id > SHAR_BONE_ID_MAX) { return 0; }
+    if (id < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, id);
-        if (_shar_bone_id_sat(b.id) == id) { return b; }
+        var bid = b.id;
+        if (bid < 0) { bid = 0; }
+        if (bid > SHAR_BONE_ID_MAX) { bid = SHAR_BONE_ID_MAX; }
+        if (bid == id) { return b; }
     }
     var i = 0;
     while (i < bones.len) {
         var c: *SharBone = _shar_bone_at(bones.data, i);
-        if (_shar_bone_id_sat(c.id) == id) { return c; }
+        var cid = c.id;
+        if (cid < 0) { cid = 0; }
+        if (cid > SHAR_BONE_ID_MAX) { cid = SHAR_BONE_ID_MAX; }
+        if (cid == id) { return c; }
         i = i + 1;
     }
     return 0;
@@ -266,7 +274,10 @@ fn shar_skeleton_children(s: *SharSkeleton, parent_id, out, cap): i64 {
     var i = 0;
     while (i < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        if (_shar_bone_parent_sat(b.parent) == parent_id) {
+        # The saturation written out: parent_id ≥ 0, so a negative (None) parent never matches.
+        var pp = b.parent;
+        if (pp > SHAR_BONE_ID_MAX) { pp = SHAR_BONE_ID_MAX; }
+        if (pp == parent_id) {
             if (n < cap) { store64(out + 8 * n, b); }
             n = n + 1;
         }
@@ -287,7 +298,8 @@ fn shar_skeleton_chain_to_root(s: *SharSkeleton, bone_id, out, cap): i64 {
     while (1 == 1) {
         var b: *SharBone = shar_skeleton_get_bone(s, current);
         if (b == 0 || b.parent < 0) { break; }
-        var parent = _shar_bone_parent_sat(b.parent);
+        var parent = b.parent;
+        if (parent > SHAR_BONE_ID_MAX) { parent = SHAR_BONE_ID_MAX; }
         if (n > bones.len) {
             if (_shar_warn_on() == 1) {
                 var h[24];
@@ -320,7 +332,10 @@ fn shar_skeleton_bone_direction(s: *SharSkeleton, id, out: *SharVec3): i64 {
     var i = 0;
     while (i < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        if (_shar_bone_parent_sat(b.parent) == id) {
+        # The saturation written out: the bone was found, so id ≥ 0 and a negative (None) parent never matches.
+        var pp = b.parent;
+        if (pp > SHAR_BONE_ID_MAX) { pp = SHAR_BONE_ID_MAX; }
+        if (pp == id) {
             shar_vec3_normalize_or_zero(&n, _shar_bone_local_position_at(b));
             shar_vec3_add(&sum, &sum, &n);
         }

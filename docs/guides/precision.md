@@ -19,7 +19,7 @@ builds the same leg in each.
 ```toml
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.0"
+tag = "2.1.1"
 modules = ["dist/sharira-f64.cyr"]     # or dist/sharira-dual.cyr for both tiers
 ```
 

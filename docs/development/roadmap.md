@@ -4,7 +4,7 @@
 
 ## Where it stands
 
-**2.1.0** (2026-12-05) is current. The Cyrius port of the Rust crate 1.2.0 is complete, in two precision tiers:
+**2.1.1** (2026-12-06) is current. The Cyrius port of the Rust crate 1.2.0 is complete, in two precision tiers:
 - the **f32 tier** (`shar_*`, since 2.0.0) keeps 1.2.0's types and JSON;
 - the **f64 tier** (`shar64_*`, since 2.1.0) runs the same functions in binary64.
 
@@ -27,12 +27,6 @@ Every result is correctly rounded and the same bits on every target. Rust 1.2.0 
 
 ## 2.1.x — after the port (no API change)
 
-- [ ] **P(-1) audit of 2.1.0** (from 2026-12-05):
-  - done: the sweep and baseline (part 1); the internal review and its repairs (parts 2a, 2b: `port-parity.md`
-    §47–§48); the research on the models (part 3: [`research-2.1.md`](research-2.1.md)), whose findings shaped 2.2–2.4
-    below; the bit-identical speedups, each proven by A/B (part 4a: §49); the allocation hook and the out-of-memory
-    sweeps (part 4b: §50);
-  - left: 2.1.1 (4c).
 - [ ] **Detach the reference tooling from `rust-old/`**, so the maintainer can delete it:
   - `gen.py` reads 1.2.0's constants, `Default`s, presets and literals from `rust-old/src` through `rustsrc.py`;
     freeze what it reads into a committed spec snapshot, or make the generated tables the source;
@@ -260,6 +254,10 @@ are sketches in D4's form, settled in each milestone's ADR.
   `current_gait` without cloning and a `support_polygon` that drops non-finite contacts (ADR 002 rows 11–12)
 - **2.1.0** (M8, 2026-12-05) — the f64 tier, generated from the f32 source; the `[lib.f64]`, `[lib.bio64]` and
   `[lib.dual]` bundles; class F (2) and probe P6 on the library in both tiers; the precision guide
+- **2.1.1** (P(-1), 2026-12-06) — the audit of 2.1.0: BoneIds edited in place read as `validate` reads them, the
+  review's other repairs, the gates and CI widened, the models checked against their literature
+  ([`research-2.1.md`](research-2.1.md)), bit-identical speedups proven by A/B, and every out-of-memory promise tested
+  through an allocation hook (`port-parity.md` §47–§50)
 
 ---
 

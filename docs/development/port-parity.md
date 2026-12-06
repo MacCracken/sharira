@@ -3295,3 +3295,61 @@ free) and cost `gait_blend` 4.1 %; the count is now kept only while a suite has 
 - The advisory prints five times on each target, all from rasayan's suites.
 - The new hook step finds the hook's three calls and no other freelist call.
 - The fuzz is ok, coverage is 774 of 774, vet reports 43 deps with 0 untrusted, and surface parity has 0 missing.
+
+## 51. P(-1) part 4c: the 2.1.1 release (2026-12-06)
+
+**The retake.** The release took the whole bench suite again: 143 benches, three passes on core 3, at the 2.0.0
+record's clock (`fk_biped_20` 4.05–4.13 µs against 4.06–4.09). Every table in `docs/benchmarks-rust-v-cyrius.md` now
+holds it.
+
+**A regression it found.** A first pass, taken before any 4c change, put four skeleton queries 27–62 % above the 2.0.0
+record:
+
+| Bench (f32) | 2.0.0 record | First pass |
+|---|---|---|
+| `skeleton_children_100` | 417 | 676 |
+| `skeleton_chain_to_root_100` | 1,359 | 1,888 |
+| `skeleton_bone_direction_100` | 563 | 743 |
+| `skeleton_get_bone_100` | 11 | 14 |
+
+Part 2a's BoneId repair (ADR 002 row 8) reads every stored id and parent through `_shar_bone_id_sat` /
+`_shar_bone_parent_sat`, a call per bone in these loops. Part 2a measured only FK, whose loop it had written out.
+
+**The fix.** `get_bone`, `children`, `chain_to_root` and `bone_direction` now write the saturation out. `get_bone`
+returns 0 at once for an id outside 0 … 65535, which its scan could never match. In `children` and `bone_direction`
+the id is never negative, so a negative (None) parent can't match, and the comparison needs only the upper clamp. The
+results are the same: the suites' edited-record tests pass in both tiers, and the corpus is 321,910 rows ok. An A/B
+against the repair, six passes:
+
+| Bench (f32) | Before → after |
+|---|---|
+| `skeleton_children_100` | 700 → 455 (−35 %) |
+| `skeleton_bone_direction_100` | 775 → 537 (−31 %) |
+| `skeleton_chain_to_root_100` | 1,951 → 1,505 (−23 %) |
+| `skeleton_get_bone_100` | 14 → 12 (−14 %) |
+
+What is left against 2.0.0: `chain_to_root` and `children` +6 % and `get_bone` +1 ns, while `bone_direction` is −9 %.
+
+**Against tag 2.1.0, whole tree.** The rows that read 3–6 % over the record were checked by A/B:
+- how: tag 2.1.0's tree, extracted read-only with `git archive`, against the working tree, four passes alternating
+  per bench file;
+- level: FK (f64 −0.9 % and −1.4 %), the body update (f64 +0.4 %), `gait_blend` (f64 +0.7 %) and the allometric
+  skeleton (f64 +0.8 %). Their distance from the record was the other day's clock;
+- `apply_morphology_20` +2.6 %: the same call pair per bone. Written out, it is 9,817 → 9,714 (−1.0 %, ten passes),
+  and kept;
+- `soorat_muscle_overlay_19` +5.7 % (f64 +4.1 %). Writing out its two saturations per muscle measured +0.6 %, and was
+  reverted. §50 measured +3.0 % with the hook cut to a plain call. What remains is code layout in a call that does
+  nothing differently.
+
+**The rest of the release:** `VERSION` and the five bundles are 2.1.1, the README's and three guides' install snippets
+take tag 2.1.1, the CHANGELOG's entries are its `[2.1.1]` section, and the roadmap lists 2.1.1 as completed.
+
+**/tmp.** While this part ran, another session's temp filled the per-user /tmp quota, and cyrius compiles there, so
+compiles failed at random. cyrius honours `TMPDIR`; with it pointed at `build/tmp` on disk, the benches, the A/Bs
+and the gates ran without touching /tmp.
+
+**The gates** (with `TMPDIR` on disk): every step exits 0, in 1,184 s.
+- One parity line (321,910 rows) on all four runs, and both class F records are reproduced.
+- The advisory prints five times on each target, all from rasayan's suites.
+- The hook step finds its three calls; the fuzz is ok; coverage is 774 of 774; vet reports 43 deps, 0 untrusted;
+  surface parity has 0 missing.
