@@ -4757,10 +4757,8 @@ def ik_solve_fabrik(T, P, bones, ids, joints, target, orientation, root_pos, roo
     d = gl.vec3_length(P, gl.vec3_sub(P, goal, root))
     if d > r(reach + rmax(tol, eps)) and (seg > 0 or d > eps):
         return None
-    converged = False
-    for _ in range(max_iter):
-        if seg == 0:
-            break
+    converged, rounds = False, 0
+    while rounds < max_iter and seg > 0:
         err = gl.vec3_length(P, gl.vec3_sub(P, pos[seg], goal))
         if err < tol:
             converged = True
@@ -4773,8 +4771,10 @@ def ik_solve_fabrik(T, P, bones, ids, joints, target, orientation, root_pos, roo
         for i in range(seg):
             dr = gl.vec3_normalize_or_zero(P, gl.vec3_sub(P, pos[i + 1], pos[i]))
             pos[i + 1] = gl.vec3_add(P, pos[i], gl.vec3_scale(P, dr, lengths[i]))
+        rounds += 1
     if stats is not None:
         stats["converged"] = converged
+        stats["rounds"] = rounds  # the rounds run: at convergence, the `FABRIK converged` event's `iteration`
     if ori is not None:
         pos[n] = target
     return ik_to_pose(T, P, bones, ids, joints, geom, pos, ori)

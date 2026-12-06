@@ -1,7 +1,8 @@
 # 005 — Two precision tiers, f32 first
 
 **Status**: Accepted; probe P6's measurements appended (M0 part 3b, 2026-12-02); the class F (1) report appended
-(M7 part 2, 2026-12-05); the class F (2) report appended (M8 part 2a, 2026-12-05)
+(M7 part 2, 2026-12-05); the class F (2) report appended (M8 part 2a, 2026-12-05); P6 taken again on the library in
+both tiers, with FABRIK (M8 part 2b, 2026-12-05)
 **Date**: 2026-12-02
 
 ## Context
@@ -86,7 +87,8 @@ rust for time being".
   - The f32 tier keeps 1.2.0's f32 drift.
 - **Neutral**
   - The model-change backlog (D11) moves to 2.2, after the f64 tier.
-  - Probe P6 measured every candidate of port plan §3.2 in both tiers; its table is below ("What f32 costs").
+  - Probe P6 measured every candidate of port plan §3.2 in both tiers, on the models at M0 and on the library at M8;
+    its table is below ("What f32 costs").
 
 ## Alternatives considered
 
@@ -99,7 +101,7 @@ rust for time being".
 - **Generic functions over the precision.** Not possible at 6.7.18 (`f32` is refused as a type argument); revisit if
   L5 ships.
 
-## What f32 costs: probe P6 (M0 part 3b, 2026-12-02)
+## What f32 costs: probe P6 (M0 part 3b, 2026-12-02; on the library, M8 part 2b, 2026-12-05)
 
 `scripts/probes/p6_drift.py` (Python and MPFR only) runs each candidate of port plan §3.2 from 1.2.0's source text
 twice from the same inputs: every operation rounded to binary32 (the f32 tier, and 1.2.0) and to binary64 (the f64
@@ -107,24 +109,33 @@ tier). binary64's own error is about 2⁻²⁹ of binary32's, so the difference 
 where the binary32 state does not move while the binary64 one does: the step's change fell below half an ulp of the
 state.
 
+**On the library (M8 part 2b).** `scripts/probes/p6_drift.cyr` runs the same cases on sharira's own functions, both
+tiers in one program on `[lib.dual]`: `shar_fatigue_state_update`, `shar_muscle_update_activation`, the gait's cycle
+position (behind `shar_gait_limb_phase`), `shar_forward_kinematics`, `shar_quat_slerp` and `shar_solve_fabrik`, each
+with its `shar64_` twin. It prints each case's end values as bits, with a digest of every step's state in both tiers,
+and `p6_drift.py --lib` prints the same 38 lines from its models. They are identical on x86_64 ELF, aarch64 and PE,
+and `scripts/probes/run.sh` compares them in every gate run, so every figure below is the library's, in both tiers.
+Part 2b also added the FABRIK row, which M3 had not measured this way, and two gait figures: the f64 tier's, and the
+f32 tier's with its clock wrapped.
+
 | Candidate | Setting | binary32 against binary64 | Reading |
 |---|---|---|---|
 | `FatigueState::update` | demand 0.3, one hour, dt 1/60 s | max difference 5.0·10⁻⁴ in a pool; **103,698 of 216,000 steps stall**; MF at 1 h 0.817950 against 0.818048 | the worst case: about half the frames at 60 Hz move nothing, and MF settles 1.0·10⁻⁴ (0.012 %) low |
 | | dt 1/30, 0.1, 1 s | 1.8·10⁻⁴, 1.1·10⁻⁵, 4.5·10⁻⁶; stalls 54,624, 17,491, 1,866 | the error falls with larger steps, which move more per step |
 | | demand 0.8, dt 1/60 to 1 s | 9.7·10⁻⁵ down to 1.5·10⁻⁶; the same stalls and the same MF at 1 h | at saturation both demands reach the same equilibrium MF ≈ F / (F + R) |
 | `Muscle::update_activation` | excitation 0 → 1 → 0, dt 1/240 to 0.1 s | ≤ 3.7·10⁻⁷ | negligible; at dt 1/240 binary32 stops one ulp below 1 (0.99999970) |
-| `limb_cycle_position` | duration 0.6 s, offset 0.25 | phase error 3.9·10⁻⁷ cycles at 1 s, 9.7·10⁻⁴ at 10⁴ s (2.8 h), 6.6·10⁻³ at 10⁵ s, **5.9·10⁻² at 10⁶ s (11.6 days), 0.42 at 10⁷ s** | `time_s` is binary32: the phase is quantized to the time's ulp over the duration, as §3.2 predicted; past about a day of simulated time the gait visibly jitters |
+| `limb_cycle_position` | duration 0.6 s, offset 0.25 | f32 tier: phase error 3.9·10⁻⁷ cycles at 1 s, 9.7·10⁻⁴ at 10⁴ s (2.8 h), 6.6·10⁻³ at 10⁵ s, **5.9·10⁻² at 10⁶ s (11.6 days), 0.42 at 10⁷ s**. f64 tier: 8.9·10⁻¹⁶ at 1 s, 1.0·10⁻¹⁰ at 10⁶ s, 6.3·10⁻¹⁰ at 10⁷ s. f32 tier with a binary64 clock wrapped to the cycle (`fmod(t, duration)`, then rounded): **6.5·10⁻⁸ to 7.4·10⁻⁸ at every time** | `time_s` is binary32: the phase is quantized to the time's ulp over the duration, as §3.2 predicted; past about a day of simulated time the gait visibly jitters. Time enters 1.2.0's gait only through this position, so a wrapped clock loses nothing |
 | FK chain, 0.1 m bones | N = 5, 20, 100, 500 | tip error 2.5·10⁻⁸, 6.8·10⁻⁸, **2.5·10⁻⁶ m**, 5.0·10⁻⁵ m (2.5·10⁻⁷, 1.0·10⁻⁶ of the reach) | grows faster than linearly with N; harmless for skeletons (under 100 bones), visible only on long synthetic chains |
 | `slerp` blending | `q = slerp(q, target, 0.1)` for 10⁴ frames, the target moving | the norm stays within 4.8·10⁻⁷ of 1 (binary64 6.7·10⁻¹⁶); both converge exactly | no drift: each slerp renormalizes |
-
-FABRIK's convergence in binary32 is measured at M3, with the IK model.
+| `solve_fabrik` | benchmarks.rs's 5-bone chain (0.5 m of reach), 72 targets from 0.05 to 0.499 m, at most 1000 rounds | tolerances 10⁻³ and 10⁻⁴: the same rounds on every target. 10⁻⁵, 10⁻⁶, 10⁻⁷: the same targets converge, the rounds differing on 1, 11 and 13 of them, by at most 1, 3 and 5. **10⁻⁸: 47 converge in f32, 60 in f64** | binary32's error test cannot fall much below an ulp of the positions (3·10⁻⁸ m at 0.3 m), so below that tolerance an f32 solve can run all its rounds. At the 10⁻³ and 10⁻⁴ that 1.2.0's tests and benches pass, the two tiers run the same rounds. The 12 targets at 0.499 m converge in neither tier below 10⁻⁶ within 1000 rounds: FABRIK's own slow approach near full reach |
 
 **What the f32 tier does with this.** Nothing: it keeps 1.2.0's behaviour, stalls included, because its contract is
 1.2.0's (Decision 1). The two findings a consumer can feel are the fatigue model at 60 Hz (MF settles 0.012 % low, and
-half the frames advance nothing) and the gait clock past a day of simulated time. Both are 1.2.0's own behaviour. The
-f64 tier removes both: binary64's ulp at 10⁶ s is 1.2·10⁻¹⁰ s. The precision guide (M8, `docs/guides/precision.md`)
-points long-running consumers there, and a consumer on the f32 tier can wrap its clock (pass `time_s` modulo a
-multiple of the cycle) without leaving 1.2.0's API.
+half the frames advance nothing) and the gait clock past a day of simulated time. A third, FABRIK's convergence,
+appears only at tolerances near 10⁻⁸ m, far below the 10⁻⁴ to 10⁻² that 1.2.0's tests and benches pass. All are 1.2.0's own behaviour, and the f64 tier removes them: binary64's ulp at
+10⁶ s is 1.2·10⁻¹⁰ s. The precision guide (`docs/guides/precision.md`) points long-running consumers there; a consumer
+on the f32 tier can instead keep its clock in binary64 and pass `time_s` wrapped to the cycle, which the row above
+measures, without leaving 1.2.0's API.
 
 ## Class F (1): 2.0.0 against Rust 1.2.0's own bits (M7 part 2, 2026-12-05)
 

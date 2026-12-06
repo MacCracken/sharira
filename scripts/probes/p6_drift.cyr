@@ -1,0 +1,863 @@
+# Probe 6, the library half (M8 part 2b; port plan §3.2, §5 step 9; ADR 005): P6's cases taken again on sharira's own
+# functions, both tiers in one program on the [lib.dual] bundle. scripts/probes/p6_drift.py is the model half: the
+# same cases from 1.2.0's source text in Python and MPFR, every operation rounded to binary32 and to binary64. With
+# --lib it prints the lines this file prints, and scripts/probes/run.sh compares the two on x86_64 ELF, aarch64 and PE
+# in every gate run, so the report p6_drift.py prints (ADR 005's table) is the library's.
+#
+#   cyrius build scripts/probes/p6_drift.cyr build/probes/p6 && ./build/probes/p6
+#
+# A value is printed as its bits in hex (8 digits for binary32, 16 for binary64). A digest is FNV-1a over 64-bit words
+# (offset 0xcbf29ce484222325, prime 0x100000001b3): a binary32 value zero-extended, a binary64 one as its bits, an
+# integer as its two's complement. Equal digests mean equal trajectories, step by step. Cases, each as p6_drift.py's:
+# - fatigue: shar_fatigue_state_update and shar64_…, demand 0.3 and 0.8 for 3600 s at dt 1/60, 1/30, 0.1 and 1 s (the
+#   f32 tier's inputs are the binary64 values rounded to binary32); the digest of every step's pools in both tiers, the
+#   max |f32 − f64| over the pools, the stalls (steps where no binary32 pool moves and a binary64 one does), MF at 1 h;
+# - activation: shar_muscle_update_activation and shar64_…, excitation 1 for 1 s then 0 for 1 s, at dt 1/240, 1/60,
+#   1/30 and 0.1 s; the digest, the max difference, the activation after the rise and after the fall;
+# - gait: _shar_gait_limb_cycle_position and _shar64_… (1.2.0's private `limb_cycle_position`, behind every phase)
+#   for a limb at offset 0.25 of a 0.6 s cycle, at 400 times from each of 10^0 … 10^7 s, 0.0137 s apart (a binary64
+#   clock); the digests of the f32 tier's positions at the clock rounded to binary32, at the clock wrapped first
+#   (fmod by the cycle's duration, then rounded), and of the f64 tier's at the clock;
+# - fk: shar_forward_kinematics and shar64_… on an N-bone chain (N = 5, 20, 100, 500), each bone 0.1 m up its parent and
+#   turned about one tilted axis; the last bone's world position in both tiers;
+# - slerp: q = shar_quat_slerp(q, target, 0.1) for 10^4 frames, the target turned every 2000; per tier the digest of
+#   every q, the max | |q| − 1 |, | |q| − 1 | at the end, and q · target;
+# - fabrik: shar_solve_fabrik and shar64_… on benchmarks.rs's 5-bone chain (`build_skeleton(5)`, `from_skeleton` from
+#   bone 0 to 4: free joints, 0.5 m of reach), for 72 targets (radii 0.05, 0.15, 0.3, 0.45, 0.49 and 0.499 m, 12
+#   directions each), at most 1000 rounds, at tolerances 10^-3 … 10^-8. A solve's rounds are read from its `FABRIK
+#   converged` TRACE event (sakshi's emit hook), −1 when it never converged; per tier and tolerance, the converged
+#   count, their rounds' sum and the digest of every solve's rounds and pose.
+
+include "dist/sharira-dual.cyr"
+
+var P6_CAP = 1000;
+
+# ── output ──
+
+var p6_hb[16];
+
+# Prints the low 4·n bits of v as n lowercase hex digits, after a space.
+fn p6_hex(v, n) {
+    var i = 0;
+    while (i < n) {
+        var d = (v >> ((n - 1 - i) * 4)) & 15;
+        if (d < 10) {
+            store8(&p6_hb + i, 48 + d);
+        } else {
+            store8(&p6_hb + i, 87 + d);
+        }
+        i = i + 1;
+    }
+    print(" ", 1);
+    print(&p6_hb, n);
+    return 0;
+}
+
+var p6_db[24];
+
+# Prints n (not negative) in decimal, after a space.
+fn p6_dec(n) {
+    var v = n;
+    var k = 24;
+    if (v == 0) {
+        k = 23;
+        store8(&p6_db + 23, 48);
+    }
+    while (v > 0) {
+        k = k - 1;
+        store8(&p6_db + k, 48 + v % 10);
+        v = v / 10;
+    }
+    print(" ", 1);
+    print(&p6_db + k, 24 - k);
+    return 0;
+}
+
+# Prints the C string s, after a space unless it is the line's first word (first 1).
+fn p6_word(s, first) {
+    if (first == 0) { print(" ", 1); }
+    print(s, strlen(s));
+    return 0;
+}
+
+# Prints a binary32 value's bits.
+fn p6_f32(x: f32) {
+    p6_hex(load32(&x) & 0xFFFFFFFF, 8);
+    return 0;
+}
+
+# Prints a binary64 value's bits.
+fn p6_f64(x: f64) {
+    p6_hex(load64(&x), 16);
+    return 0;
+}
+
+# ── the digest ──
+
+var p6_h = 0;
+
+# Starts a digest.
+fn p6_reset() {
+    p6_h = 0xCBF29CE484222325;
+    return 0;
+}
+
+# Folds one word into the digest.
+fn p6_mix(w) {
+    p6_h = (p6_h ^ w) * 0x100000001B3;
+    return 0;
+}
+
+# Folds a binary32 value.
+fn p6_mix32(x: f32) {
+    p6_mix(load32(&x) & 0xFFFFFFFF);
+    return 0;
+}
+
+# Folds a binary64 value.
+fn p6_mix64(x: f64) {
+    p6_mix(load64(&x));
+    return 0;
+}
+
+# ── measures ──
+
+# |a − b| in binary64, a widened exactly.
+fn p6_diff(a: f32, b: f64): f64 {
+    var w: f64 = _shar_widen(a);
+    var d: f64 = w - b;
+    var r: f64 = _shar64_abs(d);
+    return r;
+}
+
+# Python's max(a, b): b when b > a, else a.
+fn p6_max(a: f64, b: f64): f64 {
+    if (b > a) { return b; }
+    return a;
+}
+
+# ── fatigue ──
+
+# FatigueState::update at demand for 3600 s in steps of dt (steps of them), in both tiers from a fresh state.
+fn p6_fatigue(dlabel, demand: f64, tlabel, dt: f64, steps) {
+    var d32: f32 = _shar_narrow(demand);
+    var t32: f32 = _shar_narrow(dt);
+    var s32: SharFatigueState;
+    var s64: Shar64FatigueState;
+    shar_fatigue_state_fresh(&s32);
+    shar64_fatigue_state_fresh(&s64);
+    var worst: f64 = 0.0;
+    var stalls = 0;
+    p6_reset();
+    var i = 0;
+    while (i < steps) {
+        var r0: f32 = s32.resting;
+        var a0: f32 = s32.active;
+        var f0: f32 = s32.fatigued;
+        var r0d: f64 = s64.resting;
+        var a0d: f64 = s64.active;
+        var f0d: f64 = s64.fatigued;
+        shar_fatigue_state_update(&s32, d32, t32);
+        shar64_fatigue_state_update(&s64, demand, dt);
+        var r1: f32 = s32.resting;
+        var a1: f32 = s32.active;
+        var f1: f32 = s32.fatigued;
+        var r1d: f64 = s64.resting;
+        var a1d: f64 = s64.active;
+        var f1d: f64 = s64.fatigued;
+        if (r1 == r0 && a1 == a0 && f1 == f0) {
+            if (r1d != r0d || a1d != a0d || f1d != f0d) { stalls = stalls + 1; }
+        }
+        p6_mix32(r1);
+        p6_mix32(a1);
+        p6_mix32(f1);
+        p6_mix64(r1d);
+        p6_mix64(a1d);
+        p6_mix64(f1d);
+        var er: f64 = p6_diff(r1, r1d);
+        var ea: f64 = p6_diff(a1, a1d);
+        var ef: f64 = p6_diff(f1, f1d);
+        worst = p6_max(worst, er);
+        worst = p6_max(worst, ea);
+        worst = p6_max(worst, ef);
+        i = i + 1;
+    }
+    var mf: f32 = s32.fatigued;
+    var mfd: f64 = s64.fatigued;
+    p6_word("fatigue", 1);
+    p6_word(dlabel, 0);
+    p6_word(tlabel, 0);
+    p6_dec(steps);
+    p6_hex(p6_h, 16);
+    p6_f64(worst);
+    p6_dec(stalls);
+    p6_f32(mf);
+    p6_f64(mfd);
+    println("");
+    return 0;
+}
+
+# ── activation ──
+
+# Muscle::update_activation at dt: excitation 1 for n steps, then 0 for n steps, in both tiers from rest.
+fn p6_activation(label, dt: f64, n) {
+    var t32: f32 = _shar_narrow(dt);
+    var force: f32 = f32_from(1000.0);
+    var rest: f32 = f32_from(0.3);
+    var m32: SharMuscle;
+    var m64: Shar64Muscle;
+    shar_muscle_new(&m32, "m", 1, 0, 1, SHAR_MUSCLE_GROUP_FLEXOR, force, rest);
+    shar64_muscle_new(&m64, "m", 1, 0, 1, SHAR_MUSCLE_GROUP_FLEXOR, 1000.0, 0.3);
+    var worst: f64 = 0.0;
+    var rise: f32 = f32_from(0.0);
+    var rised: f64 = 0.0;
+    p6_reset();
+    var phase = 0;
+    while (phase < 2) {
+        var u: f32 = f32_from(1.0);
+        var ud: f64 = 1.0;
+        if (phase == 1) {
+            u = f32_from(0.0);
+            ud = 0.0;
+        }
+        shar_muscle_set_excitation(&m32, u);
+        shar64_muscle_set_excitation(&m64, ud);
+        var i = 0;
+        while (i < n) {
+            shar_muscle_update_activation(&m32, t32);
+            shar64_muscle_update_activation(&m64, dt);
+            var a: f32 = m32.activation;
+            var ad: f64 = m64.activation;
+            p6_mix32(a);
+            p6_mix64(ad);
+            var e: f64 = p6_diff(a, ad);
+            worst = p6_max(worst, e);
+            i = i + 1;
+        }
+        if (phase == 0) {
+            rise = m32.activation;
+            rised = m64.activation;
+        }
+        phase = phase + 1;
+    }
+    var fall: f32 = m32.activation;
+    var falld: f64 = m64.activation;
+    p6_word("activation", 1);
+    p6_word(label, 0);
+    p6_hex(p6_h, 16);
+    p6_f64(worst);
+    p6_f32(rise);
+    p6_f64(rised);
+    p6_f32(fall);
+    p6_f64(falld);
+    println("");
+    return 0;
+}
+
+# ── the gait clock ──
+
+# limb_cycle_position at 400 times from 10^k s, 0.0137 s apart, for k = 0 … 7: the digests of the f32 tier's
+# positions (the clock rounded; the clock wrapped, then rounded) and of the f64 tier's.
+fn p6_gait() {
+    var dur: f32 = _shar_narrow(0.6);
+    var durw: f64 = _shar_widen(dur);
+    var duty: f32 = f32_from(0.6);
+    var stride: f32 = f32_from(1.0);
+    var off: f32 = f32_from(0.25);
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(2.0);
+    var c32: SharGaitCycle;
+    var g32: SharGait;
+    shar_gait_cycle_new(&c32, SHAR_GAIT_TYPE_WALK, dur, duty, stride);
+    var t1, e1 = shar_gait_cycle_push_offset(&c32, off);
+    var t2, e2 = shar_gait_new(&g32, "g", 1, SHAR_GAIT_TYPE_WALK, lo, hi, &c32);
+    var c64: Shar64GaitCycle;
+    var g64: Shar64Gait;
+    shar64_gait_cycle_new(&c64, SHAR_GAIT_TYPE_WALK, 0.6, 0.6, 1.0);
+    var t3, e3 = shar64_gait_cycle_push_offset(&c64, 0.25);
+    var t4, e4 = shar64_gait_new(&g64, "g", 1, SHAR_GAIT_TYPE_WALK, 0.0, 2.0, &c64);
+    if (t1 == Err || t2 == Err || t3 == Err || t4 == Err) {
+        println("gait: out of memory");
+        return 1;
+    }
+    var base: f64 = 1.0;
+    var k = 0;
+    while (k < 8) {
+        p6_reset();
+        var j = 0;
+        while (j < 400) {
+            var jf: f64 = f64_from(j);
+            var step: f64 = jf * 0.0137;
+            var t: f64 = base + step;
+            var ts: f32 = _shar_narrow(t);
+            var pos: f32 = _shar_gait_limb_cycle_position(&g32, 0, ts);
+            p6_mix32(pos);
+            j = j + 1;
+        }
+        var d32 = p6_h;
+        p6_reset();
+        j = 0;
+        while (j < 400) {
+            var jfw: f64 = f64_from(j);
+            var stepw: f64 = jfw * 0.0137;
+            var tw: f64 = base + stepw;
+            var w: f64 = _shar64_fmod(tw, durw);
+            var tws: f32 = _shar_narrow(w);
+            var posw: f32 = _shar_gait_limb_cycle_position(&g32, 0, tws);
+            p6_mix32(posw);
+            j = j + 1;
+        }
+        var dw = p6_h;
+        p6_reset();
+        j = 0;
+        while (j < 400) {
+            var jf2: f64 = f64_from(j);
+            var step2: f64 = jf2 * 0.0137;
+            var t2d: f64 = base + step2;
+            var posd: f64 = _shar64_gait_limb_cycle_position(&g64, 0, t2d);
+            p6_mix64(posd);
+            j = j + 1;
+        }
+        p6_word("gait", 1);
+        p6_dec(k);
+        p6_hex(d32, 16);
+        p6_hex(dw, 16);
+        p6_hex(p6_h, 16);
+        println("");
+        base = base * 10.0;
+        k = k + 1;
+    }
+    shar_gait_drop(&g32);
+    shar64_gait_drop(&g64);
+    return 0;
+}
+
+# ── FK chains ──
+
+# The f32 tier's n-bone chain: bone i (parent i − 1) at (0, 0.1, 0), turned by angle 0.05 + 0.001·(i mod 7) about
+# (0.2, 1, 0.3) normalized; its last bone's world position under forward_kinematics into tip.
+fn p6_chain32(tip: *SharVec3, n): i64 {
+    var x0: f32 = _shar_narrow(0.2);
+    var y0: f32 = _shar_narrow(1.0);
+    var z0: f32 = _shar_narrow(0.3);
+    var up: f32 = _shar_narrow(0.1);
+    var zero: f32 = f32_from(0.0);
+    var len: f32 = f32_from(0.1);
+    var mass: f32 = f32_from(1.0);
+    var ax: SharVec3;
+    shar_vec3_new(&ax, x0, y0, z0);
+    shar_vec3_normalize(&ax, &ax);
+    var s: SharSkeleton;
+    var ts, es = shar_skeleton_new(&s, "chain", 5);
+    if (ts == Err) { return 1; }
+    var b: SharBone;
+    var i = 0;
+    while (i < n) {
+        var kf: f64 = f64_from(i % 7);
+        var ang: f64 = 0.001 * kf;
+        var a64: f64 = 0.05 + ang;
+        var a: f32 = _shar_narrow(a64);
+        var parent = i - 1;
+        if (i == 0) { parent = SHAR_BONE_NONE; }
+        shar_bone_new(&b, i, "b", 1, len, mass, parent);
+        shar_vec3_new(_shar_bone_local_position_at(&b), zero, up, zero);
+        shar_quat_from_axis_angle(_shar_bone_local_rotation_at(&b), &ax, a);
+        var tb, eb = shar_skeleton_add_bone(&s, &b);
+        if (tb == Err) { return 1; }
+        i = i + 1;
+    }
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, n);
+    if (tp == Err) { return 1; }
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var root: SharVec3;
+    shar_vec3_zero(&root);
+    var rot: SharQuat;
+    shar_quat_identity(&rot);
+    var tf, ef = shar_forward_kinematics(&wt, &s, &p, &root, &rot);
+    if (tf == Err) { return 1; }
+    shar_world_transforms_position(tip, &wt, n - 1);
+    shar_world_transforms_drop(&wt);
+    shar_pose_drop(&p);
+    shar_skeleton_drop(&s);
+    return 0;
+}
+
+# The same chain in the f64 tier.
+fn p6_chain64(tip: *Shar64Vec3, n): i64 {
+    var ax: Shar64Vec3;
+    shar64_vec3_new(&ax, 0.2, 1.0, 0.3);
+    shar64_vec3_normalize(&ax, &ax);
+    var s: Shar64Skeleton;
+    var ts, es = shar64_skeleton_new(&s, "chain", 5);
+    if (ts == Err) { return 1; }
+    var b: Shar64Bone;
+    var i = 0;
+    while (i < n) {
+        var kf: f64 = f64_from(i % 7);
+        var ang: f64 = 0.001 * kf;
+        var a: f64 = 0.05 + ang;
+        var parent = i - 1;
+        if (i == 0) { parent = SHAR_BONE_NONE; }
+        shar64_bone_new(&b, i, "b", 1, 0.1, 1.0, parent);
+        shar64_vec3_new(_shar64_bone_local_position_at(&b), 0.0, 0.1, 0.0);
+        shar64_quat_from_axis_angle(_shar64_bone_local_rotation_at(&b), &ax, a);
+        var tb, eb = shar64_skeleton_add_bone(&s, &b);
+        if (tb == Err) { return 1; }
+        i = i + 1;
+    }
+    var p: Shar64Pose;
+    var tp, ep = shar64_pose_rest(&p, n);
+    if (tp == Err) { return 1; }
+    var wt: Shar64WorldTransforms;
+    shar64_world_transforms_init(&wt);
+    var root: Shar64Vec3;
+    shar64_vec3_zero(&root);
+    var rot: Shar64Quat;
+    shar64_quat_identity(&rot);
+    var tf, ef = shar64_forward_kinematics(&wt, &s, &p, &root, &rot);
+    if (tf == Err) { return 1; }
+    shar64_world_transforms_position(tip, &wt, n - 1);
+    shar64_world_transforms_drop(&wt);
+    shar64_pose_drop(&p);
+    shar64_skeleton_drop(&s);
+    return 0;
+}
+
+# The tip of the n-bone chain in both tiers.
+fn p6_fk(n) {
+    var a: SharVec3;
+    var b: Shar64Vec3;
+    if (p6_chain32(&a, n) != 0 || p6_chain64(&b, n) != 0) {
+        println("fk: out of memory");
+        return 1;
+    }
+    p6_word("fk", 1);
+    p6_dec(n);
+    p6_f32(a.x);
+    p6_f32(a.y);
+    p6_f32(a.z);
+    p6_f64(b.x);
+    p6_f64(b.y);
+    p6_f64(b.z);
+    println("");
+    return 0;
+}
+
+# ── repeated slerp ──
+
+# The f32 tier: q eased toward a target 10^4 times; the line `slerp f32 <digest> <max dev> <end dev> <q·target>`.
+fn p6_slerp32() {
+    var x0: f32 = _shar_narrow(1.0);
+    var y0: f32 = _shar_narrow(-0.5);
+    var z0: f32 = _shar_narrow(0.25);
+    var ax: SharVec3;
+    shar_vec3_new(&ax, x0, y0, z0);
+    shar_vec3_normalize(&ax, &ax);
+    var a0: f32 = _shar_narrow(1.3);
+    var tg: SharQuat;
+    shar_quat_from_axis_angle(&tg, &ax, a0);
+    var s: f32 = _shar_narrow(0.1);
+    var q: SharQuat;
+    shar_quat_identity(&q);
+    var worst: f64 = 0.0;
+    var last: f64 = 0.0;
+    p6_reset();
+    var i = 0;
+    while (i < 10000) {
+        if (i % 2000 == 1000) {
+            var kf: f64 = f64_from(i / 2000);
+            var dk: f64 = 0.2 * kf;
+            var ang: f64 = 1.3 - dk;
+            var a: f32 = _shar_narrow(ang);
+            shar_quat_from_axis_angle(&tg, &ax, a);
+        }
+        shar_quat_slerp(&q, &q, &tg, s);
+        p6_mix32(q.x);
+        p6_mix32(q.y);
+        p6_mix32(q.z);
+        p6_mix32(q.w);
+        var dd: f32 = _shar_quat_dot(&q, &q);
+        var len: f32 = _shar_sqrt(dd);
+        var lw: f64 = _shar_widen(len);
+        var dev: f64 = lw - 1.0;
+        last = _shar64_abs(dev);
+        worst = p6_max(worst, last);
+        i = i + 1;
+    }
+    var dot: f32 = _shar_quat_dot(&q, &tg);
+    p6_word("slerp", 1);
+    p6_word("f32", 0);
+    p6_hex(p6_h, 16);
+    p6_f64(worst);
+    p6_f64(last);
+    p6_f32(dot);
+    println("");
+    return 0;
+}
+
+# The f64 tier's run of the same.
+fn p6_slerp64() {
+    var ax: Shar64Vec3;
+    shar64_vec3_new(&ax, 1.0, -0.5, 0.25);
+    shar64_vec3_normalize(&ax, &ax);
+    var tg: Shar64Quat;
+    shar64_quat_from_axis_angle(&tg, &ax, 1.3);
+    var q: Shar64Quat;
+    shar64_quat_identity(&q);
+    var worst: f64 = 0.0;
+    var last: f64 = 0.0;
+    p6_reset();
+    var i = 0;
+    while (i < 10000) {
+        if (i % 2000 == 1000) {
+            var kf: f64 = f64_from(i / 2000);
+            var dk: f64 = 0.2 * kf;
+            var ang: f64 = 1.3 - dk;
+            shar64_quat_from_axis_angle(&tg, &ax, ang);
+        }
+        shar64_quat_slerp(&q, &q, &tg, 0.1);
+        p6_mix64(q.x);
+        p6_mix64(q.y);
+        p6_mix64(q.z);
+        p6_mix64(q.w);
+        var dd: f64 = _shar64_quat_dot(&q, &q);
+        var len: f64 = _shar64_sqrt(dd);
+        var dev: f64 = len - 1.0;
+        last = _shar64_abs(dev);
+        worst = p6_max(worst, last);
+        i = i + 1;
+    }
+    var dot: f64 = _shar64_quat_dot(&q, &tg);
+    p6_word("slerp", 1);
+    p6_word("f64", 0);
+    p6_hex(p6_h, 16);
+    p6_f64(worst);
+    p6_f64(last);
+    p6_f64(dot);
+    println("");
+    return 0;
+}
+
+# ── FABRIK ──
+
+var p6_iter = -1;
+
+# sakshi's emit hook while the FABRIK solves run: keeps the `iteration` of a `FABRIK converged` event.
+fn p6_hook(ts, level, category, msg, msg_len, extra) {
+    var key = "FABRIK converged iteration=";
+    var kn = strlen(key);
+    var k = 0;
+    while (k + kn <= msg_len) {
+        if (memeq(msg + k, key, kn) == 1) {
+            var p = k + kn;
+            var v = 0;
+            while (p < msg_len && load8(msg + p) >= 48 && load8(msg + p) <= 57) {
+                v = v * 10 + load8(msg + p) - 48;
+                p = p + 1;
+            }
+            p6_iter = v;
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The k-th target direction's integer components (none along ±Y, the chain's rest line).
+var p6_dirs[288];
+
+# Stores direction k.
+fn p6_dir(k, x, y, z) {
+    store64(&p6_dirs + 24 * k, x);
+    store64(&p6_dirs + 24 * k + 8, y);
+    store64(&p6_dirs + 24 * k + 16, z);
+    return 0;
+}
+
+# The twelve directions.
+fn p6_dirs_init() {
+    p6_dir(0, 1, 2, 0);
+    p6_dir(1, -1, 2, 1);
+    p6_dir(2, 0, 2, -1);
+    p6_dir(3, 2, 1, 1);
+    p6_dir(4, -2, 1, -1);
+    p6_dir(5, 1, 1, -2);
+    p6_dir(6, 1, -1, 2);
+    p6_dir(7, -1, -2, 1);
+    p6_dir(8, 2, -1, -1);
+    p6_dir(9, -1, -1, -2);
+    p6_dir(10, 3, 1, 2);
+    p6_dir(11, -2, -3, 1);
+    return 0;
+}
+
+# Target j's binary64 component c (0 x, 1 y, 2 z): radius · (direction / its length). Targets run radius-major.
+fn p6_target(j, c): f64 {
+    var rad: f64 = 0.05;
+    var ri = j / 12;
+    if (ri == 1) { rad = 0.15; }
+    if (ri == 2) { rad = 0.3; }
+    if (ri == 3) { rad = 0.45; }
+    if (ri == 4) { rad = 0.49; }
+    if (ri == 5) { rad = 0.499; }
+    var k = j % 12;
+    var x = load64(&p6_dirs + 24 * k);
+    var y = load64(&p6_dirs + 24 * k + 8);
+    var z = load64(&p6_dirs + 24 * k + 16);
+    var nn: f64 = f64_from(x * x + y * y + z * z);
+    var n: f64 = _shar64_sqrt(nn);
+    var v: f64 = f64_from(load64(&p6_dirs + 24 * k + 8 * c));
+    var u: f64 = v / n;
+    var r: f64 = rad * u;
+    return r;
+}
+
+# benchmarks.rs's build_skeleton(5) in the f32 tier: `root` (0.2 m, 5 kg) at the origin, then bone_1 … bone_4
+# (0.1 m, 1 kg), each 0.1 m up the one before.
+fn p6_bench32(s: *SharSkeleton): i64 {
+    var t, e = shar_skeleton_new(s, "bench", 5);
+    if (t == Err) { return 1; }
+    var zero: f32 = f32_from(0.0);
+    var up: f32 = _shar_narrow(0.1);
+    var b: SharBone;
+    var i = 0;
+    while (i < 5) {
+        var len: f32 = _shar_narrow(0.1);
+        var mass: f32 = f32_from(1.0);
+        var parent = i - 1;
+        if (i == 0) {
+            len = _shar_narrow(0.2);
+            mass = f32_from(5.0);
+            parent = SHAR_BONE_NONE;
+        }
+        shar_bone_new(&b, i, "bone", 4, len, mass, parent);
+        if (i > 0) { shar_vec3_new(_shar_bone_local_position_at(&b), zero, up, zero); }
+        var tb, eb = shar_skeleton_add_bone(s, &b);
+        if (tb == Err) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The same skeleton in the f64 tier.
+fn p6_bench64(s: *Shar64Skeleton): i64 {
+    var t, e = shar64_skeleton_new(s, "bench", 5);
+    if (t == Err) { return 1; }
+    var b: Shar64Bone;
+    var i = 0;
+    while (i < 5) {
+        var len: f64 = 0.1;
+        var mass: f64 = 1.0;
+        var parent = i - 1;
+        if (i == 0) {
+            len = 0.2;
+            mass = 5.0;
+            parent = SHAR_BONE_NONE;
+        }
+        shar64_bone_new(&b, i, "bone", 4, len, mass, parent);
+        if (i > 0) { shar64_vec3_new(_shar64_bone_local_position_at(&b), 0.0, 0.1, 0.0); }
+        var tb, eb = shar64_skeleton_add_bone(s, &b);
+        if (tb == Err) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The f32 tier at one tolerance: every target solved, the line `fabrik f32 <tol> <converged> <rounds> <digest>`.
+fn p6_fabrik32(s: *SharSkeleton, c: *SharIKChain, out: *SharPose, label, tol64: f64) {
+    var tol: f32 = _shar_narrow(tol64);
+    var root: SharVec3;
+    shar_vec3_zero(&root);
+    var rot: SharQuat;
+    shar_quat_identity(&rot);
+    var conv = 0;
+    var sum = 0;
+    p6_reset();
+    var j = 0;
+    while (j < 72) {
+        var tx: f64 = p6_target(j, 0);
+        var ty: f64 = p6_target(j, 1);
+        var tz: f64 = p6_target(j, 2);
+        var x: f32 = _shar_narrow(tx);
+        var y: f32 = _shar_narrow(ty);
+        var z: f32 = _shar_narrow(tz);
+        var pos: SharVec3;
+        shar_vec3_new(&pos, x, y, z);
+        var tg: SharIKTarget;
+        shar_ik_target_new(&tg, &pos, 0, 0);
+        p6_iter = -1;
+        var t, e = shar_solve_fabrik(out, c, &tg, s, &root, &rot, P6_CAP, tol);
+        if (t == Err || e != 1) {
+            println("fabrik: a solve failed");
+            return 1;
+        }
+        if (p6_iter >= 0) {
+            conv = conv + 1;
+            sum = sum + p6_iter;
+        }
+        p6_mix(p6_iter);
+        var n = shar_pose_len(out);
+        p6_mix(n);
+        var i = 0;
+        while (i < n) {
+            var sl: *SharPoseSlot = shar_pose_slot_at(out, i);
+            p6_mix(sl.has);
+            if (sl.has != 0) {
+                var q: *SharQuat = _shar_pose_slot_rotation_at(sl);
+                p6_mix32(q.x);
+                p6_mix32(q.y);
+                p6_mix32(q.z);
+                p6_mix32(q.w);
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    p6_word("fabrik", 1);
+    p6_word("f32", 0);
+    p6_word(label, 0);
+    p6_dec(conv);
+    p6_dec(sum);
+    p6_hex(p6_h, 16);
+    println("");
+    return 0;
+}
+
+# The f64 tier at one tolerance.
+fn p6_fabrik64(s: *Shar64Skeleton, c: *Shar64IKChain, out: *Shar64Pose, label, tol: f64) {
+    var root: Shar64Vec3;
+    shar64_vec3_zero(&root);
+    var rot: Shar64Quat;
+    shar64_quat_identity(&rot);
+    var conv = 0;
+    var sum = 0;
+    p6_reset();
+    var j = 0;
+    while (j < 72) {
+        var x: f64 = p6_target(j, 0);
+        var y: f64 = p6_target(j, 1);
+        var z: f64 = p6_target(j, 2);
+        var pos: Shar64Vec3;
+        shar64_vec3_new(&pos, x, y, z);
+        var tg: Shar64IKTarget;
+        shar64_ik_target_new(&tg, &pos, 0, 0);
+        p6_iter = -1;
+        var t, e = shar64_solve_fabrik(out, c, &tg, s, &root, &rot, P6_CAP, tol);
+        if (t == Err || e != 1) {
+            println("fabrik: a solve failed");
+            return 1;
+        }
+        if (p6_iter >= 0) {
+            conv = conv + 1;
+            sum = sum + p6_iter;
+        }
+        p6_mix(p6_iter);
+        var n = shar64_pose_len(out);
+        p6_mix(n);
+        var i = 0;
+        while (i < n) {
+            var sl: *Shar64PoseSlot = shar64_pose_slot_at(out, i);
+            p6_mix(sl.has);
+            if (sl.has != 0) {
+                var q: *Shar64Quat = _shar64_pose_slot_rotation_at(sl);
+                p6_mix64(q.x);
+                p6_mix64(q.y);
+                p6_mix64(q.z);
+                p6_mix64(q.w);
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    p6_word("fabrik", 1);
+    p6_word("f64", 0);
+    p6_word(label, 0);
+    p6_dec(conv);
+    p6_dec(sum);
+    p6_hex(p6_h, 16);
+    println("");
+    return 0;
+}
+
+# Every tolerance in both tiers, with sharira's TRACE events routed to p6_hook for the duration.
+fn p6_fabrik() {
+    p6_dirs_init();
+    var s32: SharSkeleton;
+    var s64: Shar64Skeleton;
+    if (p6_bench32(&s32) != 0 || p6_bench64(&s64) != 0) {
+        println("fabrik: out of memory");
+        return 1;
+    }
+    var c32: SharIKChain;
+    var c64: Shar64IKChain;
+    var t1, e1 = shar_ik_chain_from_skeleton(&c32, &s32, 0, 4);
+    var t2, e2 = shar64_ik_chain_from_skeleton(&c64, &s64, 0, 4);
+    var o32: SharPose;
+    var o64: Shar64Pose;
+    var t3, e3 = shar_pose_rest(&o32, 5);
+    var t4, e4 = shar64_pose_rest(&o64, 5);
+    if (t1 == Err || t2 == Err || t3 == Err || t4 == Err || e1 != 1 || e2 != 1) {
+        println("fabrik: no chain");
+        return 1;
+    }
+    _shar_log_apply(LOG_TRACE);
+    sakshi_set_emit_hook(&p6_hook);
+    var r = 0;
+    r = r + p6_fabrik32(&s32, &c32, &o32, "1e-3", 0.001);
+    r = r + p6_fabrik32(&s32, &c32, &o32, "1e-4", 0.0001);
+    r = r + p6_fabrik32(&s32, &c32, &o32, "1e-5", 0.00001);
+    r = r + p6_fabrik32(&s32, &c32, &o32, "1e-6", 0.000001);
+    r = r + p6_fabrik32(&s32, &c32, &o32, "1e-7", 0.0000001);
+    r = r + p6_fabrik32(&s32, &c32, &o32, "1e-8", 0.00000001);
+    r = r + p6_fabrik64(&s64, &c64, &o64, "1e-3", 0.001);
+    r = r + p6_fabrik64(&s64, &c64, &o64, "1e-4", 0.0001);
+    r = r + p6_fabrik64(&s64, &c64, &o64, "1e-5", 0.00001);
+    r = r + p6_fabrik64(&s64, &c64, &o64, "1e-6", 0.000001);
+    r = r + p6_fabrik64(&s64, &c64, &o64, "1e-7", 0.0000001);
+    r = r + p6_fabrik64(&s64, &c64, &o64, "1e-8", 0.00000001);
+    sakshi_clear_emit_hook();
+    _shar_log_apply(SHAR_LOG_OFF);
+    shar_pose_drop(&o32);
+    shar64_pose_drop(&o64);
+    shar_ik_chain_drop(&c32);
+    shar64_ik_chain_drop(&c64);
+    shar_skeleton_drop(&s32);
+    shar64_skeleton_drop(&s64);
+    return r;
+}
+
+# Every case, in p6_drift.py's order.
+fn main() {
+    alloc_init();
+    _shar_log_apply(SHAR_LOG_OFF);
+    var r = 0;
+    var d60: f64 = 1.0 / 60.0;
+    var d30: f64 = 1.0 / 30.0;
+    var d240: f64 = 1.0 / 240.0;
+    r = r + p6_fatigue("0.3", 0.3, "1/60", d60, 216000);
+    r = r + p6_fatigue("0.3", 0.3, "1/30", d30, 108000);
+    r = r + p6_fatigue("0.3", 0.3, "0.1", 0.1, 36000);
+    r = r + p6_fatigue("0.3", 0.3, "1", 1.0, 3600);
+    r = r + p6_fatigue("0.8", 0.8, "1/60", d60, 216000);
+    r = r + p6_fatigue("0.8", 0.8, "1/30", d30, 108000);
+    r = r + p6_fatigue("0.8", 0.8, "0.1", 0.1, 36000);
+    r = r + p6_fatigue("0.8", 0.8, "1", 1.0, 3600);
+    r = r + p6_activation("1/240", d240, 240);
+    r = r + p6_activation("1/60", d60, 60);
+    r = r + p6_activation("1/30", d30, 30);
+    r = r + p6_activation("0.1", 0.1, 10);
+    r = r + p6_gait();
+    r = r + p6_fk(5);
+    r = r + p6_fk(20);
+    r = r + p6_fk(100);
+    r = r + p6_fk(500);
+    r = r + p6_slerp32();
+    r = r + p6_slerp64();
+    r = r + p6_fabrik();
+    return r;
+}
+
+var r = main();
+sys_exit_group(r);

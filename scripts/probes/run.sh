@@ -27,8 +27,11 @@
 #   warning-free; they are milestone runs (port-parity.md §15), not run here.
 # - p9 (cost) is a measurement, never a gate: it must build warning-free and report every bench (`cyrius bench`), and
 #   its numbers are recorded by hand (port-parity.md §6). Its part two, p9_f32v4.bcyr (M1b part 4), must also find
-#   glam's Mat4 product identical in its four forms (port-parity.md §17). p3 (midpoints) and p6 (drift) are not run here: p3 scans all
-#   2^32 arguments (its list is pinned in the golden corpus, scripts/oracle/midpoints32.tsv), and p6 is a Python report.
+#   glam's Mat4 product identical in its four forms (port-parity.md §17). p3 (midpoints) is not run here: it scans all
+#   2^32 arguments (its list is pinned in the golden corpus, scripts/oracle/midpoints32.tsv).
+# - p6 (drift, M8 part 2b) runs P6's cases on the library, both tiers on [lib.dual], and must print exactly what
+#   scripts/probes/p6_drift.py --lib prints from its models (every step's state in digests) on the three targets. The
+#   models take about 45 s, so they run in the background while the probes build.
 # - Targets run one at a time, and each run's line count must match its reference: wine can truncate output under load
 #   and still exit 0.
 # The probes that need ported modules join at their milestones: P5 (memory) at M2c/M3, P12's tick rows at M4. P4
@@ -41,6 +44,8 @@ OUT=build/probes
 mkdir -p "$OUT"
 FAILED=()
 
+python3 -I -B scripts/probes/p6_drift.py --lib > "$OUT/p6.ref" 2> "$OUT/p6-ref.err" &
+P6_REF=$!
 python3 -I -B scripts/probes/p2_rem_euclid.py > "$OUT/p2.ref" || FAILED+=("reference p2")
 cp scripts/probes/p0_lang.expected "$OUT/p0.ref"
 cp scripts/probes/p1_math.expected "$OUT/p1.ref"
@@ -54,7 +59,7 @@ if [ ! -f lib/rasayan.cyr ]; then
 fi
 
 # Every probe builds warning-free, for each target.
-PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p4:p4_glam p8:p8_hygiene p10:p10_platform p12:p12_rasayan"
+PROBES="p0:p0_lang p1:p1_math p2:p2_rem_euclid p4:p4_glam p6:p6_drift p8:p8_hygiene p10:p10_platform p12:p12_rasayan"
 for e in $PROBES; do
     id=${e%%:*}
     src=scripts/probes/${e##*:}.cyr
@@ -152,6 +157,12 @@ if cyrius build -D P0_F32_TRAP scripts/probes/p0_lang.cyr "$OUT/p0-trap" > "$OUT
     [ "$w" -eq 1 ] && [ "$all" -eq 1 ] || FAILED+=("p0-trap: $all warning lines, $w of the f32 trap; expected 1 of 1")
 else
     FAILED+=("p0-trap: did not build")
+fi
+
+# P6's models, started at the top.
+if ! wait "$P6_REF"; then
+    FAILED+=("reference p6")
+    head -3 "$OUT/p6-ref.err"
 fi
 
 # Each probe on each target, against its reference, one run at a time.

@@ -60,8 +60,23 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M7 part 3: the release docs, the benchmark record, 2.0.0 | done 2026-12-05: **M7 complete** |
 | M8 part 1: the f64 bundles (`[lib.f64]`, `[lib.bio64]`, `[lib.dual]`), both tiers in one program | done 2026-12-05 |
 | M8 part 2a: the class F (2) report (the f64 tier on the f32 tier's rows) | done 2026-12-05 |
-| M8 part 2b: P6 taken again on the library in both tiers; the precision guide | — |
+| M8 part 2b: P6 taken again on the library in both tiers; the precision guide | done 2026-12-05 |
 | M8 part 3: the release docs, 2.1.0 | — |
+
+**M8 part 2b, 2026-12-05** (ADR 005, `port-parity.md` §45):
+- **P6 on the library:** `scripts/probes/p6_drift.cyr` runs P6's cases through sharira's own functions, both tiers on
+  `[lib.dual]`, and adds FABRIK: fatigue, activation, the gait clock, FK chains, repeated `slerp`. Each case prints its
+  end values and a digest of every step's state in both tiers. Its 38 lines are identical to `p6_drift.py --lib`'s
+  (the models) on x86_64 ELF, aarch64 and PE, and `scripts/probes/run.sh` checks them in every gate run. ADR 005's
+  table is now the library's, in both tiers.
+- **FABRIK** (the bench's 5-bone chain, 72 targets, at most 1000 rounds): at 10⁻³ and 10⁻⁴ the two tiers run the same
+  rounds on every target. At 10⁻⁸ the f32 tier converges on 47 targets and the f64 tier on 60. FABRIK's rounds are
+  read from its `FABRIK converged` TRACE event through sakshi's emit hook; gen.py's model records them in its `stats`.
+- **The wrapped clock:** an f32-tier gait given a binary64 clock wrapped to the cycle stays within 7.4·10⁻⁸ cycles at
+  any simulated time to 10⁷ s, where the clock passed as f32 is 0.42 cycles off.
+- **Guide:** `docs/guides/precision.md`, on when to take which tier.
+- **Gates:** every step exits 0 in 1,555 s on the first run. The probe step takes 113 s with P6 in it. One parity
+  line (321,910 rows) on all four runs; coverage 774 of 774.
 
 **M8 part 2a, 2026-12-05** (ADR 005, `port-parity.md` §44):
 - **Class F (2):** `scripts/oracle/class_f2.py` replays the f32 tier's 112,466 rows of the corpus (every function with
@@ -785,6 +800,9 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M8 part 2b: probe P6's cases taken again on the library itself, both tiers in one program on `[lib.dual]`, against
-`p6_drift.py`'s models, for ADR 005's table; and `docs/guides/precision.md`. Then part 3, the 2.1.0 release: the
-README, the guides and the architecture overview for the f64 tier and its bundles, `VERSION` 2.1.0.
+M8 part 3, the 2.1.0 release:
+- the README (the Bundles table, the f64 tier);
+- the getting-started and migration guides, and the architecture overview, for the f64 tier and its bundles, linking
+  `docs/guides/precision.md`;
+- the release workflow's assets, if they need the new bundles;
+- `VERSION` 2.1.0 and the CHANGELOG's `[2.1.0]`.

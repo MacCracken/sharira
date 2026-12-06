@@ -27,6 +27,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   threshold literal or a transition's last frame. ADR 005 holds the report.
 - **Parity harness** (M8 part 2a): a dump mode (`SHARIRA_PARITY_DUMP`) prints each row's outputs in the golden token
   format, which class F (2) reads. A gate run never sets it.
+- **Probe P6 on the library** (M8 part 2b; ADR 005): `scripts/probes/p6_drift.cyr` runs P6's cases (fatigue,
+  activation, the gait clock, FK chains, repeated `slerp`) on sharira's own functions, both tiers in one program on
+  `[lib.dual]`, and adds FABRIK's convergence. Each case prints its end values and a digest of every step's state in
+  both tiers, and `p6_drift.py --lib` prints the same 38 lines from its models. `scripts/probes/run.sh` checks them on
+  x86_64 ELF, aarch64 and PE in every gate run, so ADR 005's table is the library's. FABRIK in the f32 tier runs the
+  same rounds as the f64 tier at 10⁻³ and 10⁻⁴, and converges on 47 of 72 targets at 10⁻⁸ where the f64 tier converges
+  on 60. An f32-tier consumer that wraps a binary64 clock to the cycle keeps the gait phase within 7.4·10⁻⁸ cycles at
+  any simulated time.
+- **Guide** (M8 part 2b): `docs/guides/precision.md`, on choosing a tier. It covers what binary32 costs and where, by
+  P6's and class F (2)'s measurements; when to take the f64 tier; keeping a long clock on the f32 tier; both tiers in
+  one program; and what the f64 tier costs.
 
 ## [2.0.0] - 2026-12-05
 

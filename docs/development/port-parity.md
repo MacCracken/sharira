@@ -279,7 +279,7 @@ them).
 | **P10** `p10_platform.cyr` | `[lib]`'s modules on the targets beyond the gated three (D10) | builds warning-free for AGNOS userspace (`--agnos`, 104,992 bytes) and the bare-metal kernel target (`--target=x86_64-bare-metal-elf`, 86,952 bytes, a multiboot2 image); neither runs here. Its hosted builds print the same 3 values on all three targets |
 | **P12** `p12_rasayan.cyr`, `p12_names.py` | rasayan 2.0.1 as `[deps.rasayan]` (D17) | resolves at its tag and locks by commit; sharira's math layer and rasayan's bundle build into one program warning-free, and its 15 lines are identical on all three targets; no top-level name collides |
 | **P3** `p3_midpoints.cyr` | every binary32 argument of `exp`, `ln`, `sin`, `cos`, `acos` whose correctly rounded binary64 value is a binary32 midpoint (all 2³² inputs, x86_64) | 22 arguments (exp 0, ln 8, sin 4, cos 8, acos 2), pinned in `scripts/oracle/midpoints32.tsv`; their 34 class-C rows pass at 0 ulp on all three targets |
-| **P6** `p6_drift.py` | what binary32 costs 1.2.0 against binary64 (port plan §3.2), in Python and MPFR | fatigue stalls on about half its 60 Hz steps; the gait phase is off 0.06 cycles at 10⁶ s; FK, activation and slerp negligible. ADR 005 has the table |
+| **P6** `p6_drift.py`, `p6_drift.cyr` | what binary32 costs 1.2.0 against binary64 (port plan §3.2), in Python and MPFR; from M8 part 2b also on the library, both tiers on `[lib.dual]`, with FABRIK (§45) | fatigue stalls on about half its 60 Hz steps; the gait phase is off 0.06 cycles at 10⁶ s; FK, activation and slerp negligible; FABRIK differs only below 10⁻⁷. The library's 38 lines are identical to the models' on all three targets. ADR 005 has the table |
 | **P9** `p9_cost.bcyr` | what correct rounding, record copies, `#inline` and the FK and IK skeletons cost | measured, never gated (below); `run.sh` requires all 38 benches to report, warning-free |
 
 **P0's facts:**
@@ -344,6 +344,7 @@ those arguments:
 - FK tip error 2.5·10⁻⁶ m on 100 bones, 5.0·10⁻⁵ m on 500; activation ≤ 3.7·10⁻⁷; repeated `slerp` keeps the norm
   within 4.8·10⁻⁷ of 1.
 - The f32 tier keeps all of it, as 1.2.0 has it (ADR 005); the f64 tier removes it.
+- M8 part 2b took these cases again on the library itself, both tiers, and added FABRIK (§45).
 
 **P9, cost** (`taskset -c 3 cyrius bench scripts/probes/p9_cost.bcyr`, two runs agreeing within 2 ns; the loop
 floor is 2–3 ns, not subtracted). Correct rounding, per call, over 1,024 varied arguments:
@@ -2932,3 +2933,70 @@ boundary). The run takes about 15 s.
 both class F records reproduced, both examples identical on three targets, one parity line (321,910 rows) on all four
 runs with the static-data advisory five times on each, only from rasayan's suites; surface parity 0 missing; the fuzz
 ok; coverage 774 of 774. Part 2b takes P6 again on the library in both tiers and writes the precision guide.
+
+## 45. M8 part 2b: probe P6 on the library, both tiers (2026-12-05)
+
+ADR 005's P6 section holds the table; this records how the library is measured.
+
+**The probe.** `scripts/probes/p6_drift.cyr` takes `dist/sharira-dual.cyr` and runs P6's cases through sharira's own
+functions in both tiers:
+- `shar_fatigue_state_update`, `shar_muscle_update_activation`, `shar_forward_kinematics`, `shar_quat_slerp` and
+  `shar_solve_fabrik`, with their `shar64_` twins;
+- the gait's `_shar_gait_limb_cycle_position` (1.2.0's private `limb_cycle_position`, behind `limb_phase` and
+  `foot_placements`);
+- for `slerp`'s norm, `_shar_quat_dot` and `_shar_sqrt`.
+
+The inputs are binary64 values, rounded for the f32 tier with `_shar_narrow`, as the models round them.
+
+**What is compared.** Each case prints one line: the end values' bits, and an FNV-1a digest of every step's state in
+both tiers, each binary32 zero-extended and each binary64 as its bits. `p6_drift.py --lib` computes the same lines from
+its models, using gen.py's model for FABRIK. All 38 lines agreed on the first run. `scripts/probes/run.sh` now builds
+P6 on x86_64 ELF, aarch64 and PE and compares it there. It starts the models (45 s) in the background before it builds
+the probes and waits for them before comparing, so the probe step still takes about 2 minutes.
+
+**FABRIK's rounds.** `shar_solve_fabrik` returns no round count. Its `FABRIK converged` TRACE event carries the count
+as `iteration`. For the FABRIK solves the probe raises sharira's level to TRACE and installs sakshi's emit hook, which
+reads that field. gen.py's FABRIK model now records the rounds it ran in its `stats`. No golden row changes, and
+`gen.py --check` is unchanged. The digest folds each solve's rounds and every slot of its pose.
+
+**The FABRIK case.**
+- **Chain:** benchmarks.rs's `build_skeleton(5)`, `from_skeleton(0, 4)` (free joints), root at the origin.
+- **Targets:** 72, at radii 0.05, 0.15, 0.3, 0.45, 0.49 and 0.499 m, in 12 integer directions normalized in binary64.
+  None lies along ±Y, the chain's rest line, where FABRIK has no side to bend to (§30).
+- **Settings:** at most 1000 rounds; tolerances 10⁻³ to 10⁻⁸.
+
+| Tolerance | Converged, f32 | Converged, f64 | Same rounds (of 72) | Most rounds apart |
+|---|---|---|---|---|
+| 10⁻³ | 72 | 72 | 72 | 0 |
+| 10⁻⁴ | 72 | 72 | 72 | 0 |
+| 10⁻⁵ | 72 | 72 | 71 | 1 |
+| 10⁻⁶ | 72 | 72 | 61 | 3 |
+| 10⁻⁷ | 60 | 60 | 59 | 5 |
+| 10⁻⁸ | 47 | 60 | 26 | 22 |
+
+- **The 12 targets at 0.499 m** need 893 to 901 rounds at 10⁻⁶ in both tiers, and more than 1000 below that: FABRIK's
+  own slow approach near full reach.
+- **The 13 f32 misses at 10⁻⁸** lie at 0.15 to 0.49 m. Over 1000 rounds, the f32 tier's error on them never falls
+  below 1.1·10⁻⁸ to 3.7·10⁻⁸, about an ulp of the positions. This figure is from a scratch rerun of the model's
+  passes; the gate does not check it.
+- **"Same rounds"** counts a target that converges in neither tier as the same.
+
+**The wrapped clock.** The gait line carries a third digest: the f32 tier at `fmod(t, duration)` (in binary64, which
+is exact), rounded. The report's column for it gives 6.5·10⁻⁸ to 7.4·10⁻⁸ cycles at every time from 1 s to 10⁷ s.
+The guide's example wraps with `f64_floor` instead, as the stdlib has no f64 remainder. A scratch check gave the same
+maxima, to four digits, at every decade.
+
+**The guide.** `docs/guides/precision.md` covers:
+- what each tier is;
+- when the f32 tier is enough and when to take the f64 tier, from P6's and class F (2)'s figures;
+- the wrapped clock;
+- both tiers in one program;
+- what the tiers do not share bit for bit;
+- the f64 tier's cost: 24 of the 35 benches within 10 %, slower where records double or `slerp` takes the correctly
+  rounded `acos`, faster where a single transcendental dominates.
+
+**The gates:** every step exits 0 in 1,555 s on the first run. The probe step takes 113 s with P6 in it: the models
+run behind the builds, and P6's 38 lines are identical on all three targets. The corpus is current; both class F
+records are reproduced; both examples are identical on three targets. There is one parity line (321,910 rows) on all
+four runs, with the static-data advisory five times on each, only from rasayan's suites. Surface parity: 0 missing.
+The fuzz is ok, and coverage is 774 of 774. Part 3 is the 2.1.0 release.
