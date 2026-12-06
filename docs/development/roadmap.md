@@ -30,8 +30,9 @@ Every result is correctly rounded and the same bits on every target. Rust 1.2.0 
 - [ ] **P(-1) audit of 2.1.0** (from 2026-12-05):
   - done: the sweep and baseline (part 1); the internal review and its repairs (parts 2a, 2b: `port-parity.md`
     §47–§48); the research on the models (part 3: [`research-2.1.md`](research-2.1.md)), whose findings shaped 2.2–2.4
-    below; the bit-identical speedups, each proven by A/B (part 4a: §49);
-  - left: part 4b, an allocation-failure hook and tests of the out-of-memory paths; then 2.1.1 (4c).
+    below; the bit-identical speedups, each proven by A/B (part 4a: §49); the allocation hook and the out-of-memory
+    sweeps (part 4b: §50);
+  - left: 2.1.1 (4c).
 - [ ] **Detach the reference tooling from `rust-old/`**, so the maintainer can delete it:
   - `gen.py` reads 1.2.0's constants, `Default`s, presets and literals from `rust-old/src` through `rustsrc.py`;
     freeze what it reads into a committed spec snapshot, or make the generated tables the source;
@@ -227,6 +228,7 @@ are sketches in D4's form, settled in each milestone's ADR.
   | L15 | an f32 decimal parse and bayan's number spans | `_shar_jr_num`'s midpoint step |
   | L16 | a `vec_push_a` that returns −1 | the document-size guard |
   | L17 | an exact fixed-precision printer | `_shar_text_fixed` |
+  | L18 | the freelist's failure hook and live count, or a freelist `Allocator` | the hook in `src/owned.cyr` (the sweeps keep running on the stdlib's) |
 
 - **SIMD**: batched FK and pose updates on Cyrius's `f32v4` / `f32v8` types, only where bit-identical to the scalar
   order. P9's part two found `Mat4 * Mat4` bit-identical in four f32v4 forms, but 2.5–7× slower than the scalar one at

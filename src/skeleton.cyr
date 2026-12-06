@@ -88,14 +88,14 @@ fn shar_skeleton_new(out: *SharSkeleton, name, n): Result {
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. The joined name passes through a freelist block freed before the return.
 fn _shar_skeleton_new_cat(out: *SharSkeleton, a, an, b, bn, c, cn, d, dn): Result {
     var n = an + bn + cn + dn;
-    var tmp = fl_alloc(n + 1);
+    var tmp = _shar_alloc(n + 1);
     if (tmp == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
     memcpy(tmp, a, an);
     memcpy(tmp + an, b, bn);
     memcpy(tmp + an + bn, c, cn);
     memcpy(tmp + an + bn + cn, d, dn);
     var t, e = shar_skeleton_new(out, tmp, n);
-    fl_free(tmp);
+    _shar_free(tmp);
     if (t == Err) { return Err(e); }
     return Ok(0);
 }

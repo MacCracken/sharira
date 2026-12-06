@@ -16,6 +16,7 @@ include "src/error.cyr"
 include "src/fmtf.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
+include "src/owned.cyr"
 
 var _t_hdr[24];
 var _t_buf[512];

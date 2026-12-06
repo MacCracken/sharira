@@ -425,6 +425,40 @@ fn events() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The call under test (tests/oom_sweep.cyr): FatigueState's reader.
+fn oom_run(id, out) {
+    var t, e = shar_fatigue_state_from_json(oom_text(0), oom_text_len(0), out);
+    return oom_rc(t, e);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# FatigueState's reader: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("fatigue: out of memory at every allocation");
+    var s: SharFatigueState;
+    shar_fatigue_state_fresh(&s);
+    shar_fatigue_state_update(&s, f32_from(0.8), f32_from(0.5));
+    var sb = oom_sb();
+    shar_fatigue_state_to_json(sb, &s);
+    oom_keep(0, sb);
+    # from_json: out untouched, nothing kept
+    oom_sweep(1, &s, sizeof(SharFatigueState), OOM_UNTOUCHED | OOM_NOTHING_KEPT);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -434,6 +468,7 @@ fn main() {
     doc_fatigue_state();
     text();
     events();
+    out_of_memory();
     return assert_summary();
 }
 

@@ -150,8 +150,8 @@ fn shar_world_transforms_is_empty(wt: *SharWorldTransforms): i64 {
 # `local_position`. A bone's stored id and parent are read as BoneIds: an id saturated into 0 … 65535, a negative
 # parent None (ADR 002 row 8), as shar_skeleton_validate reads them, so a record edited in place to any value is safe.
 # The root inputs are read before wt changes, so they may lie in wt. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must
-# grow and can't, wt then unchanged. Allocates only to grow. Mirrors `forward_kinematics` (which returns a new
-# WorldTransforms).
+# grow and can't, wt's transforms then unchanged (its matrices may keep room they grew, which the drop frees and the
+# next call reuses). Allocates only to grow. Mirrors `forward_kinematics` (which returns a new WorldTransforms).
 fn shar_forward_kinematics(wt: *SharWorldTransforms, s: *SharSkeleton, p: *SharPose, root_position: *SharVec3,
   root_rotation: *SharQuat): Result {
     var bones: *SharArray = _shar_skeleton_bones_at(s);

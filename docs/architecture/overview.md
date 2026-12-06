@@ -76,6 +76,9 @@ BodyPlan + mass ──► allometry / morphology ──► SharSkeleton ──�
 - **Owned structures** keep each Rust `Vec` as a `SharArray` (a freelist block of fixed-stride records, doubling from
   8) and their names in a `SharArena` (chunks whose bytes never move, so a record holds a plain pointer). Growth that
   can't be had returns `SHAR_ERR_OUT_OF_MEMORY` and leaves the structure as it was. `_drop` gives everything back.
+- **Every freelist block passes one hook,** `_shar_alloc` / `_shar_free` (`src/owned.cyr`). The suites turn it on to
+  fail each allocation in turn and count the blocks still held (`tests/oom_sweep.cyr`), so every documented
+  out-of-memory promise is tested in both tiers. Off, it is a call, a load and a branch.
 - **The hot paths allocate nothing per call:** FK into transforms the caller reuses, the body update, both IK solvers
   (their scratch from an 8-slot pool claimed by atomic compare-and-swap and given back on every return), the gait and
   fatigue updates, muscle force.

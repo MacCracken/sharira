@@ -344,6 +344,40 @@ fn events() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The call under test (tests/oom_sweep.cyr): MetabolicCoupling's reader.
+fn oom_run(id, out) {
+    var t, e = shar_metabolic_coupling_from_json(oom_text(0), oom_text_len(0), out);
+    return oom_rc(t, e);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# MetabolicCoupling's reader: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("bioenergetics: out of memory at every allocation");
+    var mc: SharMetabolicCoupling;
+    shar_metabolic_coupling_default(&mc);
+    var sb = oom_sb();
+    shar_metabolic_coupling_to_json(sb, &mc);
+    oom_keep(0, sb);
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # from_json: out untouched, nothing kept
+    oom_sweep(1, &mc, sizeof(SharMetabolicCoupling), u);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -351,6 +385,7 @@ fn main() {
     ticks();
     text();
     events();
+    out_of_memory();
     return assert_summary();
 }
 

@@ -329,6 +329,162 @@ fn joints_and_muscles() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# body_new's skeleton, the targets of add_joint and add_muscle (eight of each: their records full), of update (never
+# updated) and of constrain_pose (a pose of eight slots and a joint on bone 10), and a body to clone.
+var _oom_s = 0;
+var _oom_b = 0;
+var _oom_full = 0;
+
+# A hinge between bones 1 and child whose limits, 10° to 20°, exclude the rest rotation, into j.
+fn oom_hinge(j: *SharJoint, child) {
+    shar_joint_human_knee(j, 1, child);
+    shar_joint_limits_free(_shar_joint_limits_at(j));
+    shar_joint_limits_hinge(_shar_joint_limits_at(j), f32_from(10.0), f32_from(20.0));
+    return 0;
+}
+
+# A muscle from bone 1 to bone 2 into m.
+fn oom_muscle(m: *SharMuscle) {
+    shar_muscle_new(m, "quadriceps", 10, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(5000.0), f32_from(0.3));
+    return 0;
+}
+
+# The target body of case id into b.
+fn oom_target(id, b: *SharBody) {
+    new_biped(b);
+    var j: SharJoint;
+    var m: SharMuscle;
+    var i = 0;
+    if (id == 2) {
+        while (i < 8) {
+            oom_hinge(&j, 2);
+            var tj, ej = shar_body_add_joint(b, &j);
+            i = i + 1;
+        }
+    }
+    if (id == 3) {
+        while (i < 8) {
+            oom_muscle(&m);
+            var tm, em = shar_body_add_muscle(b, &m);
+            i = i + 1;
+        }
+    }
+    if (id == 6) {
+        oom_hinge(&j, 10);
+        var tc, ec = shar_body_add_joint(b, &j);
+        var p: SharPose;
+        var tp, ep = shar_pose_rest(&p, 8);
+        shar_body_set_pose(b, &p);
+    }
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar_body_new(out, _oom_s);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var j: SharJoint;
+        oom_hinge(&j, 2);
+        var t2, e2 = shar_body_add_joint(_oom_b, &j);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var m: SharMuscle;
+        oom_muscle(&m);
+        var t3, e3 = shar_body_add_muscle(_oom_b, &m);
+        return oom_rc(t3, e3);
+    }
+    if (id == 4) {
+        var t4, e4 = shar_body_clone(out, _oom_full);
+        return oom_rc(t4, e4);
+    }
+    if (id == 5) {
+        var zero: SharVec3;
+        shar_vec3_zero(&zero);
+        var q: SharQuat;
+        shar_quat_identity(&q);
+        var t5, e5 = shar_body_update(_oom_b, &zero, &q);
+        return oom_rc(t5, e5);
+    }
+    var t6, e6 = shar_body_constrain_pose(_oom_b);
+    return oom_rc(t6, e6);
+}
+
+# body_new's skeleton as JSON text (case 1), else the target body as Debug text: what must not change when it fails.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    if (id == 1) {
+        shar_skeleton_to_json(sb, _oom_s);
+    } else {
+        shar_body_debug(sb, _oom_b, 0, 0);
+    }
+    return load64(sb + 8);
+}
+
+# Frees a successful run's body (body_new's took the skeleton: another is built); a target is built again.
+fn oom_drop(id, out) {
+    if (id == 1) {
+        shar_body_drop(out);
+        biped(_oom_s);
+        return 0;
+    }
+    if (id == 4) {
+        shar_body_drop(out);
+        return 0;
+    }
+    shar_body_drop(_oom_b);
+    oom_target(id, _oom_b);
+    return 0;
+}
+
+# A body's constructor (out untouched, nothing kept, the skeleton still the caller's), add_joint and add_muscle past
+# their records, clone, the first update (the body not updated) and constrain_pose growing the pose (no promise but
+# the code and the drop), at every allocation.
+fn out_of_memory() {
+    test_group("body: out of memory at every allocation");
+    _oom_s = alloc(sizeof(SharSkeleton));
+    biped(_oom_s);
+    _oom_b = alloc(sizeof(SharBody));
+    _oom_full = alloc(sizeof(SharBody));
+    oom_target(2, _oom_full);
+    var m: SharMuscle;
+    oom_muscle(&m);
+    var tm, em = shar_body_add_muscle(_oom_full, &m);
+    var ok = update(_oom_full);
+    var out: SharBody;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # new: out untouched, nothing kept, the skeleton the caller's
+    oom_sweep(1, &out, sizeof(SharBody), u | OOM_SNAP);
+    # add_joint, records full: the body unchanged
+    oom_target(2, _oom_b);
+    oom_sweep(2, &out, 0, OOM_SNAP);
+    shar_body_drop(_oom_b);
+    # add_muscle, records full: the body unchanged
+    oom_target(3, _oom_b);
+    oom_sweep(3, &out, 0, OOM_SNAP);
+    shar_body_drop(_oom_b);
+    # clone: out untouched, nothing kept
+    oom_sweep(4, &out, sizeof(SharBody), u);
+    # the first update: the body not updated
+    oom_target(5, _oom_b);
+    oom_sweep(5, &out, 0, OOM_SNAP);
+    shar_body_drop(_oom_b);
+    # constrain_pose growing the pose
+    oom_target(6, _oom_b);
+    oom_sweep(6, &out, 0, 0);
+    shar_body_drop(_oom_b);
+    shar_body_drop(_oom_full);
+    shar_skeleton_drop(_oom_s);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -338,6 +494,7 @@ fn main() {
     ownership();
     joints_and_muscles();
     text();
+    out_of_memory();
     return assert_summary();
 }
 

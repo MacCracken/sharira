@@ -814,6 +814,146 @@ fn chains_edited() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The two-bone skeleton and chain, columns of 40 and 80 bones and their chains (FABRIK's scratch outgrows every slot
+# the suite has grown so far, then the 40 bones' slot), and the three-bone skeleton and chain.
+var _oom_s2 = 0;
+var _oom_c2 = 0;
+var _oom_s40 = 0;
+var _oom_c40 = 0;
+var _oom_s80 = 0;
+var _oom_c80 = 0;
+var _oom_s3 = 0;
+var _oom_c3 = 0;
+
+# A column of n unit bones up +Y into s.
+fn oom_column(s: *Shar64Skeleton, n) {
+    var t, e = shar64_skeleton_new(s, "column", 6);
+    var b: Shar64Bone;
+    var up: Shar64Vec3;
+    shar64_vec3_new(&up, 0.0, 1.0, 0.0);
+    var i = 0;
+    while (i < n) {
+        var parent = i - 1;
+        if (i == 0) { parent = SHAR_BONE_NONE; }
+        shar64_bone_new(&b, i, "c", 1, 1.0, 1.0, parent);
+        if (i > 0) { shar64_bone_with_position(&b, &up); }
+        var ti, ei = shar64_skeleton_add_bone(s, &b);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var ids[16];
+        store64(&ids, 0);
+        store64(&ids + 8, 1);
+        var js[512];
+        free_joint(_shar64_joint_at(&js, 0), "shoulder", 8, SHAR_JOINT_TYPE_BALL, 0, 0);
+        free_joint(_shar64_joint_at(&js, 1), "elbow", 5, SHAR_JOINT_TYPE_BALL, 0, 1);
+        var t1, e1 = shar64_ik_chain_new(out, &ids, 2, &js, 2);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar64_ik_chain_from_skeleton(out, _oom_s3, 0, 2);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var t3, e3 = shar64_ik_chain_clone(out, _oom_c3);
+        return oom_rc(t3, e3);
+    }
+    var tp: Shar64Vec3;
+    var tg: Shar64IKTarget;
+    var zero: Shar64Vec3;
+    shar64_vec3_zero(&zero);
+    var q: Shar64Quat;
+    shar64_quat_identity(&q);
+    if (id == 4) {
+        shar64_vec3_new(&tp, 1.0, 1.0, 0.0);
+        shar64_ik_target_new(&tg, &tp, 0, 0);
+        var t4, e4 = shar64_solve_two_bone(out, _oom_c2, &tg, _oom_s2, &zero, &q);
+        return oom_rc(t4, e4);
+    }
+    shar64_vec3_new(&tp, 3.0, 30.0, 0.0);
+    shar64_ik_target_new(&tg, &tp, 0, 0);
+    if (id == 5) {
+        var t5, e5 = shar64_solve_fabrik(out, _oom_c40, &tg, _oom_s40, &zero, &q, 10, 0.001);
+        return oom_rc(t5, e5);
+    }
+    var t6, e6 = shar64_solve_fabrik(out, _oom_c80, &tg, _oom_s80, &zero, &q, 10, 0.001);
+    return oom_rc(t6, e6);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# Frees a successful run's chain; a solver's pose is set up empty again.
+fn oom_drop(id, out) {
+    if (id <= 3) {
+        shar64_ik_chain_drop(out);
+        return 0;
+    }
+    shar64_pose_drop(out);
+    var t, e = shar64_pose_rest(out, 0);
+    return 0;
+}
+
+# The chain's constructor, from_skeleton and clone (out untouched, nothing kept), and both solvers growing an empty
+# pose (out a valid pose; every scratch slot given back), at every allocation: FABRIK's column first meets the
+# scratch pool's growth, whose retry at the size asked recovers from a failure that happens once.
+fn out_of_memory() {
+    test_group("ik: out of memory at every allocation");
+    _oom_s2 = alloc(sizeof(Shar64Skeleton));
+    two_bones(_oom_s2);
+    _oom_c2 = alloc(sizeof(Shar64IKChain));
+    two_bone_chain(_oom_c2);
+    _oom_s40 = alloc(sizeof(Shar64Skeleton));
+    oom_column(_oom_s40, 40);
+    _oom_c40 = alloc(sizeof(Shar64IKChain));
+    var tc, ec = shar64_ik_chain_from_skeleton(_oom_c40, _oom_s40, 0, 39);
+    _oom_s80 = alloc(sizeof(Shar64Skeleton));
+    oom_column(_oom_s80, 80);
+    _oom_c80 = alloc(sizeof(Shar64IKChain));
+    var tc8, ec8 = shar64_ik_chain_from_skeleton(_oom_c80, _oom_s80, 0, 79);
+    _oom_s3 = alloc(sizeof(Shar64Skeleton));
+    three_bones(_oom_s3);
+    _oom_c3 = alloc(sizeof(Shar64IKChain));
+    three_bone_chain(_oom_c3);
+    var out: Shar64IKChain;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # chain new: out untouched, nothing kept
+    oom_sweep(1, &out, sizeof(Shar64IKChain), u);
+    # chain from_skeleton: out untouched, nothing kept
+    oom_sweep(2, &out, sizeof(Shar64IKChain), u);
+    # chain clone: out untouched, nothing kept
+    oom_sweep(3, &out, sizeof(Shar64IKChain), u);
+    var pose: Shar64Pose;
+    var tp, ep = shar64_pose_rest(&pose, 0);
+    # solve_two_bone into an empty pose
+    oom_sweep(4, &pose, 0, 0);
+    # solve_fabrik, 40 bones, into an empty pose: the scratch's retry
+    oom_sweep(5, &pose, 0, 0);
+    # solve_fabrik, 80 bones, into an empty pose: no scratch
+    oom_sweep(6, &pose, 0, OOM_STICKY_FIRST);
+    shar64_pose_drop(&pose);
+    shar64_ik_chain_drop(_oom_c2);
+    shar64_ik_chain_drop(_oom_c40);
+    shar64_ik_chain_drop(_oom_c80);
+    shar64_skeleton_drop(_oom_s80);
+    shar64_ik_chain_drop(_oom_c3);
+    shar64_skeleton_drop(_oom_s2);
+    shar64_skeleton_drop(_oom_s40);
+    shar64_skeleton_drop(_oom_s3);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -828,6 +968,7 @@ fn main() {
     fabrik_basics();
     fabrik_leg_and_allometric();
     fabrik_edges();
+    out_of_memory();
     return assert_summary();
 }
 

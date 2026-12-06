@@ -233,8 +233,8 @@ fn shar_body_muscle_at(b: *SharBody, i): *SharMuscle {
 
 # Recomputes the world transforms (FK of the skeleton in the pose, placed at root_position with root_rotation) and the
 # center of mass, into storage the body keeps: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when the transforms must grow and
-# can't, the body then not updated. Allocates nothing once the transforms have grown to the skeleton. Mirrors
-# `Body::update`.
+# can't, the body then not updated (its transforms may keep room they grew, as forward_kinematics says). Allocates
+# nothing once the transforms have grown to the skeleton. Mirrors `Body::update`.
 fn shar_body_update(b: *SharBody, root_position: *SharVec3, root_rotation: *SharQuat): Result {
     var wt: *SharWorldTransforms = _shar_body_transforms_at(b);
     var s: *SharSkeleton = _shar_body_skeleton_at(b);

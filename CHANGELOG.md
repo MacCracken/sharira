@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- **The allocation hook and the out-of-memory sweeps** (P(-1) part 4b; `port-parity.md` §50).
+  - Every freelist block in `src/` now passes through `_shar_alloc` / `_shar_free` (`src/owned.cyr`). A suite can
+    fail allocation k, once or from k on (an exhausted freelist), and count the blocks held.
+  - `tests/oom_sweep.cyr` runs each case with every allocation failing in turn, in both passes. Each failed run must
+    return out of memory, give back its scratch, and keep what its doc promises: out untouched, nothing kept, or the
+    target unchanged. It covers 96 cases over 92 public functions in 16 suites, in both tiers: every constructor,
+    clone, push, preset, builder and reader that allocates, and both IK solvers.
+  - Every promise held but one, a doc the sweep corrected (Fixed, below). The scratch pool's retry at the size asked
+    recovers from a failure that happens once, as designed.
+  - The gates refuse a direct `fl_alloc` or `fl_free` in `src/`.
+  - The stdlib's `fail_after_n_allocs` cannot reach freelist blocks: UPSTREAM(L18), drafted for cyrius.
+  - Cost while no suite has it on: a call, a load and a branch per allocation and free. `gait_blend` +1.1 % (4 ns),
+    the others +0.1–0.5 %, and `soorat_muscle_overlay_19` +4.0 %, of which +3.0 % remains with the hook reduced to a
+    plain call (code layout).
+
 ### Changed
 - **Roadmap** (P(-1) part 1): reorganized after the port. The port's milestones and closed backlog items move to
   Completed. 2.1.x lists the post-port work with no API change, among it detaching the reference tooling from
@@ -89,6 +105,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   - CI requires the suites warning-free, every one of them run;
   - CI runs `cyrius audit`, the fuzz, class F (2)'s record, surface parity and the Rust-test ledger;
   - the release resolves its dependencies `--locked`, and a tag with no CHANGELOG section fails.
+- **kinematics, body** (P(-1) part 4b): the docs of `shar_forward_kinematics` and `shar_body_update` said the
+  transforms stay unchanged when they cannot grow. When the index cannot grow, the matrices keep the room they grew.
+  The contents are unchanged, as the sweep confirms, and the docs now say so; the room is freed at the drop and reused
+  by the next call.
 - **Docs** (P(-1) part 2a). Doc comments that misstated their code:
   - FABRIK saturates its `max_iterations`;
   - the support polygon's count bound is 2n − 1, and ±∞ contacts are dropped for the reason now given (ADR 002 row

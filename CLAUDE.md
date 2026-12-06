@@ -262,6 +262,10 @@ build may ever print it. The benches compile warning-free too.
     lives in freelist-owned record arrays with `shar_<type>_drop`, names in the owner's string arena, and growth that
     returns `SHAR_ERR_OUT_OF_MEMORY` instead of aborting (D8).
   - No `vec_push` in `src/`: it aborts the process when an allocation fails.
+- **Every freelist block goes through the allocation hook**: `_shar_alloc` / `_shar_free` (`src/owned.cyr`), never
+  `fl_alloc` / `fl_free` directly (the gates refuse it). The suites fail allocations through it: a function whose doc
+  promises something on out of memory ("out untouched", "nothing kept", "unchanged") gets a case in its module's
+  suite, swept by `tests/oom_sweep.cyr` with every allocation failing in turn.
 - **No allocation in the hot paths** — FK, `Body` update, both IK solvers, gait and fatigue updates, muscle force.
   `WorldTransforms` is caller-owned and reused; IK scratch comes from the shared work-table pool (D8:
   `_shar_scratch_take` / `_shar_scratch_give` in `src/owned.cyr`), and every claim is given back on every return path

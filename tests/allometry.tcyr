@@ -447,6 +447,73 @@ fn fixed_text() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The skeleton to scale, the mammalian parameters and their JSON text.
+var _oom_s = 0;
+var _oom_p = 0;
+var _oom_text = 0;
+var _oom_text_n = 0;
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar_scale_skeleton(out, _oom_s, f32_from(1.5));
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar_allometric_skeleton(out, 70.0, SHAR_BODY_PLAN_BIPEDAL, _oom_p);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var t3, e3 = shar_allometric_skeleton(out, 12.5, SHAR_BODY_PLAN_HEXAPOD, _oom_p);
+        return oom_rc(t3, e3);
+    }
+    var t4, e4 = shar_allometric_params_from_json(_oom_text, _oom_text_n, out);
+    return oom_rc(t4, e4);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# Frees a successful run's skeleton.
+fn oom_drop(id, out) {
+    if (id != 4) { shar_skeleton_drop(out); }
+    return 0;
+}
+
+# scale_skeleton, allometric_skeleton (a biped and a hexapod, their names composed through a freelist block) and the
+# parameters' reader: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("allometry: out of memory at every allocation");
+    _oom_s = alloc(sizeof(SharSkeleton));
+    two_bones(_oom_s);
+    _oom_p = alloc(sizeof(SharAllometricParams));
+    shar_allometric_params_mammalian(_oom_p);
+    var sb = sbuf();
+    shar_allometric_params_to_json(sb, _oom_p);
+    _oom_text_n = load64(sb + 8);
+    _oom_text = alloc(_oom_text_n);
+    memcpy(_oom_text, load64(sb), _oom_text_n);
+    var s: SharSkeleton;
+    var p: SharAllometricParams;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # scale_skeleton: out untouched, nothing kept
+    oom_sweep(1, &s, sizeof(SharSkeleton), u);
+    # allometric_skeleton, a biped: out untouched, nothing kept
+    oom_sweep(2, &s, sizeof(SharSkeleton), u);
+    # allometric_skeleton, a hexapod: out untouched, nothing kept
+    oom_sweep(3, &s, sizeof(SharSkeleton), u);
+    # params from_json: out untouched, nothing kept
+    oom_sweep(4, &p, sizeof(SharAllometricParams), u);
+    shar_skeleton_drop(_oom_s);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -461,6 +528,7 @@ fn main() {
     invalid_skeleton_masses();
     every_plan();
     fixed_text();
+    out_of_memory();
     return assert_summary();
 }
 

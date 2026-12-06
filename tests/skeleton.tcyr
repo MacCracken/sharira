@@ -771,6 +771,132 @@ fn storage_limits() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# add_bone's target: eight bones, so its records (capacity 8) are full.
+var _oom_sk = 0;
+# test_skeleton, its JSON text, its root bone's text, and a name of 1,000 bytes.
+var _oom_src = 0;
+var _oom_text = 0;
+var _oom_text_n = 0;
+var _oom_bone = 0;
+var _oom_bone_n = 0;
+var _oom_long = 0;
+
+# add_bone's target into s: eight bones, its record array full.
+fn oom_target(s: *SharSkeleton) {
+    var z: f32 = f32_from(0.0);
+    skel(s, "target");
+    var i = 0;
+    while (i < 8) {
+        var parent = i - 1;
+        if (i == 0) { parent = SHAR_BONE_NONE; }
+        add(s, i, "b", f32_from(0.1), f32_from(1.0), parent, z, f32_from(0.1), z);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    var b: SharBone;
+    var nb[64];
+    if (id == 1) {
+        var t1, e1 = shar_skeleton_new(out, _oom_long, 1000);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2 || id == 3) {
+        var name = "b";
+        var n = 1;
+        if (id == 3) {
+            name = _oom_long;
+            n = 1000;
+        }
+        shar_bone_new(&b, 8, name, n, f32_from(0.1), f32_from(1.0), 7);
+        var t2, e2 = shar_skeleton_add_bone(_oom_sk, &b);
+        return oom_rc(t2, e2);
+    }
+    if (id == 4) {
+        var t4, e4 = shar_skeleton_clone(out, _oom_src);
+        return oom_rc(t4, e4);
+    }
+    if (id == 5) {
+        var t5, e5 = shar_skeleton_from_json(_oom_text, _oom_text_n, out);
+        return oom_rc(t5, e5);
+    }
+    if (id == 6) {
+        var t6, e6 = shar_bone_from_json(_oom_bone, _oom_bone_n, out, &nb, 64);
+        return oom_rc(t6, e6);
+    }
+    var t7, e7 = shar_bone_id_from_json(oom_text(0), oom_text_len(0));
+    return oom_rc(t7, e7);
+}
+
+# add_bone's target as JSON text: what must not change when it fails.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    shar_skeleton_to_json(sb, _oom_sk);
+    return load64(sb + 8);
+}
+
+# Frees a successful run's skeleton; add_bone's target is built again.
+fn oom_drop(id, out) {
+    if (id == 2 || id == 3) {
+        shar_skeleton_drop(_oom_sk);
+        oom_target(_oom_sk);
+        return 0;
+    }
+    if (id <= 5) { shar_skeleton_drop(out); }
+    return 0;
+}
+
+# A skeleton's constructor, add_bone (the records full; a name needing a new arena chunk), clone, and the readers:
+# out untouched and nothing kept, or the skeleton unchanged, at every allocation.
+fn out_of_memory() {
+    test_group("skeleton: out of memory at every allocation");
+    _oom_long = alloc(1000);
+    memset(_oom_long, 120, 1000);
+    _oom_sk = alloc(sizeof(SharSkeleton));
+    oom_target(_oom_sk);
+    _oom_src = alloc(sizeof(SharSkeleton));
+    test_skeleton(_oom_src);
+    var sb = sbuf();
+    shar_skeleton_to_json(sb, _oom_src);
+    _oom_text_n = load64(sb + 8);
+    _oom_text = alloc(_oom_text_n);
+    memcpy(_oom_text, load64(sb), _oom_text_n);
+    sb = sbuf();
+    shar_bone_to_json(sb, shar_skeleton_bone_at(_oom_src, 0));
+    _oom_bone_n = load64(sb + 8);
+    _oom_bone = alloc(_oom_bone_n);
+    memcpy(_oom_bone, load64(sb), _oom_bone_n);
+    var out: SharSkeleton;
+    var bout: SharBone;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # new: out untouched, nothing kept
+    oom_sweep(1, &out, sizeof(SharSkeleton), u);
+    # add_bone, records full: the skeleton unchanged
+    oom_sweep(2, &out, 0, OOM_SNAP);
+    # add_bone, a long name: the skeleton unchanged
+    oom_sweep(3, &out, 0, OOM_SNAP);
+    # clone: out untouched, nothing kept
+    oom_sweep(4, &out, sizeof(SharSkeleton), u);
+    # from_json: out untouched, nothing kept
+    oom_sweep(5, &out, sizeof(SharSkeleton), u);
+    # bone from_json: out untouched, nothing kept
+    oom_sweep(6, &bout, sizeof(SharBone), u);
+    sb = oom_sb();
+    shar_bone_id_to_json(sb, 65535);
+    oom_keep(0, sb);
+    # BoneId from_json: nothing kept
+    oom_sweep(7, &bout, 0, OOM_NOTHING_KEPT);
+    shar_skeleton_drop(_oom_sk);
+    shar_skeleton_drop(_oom_src);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -791,6 +917,7 @@ fn main() {
     text_json();
     text_debug();
     events();
+    out_of_memory();
     return assert_summary();
 }
 

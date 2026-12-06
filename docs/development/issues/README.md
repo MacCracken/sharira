@@ -51,6 +51,16 @@ a fixed-precision printer; the shortest-digits issue (L12's) only names `fmt_flo
 |---|---|---|---|
 | new issue: the large-static-data advisory counts initialized read-only tables | cyrius `docs/development/issues/`, from this folder's `2026-12-03-large-static-data-advisory-counts-read-only-tables.md` | sharira's `[lib]` (88,672 B, 68,410 of it vendored tables) and rasayan 2.0.1's bundle (with its own copy of kimiya's exp and ln tables) cross 131,072 B together; asks to count `.bss` only or report tables apart | "Also filed" |
 
+## Drafted at P(-1) part 4b (2026-12-05), waiting to be filed
+
+Checked first against cyrius's open and archived issues and proposals, and every sibling's drafts: none asks for a
+failure hook or a live count on the freelist; `fail_after_n_allocs` and the binary-heap proposal's
+`test_allocator_fail_after` use are both on the `Allocator` interface.
+
+| Request | To file in | What it shows | Ledger |
+|---|---|---|---|
+| new issue: the freelist has no allocation-failure hook and no live-block count | cyrius `docs/development/issues/`, from this folder's `2026-12-05-freelist-has-no-allocation-failure-hook.md` | `fail_after_n_allocs` cannot reach freelist blocks; sharira's stand-in swept 92 functions and found `forward_kinematics` keeping grown room its doc said it didn't; asks for `fl_fail_after` / `fl_live`, or a freelist `Allocator` | L18 |
+
 ## Still pending elsewhere, on the same files (not sharira's to file)
 
 Other ports drafted sections for these files on 2026-12-02 and have not filed them. sharira's sections went in without

@@ -752,6 +752,343 @@ fn text() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The leg and its transforms, two joints and two muscles on it, a walk; the full targets (eight records each) of the
+# four pushes and add_joints, the built structures to clone, and the readers' texts (k = 0 … 7, in case order).
+var _oom_s = 0;
+var _oom_wt = 0;
+var _oom_js = 0;
+var _oom_ms = 0;
+var _oom_walk = 0;
+var _oom_v = 0;
+var _oom_o = 0;
+var _oom_g = 0;
+var _oom_bp = 0;
+
+# A bone segment named "ulna", all zeros, into r.
+fn oom_segment(r: *Shar64BoneSegment) {
+    memset(r, 0, sizeof(Shar64BoneSegment));
+    r.name = "ulna";
+    r.name_len = 4;
+    return 0;
+}
+
+# A joint marker of type "Pivot", all zeros, into r.
+fn oom_marker(r: *Shar64JointViz) {
+    memset(r, 0, sizeof(Shar64JointViz));
+    r.joint_type = "Pivot";
+    r.joint_type_len = 5;
+    r.dof = 1;
+    return 0;
+}
+
+# A muscle marker of group "Flexor", all zeros, into r.
+fn oom_mviz(r: *Shar64MuscleViz) {
+    memset(r, 0, sizeof(Shar64MuscleViz));
+    r.group = "Flexor";
+    r.group_len = 6;
+    return 0;
+}
+
+# A limb track for limb k into r.
+fn oom_track(r: *Shar64LimbTrack, k) {
+    r.limb_index = k;
+    r.phase_offset = 0.25;
+    r.duty_factor = 0.6;
+    return 0;
+}
+
+# The full targets: the leg's visualization with eight segments and eight markers, an overlay of eight muscles, and
+# a gait visualization of eight tracks.
+fn oom_targets() {
+    var t, e = shar64_skeleton_visualization_from_skeleton(_oom_v, _oom_s, _oom_wt);
+    var seg: Shar64BoneSegment;
+    var jv: Shar64JointViz;
+    var k = 0;
+    while (k < 5) {
+        oom_segment(&seg);
+        var tb, eb = shar64_skeleton_visualization_push_bone(_oom_v, &seg);
+        k = k + 1;
+    }
+    k = 0;
+    while (k < 8) {
+        oom_marker(&jv);
+        var tj, ej = shar64_skeleton_visualization_push_joint(_oom_v, &jv);
+        k = k + 1;
+    }
+    var to, eo = shar64_muscle_overlay_from_muscles(_oom_o, _oom_ms, 2, _oom_wt);
+    var mv: Shar64MuscleViz;
+    k = 0;
+    while (k < 6) {
+        oom_mviz(&mv);
+        var tm, em = shar64_muscle_overlay_push_muscle(_oom_o, &mv);
+        k = k + 1;
+    }
+    var tg, eg = shar64_gait_cycle_visualization_new(_oom_g, "Bound", 5, 0.5, 1.2, 2.4);
+    var tr: Shar64LimbTrack;
+    k = 0;
+    while (k < 8) {
+        oom_track(&tr, k);
+        var tt, et = shar64_gait_cycle_visualization_push_track(_oom_g, &tr);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Drops the full targets.
+fn oom_targets_drop() {
+    shar64_skeleton_visualization_drop(_oom_v);
+    shar64_muscle_overlay_drop(_oom_o);
+    shar64_gait_cycle_visualization_drop(_oom_g);
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar64_skeleton_visualization_from_skeleton(out, _oom_s, _oom_wt);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar64_skeleton_visualization_add_joints(_oom_v, _oom_js, 2, _oom_wt);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var t3, e3 = shar64_skeleton_visualization_clone(out, _oom_v);
+        return oom_rc(t3, e3);
+    }
+    if (id == 4) {
+        var seg: Shar64BoneSegment;
+        oom_segment(&seg);
+        var t4, e4 = shar64_skeleton_visualization_push_bone(_oom_v, &seg);
+        return oom_rc(t4, e4);
+    }
+    if (id == 5) {
+        var jv: Shar64JointViz;
+        oom_marker(&jv);
+        var t5, e5 = shar64_skeleton_visualization_push_joint(_oom_v, &jv);
+        return oom_rc(t5, e5);
+    }
+    if (id == 6) {
+        var t6, e6 = shar64_muscle_overlay_from_muscles(out, _oom_ms, 2, _oom_wt);
+        return oom_rc(t6, e6);
+    }
+    if (id == 7) {
+        var mv: Shar64MuscleViz;
+        oom_mviz(&mv);
+        var t7, e7 = shar64_muscle_overlay_push_muscle(_oom_o, &mv);
+        return oom_rc(t7, e7);
+    }
+    if (id == 8) {
+        var t8, e8 = shar64_muscle_overlay_clone(out, _oom_o);
+        return oom_rc(t8, e8);
+    }
+    if (id == 9) {
+        var t9, e9 = shar64_gait_cycle_visualization_from_gait(out, _oom_walk);
+        return oom_rc(t9, e9);
+    }
+    if (id == 10) {
+        var tr: Shar64LimbTrack;
+        oom_track(&tr, 8);
+        var t10, e10 = shar64_gait_cycle_visualization_push_track(_oom_g, &tr);
+        return oom_rc(t10, e10);
+    }
+    if (id == 11) {
+        var t11, e11 = shar64_gait_cycle_visualization_clone(out, _oom_g);
+        return oom_rc(t11, e11);
+    }
+    if (id == 12) {
+        var t12, e12 = shar64_gait_cycle_visualization_new(out, "Gallop", 6, 0.4, 2.0, 5.0);
+        return oom_rc(t12, e12);
+    }
+    if (id == 13) {
+        var t13, e13 = shar64_body_plan_visualization_from_body_plan(out, SHAR_BODY_PLAN_QUADRUPED);
+        return oom_rc(t13, e13);
+    }
+    if (id == 14) {
+        var t14, e14 = shar64_body_plan_visualization_clone(out, _oom_bp);
+        return oom_rc(t14, e14);
+    }
+    if (id == 15) {
+        var t15, e15 = shar64_body_plan_visualization_new(out, "Hexapod", 7, 6, 1, 0, 18);
+        return oom_rc(t15, e15);
+    }
+    var k = id - 16;
+    var text = oom_text(k);
+    var n = oom_text_len(k);
+    var nb[64];
+    if (id == 16) {
+        var t16, e16 = shar64_skeleton_visualization_from_json(text, n, out);
+        return oom_rc(t16, e16);
+    }
+    if (id == 17) {
+        var t17, e17 = shar64_muscle_overlay_from_json(text, n, out);
+        return oom_rc(t17, e17);
+    }
+    if (id == 18) {
+        var t18, e18 = shar64_gait_cycle_visualization_from_json(text, n, out);
+        return oom_rc(t18, e18);
+    }
+    if (id == 19) {
+        var t19, e19 = shar64_body_plan_visualization_from_json(text, n, out);
+        return oom_rc(t19, e19);
+    }
+    if (id == 20) {
+        var t20, e20 = shar64_bone_segment_from_json(text, n, out, &nb, 64);
+        return oom_rc(t20, e20);
+    }
+    if (id == 21) {
+        var t21, e21 = shar64_joint_viz_from_json(text, n, out, &nb, 64);
+        return oom_rc(t21, e21);
+    }
+    if (id == 22) {
+        var t22, e22 = shar64_muscle_viz_from_json(text, n, out, &nb, 64);
+        return oom_rc(t22, e22);
+    }
+    var t23, e23 = shar64_limb_track_from_json(text, n, out);
+    return oom_rc(t23, e23);
+}
+
+# What must not change when a push or add_joints fails: its target, as JSON text.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    if (id == 2 || id == 4 || id == 5) { shar64_skeleton_visualization_to_json(sb, _oom_v); }
+    if (id == 7) { shar64_muscle_overlay_to_json(sb, _oom_o); }
+    if (id == 10) { shar64_gait_cycle_visualization_to_json(sb, _oom_g); }
+    return load64(sb + 8);
+}
+
+# Frees a successful run's structure; the full targets are built again.
+fn oom_drop(id, out) {
+    if (id == 2 || id == 4 || id == 5 || id == 7 || id == 10) {
+        oom_targets_drop();
+        oom_targets();
+        return 0;
+    }
+    if (id == 1 || id == 3 || id == 16) { shar64_skeleton_visualization_drop(out); }
+    if (id == 6 || id == 8 || id == 17) { shar64_muscle_overlay_drop(out); }
+    if (id == 9 || id == 11 || id == 12 || id == 18) { shar64_gait_cycle_visualization_drop(out); }
+    if (id >= 13 && id <= 15 || id == 19) { shar64_body_plan_visualization_drop(out); }
+    return 0;
+}
+
+# Every structure's builder, constructor, clone and reader (out untouched, nothing kept), and the pushes and
+# add_joints onto full records (the target as it was), at every allocation.
+fn out_of_memory() {
+    test_group("soorat: out of memory at every allocation");
+    _oom_s = alloc(sizeof(Shar64Skeleton));
+    _oom_wt = alloc(sizeof(Shar64WorldTransforms));
+    leg(_oom_s, _oom_wt);
+    _oom_js = alloc(2 * sizeof(Shar64Joint));
+    shar64_joint_human_shoulder(_shar64_joint_at(_oom_js, 0), 0, 1);
+    shar64_joint_human_knee(_shar64_joint_at(_oom_js, 1), 1, 2);
+    _oom_ms = alloc(2 * sizeof(Shar64Muscle));
+    shar64_muscle_new(_shar64_muscle_at(_oom_ms, 0), "quadriceps", 10, 0, 1, SHAR_MUSCLE_GROUP_EXTENSOR,
+        5000.0, 0.3);
+    shar64_muscle_new(_shar64_muscle_at(_oom_ms, 1), "hamstring", 9, 1, 2, SHAR_MUSCLE_GROUP_FLEXOR, 3000.0,
+        0.35);
+    _oom_walk = alloc(sizeof(Shar64Gait));
+    var tw, ew = shar64_gait_human_walk(_oom_walk);
+    _oom_v = alloc(sizeof(Shar64SkeletonVisualization));
+    _oom_o = alloc(sizeof(Shar64MuscleOverlay));
+    _oom_g = alloc(sizeof(Shar64GaitCycleVisualization));
+    oom_targets();
+    _oom_bp = alloc(sizeof(Shar64BodyPlanVisualization));
+    var tp, ep = shar64_body_plan_visualization_from_body_plan(_oom_bp, SHAR_BODY_PLAN_AVIAN);
+    var sb = oom_sb();
+    shar64_skeleton_visualization_to_json(sb, _oom_v);
+    oom_keep(0, sb);
+    sb = oom_sb();
+    shar64_muscle_overlay_to_json(sb, _oom_o);
+    oom_keep(1, sb);
+    sb = oom_sb();
+    shar64_gait_cycle_visualization_to_json(sb, _oom_g);
+    oom_keep(2, sb);
+    sb = oom_sb();
+    shar64_body_plan_visualization_to_json(sb, _oom_bp);
+    oom_keep(3, sb);
+    sb = oom_sb();
+    shar64_bone_segment_to_json(sb, shar64_skeleton_visualization_bone_at(_oom_v, 1));
+    oom_keep(4, sb);
+    sb = oom_sb();
+    shar64_joint_viz_to_json(sb, shar64_skeleton_visualization_joint_at(_oom_v, 0));
+    oom_keep(5, sb);
+    sb = oom_sb();
+    shar64_muscle_viz_to_json(sb, shar64_muscle_overlay_muscle_at(_oom_o, 0));
+    oom_keep(6, sb);
+    sb = oom_sb();
+    shar64_limb_track_to_json(sb, shar64_gait_cycle_visualization_track_at(_oom_g, 3));
+    oom_keep(7, sb);
+    var v: Shar64SkeletonVisualization;
+    var o: Shar64MuscleOverlay;
+    var g: Shar64GaitCycleVisualization;
+    var bp: Shar64BodyPlanVisualization;
+    var seg: Shar64BoneSegment;
+    var jv: Shar64JointViz;
+    var mv: Shar64MuscleViz;
+    var tr: Shar64LimbTrack;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    var vs = sizeof(Shar64SkeletonVisualization);
+    var os = sizeof(Shar64MuscleOverlay);
+    var gs = sizeof(Shar64GaitCycleVisualization);
+    var bs = sizeof(Shar64BodyPlanVisualization);
+    # skeleton viz from_skeleton: out untouched, nothing kept
+    oom_sweep(1, &v, vs, u);
+    # skeleton viz add_joints: its joints as they were
+    oom_sweep(2, &v, 0, OOM_SNAP);
+    # skeleton viz clone: out untouched, nothing kept
+    oom_sweep(3, &v, vs, u);
+    # skeleton viz push_bone, records full: its bones as they were
+    oom_sweep(4, &v, 0, OOM_SNAP);
+    # skeleton viz push_joint, records full: its joints as they were
+    oom_sweep(5, &v, 0, OOM_SNAP);
+    # muscle overlay from_muscles: out untouched, nothing kept
+    oom_sweep(6, &o, os, u);
+    # muscle overlay push_muscle, records full: its markers as they were
+    oom_sweep(7, &o, 0, OOM_SNAP);
+    # muscle overlay clone: out untouched, nothing kept
+    oom_sweep(8, &o, os, u);
+    # gait viz from_gait: out untouched, nothing kept
+    oom_sweep(9, &g, gs, u);
+    # gait viz push_track, records full: its tracks as they were
+    oom_sweep(10, &g, 0, OOM_SNAP);
+    # gait viz clone: out untouched, nothing kept
+    oom_sweep(11, &g, gs, u);
+    # gait viz new: out untouched, nothing kept
+    oom_sweep(12, &g, gs, u);
+    # body plan viz from_body_plan: out untouched, nothing kept
+    oom_sweep(13, &bp, bs, u);
+    # body plan viz clone: out untouched, nothing kept
+    oom_sweep(14, &bp, bs, u);
+    # body plan viz new: out untouched, nothing kept
+    oom_sweep(15, &bp, bs, u);
+    # skeleton viz from_json: out untouched, nothing kept
+    oom_sweep(16, &v, vs, u);
+    # muscle overlay from_json: out untouched, nothing kept
+    oom_sweep(17, &o, os, u);
+    # gait viz from_json: out untouched, nothing kept
+    oom_sweep(18, &g, gs, u);
+    # body plan viz from_json: out untouched, nothing kept
+    oom_sweep(19, &bp, bs, u);
+    # bone segment from_json: out untouched, nothing kept
+    oom_sweep(20, &seg, sizeof(Shar64BoneSegment), u);
+    # joint marker from_json: out untouched, nothing kept
+    oom_sweep(21, &jv, sizeof(Shar64JointViz), u);
+    # muscle marker from_json: out untouched, nothing kept
+    oom_sweep(22, &mv, sizeof(Shar64MuscleViz), u);
+    # limb track from_json: out untouched, nothing kept
+    oom_sweep(23, &tr, sizeof(Shar64LimbTrack), u);
+    oom_targets_drop();
+    shar64_body_plan_visualization_drop(_oom_bp);
+    shar64_gait_drop(_oom_walk);
+    shar64_world_transforms_drop(_oom_wt);
+    shar64_skeleton_drop(_oom_s);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -765,6 +1102,7 @@ fn main() {
     muscles();
     refusals();
     text();
+    out_of_memory();
     return assert_summary();
 }
 

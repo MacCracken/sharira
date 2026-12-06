@@ -387,6 +387,109 @@ fn many_midpoints() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# set_joint's target (8 slots, its records full), two varied 20-joint poses, and the first one's JSON text.
+var _oom_p = 0;
+var _oom_a = 0;
+var _oom_b = 0;
+var _oom_text = 0;
+var _oom_text_n = 0;
+
+# A 20-slot pose into p, slot i turned by (i + 1) · step about z (every third left None).
+fn oom_pose(p: *Shar64Pose, step: f64) {
+    rest(p, 20);
+    var q: Shar64Quat;
+    var i = 0;
+    while (i < 20) {
+        if (i % 3 != 2) {
+            var k: f64 = _shar64_of_int(i + 1);
+            var a: f64 = k * step;
+            shar64_quat_from_rotation_z(&q, a);
+            var t, e = shar64_pose_set_joint(p, i, &q);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar64_pose_rest(out, 40);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar64_pose_clone(out, _oom_a);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var q: Shar64Quat;
+        shar64_quat_from_rotation_x(&q, 0.4);
+        var t3, e3 = shar64_pose_set_joint(_oom_p, 30, &q);
+        return oom_rc(t3, e3);
+    }
+    if (id == 4) {
+        var t4, e4 = shar64_pose_blend(out, _oom_a, _oom_b, 0.25);
+        return oom_rc(t4, e4);
+    }
+    var t5, e5 = shar64_pose_from_json(_oom_text, _oom_text_n, out);
+    return oom_rc(t5, e5);
+}
+
+# set_joint's target as JSON text: what must not change when it fails.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    shar64_pose_to_json(sb, _oom_p);
+    return load64(sb + 8);
+}
+
+# Frees a successful run's pose; set_joint's target is built again.
+fn oom_drop(id, out) {
+    if (id == 3) {
+        shar64_pose_drop(_oom_p);
+        rest(_oom_p, 8);
+        return 0;
+    }
+    shar64_pose_drop(out);
+    return 0;
+}
+
+# A rest pose, clone, set_joint past the slots it has, blend and the reader: out untouched and nothing kept, or the
+# pose unchanged, at every allocation.
+fn out_of_memory() {
+    test_group("pose: out of memory at every allocation");
+    _oom_p = alloc(sizeof(Shar64Pose));
+    rest(_oom_p, 8);
+    _oom_a = alloc(sizeof(Shar64Pose));
+    oom_pose(_oom_a, 0.05);
+    _oom_b = alloc(sizeof(Shar64Pose));
+    oom_pose(_oom_b, -0.07);
+    var sb = sbuf();
+    shar64_pose_to_json(sb, _oom_a);
+    _oom_text_n = load64(sb + 8);
+    _oom_text = alloc(_oom_text_n);
+    memcpy(_oom_text, load64(sb), _oom_text_n);
+    var out: Shar64Pose;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # rest: out untouched, nothing kept
+    oom_sweep(1, &out, sizeof(Shar64Pose), u);
+    # clone: out untouched, nothing kept
+    oom_sweep(2, &out, sizeof(Shar64Pose), u);
+    # set_joint past its slots: the pose unchanged
+    oom_sweep(3, &out, 0, OOM_SNAP);
+    # blend: out untouched, nothing kept
+    oom_sweep(4, &out, sizeof(Shar64Pose), u);
+    # from_json: out untouched, nothing kept
+    oom_sweep(5, &out, sizeof(Shar64Pose), u);
+    shar64_pose_drop(_oom_p);
+    shar64_pose_drop(_oom_a);
+    shar64_pose_drop(_oom_b);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -396,6 +499,7 @@ fn main() {
     storage();
     text();
     many_midpoints();
+    out_of_memory();
     return assert_summary();
 }
 

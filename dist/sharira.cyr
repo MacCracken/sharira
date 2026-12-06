@@ -7688,9 +7688,9 @@ fn _shar_json_parse_in(doc, buf, cap): i64 {
 
 # Releases what a document holds. Safe on a document whose open failed, and twice.
 fn _shar_json_close(doc): i64 {
-    if (load64(doc + 8) != 0) { fl_free(load64(doc + 8)); }
-    if (load64(doc + 16) != 0) { fl_free(load64(doc + 16)); }
-    if (load64(doc + 104) > 0) { fl_free(load64(doc + 104)); }
+    _shar_free(load64(doc + 8));
+    _shar_free(load64(doc + 16));
+    if (load64(doc + 104) > 0) { _shar_free(load64(doc + 104)); }
     store64(doc + 104, 0);
     store64(doc, 0);
     store64(doc + 8, 0);
@@ -7717,7 +7717,7 @@ fn _shar_json_open(doc, text, n): i64 {
     while (cmax <= VEC_CAP_MAX / 2) { cmax = cmax * 2; }
     if (n > 2 * cmax - 1) { return SHAR_ERR_OUT_OF_MEMORY; }
     var lcap = 2 * n + 32;
-    var lb = fl_alloc(lcap);
+    var lb = _shar_alloc(lcap);
     if (lb == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
     store64(doc + 16, lb);
     var m = _shar_json_lift(text, n, lb, lcap);
@@ -7729,12 +7729,12 @@ fn _shar_json_open(doc, text, n): i64 {
     var cap = _SHAR_JSON_ARENA_FACTOR * m + _SHAR_JSON_ARENA_PAD;
     var limit = _SHAR_JSON_ARENA_LIMIT * m + 65536;
     while (1 == 1) {
-        var ab = fl_alloc(cap);
+        var ab = _shar_alloc(cap);
         if (ab == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
         store64(doc + 8, ab);
         r = _shar_json_parse_in(doc, ab, cap);
         if (r == 1) { return SHAR_ERR_NONE; }
-        fl_free(ab);
+        _shar_free(ab);
         store64(doc + 8, 0);
         if (r == 0) { return SHAR_ERR_DESERIALIZE; }
         if (cap >= limit) { return SHAR_ERR_OUT_OF_MEMORY; }
@@ -8294,13 +8294,13 @@ fn _shar_jr_num_index(doc): i64 {
     var n = load64(doc + 24);
     var cnt = _shar_jr_num_scan(s, n, 0);
     if (cnt <= 0) { return 0; }
-    var blk = fl_alloc(8 + 32 * cnt);
+    var blk = _shar_alloc(8 + 32 * cnt);
     if (blk == 0) { return 0; }
     store64(blk, cnt);
     var st[8];
     store64(&st, 0);
     if (_shar_jr_num_list(_shar_json_root(doc), blk + 8, &st, cnt) == 0 || load64(&st) != cnt) {
-        fl_free(blk);
+        _shar_free(blk);
         return 0;
     }
     _shar_jr_num_scan(s, n, blk + 8 + 16 * cnt);
@@ -8914,6 +8914,82 @@ fn _shar64_dbg_fields(sb, alt, depth, name, p, n, names): i64 {
 # `shar_<type>_drop`. Nothing here aborts: a growth the freelist refuses returns SHAR_ERR_OUT_OF_MEMORY (or 0 for an
 # arena copy) and leaves the array or arena exactly as it was. Nothing touches the global heap, which never frees.
 
+# ── the allocation hook (P(-1) part 4b) ──
+#
+# Every block sharira takes from the freelist goes through _shar_alloc, and back through _shar_free, so that a suite
+# can fail an allocation on demand and count the blocks still held: the out-of-memory paths' promises (out untouched,
+# nothing kept, the target unchanged) are tested, not only read. The stdlib's failing allocator
+# (`fail_after_n_allocs`) drives the Allocator interface over the global heap, which never frees, so it cannot reach
+# a freelist block; UPSTREAM(L18) asks for the freelist's own. Until a suite turns it on, the hook costs a call, a load
+# and a branch per allocation and per free; on, it also keeps the count (an atomic add each).
+
+# 1 while a suite drives the hook: the live count is kept, and an armed countdown runs.
+var _shar_alloc_hooked = 0;
+# 1 while the countdown is armed.
+var _shar_alloc_armed = 0;
+# Allocations left before the one that fails, while armed.
+var _shar_alloc_left = 0;
+# 1 when the failure repeats for every later allocation (an exhausted freelist), 0 when it fails once.
+var _shar_alloc_sticky = 0;
+# 1 once an armed hook has failed an allocation.
+var _shar_alloc_fired = 0;
+# While the hook is on, the blocks _shar_alloc has handed out less those _shar_free has taken back (a block from
+# before it was turned on counts when freed, so only differences mean anything); atomic, as threads share it.
+var _shar_alloc_live = 0;
+
+# Turns the hook on (1) or off (0) for a suite. Returns 0.
+fn _shar_alloc_track(on): i64 {
+    _shar_alloc_hooked = on;
+    return 0;
+}
+
+# Arms the hook, turning it on: allocation n (n ≥ 1) from now returns 0, and with sticky = 1 every one after it too,
+# until _shar_alloc_disarm. For the suites.
+fn _shar_alloc_fail_at(n, sticky) {
+    _shar_alloc_left = n;
+    _shar_alloc_sticky = sticky;
+    _shar_alloc_fired = 0;
+    _shar_alloc_armed = 1;
+    _shar_alloc_hooked = 1;
+    return 0;
+}
+
+# Disarms the countdown (the hook stays on); returns 1 when it failed an allocation while armed, else 0.
+fn _shar_alloc_disarm(): i64 {
+    _shar_alloc_armed = 0;
+    return _shar_alloc_fired;
+}
+
+# The hook's decision for one allocation, while on: 1 to fail it (the countdown armed and run out).
+fn _shar_alloc_fails(): i64 {
+    if (_shar_alloc_armed == 0) { return 0; }
+    if (_shar_alloc_fired == 1 && _shar_alloc_sticky == 1) { return 1; }
+    if (_shar_alloc_fired == 1) { return 0; }
+    _shar_alloc_left = _shar_alloc_left - 1;
+    if (_shar_alloc_left > 0) { return 0; }
+    _shar_alloc_fired = 1;
+    return 1;
+}
+
+# A block of `bytes` from the freelist, or 0 when it can't be had (or the armed hook fails it). Every allocation in
+# src/ comes through here.
+#must_use
+fn _shar_alloc(bytes): i64 {
+    if (_shar_alloc_hooked == 0) { return fl_alloc(bytes); }
+    if (_shar_alloc_fails() == 1) { return 0; }
+    var p = fl_alloc(bytes);
+    if (p != 0) { atomic_fetch_add(&_shar_alloc_live, 1); }
+    return p;
+}
+
+# Gives a block from _shar_alloc back to the freelist; 0 is ignored. Returns 0.
+fn _shar_free(p): i64 {
+    if (p == 0) { return 0; }
+    if (_shar_alloc_hooked != 0) { atomic_fetch_add(&_shar_alloc_live, 0 - 1); }
+    fl_free(p);
+    return 0;
+}
+
 # A growable array of `len` records of `stride` bytes at `data`, with room for `cap`. `data` is 0 until the first
 # growth. A record's address (_shar_arr_at) is valid until the next call that grows or drops the array.
 struct SharArray { data; len; cap; stride; }
@@ -8942,10 +9018,10 @@ fn _shar_arr_reserve(a: *SharArray, n): i64 {
     if (cap < 8) { cap = 8; }
     while (cap < n) { cap = cap * 2; }
     if (cap > _SHAR_ARR_MAX_BYTES / stride) { cap = n; }
-    var p = fl_alloc(cap * stride);
+    var p = _shar_alloc(cap * stride);
     if (p == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
     if (a.len > 0) { memcpy(p, a.data, a.len * stride); }
-    if (a.data != 0) { fl_free(a.data); }
+    _shar_free(a.data);
     a.data = p;
     a.cap = cap;
     return SHAR_ERR_NONE;
@@ -8982,7 +9058,7 @@ fn _shar_copy_words(dst, src, n) {
 
 # Frees the records and leaves *a empty, its stride kept: it can be grown or dropped again.
 fn _shar_arr_drop(a: *SharArray) {
-    if (a.data != 0) { fl_free(a.data); }
+    _shar_free(a.data);
     a.data = 0;
     a.len = 0;
     a.cap = 0;
@@ -9019,7 +9095,7 @@ fn _shar_arena_take(ar: *SharArena, n): i64 {
     if (n > _SHAR_ARR_MAX_BYTES) { return 0; }
     if (ar.head != 0 && ar.used + n > ar.size && n + 8 > _SHAR_ARENA_CHUNK) {
         # A name longer than a chunk: a chunk of its own, behind the open one, which keeps taking the short names.
-        var own = fl_alloc(n + 8);
+        var own = _shar_alloc(n + 8);
         if (own == 0) { return 0; }
         store64(own, load64(ar.head));
         store64(ar.head, own);
@@ -9028,7 +9104,7 @@ fn _shar_arena_take(ar: *SharArena, n): i64 {
     if (ar.head == 0 || ar.used + n > ar.size) {
         var size = _SHAR_ARENA_CHUNK;
         if (n + 8 > size) { size = n + 8; }
-        var c = fl_alloc(size);
+        var c = _shar_alloc(size);
         if (c == 0) { return 0; }
         store64(c, ar.head);
         ar.head = c;
@@ -9054,7 +9130,7 @@ fn _shar_arena_drop(ar: *SharArena) {
     var c = ar.head;
     while (c != 0) {
         var next = load64(c);
-        fl_free(c);
+        _shar_free(c);
         c = next;
     }
     ar.head = 0;
@@ -9069,9 +9145,9 @@ fn _shar_arena_drop(ar: *SharArena) {
 # freelist buffers that every module shares, as kimiya's work-table pool does: a call claims a free slot with an atomic
 # compare-and-swap (so neither two threads nor a re-entrant call ever share one), grows its buffer when it is too small
 # (to at least twice its size, or just the size asked when twice can't be had; the old one freed), and gives the slot
-# back before it returns, on every path. After the
-# first call at a size a call allocates nothing. With every slot claimed, the call takes a block of its own from the
-# freelist and frees it when it gives it back. The memory is not zeroed: each caller writes what it reads.
+# back before it returns, on every path. After the first call at a size a call allocates nothing. With every slot
+# claimed, the call takes a block of its own from the freelist and frees it when it gives it back. The memory is not
+# zeroed: each caller writes what it reads.
 
 const _SHAR_SCR_SLOTS = 8;
 var _shar_scr_busy: i64[_SHAR_SCR_SLOTS];
@@ -9100,17 +9176,17 @@ fn _shar_scratch_take(bytes): (i64, i64) {
                 if (cap < bytes) {
                     var want = 2 * cap;
                     if (want < bytes || want > _SHAR_ARR_MAX_BYTES) { want = bytes; }
-                    var q = fl_alloc(want);
+                    var q = _shar_alloc(want);
                     if (q == 0 && want > bytes) {
                         # Twice the old size can't be had: the size asked for may still be.
                         want = bytes;
-                        q = fl_alloc(want);
+                        q = _shar_alloc(want);
                     }
                     if (q == 0) {
                         _shar_scratch_give(0, i);
                         return (0, 0 - 1);
                     }
-                    if (p != 0) { fl_free(p); }
+                    _shar_free(p);
                     store64(&_shar_scr_ptr + 8 * i, q);
                     store64(&_shar_scr_cap + 8 * i, want);
                     p = q;
@@ -9120,14 +9196,14 @@ fn _shar_scratch_take(bytes): (i64, i64) {
         }
         i = i + 1;
     }
-    return (fl_alloc(bytes), 0 - 1);
+    return (_shar_alloc(bytes), 0 - 1);
 }
 
 # Gives back scratch claimed by _shar_scratch_take: the slot is released (its buffer kept for the next call), or a block
 # of its own (slot −1) is freed. Returns 0.
 fn _shar_scratch_give(p, slot): i64 {
     if (slot < 0) {
-        if (p != 0) { fl_free(p); }
+        _shar_free(p);
         return 0;
     }
     atomic_fence();
@@ -10756,14 +10832,14 @@ fn shar_skeleton_new(out: *SharSkeleton, name, n): Result {
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. The joined name passes through a freelist block freed before the return.
 fn _shar_skeleton_new_cat(out: *SharSkeleton, a, an, b, bn, c, cn, d, dn): Result {
     var n = an + bn + cn + dn;
-    var tmp = fl_alloc(n + 1);
+    var tmp = _shar_alloc(n + 1);
     if (tmp == 0) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
     memcpy(tmp, a, an);
     memcpy(tmp + an, b, bn);
     memcpy(tmp + an + bn, c, cn);
     memcpy(tmp + an + bn + cn, d, dn);
     var t, e = shar_skeleton_new(out, tmp, n);
-    fl_free(tmp);
+    _shar_free(tmp);
     if (t == Err) { return Err(e); }
     return Ok(0);
 }
@@ -13630,8 +13706,8 @@ fn shar_world_transforms_is_empty(wt: *SharWorldTransforms): i64 {
 # `local_position`. A bone's stored id and parent are read as BoneIds: an id saturated into 0 … 65535, a negative
 # parent None (ADR 002 row 8), as shar_skeleton_validate reads them, so a record edited in place to any value is safe.
 # The root inputs are read before wt changes, so they may lie in wt. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must
-# grow and can't, wt then unchanged. Allocates only to grow. Mirrors `forward_kinematics` (which returns a new
-# WorldTransforms).
+# grow and can't, wt's transforms then unchanged (its matrices may keep room they grew, which the drop frees and the
+# next call reuses). Allocates only to grow. Mirrors `forward_kinematics` (which returns a new WorldTransforms).
 fn shar_forward_kinematics(wt: *SharWorldTransforms, s: *SharSkeleton, p: *SharPose, root_position: *SharVec3,
   root_rotation: *SharQuat): Result {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
@@ -14925,8 +15001,8 @@ fn shar_body_muscle_at(b: *SharBody, i): *SharMuscle {
 
 # Recomputes the world transforms (FK of the skeleton in the pose, placed at root_position with root_rotation) and the
 # center of mass, into storage the body keeps: Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when the transforms must grow and
-# can't, the body then not updated. Allocates nothing once the transforms have grown to the skeleton. Mirrors
-# `Body::update`.
+# can't, the body then not updated (its transforms may keep room they grew, as forward_kinematics says). Allocates
+# nothing once the transforms have grown to the skeleton. Mirrors `Body::update`.
 fn shar_body_update(b: *SharBody, root_position: *SharVec3, root_rotation: *SharQuat): Result {
     var wt: *SharWorldTransforms = _shar_body_transforms_at(b);
     var s: *SharSkeleton = _shar_body_skeleton_at(b);

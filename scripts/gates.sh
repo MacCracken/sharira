@@ -215,6 +215,18 @@ e=$(now)
 echo "--- fmt/lint/doc failures $fails ($(elapsed "$s" "$e") s)"
 TIMES+=("$(elapsed "$s" "$e") s  fmt/lint/doc per file")
 [ "$fails" -eq 0 ] || FAILED+=("fmt/lint/doc ($fails)")
+# Every freelist block in src/ goes through the allocation hook (src/owned.cyr's _shar_alloc and _shar_free, P(-1)
+# part 4b), so the suites' out-of-memory sweeps (tests/oom_sweep.cyr) reach each one: the hook's three calls (an
+# fl_alloc with the hook off and one with it on, and an fl_free) are the freelist's only callers.
+alloc_hook() {
+    local direct n
+    direct=$(grep -nE '\bfl_(alloc|free|calloc|realloc)\(' src/*.cyr src/f64/*.cyr | grep -v '^src/owned\.cyr:')
+    n=$(grep -cE '\bfl_(alloc|free|calloc|realloc)\(' src/owned.cyr)
+    [ -n "$direct" ] && echo "$direct"
+    echo "the freelist's callers in src/: $n in src/owned.cyr (the hook's three)${direct:+, and the lines above}"
+    [ -z "$direct" ] && [ "$n" -eq 3 ]
+}
+PAT='.' run alloc_hook
 PAT='.' run cyrius vet src/main.cyr
 PAT='.' TAILN=2 run cyrius deps --locked
 # [lib.bio]'s optional rasayan 2.0.1 (D17): resolved at its locked commit; probe P12 builds against it.

@@ -20,8 +20,19 @@ for the port.
 | 2b: the review's tooling, gates, CI and guide findings | done 2026-12-05 |
 | 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | done 2026-12-05 |
 | 4a: steps 7–8: the bit-identical speedups the reviewers measured, each kept only when an A/B proves it | done 2026-12-05 |
-| 4b: step 7: an allocation-failure hook, and tests of every out-of-memory path's promise | — |
+| 4b: step 7: an allocation-failure hook, and tests of every out-of-memory path's promise | done 2026-12-05 |
 | 4c: 2.1.1: the version, the whole bench suite retaken, the docs | — |
+
+**Part 4b, 2026-12-05** (`port-parity.md` §50):
+- **The hook:** every freelist block in `src/` passes `_shar_alloc` / `_shar_free` (`src/owned.cyr`), and a gate step
+  refuses any other freelist call. UPSTREAM(L18) records the stdlib gap, with a draft for cyrius.
+- **The sweep:** `tests/oom_sweep.cyr` fails every allocation in turn, once and then from k on. It covers 96 cases
+  over 92 public functions in 16 suites, in both tiers.
+- **Found:** FK's and `body_update`'s docs promised unchanged transforms, but the matrices keep the room they grew when
+  the index can't grow. The docs now say so. Every other promise held.
+- **Cost (hook off):** +0.1–1.1 % on the allocating benches; the soorat overlay +4.0 %, mostly code layout.
+- **Gates:** every step exits 0 (1,186 s): one parity line on all four runs, both class F records reproduced, the
+  advisory only on rasayan's five suites on every target.
 
 **Part 4a, 2026-12-05** (`port-parity.md` §49):
 - **Kept**, each an A/B of both forms in one run, every result the same bits (321,910 parity rows):
@@ -115,7 +126,7 @@ for the port.
     process for new models, the benchmark regression gate, bit-identical performance, packaging and upstream;
   - **2.2** holds the D11 model backlog, in two parts (joints and IK; mass and muscle);
   - **2.3–2.7** hold the 1.x milestones, their Rust-shaped API sketches rewritten as capabilities;
-  - **Unscheduled** holds the upstream conversions (L1–L17, as a table), SIMD and consumer integration guides.
+  - **Unscheduled** holds the upstream conversions (L1–L18, as a table), SIMD and consumer integration guides.
 
 ## Port progress
 
@@ -919,9 +930,9 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is tagged; the port is complete. P(-1) part 4a's speedups are in (`port-parity.md` §49). Next is part 4b, an
-allocation-failure hook and tests of the out-of-memory paths' promises, then 4c, the 2.1.1 release. After it comes
-the roadmap's 2.1.x list, then 2.2:
+2.1.0 is tagged; the port is complete. P(-1) parts 4a and 4b are in: the speedups (`port-parity.md` §49), and the
+allocation hook with its out-of-memory sweeps (§50). Next is 4c, the 2.1.1 release. After it comes the roadmap's 2.1.x
+list, then 2.2:
 - detaching the tooling from `rust-old/`, before the maintainer deletes it;
 - the ADR on how new models are specified, before 2.2;
 - a benchmark regression gate.

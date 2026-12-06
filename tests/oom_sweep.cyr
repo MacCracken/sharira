@@ -1,0 +1,213 @@
+# oom_sweep.cyr — the out-of-memory sweep (P(-1) part 4b): every allocation a call makes, failed in turn.
+#
+# src/owned.cyr routes every freelist block through _shar_alloc, whose hook fails allocation k on demand and counts the
+# blocks still held. A sweep runs one call again and again: allocation 1 fails, then allocation 2, and so on, until a
+# run makes fewer allocations than k and succeeds; then the same with every allocation from k on failing (an exhausted
+# freelist). Each failed run must:
+# - return SHAR_ERR_OUT_OF_MEMORY, never another code or a crash;
+# - give back every scratch slot it claimed;
+# - keep its promise, by the flags below: out's bytes untouched, no block kept, the target's snapshot unchanged.
+# A run that recovers from a failure (the scratch pool's retry at the size asked) may succeed, but only when the
+# failure was once, not when every later allocation fails too. Every block a successful run built is freed by the
+# suite's drop, so the sweep ends holding as many blocks as it started with.
+#
+# A module's suite includes this file after src/ and defines, for each case id:
+# - `oom_run(id, out)`: the call under test, into out (or onto the suite's target); returns SHAR_ERR_NONE on Ok, else
+#   the error code (`oom_rc(t, e)` of its Result);
+# - `oom_snap(id, buf, cap)`: the bytes that must not change when the call fails (its target's JSON text, say) into
+#   buf, through `oom_snap_sb(buf, cap)`; returns their length (0 when the case has no target);
+# - `oom_drop(id, out)`: frees what a successful run built (into out, or onto the target, which it puts back).
+# A reader's input is written through `oom_sb()` and kept with `oom_keep(k, sb)`; `oom_text(k)` and `oom_text_len(k)`
+# give it back.
+#
+# Static data. The vendored math tables put every suite near the compiler's 128 KiB advisory, which the gates allow
+# only where rasayan's bundle is in, so this file keeps its state on the heap and its strings few: a case is named by
+# its id (each suite's comments say which call it is), and a broken promise prints a numbered note:
+#   1 a scratch slot still claimed; 2 an error with no allocation failed; 3 a success with every allocation failing;
+#   4 an error other than out of memory; 5 out written; 6 a block kept; 7 the target changed; 8 no run succeeded;
+#   9 the sweep ends holding more blocks than it began.
+# It holds no float, so the f64 tier's suites include it unchanged.
+
+# out's bytes must be as they were: the sweep fills them with OOM_FILL before each run.
+const OOM_UNTOUCHED = 1;
+# The run keeps no block: as many live blocks after it as before.
+const OOM_NOTHING_KEPT = 2;
+# oom_snap's bytes are the same after a failed run as before it.
+const OOM_SNAP = 4;
+# Run the call once first and drop it, so the scratch pool has grown to its size: the sweep then reaches the
+# allocations after the scratch.
+const OOM_WARM = 8;
+# Run the pass where every allocation from k on fails first. The scratch pool grows during the first pass that
+# succeeds past it, so the first pass is the one that meets the pool's growth: by default the failure once, which the
+# pool's retry at the size asked recovers from.
+const OOM_STICKY_FIRST = 16;
+
+const OOM_FILL = 165;
+const OOM_SNAP_CAP = 65536;
+const OOM_MAX_RUNS = 4096;
+const OOM_TEXTS = 32;
+
+# The sweep's state, on the heap: the two snapshots, the text buffer, two builder headers, and the kept texts'
+# addresses and lengths.
+var _oom_st = 0;
+
+# The state block, allocated at first use: +0 the snapshot before, +8 after, +16 the text buffer, +24 the texts'
+# header, +48 the snapshots' header, +72 the texts' addresses, then their lengths.
+fn _oom_state(): i64 {
+    if (_oom_st == 0) {
+        _oom_st = alloc(72 + 16 * OOM_TEXTS);
+        store64(_oom_st, alloc(OOM_SNAP_CAP));
+        store64(_oom_st + 8, alloc(OOM_SNAP_CAP));
+        store64(_oom_st + 16, alloc(OOM_SNAP_CAP));
+    }
+    return _oom_st;
+}
+
+# A builder over the sweep's text buffer, emptied: a suite writes a reader's input into it, then keeps it.
+fn oom_sb(): i64 {
+    var st = _oom_state();
+    return shar_sb_on(st + 24, load64(st + 16), OOM_SNAP_CAP);
+}
+
+# A builder over a snapshot buffer buf of cap bytes, emptied: what an oom_snap writes through.
+fn oom_snap_sb(buf, cap): i64 {
+    return shar_sb_on(_oom_state() + 48, buf, cap);
+}
+
+# Keeps a copy of builder sb's text as text k (0 … 31). Returns 0.
+fn oom_keep(k, sb): i64 {
+    var st = _oom_state();
+    var n = load64(sb + 8);
+    var p = alloc(n + 1);
+    memcpy(p, load64(sb), n);
+    store64(st + 72 + 8 * k, p);
+    store64(st + 72 + 8 * OOM_TEXTS + 8 * k, n);
+    return 0;
+}
+
+# Text k's address.
+fn oom_text(k): i64 {
+    return load64(_oom_state() + 72 + 8 * k);
+}
+
+# Text k's length in bytes.
+fn oom_text_len(k): i64 {
+    return load64(_oom_state() + 72 + 8 * OOM_TEXTS + 8 * k);
+}
+
+# SHAR_ERR_NONE for an Ok result, else its error code: what an oom_run returns.
+fn oom_rc(t, e): i64 {
+    if (is_ok(t) == 1) { return SHAR_ERR_NONE; }
+    return e;
+}
+
+# 1 when the n bytes at p are all b.
+fn _oom_all(p, n, b): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(p + i) != b) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# 1 when every scratch slot is free.
+fn _oom_slots_free(): i64 {
+    var k = 0;
+    while (k < _SHAR_SCR_SLOTS) {
+        if (load64(&_shar_scr_busy + 8 * k) != 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Prints note `what` (the numbers above) for case id at run k, the failure once (sticky 0) or from k on (1).
+fn _oom_note(id, sticky, k, what) {
+    print("  oom case ", 11);
+    print_num(id);
+    print(" sticky ", 8);
+    print_num(sticky);
+    print(" run ", 5);
+    print_num(k);
+    print(" note ", 6);
+    print_num(what);
+    print("\n", 1);
+    return 0;
+}
+
+# One pass of the sweep, the failure once (sticky 0) or from k on (sticky 1). Returns the number of allocations a
+# successful run makes, or -1 when a run broke a promise (noted).
+fn _oom_pass(id, out, size, flags, sticky): i64 {
+    var st = _oom_state();
+    var before = load64(st);
+    var after = load64(st + 8);
+    var k = 1;
+    while (k <= OOM_MAX_RUNS) {
+        if (size > 0 && (flags & OOM_UNTOUCHED) != 0) { memset(out, OOM_FILL, size); }
+        var n0 = 0;
+        if ((flags & OOM_SNAP) != 0) { n0 = oom_snap(id, before, OOM_SNAP_CAP); }
+        var live = _shar_alloc_live;
+        _shar_alloc_fail_at(k, sticky);
+        var e = oom_run(id, out);
+        var fired = _shar_alloc_disarm();
+        var bad = 0;
+        if (_oom_slots_free() == 0) { bad = 1; }
+        if (bad == 0 && fired == 0) {
+            if (e != SHAR_ERR_NONE) {
+                _oom_note(id, sticky, k, 2);
+                return 0 - 1;
+            }
+            oom_drop(id, out);
+            return k - 1;
+        }
+        if (bad == 0 && e == SHAR_ERR_NONE) {
+            if (sticky == 1) { bad = 3; }
+            if (bad == 0) { oom_drop(id, out); }
+        }
+        if (bad == 0 && e != SHAR_ERR_NONE) {
+            if (e != SHAR_ERR_OUT_OF_MEMORY) { bad = 4; }
+            if (bad == 0 && size > 0 && (flags & OOM_UNTOUCHED) != 0 && _oom_all(out, size, OOM_FILL) == 0) {
+                bad = 5;
+            }
+            if (bad == 0 && (flags & OOM_NOTHING_KEPT) != 0 && _shar_alloc_live != live) { bad = 6; }
+            if (bad == 0 && (flags & OOM_SNAP) != 0) {
+                var n1 = oom_snap(id, after, OOM_SNAP_CAP);
+                if (n1 != n0 || memeq(before, after, n0) == 0) { bad = 7; }
+            }
+        }
+        if (bad != 0) {
+            _oom_note(id, sticky, k, bad);
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    _oom_note(id, sticky, k, 8);
+    return 0 - 1;
+}
+
+# Sweeps case id in both passes, out its size bytes, and asserts the promises the flags name: every failed run keeps
+# them, a pass reaches at least one allocation (the second may reach none when the call's only one was the scratch
+# pool's growth, which the first pass left done), and the sweep holds no more blocks at its end than at its start.
+# Returns the allocation count of the first pass.
+fn oom_sweep(id, out, size, flags): i64 {
+    _oom_state();
+    _shar_alloc_track(1);
+    if ((flags & OOM_WARM) != 0) {
+        var e = oom_run(id, out);
+        if (e == SHAR_ERR_NONE) { oom_drop(id, out); }
+    }
+    var live = _shar_alloc_live;
+    var first = 0;
+    if ((flags & OOM_STICKY_FIRST) != 0) { first = 1; }
+    var a = _oom_pass(id, out, size, flags, first);
+    var b = _oom_pass(id, out, size, flags, 1 - first);
+    var ok = 1;
+    if (a < 0 || b < 0 || a + b == 0) { ok = 0; }
+    if (_shar_alloc_live != live) {
+        _oom_note(id, 1, 0, 9);
+        ok = 0;
+    }
+    _shar_alloc_track(0);
+    assert_eq(ok, 1, "an out-of-memory case keeps its promises");
+    return a;
+}

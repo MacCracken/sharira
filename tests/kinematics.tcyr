@@ -388,6 +388,79 @@ fn edited_ids() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The chain, a pose of it, FK's target (empty), and transforms to clone.
+var _oom_s = 0;
+var _oom_p = 0;
+var _oom_wt = 0;
+var _oom_full = 0;
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar_world_transforms_clone(out, _oom_full);
+        return oom_rc(t1, e1);
+    }
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var q: SharQuat;
+    shar_quat_identity(&q);
+    var t2, e2 = shar_forward_kinematics(_oom_wt, _oom_s, _oom_p, &zero, &q);
+    return oom_rc(t2, e2);
+}
+
+# FK's target as Debug text: what must not change when it fails.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    shar_world_transforms_debug(sb, _oom_wt, 0, 0);
+    return load64(sb + 8);
+}
+
+# Frees a successful run's transforms; FK's target is emptied again.
+fn oom_drop(id, out) {
+    if (id == 1) {
+        shar_world_transforms_drop(out);
+        return 0;
+    }
+    shar_world_transforms_drop(_oom_wt);
+    shar_world_transforms_init(_oom_wt);
+    return 0;
+}
+
+# Cloning transforms, and FK into empty transforms: out untouched and nothing kept, or the transforms unchanged, at
+# every allocation.
+fn out_of_memory() {
+    test_group("kinematics: out of memory at every allocation");
+    _oom_s = alloc(sizeof(SharSkeleton));
+    chain(_oom_s);
+    _oom_p = alloc(sizeof(SharPose));
+    var tp, ep = shar_pose_rest(_oom_p, 3);
+    _oom_wt = alloc(sizeof(SharWorldTransforms));
+    shar_world_transforms_init(_oom_wt);
+    _oom_full = alloc(sizeof(SharWorldTransforms));
+    shar_world_transforms_init(_oom_full);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var q: SharQuat;
+    shar_quat_identity(&q);
+    var tf, ef = shar_forward_kinematics(_oom_full, _oom_s, _oom_p, &zero, &q);
+    var out: SharWorldTransforms;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # world transforms clone: out untouched, nothing kept
+    oom_sweep(1, &out, sizeof(SharWorldTransforms), u);
+    # Not OOM_NOTHING_KEPT: the matrices may keep room they grew when the index can't grow (the doc says so).
+    # forward_kinematics, the transforms growing: unchanged
+    oom_sweep(2, &out, 0, OOM_SNAP);
+    shar_world_transforms_drop(_oom_wt);
+    shar_world_transforms_drop(_oom_full);
+    shar_pose_drop(_oom_p);
+    shar_skeleton_drop(_oom_s);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -397,6 +470,7 @@ fn main() {
     sparse_and_unordered();
     clone_and_text();
     edited_ids();
+    out_of_memory();
     return assert_summary();
 }
 

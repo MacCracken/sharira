@@ -425,6 +425,72 @@ fn text_debug() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The call under test for each case (tests/oom_sweep.cyr): the readers of JointType, AxisLimit, JointLimits and Joint.
+fn oom_run(id, out) {
+    var text = oom_text(id - 1);
+    var n = oom_text_len(id - 1);
+    if (id == 1) {
+        var t1, e1 = shar_joint_type_from_json(text, n);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar64_axis_limit_from_json(text, n, out);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var t3, e3 = shar64_joint_limits_from_json(text, n, out);
+        return oom_rc(t3, e3);
+    }
+    var nb[64];
+    var t4, e4 = shar64_joint_from_json(text, n, out, &nb, 64);
+    return oom_rc(t4, e4);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# The joint types' readers: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("joint: out of memory at every allocation");
+    var j: Shar64Joint;
+    shar64_joint_human_knee(&j, 1, 2);
+    var sb = oom_sb();
+    shar_joint_type_to_json(sb, SHAR_JOINT_TYPE_SADDLE);
+    oom_keep(0, sb);
+    sb = oom_sb();
+    shar64_axis_limit_to_json(sb, _shar64_joint_limits_x_at(_shar64_joint_limits_at(&j)));
+    oom_keep(1, sb);
+    sb = oom_sb();
+    shar64_joint_limits_to_json(sb, _shar64_joint_limits_at(&j));
+    oom_keep(2, sb);
+    sb = oom_sb();
+    shar64_joint_to_json(sb, &j);
+    oom_keep(3, sb);
+    var a: Shar64AxisLimit;
+    var l: Shar64JointLimits;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # JointType from_json: nothing kept
+    oom_sweep(1, &j, 0, OOM_NOTHING_KEPT);
+    # AxisLimit from_json: out untouched, nothing kept
+    oom_sweep(2, &a, sizeof(Shar64AxisLimit), u);
+    # JointLimits from_json: out untouched, nothing kept
+    oom_sweep(3, &l, sizeof(Shar64JointLimits), u);
+    # Joint from_json: out untouched, nothing kept
+    oom_sweep(4, &j, sizeof(Shar64Joint), u);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -435,6 +501,7 @@ fn main() {
     joints();
     text_json();
     text_debug();
+    out_of_memory();
     return assert_summary();
 }
 

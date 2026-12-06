@@ -3206,3 +3206,92 @@ leaves it level.
 The run's one failure was `distlib --check`: four of the five bundles predated the last soorat and gait edits. After
 `cyrius distlib --all`, the check passes, and the examples and probes, which compile against the bundles, are
 identical on all three targets.
+
+## 50. P(-1) part 4b: the allocation hook and the out-of-memory sweeps (2026-12-05)
+
+Part 2a's reviewers found every out-of-memory path documented but none tested: nothing could make an allocation fail.
+
+**The gap.** The stdlib's harness, `fail_after_n_allocs(n)` (`lib/assert.cyr`), builds a `test_allocator` for code
+that takes an `Allocator`. That allocator delegates to the global bump heap, whose `free` does nothing. sharira owns
+its memory through the freelist (`fl_alloc` / `fl_free`, D8), whose blocks the harness can't reach, and the freelist
+keeps no count of live blocks. The stand-in is UPSTREAM(L18); its draft is
+`docs/development/issues/2026-12-05-freelist-has-no-allocation-failure-hook.md`, for the maintainer to file in cyrius.
+No open or archived request there, nor any sibling's draft, asks for it.
+
+**The hook** (`src/owned.cyr`):
+- the 11 `fl_alloc` and 11 `fl_free` sites (owned 6 and 5, the JSON reader 3 and 5, skeleton's name join 1 and 1) call
+  `_shar_alloc` / `_shar_free`;
+- a suite turns the hook on (`_shar_alloc_track`) and arms a countdown (`_shar_alloc_fail_at(k, sticky)`): allocation
+  k fails, once or with every later one;
+- while on, the hook keeps an atomic count of live blocks;
+- while off, it costs a call, a load and a branch per allocation and per free;
+- a gate step refuses any other freelist call in `src/` (the hook's three are the only ones);
+- `CLAUDE.md` carries the rule.
+
+**The sweep** (`tests/oom_sweep.cyr`, included by each module's suite; it holds no float, so the f64 tier includes it
+unchanged). A case runs its call with allocation 1 failing, then allocation 2, and so on, until a run makes fewer
+allocations and succeeds. It then repeats with every allocation from k on failing. Each failed run must:
+- return `SHAR_ERR_OUT_OF_MEMORY`;
+- leave every scratch slot free;
+- keep its doc's promise, by flags: out's bytes untouched (filled with a pattern first), no block kept (the live
+  count), or the target unchanged (its JSON or Debug text before and after).
+
+A one-shot failure may be recovered from (the scratch pool's retry at the size asked); an exhausted freelist may not.
+A successful run is dropped, a mutated target rebuilt, and the sweep must end holding as many blocks as it began.
+
+| Suite | Cases | What |
+|---|---|---|
+| skeleton | 7 | new; add_bone with the records full, and with a name needing a new arena chunk (the skeleton unchanged); clone; the skeleton's, a bone's and a BoneId's readers |
+| pose | 5 | rest; clone; set_joint past its slots (the pose unchanged); blend; the reader |
+| kinematics | 2 | the transforms' clone; FK growing empty transforms (unchanged contents) |
+| body | 6 | new (the skeleton still the caller's); add_joint and add_muscle with the records full; clone; the first update; constrain_pose growing the pose |
+| ik | 6 | the chain's new, from_skeleton and clone; solve_two_bone and solve_fabrik into an empty pose, FABRIK on 40 bones (the scratch's retry) and on 80 (an exhausted freelist first) |
+| gait | 18 | the cycle's push (full) and clone; the gait's new (the cycle untouched), clone, two presets and blend; the controller's add (full: the controller and the gait unchanged), clone, both presets and current_gait mid-transition (scratch left empty); six readers |
+| morphology | 8 | two presets; with_bone_scale (full); clone; random; apply_morphology; two readers |
+| allometry | 4 | scale_skeleton; allometric_skeleton, a biped and a hexapod; the parameters' reader |
+| soorat | 23 | each structure's builder, constructor, clone and reader; the four pushes and add_joints onto full records |
+| vecmath, joint, muscle, fatigue, bioenergetics, preset | 15 | the remaining readers |
+| biomechanics | 2 | the support polygon of 4,000 and 8,000 contacts: its only allocation is the scratch's growth |
+
+That is 96 cases over 92 public functions, each in both tiers.
+
+**What the sweep found:**
+- `shar_forward_kinematics` documented its transforms as "unchanged" when they cannot grow. It reserves the matrices,
+  then the index, so a failure at the index leaves the matrices' larger block in place. The contents are unchanged
+  (the Debug text matches); the capacity is not. The room is freed at the drop and reused by the next call, so the
+  docs of FK and of `shar_body_update` now say so, rather than adding a two-phase growth. Those two cases check the
+  contents only.
+- Every other promise held at every allocation, on both passes, in both tiers.
+
+**Checking the checker.** Three mutations, each restored afterwards:
+- `skeleton_clone` without its drop on the reserve's failure: note 6 (a block kept) at allocation 2 on both passes,
+  and note 9 at the sweep's end;
+- `pose_rest` writing out before it fails: note 5 at allocation 1;
+- the first, earlier form of the driver caught the same leak.
+
+**Static data.** The vendored tables put fatigue's, muscle's and skeleton's suites (both tiers) within a few hundred
+bytes of the compiler's 128 KiB advisory, which the gates allow only on rasayan's suites. The driver's first form, with
+two 256-byte tables and a label per case, put six suites over the line. The driver now keeps its state in one heap
+block and prints numbered notes, and cases are numbered, each named in its suite's comments. The advisory is back to
+the five rasayan lines, their sizes 48 bytes larger from the hook's globals.
+
+**Cost**, an A/B of HEAD's owned, JSON and skeleton files against the hooked ones, six passes, minima in ns:
+
+| Bench (f32) | Before → after |
+|---|---|
+| gait_blend | 371 → 375 (+1.1 %) |
+| pose_blend_20 | 7,726 → 7,762 (+0.5 %) |
+| allometric_skeleton_biped_70kg | 7,654 → 7,671 (+0.2 %) |
+| apply_morphology_20 | 9,901 → 9,941 (+0.4 %) |
+| soorat_skeleton_viz_20 / _100 | +0.4 % / +0.1 % |
+| soorat_muscle_overlay_19 | 4,546 → 4,727 (+4.0 %) |
+
+The overlay's call makes four hook calls. With the hook's bodies cut to a plain `fl_alloc` / `fl_free`, it still
+reads +3.0 %, so most of it is code layout. A first form kept the live count always (an atomic add per allocation and
+free) and cost `gait_blend` 4.1 %; the count is now kept only while a suite has the hook on.
+
+**The gates:** every step exits 0, in 1,186 s.
+- One parity line (321,910 rows) on all four runs, and both class F records are reproduced.
+- The advisory prints five times on each target, all from rasayan's suites.
+- The new hook step finds the hook's three calls and no other freelist call.
+- The fuzz is ok, coverage is 774 of 774, vet reports 43 deps with 0 untrusted, and surface parity has 0 missing.

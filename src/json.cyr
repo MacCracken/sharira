@@ -593,9 +593,9 @@ fn _shar_json_parse_in(doc, buf, cap): i64 {
 
 # Releases what a document holds. Safe on a document whose open failed, and twice.
 fn _shar_json_close(doc): i64 {
-    if (load64(doc + 8) != 0) { fl_free(load64(doc + 8)); }
-    if (load64(doc + 16) != 0) { fl_free(load64(doc + 16)); }
-    if (load64(doc + 104) > 0) { fl_free(load64(doc + 104)); }
+    _shar_free(load64(doc + 8));
+    _shar_free(load64(doc + 16));
+    if (load64(doc + 104) > 0) { _shar_free(load64(doc + 104)); }
     store64(doc + 104, 0);
     store64(doc, 0);
     store64(doc + 8, 0);
@@ -622,7 +622,7 @@ fn _shar_json_open(doc, text, n): i64 {
     while (cmax <= VEC_CAP_MAX / 2) { cmax = cmax * 2; }
     if (n > 2 * cmax - 1) { return SHAR_ERR_OUT_OF_MEMORY; }
     var lcap = 2 * n + 32;
-    var lb = fl_alloc(lcap);
+    var lb = _shar_alloc(lcap);
     if (lb == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
     store64(doc + 16, lb);
     var m = _shar_json_lift(text, n, lb, lcap);
@@ -634,12 +634,12 @@ fn _shar_json_open(doc, text, n): i64 {
     var cap = _SHAR_JSON_ARENA_FACTOR * m + _SHAR_JSON_ARENA_PAD;
     var limit = _SHAR_JSON_ARENA_LIMIT * m + 65536;
     while (1 == 1) {
-        var ab = fl_alloc(cap);
+        var ab = _shar_alloc(cap);
         if (ab == 0) { return SHAR_ERR_OUT_OF_MEMORY; }
         store64(doc + 8, ab);
         r = _shar_json_parse_in(doc, ab, cap);
         if (r == 1) { return SHAR_ERR_NONE; }
-        fl_free(ab);
+        _shar_free(ab);
         store64(doc + 8, 0);
         if (r == 0) { return SHAR_ERR_DESERIALIZE; }
         if (cap >= limit) { return SHAR_ERR_OUT_OF_MEMORY; }
@@ -1199,13 +1199,13 @@ fn _shar_jr_num_index(doc): i64 {
     var n = load64(doc + 24);
     var cnt = _shar_jr_num_scan(s, n, 0);
     if (cnt <= 0) { return 0; }
-    var blk = fl_alloc(8 + 32 * cnt);
+    var blk = _shar_alloc(8 + 32 * cnt);
     if (blk == 0) { return 0; }
     store64(blk, cnt);
     var st[8];
     store64(&st, 0);
     if (_shar_jr_num_list(_shar_json_root(doc), blk + 8, &st, cnt) == 0 || load64(&st) != cnt) {
-        fl_free(blk);
+        _shar_free(blk);
         return 0;
     }
     _shar_jr_num_scan(s, n, blk + 8 + 16 * cnt);

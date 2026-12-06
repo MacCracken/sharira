@@ -521,6 +521,61 @@ fn edge_cases() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# 8,000 contacts on a circle of radius 2, and the hull's room, 2n − 1 points.
+var _oom_in = 0;
+var _oom_out = 0;
+
+# The call under test (tests/oom_sweep.cyr): the support polygon of the first 4,000 contacts (case 1) or all 8,000,
+# whose scratch (128 or 256 KiB) outgrows every slot the suite has grown before.
+fn oom_run(id, out) {
+    var n = 4000 * id;
+    var t, e = shar64_support_polygon(_oom_in, n, out, 2 * n - 1);
+    return oom_rc(t, e);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# The support polygon's hull: out untouched and nothing kept, at every allocation, its one allocation the scratch
+# pool's growth: met by a failure once (which the pool's retry recovers from), then by an exhausted freelist.
+fn out_of_memory() {
+    test_group("biomechanics: out of memory at every allocation");
+    _oom_in = alloc(8000 * sizeof(Shar64Vec3));
+    _oom_out = alloc(15999 * sizeof(Shar64Vec2));
+    var k = 0;
+    while (k < 8000) {
+        var a: f64 = _shar64_of_int(k);
+        var step: f64 = 0.000785;
+        var ang: f64 = a * step;
+        var c: f64 = _shar64_cr_cos(ang);
+        var sn: f64 = _shar64_cr_sin(ang);
+        var two: f64 = 2.0;
+        var x: f64 = c * two;
+        var z: f64 = sn * two;
+        pt3(_oom_in, k, x, 0.0, z);
+        k = k + 1;
+    }
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # support_polygon of 4,000 contacts: out untouched, nothing kept
+    oom_sweep(1, _oom_out, 7999 * sizeof(Shar64Vec2),
+        u);
+    # support_polygon of 8,000 contacts: exhausted first
+    oom_sweep(2, _oom_out, 15999 * sizeof(Shar64Vec2),
+        u | OOM_STICKY_FIRST);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -536,6 +591,7 @@ fn main() {
     stability();
     assembly();
     edge_cases();
+    out_of_memory();
     return assert_summary();
 }
 

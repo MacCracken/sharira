@@ -528,6 +528,51 @@ fn events() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The call under test for each case (tests/oom_sweep.cyr): the readers of MuscleGroup and Muscle.
+fn oom_run(id, out) {
+    var text = oom_text(id - 1);
+    var n = oom_text_len(id - 1);
+    if (id == 1) {
+        var t1, e1 = shar_muscle_group_from_json(text, n);
+        return oom_rc(t1, e1);
+    }
+    var nb[64];
+    var t2, e2 = shar_muscle_from_json(text, n, out, &nb, 64);
+    return oom_rc(t2, e2);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# The muscle types' readers: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("muscle: out of memory at every allocation");
+    var m: SharMuscle;
+    shar_muscle_new(&m, "gastrocnemius", 13, 1, 2, SHAR_MUSCLE_GROUP_EXTENSOR, f32_from(1500.0), f32_from(0.25));
+    var sb = oom_sb();
+    shar_muscle_group_to_json(sb, SHAR_MUSCLE_GROUP_ROTATOR);
+    oom_keep(0, sb);
+    sb = oom_sb();
+    shar_muscle_to_json(sb, &m);
+    oom_keep(1, sb);
+    # MuscleGroup from_json: nothing kept
+    oom_sweep(1, &m, 0, OOM_NOTHING_KEPT);
+    # Muscle from_json: out untouched, nothing kept
+    oom_sweep(2, &m, sizeof(SharMuscle), OOM_UNTOUCHED | OOM_NOTHING_KEPT);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -541,6 +586,7 @@ fn main() {
     building();
     text();
     events();
+    out_of_memory();
     return assert_summary();
 }
 

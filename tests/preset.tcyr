@@ -149,6 +149,38 @@ fn text() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The call under test (tests/oom_sweep.cyr): BodyPlan's reader.
+fn oom_run(id, out) {
+    var t, e = shar_body_plan_from_json(oom_text(0), oom_text_len(0));
+    return oom_rc(t, e);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# BodyPlan's reader: nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("preset: out of memory at every allocation");
+    var sb = oom_sb();
+    shar_body_plan_to_json(sb, SHAR_BODY_PLAN_HEXAPOD);
+    oom_keep(0, sb);
+    var unused[8];
+    # BodyPlan from_json: nothing kept
+    oom_sweep(1, &unused, 0, OOM_NOTHING_KEPT);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -156,6 +188,7 @@ fn main() {
     movement();
     joint_counts();
     text();
+    out_of_memory();
     return assert_summary();
 }
 

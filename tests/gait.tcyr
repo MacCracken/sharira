@@ -1048,6 +1048,275 @@ fn integration() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The targets: a cycle of eight offsets (its records full), a cycle to build a gait from, a controller of eight
+# gaits and the gait to add, a controller mid-transition; the sources: the walk and the run, the bipedal controller,
+# and the JSON texts of a cycle, the walk, the controller and a foot placement (texts 0 … 3).
+var _oom_full = 0;
+var _oom_cyc = 0;
+var _oom_ctl = 0;
+var _oom_add = 0;
+var _oom_mid = 0;
+var _oom_walk = 0;
+var _oom_run = 0;
+var _oom_bip = 0;
+
+# The target of case id: 1 the full cycle, 3 a cycle of two offsets, 8 a controller of eight walks and a walk to add,
+# 12 the bipedal controller turned to the run, mid-transition.
+fn oom_target(id) {
+    if (id == 1) {
+        shar_gait_cycle_new(_oom_full, SHAR_GAIT_TYPE_WALK, f32_from(1.0), f32_from(0.6), f32_from(1.4));
+        var i = 0;
+        while (i < 8) {
+            var t1, e1 = shar_gait_cycle_push_offset(_oom_full, f32_from(0.125));
+            i = i + 1;
+        }
+    }
+    if (id == 3) {
+        shar_gait_cycle_new(_oom_cyc, SHAR_GAIT_TYPE_TROT, f32_from(0.8), f32_from(0.5), f32_from(1.0));
+        var t3, e3 = shar_gait_cycle_push_offset(_oom_cyc, f32_from(0.0));
+        var t4, e4 = shar_gait_cycle_push_offset(_oom_cyc, f32_from(0.5));
+    }
+    if (id == 8) {
+        shar_gait_controller_new(_oom_ctl, f32_from(0.3));
+        var g: SharGait;
+        var k = 0;
+        while (k < 8) {
+            var tw, ew = shar_gait_human_walk(&g);
+            var ta, ea = shar_gait_controller_add(_oom_ctl, _shar_of_int(k + 1), &g);
+            k = k + 1;
+        }
+        var tr, er = shar_gait_human_run(_oom_add);
+    }
+    if (id == 12) {
+        var tb, eb = shar_gait_controller_bipedal_default(_oom_mid);
+        shar_gait_controller_set_speed(_oom_mid, f32_from(3.0));
+        shar_gait_controller_update(_oom_mid, f32_from(0.1));
+    }
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar_gait_cycle_push_offset(_oom_full, f32_from(0.5));
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar_gait_cycle_clone(out, _shar_gait_cycle_at(_oom_walk));
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var t3, e3 = shar_gait_new(out, "a trot of a longer name", 23, SHAR_GAIT_TYPE_TROT, f32_from(1.0),
+            f32_from(2.0), _oom_cyc);
+        return oom_rc(t3, e3);
+    }
+    if (id == 4) {
+        var t4, e4 = shar_gait_clone(out, _oom_walk);
+        return oom_rc(t4, e4);
+    }
+    if (id == 5) {
+        var t5, e5 = shar_gait_human_walk(out);
+        return oom_rc(t5, e5);
+    }
+    if (id == 6) {
+        var t6, e6 = shar_gait_quadruped_gallop(out);
+        return oom_rc(t6, e6);
+    }
+    if (id == 7) {
+        var t7, e7 = shar_gait_blend(out, _oom_walk, _oom_run, f32_from(0.3));
+        return oom_rc(t7, e7);
+    }
+    if (id == 8) {
+        var t8, e8 = shar_gait_controller_add(_oom_ctl, f32_from(9.0), _oom_add);
+        return oom_rc(t8, e8);
+    }
+    if (id == 9) {
+        var t9, e9 = shar_gait_controller_clone(out, _oom_bip);
+        return oom_rc(t9, e9);
+    }
+    if (id == 10) {
+        var t10, e10 = shar_gait_controller_bipedal_default(out);
+        return oom_rc(t10, e10);
+    }
+    if (id == 11) {
+        var t11, e11 = shar_gait_controller_quadrupedal_default(out);
+        return oom_rc(t11, e11);
+    }
+    if (id == 12) {
+        var t12, e12 = shar_gait_controller_current_gait(_oom_mid, out);
+        return oom_rc(t12, e12);
+    }
+    var k = id - 13;
+    var text = oom_text(k);
+    var n = oom_text_len(k);
+    if (id == 13) {
+        var t13, e13 = shar_gait_cycle_from_json(text, n, out);
+        return oom_rc(t13, e13);
+    }
+    if (id == 14) {
+        var t14, e14 = shar_gait_from_json(text, n, out);
+        return oom_rc(t14, e14);
+    }
+    if (id == 15) {
+        var t15, e15 = shar_gait_controller_from_json(text, n, out);
+        return oom_rc(t15, e15);
+    }
+    if (id == 16) {
+        var t16, e16 = shar_foot_placement_from_json(text, n, out);
+        return oom_rc(t16, e16);
+    }
+    if (id == 17) {
+        var t17, e17 = shar_gait_phase_from_json(text, n);
+        return oom_rc(t17, e17);
+    }
+    var t18, e18 = shar_gait_type_from_json(text, n);
+    return oom_rc(t18, e18);
+}
+
+# What must not change when the case fails: the full cycle (1), the cycle a gait is built from (3), or the
+# controller and the gait to add (8), as JSON text.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    if (id == 1) { shar_gait_cycle_to_json(sb, _oom_full); }
+    if (id == 3) { shar_gait_cycle_to_json(sb, _oom_cyc); }
+    if (id == 8) {
+        shar_gait_controller_to_json(sb, _oom_ctl);
+        shar_gait_to_json(sb, _oom_add);
+    }
+    return load64(sb + 8);
+}
+
+# Frees a successful run's structure; a target is built again.
+fn oom_drop(id, out) {
+    if (id == 1) {
+        shar_gait_cycle_drop(_oom_full);
+        oom_target(1);
+        return 0;
+    }
+    if (id == 2 || id == 13) {
+        shar_gait_cycle_drop(out);
+        return 0;
+    }
+    if (id == 3) {
+        shar_gait_drop(out);
+        shar_gait_cycle_drop(_oom_cyc);
+        oom_target(3);
+        return 0;
+    }
+    if (id == 8) {
+        shar_gait_controller_drop(_oom_ctl);
+        shar_gait_drop(_oom_add);
+        oom_target(8);
+        return 0;
+    }
+    if (id >= 9 && id <= 11 || id == 15) {
+        shar_gait_controller_drop(out);
+        return 0;
+    }
+    if (id >= 16) { return 0; }
+    shar_gait_drop(out);
+    return 0;
+}
+
+# Every gait structure's constructors, push, clone, the presets, the blend, the controller's add (the controller and
+# the gait unchanged), its presets, its current gait mid-transition (scratch left empty) and the readers: out untouched
+# and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("gait: out of memory at every allocation");
+    _oom_full = alloc(sizeof(SharGaitCycle));
+    _oom_cyc = alloc(sizeof(SharGaitCycle));
+    _oom_ctl = alloc(sizeof(SharGaitController));
+    _oom_add = alloc(sizeof(SharGait));
+    _oom_mid = alloc(sizeof(SharGaitController));
+    oom_target(1);
+    oom_target(3);
+    oom_target(8);
+    oom_target(12);
+    _oom_walk = alloc(sizeof(SharGait));
+    var tw, ew = shar_gait_human_walk(_oom_walk);
+    _oom_run = alloc(sizeof(SharGait));
+    var tr, er = shar_gait_human_run(_oom_run);
+    _oom_bip = alloc(sizeof(SharGaitController));
+    var tb, eb = shar_gait_controller_bipedal_default(_oom_bip);
+    var sb = oom_sb();
+    shar_gait_cycle_to_json(sb, _shar_gait_cycle_at(_oom_walk));
+    oom_keep(0, sb);
+    sb = oom_sb();
+    shar_gait_to_json(sb, _oom_walk);
+    oom_keep(1, sb);
+    sb = oom_sb();
+    shar_gait_controller_to_json(sb, _oom_bip);
+    oom_keep(2, sb);
+    var origin: SharVec3;
+    shar_vec3_zero(&origin);
+    var ahead: SharVec3;
+    shar_vec3_new(&ahead, f32_from(1.0), f32_from(0.0), f32_from(0.0));
+    var placed = shar_gait_foot_placements(_oom_walk, f32_from(0.7), &origin, &ahead, &_t_place, 2);
+    sb = oom_sb();
+    shar_foot_placement_to_json(sb, _shar_foot_placement_at(&_t_place, 1));
+    oom_keep(3, sb);
+    var g: SharGait;
+    var c: SharGaitCycle;
+    var gc: SharGaitController;
+    var place: SharFootPlacement;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # cycle push_offset, records full: the cycle unchanged
+    oom_sweep(1, &c, 0, OOM_SNAP);
+    # cycle clone: out untouched, nothing kept
+    oom_sweep(2, &c, sizeof(SharGaitCycle), u);
+    # gait new: out and the cycle untouched, nothing kept
+    oom_sweep(3, &g, sizeof(SharGait), u | OOM_SNAP);
+    # gait clone: out untouched, nothing kept
+    oom_sweep(4, &g, sizeof(SharGait), u);
+    # human_walk: out untouched, nothing kept
+    oom_sweep(5, &g, sizeof(SharGait), u);
+    # quadruped_gallop: out untouched, nothing kept
+    oom_sweep(6, &g, sizeof(SharGait), u);
+    # blend: out untouched, nothing kept
+    oom_sweep(7, &g, sizeof(SharGait), u);
+    # controller add, records full: the controller and the gait unchanged
+    oom_sweep(8, &g, 0, OOM_SNAP);
+    # controller clone: out untouched, nothing kept
+    oom_sweep(9, &gc, sizeof(SharGaitController), u);
+    # controller bipedal_default: out untouched, nothing kept
+    oom_sweep(10, &gc, sizeof(SharGaitController), u);
+    # controller quadrupedal_default: out untouched, nothing kept
+    oom_sweep(11, &gc, sizeof(SharGaitController), u);
+    # controller current_gait mid-transition: scratch left empty
+    oom_sweep(12, &g, 0, OOM_NOTHING_KEPT);
+    # cycle from_json: out untouched, nothing kept
+    oom_sweep(13, &c, sizeof(SharGaitCycle), u);
+    # gait from_json: out untouched, nothing kept
+    oom_sweep(14, &g, sizeof(SharGait), u);
+    # controller from_json: out untouched, nothing kept
+    oom_sweep(15, &gc, sizeof(SharGaitController), u);
+    # foot placement from_json: out untouched, nothing kept
+    oom_sweep(16, &place, sizeof(SharFootPlacement), u);
+    sb = oom_sb();
+    shar_gait_phase_to_json(sb, SHAR_GAIT_PHASE_SWING);
+    oom_keep(4, sb);
+    sb = oom_sb();
+    shar_gait_type_to_json(sb, SHAR_GAIT_TYPE_GALLOP);
+    oom_keep(5, sb);
+    # GaitPhase from_json: nothing kept
+    oom_sweep(17, &place, 0, OOM_NOTHING_KEPT);
+    # GaitType from_json: nothing kept
+    oom_sweep(18, &place, 0, OOM_NOTHING_KEPT);
+    shar_gait_cycle_drop(_oom_full);
+    shar_gait_cycle_drop(_oom_cyc);
+    shar_gait_controller_drop(_oom_ctl);
+    shar_gait_drop(_oom_add);
+    shar_gait_controller_drop(_oom_mid);
+    shar_gait_drop(_oom_walk);
+    shar_gait_drop(_oom_run);
+    shar_gait_controller_drop(_oom_bip);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -1063,6 +1332,7 @@ fn main() {
     presetting();
     controller_edges();
     controller_text();
+    out_of_memory();
     return assert_summary();
 }
 

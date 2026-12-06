@@ -1023,6 +1023,97 @@ fn debug_forms() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# The call under test for each case (tests/oom_sweep.cyr): the readers of Vec2, Vec3, Vec4, Quat, Mat3 and Mat4.
+fn oom_run(id, out) {
+    var text = oom_text(id - 1);
+    var n = oom_text_len(id - 1);
+    if (id == 1) {
+        var t1, e1 = shar64_vec2_from_json(text, n, out);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar64_vec3_from_json(text, n, out);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var t3, e3 = shar64_vec4_from_json(text, n, out);
+        return oom_rc(t3, e3);
+    }
+    if (id == 4) {
+        var t4, e4 = shar64_quat_from_json(text, n, out);
+        return oom_rc(t4, e4);
+    }
+    if (id == 5) {
+        var t5, e5 = shar64_mat3_from_json(text, n, out);
+        return oom_rc(t5, e5);
+    }
+    var t6, e6 = shar64_mat4_from_json(text, n, out);
+    return oom_rc(t6, e6);
+}
+
+# No case has a target to snapshot.
+fn oom_snap(id, buf, cap) {
+    return 0;
+}
+
+# A reader's success leaves nothing to free.
+fn oom_drop(id, out) {
+    return 0;
+}
+
+# The vector types' readers: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("vecmath: out of memory at every allocation");
+    var v2: Shar64Vec2;
+    shar64_vec2_new(&v2, 1.5, -2.25);
+    var v3: Shar64Vec3;
+    shar64_vec3_new(&v3, 1.0, 2.0, 3.0);
+    var v4: Shar64Vec4;
+    shar64_vec4_new(&v4, 1.0, 2.0, 3.0, 4.0);
+    var q: Shar64Quat;
+    shar64_quat_from_rotation_y(&q, 0.3);
+    var m3: Shar64Mat3;
+    shar64_mat3_from_quat(&m3, &q);
+    var m4: Shar64Mat4;
+    shar64_mat4_from_rotation_translation(&m4, &q, &v3);
+    var sb = oom_sb();
+    shar64_vec2_to_json(sb, &v2);
+    oom_keep(0, sb);
+    sb = oom_sb();
+    shar64_vec3_to_json(sb, &v3);
+    oom_keep(1, sb);
+    sb = oom_sb();
+    shar64_vec4_to_json(sb, &v4);
+    oom_keep(2, sb);
+    sb = oom_sb();
+    shar64_quat_to_json(sb, &q);
+    oom_keep(3, sb);
+    sb = oom_sb();
+    shar64_mat3_to_json(sb, &m3);
+    oom_keep(4, sb);
+    sb = oom_sb();
+    shar64_mat4_to_json(sb, &m4);
+    oom_keep(5, sb);
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # Vec2 from_json: out untouched, nothing kept
+    oom_sweep(1, &v2, sizeof(Shar64Vec2), u);
+    # Vec3 from_json: out untouched, nothing kept
+    oom_sweep(2, &v3, sizeof(Shar64Vec3), u);
+    # Vec4 from_json: out untouched, nothing kept
+    oom_sweep(3, &v4, sizeof(Shar64Vec4), u);
+    # Quat from_json: out untouched, nothing kept
+    oom_sweep(4, &q, sizeof(Shar64Quat), u);
+    # Mat3 from_json: out untouched, nothing kept
+    oom_sweep(5, &m3, sizeof(Shar64Mat3), u);
+    # Mat4 from_json: out untouched, nothing kept
+    oom_sweep(6, &m4, sizeof(Shar64Mat4), u);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -1045,6 +1136,7 @@ fn main() {
     json_text_and_round_trips();
     json_refusals();
     debug_forms();
+    out_of_memory();
     return assert_summary();
 }
 

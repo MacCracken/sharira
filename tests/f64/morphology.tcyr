@@ -409,6 +409,153 @@ fn edited_parent() {
     return 0;
 }
 
+# ── out of memory (P(-1) part 4b): every allocation failed in turn (tests/oom_sweep.cyr) ──
+
+include "tests/oom_sweep.cyr"
+
+# with_bone_scale's target (eight scales: its records full), a morphology of three scales, the test skeleton, and
+# the JSON texts of the morphology and of one scale.
+var _oom_full = 0;
+var _oom_m = 0;
+var _oom_s = 0;
+var _oom_text = 0;
+var _oom_text_n = 0;
+var _oom_one = 0;
+var _oom_one_n = 0;
+
+# A bone scale for bone id into r.
+fn oom_scale(r: *Shar64BoneScale, id) {
+    r.bone_id = id;
+    r.length_scale = 1.25;
+    r.mass_scale = 0.75;
+    r.width_scale = 1.5;
+    return 0;
+}
+
+# with_bone_scale's target into m: the average morphology with eight scales.
+fn oom_target(m: *Shar64Morphology) {
+    var t, e = shar64_morphology_average(m);
+    var r: Shar64BoneScale;
+    var i = 0;
+    while (i < 8) {
+        oom_scale(&r, i);
+        var ti, ei = shar64_morphology_with_bone_scale(m, &r);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The call under test for each case (tests/oom_sweep.cyr).
+fn oom_run(id, out) {
+    if (id == 1) {
+        var t1, e1 = shar64_morphology_identity(out);
+        return oom_rc(t1, e1);
+    }
+    if (id == 2) {
+        var t2, e2 = shar64_morphology_heavy(out);
+        return oom_rc(t2, e2);
+    }
+    if (id == 3) {
+        var r: Shar64BoneScale;
+        oom_scale(&r, 9);
+        var t3, e3 = shar64_morphology_with_bone_scale(_oom_full, &r);
+        return oom_rc(t3, e3);
+    }
+    if (id == 4) {
+        var t4, e4 = shar64_morphology_clone(out, _oom_m);
+        return oom_rc(t4, e4);
+    }
+    if (id == 5) {
+        var t5, e5 = shar64_morphology_random(out, 42, 0.2);
+        return oom_rc(t5, e5);
+    }
+    if (id == 6) {
+        var t6, e6 = shar64_apply_morphology(out, _oom_s, _oom_m);
+        return oom_rc(t6, e6);
+    }
+    if (id == 7) {
+        var t7, e7 = shar64_morphology_from_json(_oom_text, _oom_text_n, out);
+        return oom_rc(t7, e7);
+    }
+    var t8, e8 = shar64_bone_scale_from_json(_oom_one, _oom_one_n, out);
+    return oom_rc(t8, e8);
+}
+
+# with_bone_scale's target as JSON text: what must not change when it fails.
+fn oom_snap(id, buf, cap) {
+    var sb = oom_snap_sb(buf, cap);
+    shar64_morphology_to_json(sb, _oom_full);
+    return load64(sb + 8);
+}
+
+# Frees a successful run's morphology or skeleton; with_bone_scale's target is built again.
+fn oom_drop(id, out) {
+    if (id == 3) {
+        shar64_morphology_drop(_oom_full);
+        oom_target(_oom_full);
+        return 0;
+    }
+    if (id == 6) {
+        shar64_skeleton_drop(out);
+        return 0;
+    }
+    if (id != 8) { shar64_morphology_drop(out); }
+    return 0;
+}
+
+# The presets, with_bone_scale past its records (the morphology unchanged), clone, random, apply_morphology and both
+# readers: out untouched and nothing kept, at every allocation.
+fn out_of_memory() {
+    test_group("morphology: out of memory at every allocation");
+    _oom_full = alloc(sizeof(Shar64Morphology));
+    oom_target(_oom_full);
+    _oom_m = alloc(sizeof(Shar64Morphology));
+    var tm, em = shar64_morphology_tall(_oom_m);
+    var r: Shar64BoneScale;
+    var i = 0;
+    while (i < 3) {
+        oom_scale(&r, i);
+        var ti, ei = shar64_morphology_with_bone_scale(_oom_m, &r);
+        i = i + 1;
+    }
+    _oom_s = alloc(sizeof(Shar64Skeleton));
+    test_skeleton(_oom_s);
+    var sb = sbuf();
+    shar64_morphology_to_json(sb, _oom_m);
+    _oom_text_n = load64(sb + 8);
+    _oom_text = alloc(_oom_text_n);
+    memcpy(_oom_text, load64(sb), _oom_text_n);
+    sb = sbuf();
+    shar64_bone_scale_to_json(sb, &r);
+    _oom_one_n = load64(sb + 8);
+    _oom_one = alloc(_oom_one_n);
+    memcpy(_oom_one, load64(sb), _oom_one_n);
+    var m: Shar64Morphology;
+    var s: Shar64Skeleton;
+    var bs: Shar64BoneScale;
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    # identity: out untouched, nothing kept
+    oom_sweep(1, &m, sizeof(Shar64Morphology), u);
+    # heavy: out untouched, nothing kept
+    oom_sweep(2, &m, sizeof(Shar64Morphology), u);
+    # with_bone_scale, records full: the morphology unchanged
+    oom_sweep(3, &m, 0, OOM_SNAP);
+    # clone: out untouched, nothing kept
+    oom_sweep(4, &m, sizeof(Shar64Morphology), u);
+    # random: out untouched, nothing kept
+    oom_sweep(5, &m, sizeof(Shar64Morphology), u);
+    # apply_morphology: out untouched, nothing kept
+    oom_sweep(6, &s, sizeof(Shar64Skeleton), u);
+    # from_json: out untouched, nothing kept
+    oom_sweep(7, &m, sizeof(Shar64Morphology), u);
+    # bone scale from_json: out untouched, nothing kept
+    oom_sweep(8, &bs, sizeof(Shar64BoneScale), u);
+    shar64_morphology_drop(_oom_full);
+    shar64_morphology_drop(_oom_m);
+    shar64_skeleton_drop(_oom_s);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -419,6 +566,7 @@ fn main() {
     randoms();
     names_and_clone();
     text();
+    out_of_memory();
     return assert_summary();
 }
 
