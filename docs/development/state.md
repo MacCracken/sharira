@@ -17,9 +17,28 @@ for the port.
 |---|---|
 | 1: steps 0–3: the open items read and collected, the sweep, the baseline benchmarks; the roadmap reorganized | done 2026-12-05 |
 | 2a: step 4, the internal deep review (six reviewers, every finding checked), and the library's repairs | done 2026-12-05 |
-| 2b: the review's tooling, gates, CI and guide findings | — |
+| 2b: the review's tooling, gates, CI and guide findings | done 2026-12-05 |
 | 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | — |
 | 4: steps 6–8: the tests and benchmarks the findings call for, the post-review A/B benchmarks, docs; a 2.1.1 if code changed | — |
+
+**Part 2b, 2026-12-05** (`port-parity.md` §48):
+- **Guides:** the getting-started IK snippet freed stack garbage in its own flow, and now runs on a three-bone leg,
+  guarded. The whole guide builds as one program and runs clean under poison. The f64 islands' literals, `validate`'s
+  error names and the drops are now written down.
+- **gen_f64.py:** it refuses the forms it couldn't carry (non-literal `f32_from`, uncalled `_shar_cr_*f`, kept f32
+  names). A `#` in a string no longer cuts a line short, a short or empty manifest list is refused, and `--build`
+  takes rasayan's rule.
+- **Gates:**
+  - `src/main.cyr` now takes `[lib]`'s list (written by `gen_f64.py`), so build and vet check the library itself;
+  - "unverified" fails a cross-check;
+  - every suite and bench must run;
+  - the per-file loops cover the f64 benches and the suites.
+- **CI:** it adds the warning-free rule, the audit, the fuzz, class F (2), surface parity and the ledger. The aarch64
+  and PE runs are left to the gates, for want of qemu and wine on the runner. The release locks its dependencies and
+  requires its CHANGELOG section.
+- **owned:** the arena keeps its open chunk past a long name; scratch growth retries the exact size.
+- **Gates:** every step exits 0 in 1,230 s; the build step compiles the library (516 KB) and vet passes its 43
+  modules. CI's new steps run on the next push.
 
 **Part 2a, 2026-12-05** (`port-parity.md` §47):
 - **The review:** six reviewers read the module groups and the tooling cold, and every finding was checked before any
@@ -863,8 +882,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is tagged; the port is complete. Next is P(-1) part 2b, the review's tooling, gates, CI and guide findings
-(`port-parity.md` §47 lists them). Then part 3, the external research, and part 4: the bit-identical speedups the
-reviewers measured, proven by A/B, and the tests, benchmarks and docs the findings call for. The roadmap's
+2.1.0 is tagged; the port is complete. Next is P(-1) part 3, the external research. Then part 4: the bit-identical
+speedups the reviewers measured, proven by A/B (`port-parity.md` §47 lists them), and an allocation-failure hook for
+the out-of-memory paths, then a 2.1.1. The roadmap's
 2.1.x list follows: detaching the tooling from `rust-old/` before the maintainer deletes it, and the process for new
 models before 2.2.

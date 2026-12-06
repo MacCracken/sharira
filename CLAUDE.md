@@ -75,8 +75,9 @@ Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_dat
 `tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
 `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); `scripts/oracle/class_f.expected`
 (`class_f.py --write`); `scripts/oracle/class_f2.expected` (`class_f2.py --write`); everything else under `src/f64/`
-and `tests/f64/`, the transformed suites and benches, and `cyrius.cyml`'s `[lib.f64]`, `[lib.bio64]` and `[lib.dual]`
-below its GENERATED line (`gen_f64.py`).
+and `tests/f64/`, the transformed suites and benches, `cyrius.cyml`'s `[lib.f64]`, `[lib.bio64]` and `[lib.dual]`
+below its GENERATED line, and `src/main.cyr`'s include block between its markers, `[lib]`'s list, so the gates build and
+vet the whole library (`gen_f64.py`).
 
 ## Development Process
 

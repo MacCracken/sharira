@@ -69,9 +69,15 @@ jobs:
           cyrius distlib --check
 
       - name: Build
+        # src/main.cyr takes [lib]'s whole list (gen_f64.py writes it), so this compiles the library, which must not
+        # print a warning (CLAUDE.md), then smoke-runs it.
         run: |
+          set -eo pipefail
           mkdir -p build
-          cyrius build src/main.cyr build/${{ github.event.repository.name }}
+          cyrius build src/main.cyr build/${{ github.event.repository.name }} 2>&1 | tee build/build.log
+          if grep -i warning build/build.log; then echo "the library's build printed a warning"; exit 1; fi
+          ./build/${{ github.event.repository.name }}
+          cyrius vet src/main.cyr
           # The generated f64 tier compiles warning-free, as [lib.f64] will take it (port plan §0.3).
           python3 -I -B scripts/gen_f64.py . --build
 
@@ -81,6 +87,30 @@ jobs:
         # `cyrius test src/test.cyr` form that hard-failed when the
         # stub didn't exist (Issue 1) and also wouldn't ever exercise
         # tests/${proj}.tcyr.
+        # Warning-free, not just passing (CLAUDE.md): the one line allowed is the large-static-data advisory, from a
+        # suite that takes rasayan's bundle. Every suite on disk must run.
         run: |
-          cyrius test
-          cyrius test --bounds
+          set -eo pipefail
+          cyrius test 2>&1 | tee build/test.log
+          cyrius test --bounds 2>&1 | tee build/test-bounds.log
+          for log in build/test.log build/test-bounds.log; do
+            if grep -i warning "$log" | grep -viE '^warning:lib/|large static data'; then
+              echo "$log: a warning line"; exit 1
+            fi
+            n=$(ls tests/*.tcyr tests/f64/*.tcyr | wc -l)
+            grep -qE "^$n passed, 0 failed$" "$log" || { echo "$log: not all $n suites passed"; exit 1; }
+          done
+
+      - name: Audit, fuzz and the records
+        # cyrius audit (fmt, lint, docs, tests); the fuzz under poison and bounds; class F (2)'s record, which needs no
+        # sibling checkout and is the same on every host; surface parity and the Rust-test ledger. Not here, for want
+        # of qemu and wine on the runner and of the sibling checkouts: the aarch64 and PE runs, the examples, the
+        # probes and the cross-checks that need ../kimiya, ../pravash, ../selah or ../rasayan (scripts/gates.sh runs
+        # them all).
+        run: |
+          set -e
+          cyrius audit
+          cyrius fuzz --poison --bounds
+          python3 -I -B scripts/oracle/class_f2.py --check .
+          python3 -I -B scripts/surface_parity.py .
+          python3 -I -B scripts/rust_test_ledger.py . --check

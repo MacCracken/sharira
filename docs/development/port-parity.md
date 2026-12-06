@@ -3118,3 +3118,34 @@ The first run failed in two places:
 - the soorat rows above;
 - the audit's docs check: four suites' `main` had lost its doc line to the new tests inserted above it. The per-file
   gate step checks only `src/` and the examples; the audit covers `tests/`.
+
+## 48. P(-1) part 2b: tooling, gates, CI and the guides (2026-12-05)
+
+The tooling reviewer's findings (§47), each checked here, and what part 2b did:
+
+| Finding | Severity | What part 2b did |
+|---|---|---|
+| The getting-started IK snippet uses and drops a chain it never checked was found; in the guide's own flow the chain cannot exist, so the drop frees whatever the stack holds (the reviewer's poison run caught it) | high | the leg gains a tibia; IK comes before the body takes the skeleton; the solves run only on `found == 1`; the guide's structures are dropped. The guide's six blocks, run in order as one program, build warning-free and run clean under `CYRIUS_POISON`: chain found, both solves `Ok(1)`, the JSON round trip 181 bytes |
+| `gen_f64.py` passes forms it cannot carry: an `f32_from` of a variable or an expression, `_shar_cr_expf (x)` or `&_shar_cr_expf`, the kept `_shar_fmt_f32_*` and `_shar_f32_*` helpers and the shared `_SHAR_ACOS_APPROX_*` f32 globals, and the rest of a line after a `#` inside a string. Each compiles warning-free and leaves f32 code in the f64 tier | high (latent: nothing in the tree uses them) | `violations()` refuses the first three (the kept precision names from `precision_names`). `split_comment` honours strings, in the check and the transform. The self-test covers each, and the tree's generated output is unchanged |
+| The manifest parse wanted `modules =` on the line after `[lib]` and stopped at the first `]`: a comment there emptied the f64 lists, and a `[D8]` in a comment cut `[lib]` to 13 modules. Both still passed `--check` and `--build` | medium | the section is read to the next header, with comments skipped, and a `[lib]` or `[lib.bio]` list that is empty or ends short of its last file (`layout_data.cyr`, `layout_bio_data.cyr`) is refused before anything is written. Checked against three broken manifests |
+| The gates' build and vet steps ran on `src/main.cyr`, which included nothing (the same function count as an empty program) | medium | `src/main.cyr` takes `[lib]`'s list between markers that `gen_f64.py` writes and `--check` keeps current, and smoke-runs the library. The build compiles every module (2,699 functions) warning-free, and vet checks all 43 includes. A file including `dist/sharira.cyr` instead is refused by vet ("UNTRUST") |
+| Six cross-checks print "unverified" and exit 0 when a sibling checkout is missing, so the gates passed without verifying | medium | `xrun` in `scripts/gates.sh` fails the step on "unverified"; CONTRIBUTING.md lists the four siblings |
+| CI ran far less than the gates | medium | CI now adds the library's warning-free build with a smoke run and vet, the suites' warning-free rule with every suite counted, `cyrius audit`, the fuzz, class F (2)'s record, surface parity and the ledger. The aarch64 and PE runs, the examples and probes, class F (1) (which needs the host's glibc) and the sibling cross-checks remain the local gates' |
+| `--build` let the large-static-data advisory through for `[lib.f64]` and `[lib.dual]`, which take no rasayan | low | allowed only on the rasayan build |
+| The release took a tag with no CHANGELOG section, publishing "No changelog entry", and resolved its dependencies unlocked | low | it fails without the section; `cyrius deps --locked` |
+| The fmt and lint loop skipped `tests/f64/*.bcyr`; the doc loop skipped every suite (the audit caught part 2a's undocumented `main`s, the loop did not) | low | both loops cover them |
+| No gate compared the suite and bench counts with the files on disk | low | the test step requires all 41 suites, and the bench step all 31 benches |
+| getting-started didn't say allometry's mass is an f64 (`f32_from(70.0)` there gives a skeleton of mass 0) | medium | it does, and so does the migration guide's literal rule |
+| The migration guide's error name, the overview's "generated" `_shared` files, the guide's missing drops | low | corrected |
+| `owned.cyr`: a name longer than a chunk became the open chunk, stranding the tail of the one before; a scratch slot that couldn't double gave up | low | the long name's chunk links behind the open one (a test in `tests/skeleton.tcyr`, failing on the old code); the slot retries the exact size |
+
+**The gates:** every step exits 0 in 1,230 s.
+- The build step now compiles the library: `build/sharira` is 516 KB against the stub's 412 KB, warning-free, and
+  `vet` reports 43 deps, 0 untrusted.
+- The six cross-checks verify against their siblings, all 41 suites and 31 benches run, and the per-file
+  fmt/lint/doc loop has 0 failures.
+- There is one parity line (321,910 rows) on all four runs, both class F records are reproduced, and both examples
+  and every probe are identical on three targets.
+- The fuzz is ok, and coverage is 774 of 774.
+
+CI's new steps have not run yet; they run on the next push.

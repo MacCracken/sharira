@@ -47,7 +47,8 @@ jobs:
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Resolve dependencies
-        run: cyrius deps
+        # Locked: the release takes exactly the dependencies the gates and CI checked.
+        run: cyrius deps --locked
 
       - name: Build
         run: |
@@ -59,7 +60,8 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           BODY=$(awk "/^## \\[$TAG\\]/{found=1; next} /^## \\[/{if(found) exit} found{print}" CHANGELOG.md)
-          [ -n "$BODY" ] || BODY="No changelog entry for $TAG."
+          # Every release has its CHANGELOG section (CLAUDE.md): none means the tag came before the docs.
+          [ -n "$BODY" ] || { echo "CHANGELOG.md has no ## [$TAG] section"; exit 1; }
           echo "$BODY" > /tmp/release-body.md
 
       - name: Source tarball + checksums

@@ -49,10 +49,14 @@ shar_bone_new(&b, 1, "femur", 5, f32_from(0.45), f32_from(4.0), 0);
 shar_vec3_new(&at, f32_from(0.1), f32_from(-0.1), f32_from(0.0));
 shar_bone_with_position(&b, &at);
 var t1, e1 = shar_skeleton_add_bone(&skeleton, &b);
+shar_bone_new(&b, 2, "tibia", 5, f32_from(0.4), f32_from(3.0), 1);
+shar_vec3_new(&at, f32_from(0.0), f32_from(-0.45), f32_from(0.0));
+shar_bone_with_position(&b, &at);
+var t2, e2 = shar_skeleton_add_bone(&skeleton, &b);
 var tv, ev = shar_skeleton_validate(&skeleton);           # ids, parent order, cycles, finite values
 
 var pose: SharPose;
-var tp, ep = shar_pose_rest(&pose, 2);
+var tp, ep = shar_pose_rest(&pose, 3);
 var wt: SharWorldTransforms;
 shar_world_transforms_init(&wt);                          # set up once, reuse every frame
 var root: SharVec3;
@@ -66,6 +70,32 @@ if (shar_world_transforms_position(&knee, &wt, 1) == 1) { … }
 
 A bone's ID equal to its index makes lookups O(1). FK allocates only when a skeleton outgrows the transforms.
 
+## Inverse kinematics
+
+On the leg above, the knee and the ankle reach for a goal. A chain from the skeleton may not exist, and a solve may
+find the goal out of reach, so each says so:
+
+```cyrius
+var goal: SharVec3;
+var pole: SharVec3;
+shar_vec3_new(&goal, f32_from(0.3), f32_from(-0.7), f32_from(0.2));
+shar_vec3_new(&pole, f32_from(0.0), f32_from(0.0), f32_from(1.0));    # the knee bends toward +z
+var chain: SharIKChain;
+var tc, found = shar_ik_chain_from_skeleton(&chain, &skeleton, 1, 2);   # Ok(1), or Ok(0): no such chain
+if (is_ok(tc) == 1 && found == 1) {
+    var target: SharIKTarget;
+    shar_ik_target_new(&target, &goal, 0, &pole);          # no orientation; a pole the knee bends toward
+    var ts, solved = shar_solve_two_bone(&pose, &chain, &target, &skeleton, &root, &rot);   # Ok(0): out of reach
+    var tf2, solved2 = shar_solve_fabrik(&pose, &chain, &target, &skeleton, &root, &rot, 10, f32_from(0.001));
+    shar_ik_chain_drop(&chain);
+}
+shar_world_transforms_drop(&wt);
+shar_pose_drop(&pose);
+```
+
+Both solvers write a pose (set up with `shar_pose_rest`) and allocate nothing once their scratch has grown. On
+`Ok(0)` a chain or pose is left as it was, so drop only what was built.
+
 ## A body
 
 `SharBody` holds a skeleton (moved in), its pose, joints and muscles, and caches FK and the center of mass:
@@ -74,28 +104,14 @@ A bone's ID equal to its index makes lookups O(1). FK allocates only when a skel
 var body: SharBody;
 var tb, eb = shar_body_new(&body, &skeleton);              # skeleton is now empty
 var kj: SharJoint;
-shar_joint_human_knee(&kj, 0, 1);
+shar_joint_human_knee(&kj, 1, 2);
 var tj, ej = shar_body_add_joint(&body, &kj);
 var tu, eu = shar_body_update(&body, &root, &rot);
 var com: SharVec3;
 if (shar_body_center_of_mass(&com, &body) == 1) { … }
-var tc, clamped = shar_body_constrain_pose(&body);         # joints' limits on the pose
+var tk, clamped = shar_body_constrain_pose(&body);         # joints' limits on the pose
 shar_body_drop(&body);
 ```
-
-## Inverse kinematics
-
-```cyrius
-var chain: SharIKChain;
-var tc, found = shar_ik_chain_from_skeleton(&chain, &skeleton, 1, 2);   # Ok(1), or Ok(0): no such chain
-var target: SharIKTarget;
-shar_ik_target_new(&target, &goal, 0, &pole);              # no orientation; a pole the knee bends toward
-var ts, solved = shar_solve_two_bone(&pose, &chain, &target, &skeleton, &root, &rot);   # Ok(0): out of reach
-var tf2, solved2 = shar_solve_fabrik(&pose, &chain, &target, &skeleton, &root, &rot, 10, f32_from(0.001));
-shar_ik_chain_drop(&chain);
-```
-
-Both solvers write a pose (set up with `shar_pose_rest`) and allocate nothing once their scratch has grown.
 
 ## Muscles and fatigue
 
@@ -125,6 +141,7 @@ shar_gait_controller_update(&c, f32_from(0.016));
 var scratch: SharGait;
 var tg, g = shar_gait_controller_current_gait(&c, &scratch);  # the controller's gait, or the blend in scratch
 shar_gait_drop(&scratch);
+shar_gait_controller_drop(&c);
 ```
 
 ## Balance
@@ -135,7 +152,8 @@ shar_gait_drop(&scratch);
 ## Scaling and variation
 
 `shar_allometric_skeleton(&out, mass_kg, SHAR_BODY_PLAN_QUADRUPED, &params)` builds a skeleton from a body mass
-(`shar_allometric_params_mammalian(&params)` or `_avian`); `shar_apply_morphology(&out, &skeleton, &morph)` scales one
+(`shar_allometric_params_mammalian(&params)` or `_avian`). Allometry computes in f64, as 1.2.0 does, so `mass_kg` is an
+f64: pass `70.0`, not `f32_from(70.0)`, whose bits an f64 would misread. `shar_apply_morphology(&out, &skeleton, &morph)` scales one
 by a morphology (`shar_morphology_heavy`, `_random(seed, variance)`, …).
 
 ## Visualization for soorat
@@ -155,7 +173,9 @@ var buf[4096];
 var sb = shar_sb_on(&hdr, &buf, 4096);       # never grows, never allocates
 var n = shar_gait_to_json(sb, &walk);
 var copy: SharGait;
-var t, e = shar_gait_from_json(&buf, n, &copy);   # SHAR_ERR_DESERIALIZE for what serde refuses
+var tr, er = shar_gait_from_json(&buf, n, &copy);   # SHAR_ERR_DESERIALIZE for what serde refuses
+if (is_ok(tr) == 1) { shar_gait_drop(&copy); }      # a refused read leaves copy as it was
+shar_gait_drop(&walk);
 ```
 
 `shar_<type>_eq` is the derived `PartialEq`: floats by IEEE `==`.

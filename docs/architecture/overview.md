@@ -1,8 +1,10 @@
 # Architecture overview
 
 sharira 2.x is a flat Cyrius library: one global namespace, every public name prefixed (`shar_`, `Shar`, `SHAR_`;
-`shar64_`, `Shar64`, `SHAR64_` in the f64 tier), and no `src/` file including another. The bundles in `cyrius.cyml` list the files in dependency order. The Rust crate
-1.2.0 (`rust-old/`) is the functional spec; the Rust-era overview is `rust-old/docs/architecture/overview.md`.
+`shar64_`, `Shar64`, `SHAR64_` in the f64 tier), and no library file including another. The bundles in `cyrius.cyml`
+list the files in dependency order; `src/main.cyr`, the `build/sharira` binary's entry, takes `[lib]`'s list (written
+there by `gen_f64.py`), so the gates build and vet the whole library through it. The Rust crate 1.2.0 (`rust-old/`)
+is the functional spec; the Rust-era overview is `rust-old/docs/architecture/overview.md`.
 
 ## Module map
 
@@ -28,8 +30,8 @@ the f32 tier (written by hand; src/f64/ holds the generated f64 tier, the same m
 ├── bridge                           impetus / ushma / dravya conversions (an f64 island)
 ├── soorat                           the soorat visualization structures
 └── bioenergetics                    the rasayan coupling ([lib.bio] only)
-generated beside them: <module>_data (preset literals), <module>_shared (enums and field names both tiers share),
-layout_*_data (each nested field's address helper, since `&p.f` is refused)
+beside them: <module>_shared (hand-written: the enums and field names both tiers share); generated, <module>_data
+(preset literals) and layout_*_data (each nested field's address helper, since `&p.f` is refused)
 ```
 
 ## Bundles

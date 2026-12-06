@@ -49,7 +49,9 @@ var bad = shar_skeleton_total_mass(&skeleton);          # wrong: an integer hold
 var worse: f64 = shar_skeleton_total_mass(&skeleton);   # wrong: the bits read as an f64, silently
 ```
 
-Literals into f32 parameters go through `f32_from(…)` or a typed local: `f32_from(0.8)`.
+Literals into f32 parameters go through `f32_from(…)` or a typed local: `f32_from(0.8)`. The f64 islands keep
+1.2.0's f64 parameters, so they take an f64 literal as it is: `shar_allometric_skeleton(&out, 70.0, …)`. Given
+`f32_from(70.0)` there, the f64 reads an f32's bits, silently.
 
 **Names carry the library's prefix** (D4):
 
@@ -76,7 +78,7 @@ nothing in the library aborts.
 
 ```cyrius
 var t, e = shar_skeleton_validate(&skeleton);
-if (t == Err) { … }                    # e is a SHAR_ERR_* code; shar_error_name(e) is "InvalidSkeleton"
+if (t == Err) { … }                    # e is a SHAR_ERR_* code: shar_error_name(e) is "InvalidSkeleton" or "BoneNotFound"
 ```
 
 The detail Rust put in the error's `String` goes to a level-gated log event instead.

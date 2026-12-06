@@ -75,7 +75,8 @@ fn _shar_arr_drop(a: *SharArray) {
 # record holds a plain pointer to them.
 struct SharArena { head; used; size; }
 
-# The bytes of a chunk, its 8-byte link included; a longer name gets a chunk of its own size.
+# The bytes of a chunk, its 8-byte link included; a longer name gets a chunk of its own size, linked behind the open
+# chunk so that chunk's free tail stays in use.
 const _SHAR_ARENA_CHUNK = 1024;
 
 # Where every empty name points: a name of no bytes takes no room, and its pointer is never 0 (0 is the copy's
@@ -97,6 +98,14 @@ fn _shar_arena_init(ar: *SharArena) {
 fn _shar_arena_take(ar: *SharArena, n): i64 {
     if (n <= 0) { return &_shar_empty_text; }
     if (n > _SHAR_ARR_MAX_BYTES) { return 0; }
+    if (ar.head != 0 && ar.used + n > ar.size && n + 8 > _SHAR_ARENA_CHUNK) {
+        # A name longer than a chunk: a chunk of its own, behind the open one, which keeps taking the short names.
+        var own = fl_alloc(n + 8);
+        if (own == 0) { return 0; }
+        store64(own, load64(ar.head));
+        store64(ar.head, own);
+        return own + 8;
+    }
     if (ar.head == 0 || ar.used + n > ar.size) {
         var size = _SHAR_ARENA_CHUNK;
         if (n + 8 > size) { size = n + 8; }
@@ -140,7 +149,8 @@ fn _shar_arena_drop(ar: *SharArena) {
 # The scratch a hot path needs per call (IK's chain geometry and FABRIK's positions) comes from a pool of 8 grow-only
 # freelist buffers that every module shares, as kimiya's work-table pool does: a call claims a free slot with an atomic
 # compare-and-swap (so neither two threads nor a re-entrant call ever share one), grows its buffer when it is too small
-# (to at least twice its size, the old one freed), and gives the slot back before it returns, on every path. After the
+# (to at least twice its size, or just the size asked when twice can't be had; the old one freed), and gives the slot
+# back before it returns, on every path. After the
 # first call at a size a call allocates nothing. With every slot claimed, the call takes a block of its own from the
 # freelist and frees it when it gives it back. The memory is not zeroed: each caller writes what it reads.
 
@@ -172,6 +182,11 @@ fn _shar_scratch_take(bytes): (i64, i64) {
                     var want = 2 * cap;
                     if (want < bytes || want > _SHAR_ARR_MAX_BYTES) { want = bytes; }
                     var q = fl_alloc(want);
+                    if (q == 0 && want > bytes) {
+                        # Twice the old size can't be had: the size asked for may still be.
+                        want = bytes;
+                        q = fl_alloc(want);
+                    }
                     if (q == 0) {
                         _shar_scratch_give(0, i);
                         return (0, 0 - 1);

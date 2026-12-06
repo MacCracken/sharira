@@ -22,6 +22,9 @@ work follows the [roadmap](docs/development/roadmap.md), one milestone part at a
   installer
 - Python 3 and MPFR (`libmpfr.so.6`) for the reference tooling in `scripts/oracle/`
 - For the three-target gates: `wine` (x86_64 PE) and `qemu-aarch64`
+- The sibling checkouts the gates' cross-checks read, beside this one: `../kimiya`, `../pravash`, `../selah` and
+  `../rasayan`. Without one, its check reports "unverified" and the gates fail; CI, which has none of them, leaves those
+  checks to the gates
 
 ## Cleanliness check
 

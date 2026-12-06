@@ -128,16 +128,63 @@ def shared_names(root):
 
 RETURN_MARKED = re.compile(r"\s*fn \w+\(.*\): i64 \{\s*$")
 
+# An f32_from( of anything but a decimal literal: the transform rewrites only the literal form, so any other would stay
+# an f32 in the f64 tier (P(-1) part 2b). Crossing an f64 into f32 is _shar_narrow's, in the shared math.
+NONLITERAL_F32_FROM = re.compile(r"\bf32_from\((?!-?\d[\d_]*\.\d[\d_]*\))")
+# A _shar_cr_<fn>f name not called directly (`_shar_cr_expf (x)`, `&_shar_cr_expf`): the transform rewrites only a call.
+UNCALLED_CR = re.compile(r"\b_shar_cr_\w+?f\b(?!\()")
 
-def violations(text):
+
+def split_comment(line):
+    """(code, sep, comment) of one line: the comment starts at the first `#` outside a string literal, so a `#` in a
+    string leaves the rest of the line code (and transformed)."""
+    in_str = False
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "#":
+            return line[:i], "#", line[i + 1:]
+        i += 1
+    return line, "", ""
+
+
+def precision_names(root, keep):
+    """The names a tier module must not use, since the transform keeps them as they are but they hold or take f32: the
+    kept shared names with `f32` in them (`_shar_fmt_f32_debug`, `_shar_f32_bits`), and the shared files' `_SHAR_`
+    f32 globals (glam's acos_approx coefficients), which no rule renames."""
+    names = {n for n in keep if "f32" in n}
+    for path in shared_files(root):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                names |= set(re.findall(r"^var (_SHAR_\w+): f32\b", f.read(), re.M))
+    return names
+
+
+def violations(text, banned=frozenset()):
     """[(line number, what)] of every convention break in an f32-tier module (comments ignored, but for the `# f32`
-    return marker, which must end a whole one-line signature: on a wrapped one the transform would keep `: i64`)."""
+    return marker, which must end a whole one-line signature: on a wrapped one the transform would keep `: i64`). The
+    names in banned (precision_names) are refused too."""
     out = []
     for n, line in enumerate(text.split("\n"), 1):
-        code, _, comment = line.partition("#")
+        code, _, comment = split_comment(line)
         for pat, what in FORBIDDEN:
             if pat.search(code):
                 out.append((n, what))
+        if NONLITERAL_F32_FROM.search(code):
+            out.append((n, "an f32_from of anything but a decimal literal (the transform rewrites only a literal)"))
+        if UNCALLED_CR.search(code):
+            out.append((n, "a _shar_cr_<fn>f not called directly (the transform rewrites only a call)"))
+        for name in sorted(banned):
+            if re.search(r"\b" + re.escape(name) + r"\b", code):
+                out.append((n, f"{name}, an f32 name the transform keeps as it is"))
         if comment.strip() == "f32" and not RETURN_MARKED.match(code):
             out.append((n, "an `# f32` return marker off a one-line `fn …(…): i64 {` signature"))
     return out
@@ -152,7 +199,7 @@ def transform(text, consts, keep=frozenset()):
 
     out = []
     for line in text.split("\n"):
-        code, sep, comment = line.partition("#")
+        code, sep, comment = split_comment(line)
         if re.match(r"\s*fn \w+\(.*\): i64 \{\s*$", code) and comment.strip() == "f32":
             code = re.sub(r": i64 \{\s*$", ": f64 {", code)
             sep, comment = "", ""
@@ -190,12 +237,13 @@ def generate(root):
     """({path: text} of every generated file, [violations])."""
     consts = float_constants(root)
     keep = shared_names(root)
+    banned = precision_names(root, keep)
     tiers = set(tier_modules(root))
     files, bad = {}, []
     for name in sorted(tiers):
         with open(os.path.join(root, "src", f"{name}.cyr"), encoding="utf-8") as f:
             text = f.read()
-        for n, what in violations(text):
+        for n, what in violations(text, banned):
             bad.append(f"src/{name}.cyr:{n}: {what}")
         files[os.path.join("src", "f64", f"{name}.cyr")] = HEADER.format(name=name) + transform(text, consts, keep)
         # The module's suite and bench, if it has them, run against the twin: tests/f64/ (cyrius test and cyrius
@@ -206,13 +254,14 @@ def generate(root):
                 continue
             with open(path, encoding="utf-8") as f:
                 ttext = f.read()
-            for n, v in violations(ttext):
+            for n, v in violations(ttext, banned):
                 bad.append(f"tests/{name}{ext}:{n}: {v}")
             ttext = re.sub(r'^include "(src/\w+\.cyr)"', lambda m: f'include "{f64_path(m.group(1), tiers)}"', ttext,
                            flags=re.M)
             files[os.path.join("tests", "f64", f"{name}{ext}")] = (TEST_HEADER.format(name=name, ext=ext, what=what)
                                                                    + transform(ttext, consts, keep))
     files["cyrius.cyml"] = cyml_text(root)
+    files[os.path.join("src", "main.cyr")] = main_text(root)
     return files, bad
 
 
@@ -329,6 +378,31 @@ def self_test():
     if not violations("fn f(a: *SharVec3,\n  b: *SharVec3): i64 {  # f32\n    return 0;\n}"):
         print("gen_f64 --self-test: a return marker on a wrapped signature was not refused")
         return 1
+    # The forms the transform cannot carry into the f64 tier (P(-1) part 2b), each refused, and the literal form not.
+    refused = {
+        "a non-literal f32_from": "fn f(x) { var y: f32 = f32_from(x); return y; }",
+        "an expression in f32_from": "fn f() { var y: f32 = f32_from(0.0 - 1.0); return y; }",
+        "an uncalled _shar_cr_*f": "fn f(x: f32) { var e: f32 = _shar_cr_expf (x); return e; }",
+        "a kept f32 name": "fn f(sb, x: f32) { return _shar_fmt_f32_debug(sb, x); }",
+        "a shared f32 global": "fn f() { var c: f32 = _SHAR_ACOS_APPROX_C0; return c; }",
+    }
+    banned = {"_shar_fmt_f32_debug", "_SHAR_ACOS_APPROX_C0"}
+    missed = [what for what, text in refused.items() if not violations(text, banned)]
+    if violations("fn f() { var y: f32 = f32_from(-1.5); return y; }", banned):
+        missed.append("a literal f32_from refused")
+    if missed:
+        print(f"gen_f64 --self-test: not refused as it should be: {missed}")
+        return 1
+    # A `#` inside a string is no comment: the rest of the line is transformed.
+    got = transform('    _shar_sb_cstr(sb, "#"); var v: f32 = f32_from(1.0);', set())
+    if got != '    _shar64_sb_cstr(sb, "#"); var v: f64 = 1.0;':
+        print(f"gen_f64 --self-test: a # in a string ended the code: {got}")
+        return 1
+    # The kept precision-specific names, as this checkout defines them.
+    pn = precision_names(ROOT, shared_names(ROOT))
+    if "_shar_fmt_f32_debug" not in pn or "_SHAR_ACOS_APPROX_C0" not in pn:
+        print(f"gen_f64 --self-test: precision_names misses names: {sorted(pn)[:6]}")
+        return 1
     # The shared files' names, as this checkout defines them: precision-free ones kept, those with twins renamed.
     keep = shared_names(ROOT)
     wrong = [n for n in ("_shar_jw_key", "_shar_jr_struct", "shar_sb_on", "shar_error_name", "SharError") if n not in keep]
@@ -345,13 +419,41 @@ def self_test():
     return 0
 
 
+# The file each hand-written list must end with: a list that parses short of it is refused rather than written into
+# the f64 bundles (P(-1) part 2b).
+LIST_ENDS = {"lib": "src/layout_data.cyr", "bio": "src/layout_bio_data.cyr"}
+
+
+class ManifestError(Exception):
+    pass
+
+
 def lib_modules(root, profile="lib"):
-    """cyrius.cyml's [lib] list (or [lib.<profile>]'s), in order (the src/ paths); [] when there is no such list."""
+    """cyrius.cyml's [lib] list (or [lib.<profile>]'s), in order (the src/ paths); [] when there is no such section.
+    The section runs from its header to the next header; comments (outside strings) and blank lines anywhere in it are
+    skipped, so a `]` or a header name inside a comment cannot cut the list short. A [lib] or [lib.bio] list that is
+    empty, or ends anywhere but LIST_ENDS's file, raises ManifestError."""
     with open(os.path.join(root, "cyrius.cyml"), encoding="utf-8") as f:
-        text = f.read()
-    head = r"\[lib\]" if profile == "lib" else rf"\[lib\.{profile}\]"
-    m = re.search(rf"^{head}\s*\nmodules\s*=\s*\[(.*?)\]", text, re.M | re.S)
-    return re.findall(r'"(src/[^"]+\.cyr)"', m.group(1)) if m else []
+        lines = f.read().split("\n")
+    head = "[lib]" if profile == "lib" else f"[lib.{profile}]"
+    try:
+        start = next(i for i, ln in enumerate(lines) if ln.strip() == head)
+    except StopIteration:
+        return []
+    body = []
+    for ln in lines[start + 1:]:
+        if re.match(r"\s*\[[\w.]+\]\s*(#.*)?$", ln):
+            break
+        code = split_comment(ln)[0].strip()
+        if code:
+            body.append(code)
+    text = " ".join(body)
+    m = re.match(r"modules\s*=\s*\[(.*)\]\s*$", text, re.S)
+    paths = re.findall(r'"(src/[^"]+\.cyr)"', m.group(1)) if m else []
+    end = LIST_ENDS.get(profile)
+    if end and (not paths or paths[-1] != end):
+        raise ManifestError(f"cyrius.cyml's [{head[1:-1]}] list parses to {len(paths)} modules, not ending in {end}")
+    return paths
 
 
 def f64_bundle(root, profile="lib"):
@@ -382,6 +484,24 @@ CYML_SECTIONS = [
 ]
 
 
+MAIN_BEGIN = "# ── GENERATED by scripts/gen_f64.py: [lib]'s list, in order. Do not edit between these lines. ──"
+MAIN_END = "# ── end of the generated list ──"
+
+
+def main_text(root):
+    """src/main.cyr with its include block current: [lib]'s list between MAIN_BEGIN and MAIN_END (P(-1) part 2b), so
+    the gates' `cyrius build src/main.cyr` compiles and `cyrius vet src/main.cyr` vets the whole library. Without the
+    markers, the file as it is."""
+    with open(os.path.join(root, "src", "main.cyr"), encoding="utf-8") as f:
+        text = f.read()
+    if MAIN_BEGIN not in text or MAIN_END not in text:
+        return text
+    head, rest = text.split(MAIN_BEGIN, 1)
+    tail = rest.split(MAIN_END, 1)[1]
+    block = "\n".join(f'include "{path}"' for path in lib_modules(root))
+    return head + MAIN_BEGIN + "\n" + block + "\n" + MAIN_END + tail
+
+
 def cyml_text(root):
     """cyrius.cyml with its generated part (the three f64 bundles' lists) current: the hand-written part up to
     CYML_MARK, then the lists."""
@@ -399,8 +519,10 @@ def cyml_text(root):
 BIO_DEPS = ["lib/rasayan.cyr"]
 
 
-def build_one(root, name, paths):
-    """Compiles one include list through `cyrius build`. 0 when it compiles with no warning."""
+def build_one(root, name, paths, rasayan=False):
+    """Compiles one include list through `cyrius build`. 0 when it compiles with no warning. The compiler's large static
+    data advisory is allowed only on a list that takes rasayan's bundle (CLAUDE.md): sharira's and rasayan's vendored
+    tables cross its line together, and nothing else may."""
     import subprocess
     lines = [f"# GENERATED by scripts/gen_f64.py --build: the {name} compile check. Not committed (build/)."]
     lines += [f'include "{path}"' for path in paths]
@@ -413,7 +535,8 @@ def build_one(root, name, paths):
         f.write("\n".join(lines))
     res = subprocess.run(["cyrius", "build", src, os.path.join(out, name)], cwd=root, capture_output=True, text=True)
     text = res.stdout + res.stderr
-    warnings = [ln for ln in text.splitlines() if "warning" in ln.lower() and "large static data" not in ln]
+    warnings = [ln for ln in text.splitlines()
+                if "warning" in ln.lower() and not (rasayan and "large static data" in ln)]
     if res.returncode != 0 or warnings:
         print(f"gen_f64 --build: {name} does not compile cleanly:")
         for ln in (warnings or text.splitlines())[:12]:
@@ -429,7 +552,7 @@ def build(root):
     if build_one(root, "f64_tier", f64_bundle(root)):
         return 1
     bio = f64_bundle(root, "bio")
-    if bio and build_one(root, "f64_bio", BIO_DEPS + bio):
+    if bio and build_one(root, "f64_bio", BIO_DEPS + bio, rasayan=True):
         return 1
     if build_one(root, "dual", dual_bundle(root)):
         return 1
@@ -476,4 +599,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except ManifestError as err:
+        print(f"gen_f64: {err}; nothing written")
+        sys.exit(1)

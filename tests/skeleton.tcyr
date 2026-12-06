@@ -742,6 +742,35 @@ fn events() {
     return 0;
 }
 
+# The name arena and the record arrays at their limits: a name longer than a chunk gets one of its own behind the open
+# chunk, so the next short name still lands in that chunk's free tail (it once took a new chunk, stranding the tail);
+# a request past the limits is refused and leaves the storage as it was.
+fn storage_limits() {
+    test_group("skeleton: the name arena and the arrays at their limits");
+    var ar: SharArena;
+    _shar_arena_init(&ar);
+    var a = _shar_arena_copy(&ar, "abc", 3);
+    var big = alloc(2000);
+    var k = 0;
+    while (k < 2000) {
+        store8(big + k, 120);
+        k = k + 1;
+    }
+    var b = _shar_arena_copy(&ar, big, 2000);
+    var d = _shar_arena_copy(&ar, "d", 1);
+    assert(a != 0 && b != 0 && d == a + 3, "a short name after a long one lands in the open chunk");
+    assert(memeq(b, big, 2000) == 1 && load8(d) == 100 && memeq(a, "abc", 3) == 1, "each name's bytes kept");
+    assert_eq(_shar_arena_take(&ar, _SHAR_ARR_MAX_BYTES + 1), 0, "a name past the limit refused");
+    _shar_arena_drop(&ar);
+    _shar_arena_drop(&ar);
+    assert(ar.head == 0 && ar.used == 0, "dropped, twice");
+    var arr: SharArray;
+    _shar_arr_init(&arr, 64);
+    assert_eq(_shar_arr_reserve(&arr, _SHAR_ARR_MAX_BYTES), SHAR_ERR_OUT_OF_MEMORY, "growth past the limit refused");
+    assert(arr.data == 0 && arr.len == 0 && arr.cap == 0, "and the array as it was");
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -758,6 +787,7 @@ fn main() {
     buffers();
     saturation();
     edited();
+    storage_limits();
     text_json();
     text_debug();
     events();

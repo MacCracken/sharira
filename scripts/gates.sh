@@ -72,22 +72,31 @@ run() { # PAT=<grep -E> [TAILN=n] run <cmd...>
     [ "$rc" -eq 0 ] || FAILED+=("$* (exit $rc)")
 }
 skip() { echo "=== SKIP: $*"; }
+# A cross-check against a sibling checkout (kimiya, pravash, selah, rasayan): run, and fail on "unverified" too, which
+# the checks print with exit 0 when the sibling is missing (they stay usable alone; the gates verify, P(-1) part 2b).
+xrun() {
+    run "$@"
+    if grep -qi 'unverified' "$OUT/step.out"; then
+        echo "--- unverified: a sibling checkout is missing"
+        FAILED+=("$* (unverified)")
+    fi
+}
 
 # ── 1. The reference: the golden corpus against its accurate models (Python + MPFR; ADR 001; no Rust is run) ─────
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/mpfr_ref.py
 PAT='differ|not current|gen --check|Traceback' run python3 -I -B scripts/oracle/gen.py --check .
 PAT='wrote|Traceback' run python3 -I -B scripts/oracle/gen.py --write .
 PAT='FAILED|mpfr_ref --check|Traceback' run python3 -I -B scripts/oracle/mpfr_ref.py --check .
-PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_crmath.py . --check
-PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_str_debug.py . --check
-PAT='ok|stale|unverified' run python3 -I -B scripts/vendor_fmtf.py . --check
+PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_crmath.py . --check
+PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_str_debug.py . --check
+PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_fmtf.py . --check
 PAT='MISMATCH|DIFFER|cr_verify:|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets elf,aarch64,pe
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam.py
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam_sse2.py
-PAT='logging_xcheck' run python3 -I -B scripts/oracle/logging_xcheck.py .
-PAT='json_xcheck' run python3 -I -B scripts/oracle/json_xcheck.py .
-PAT='debug_xcheck' run python3 -I -B scripts/oracle/debug_xcheck.py .
+PAT='logging_xcheck' xrun python3 -I -B scripts/oracle/logging_xcheck.py .
+PAT='json_xcheck' xrun python3 -I -B scripts/oracle/json_xcheck.py .
+PAT='debug_xcheck' xrun python3 -I -B scripts/oracle/debug_xcheck.py .
 PAT='layout' run python3 -I -B scripts/oracle/layout.py --check .
 PAT='passed|layout' run python3 -I -B scripts/oracle/layout.py --self-test .
 PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --self-test
@@ -149,6 +158,9 @@ for t in '' --bounds --win --aarch64; do
     [ "$rc" -eq 0 ] || FAILED+=("cyrius test $t (exit $rc)")
     grep -qE 'parity summary: .* 0 failing' "$log" || FAILED+=("cyrius test $t (no clean parity summary)")
     grep -qE '^[1-9][0-9]* passed, 0 failed$' "$log" || FAILED+=("cyrius test $t (no clean file summary)")
+    # Every suite on disk ran: a suite that stopped being picked up would otherwise pass unseen.
+    nsuites=$(ls tests/*.tcyr tests/f64/*.tcyr 2>/dev/null | wc -l)
+    grep -qE "^$nsuites passed, 0 failed\$" "$log" || FAILED+=("cyrius test $t (not all $nsuites suites passed)")
     [ "$warns" -eq 0 ] || FAILED+=("cyrius test $t ($warns sharira warning lines)")
 done
 # The same corpus result on every target: one summary line, and the same per-function lines apart from the ungated
@@ -169,6 +181,8 @@ done
 # ── 4. Benchmarks, fuzzing, coverage, hygiene, lock, audit ───────────────────────────────────────────────────────
 PAT='passed|failed|ns avg' TAILN=6 run cyrius bench
 grep -qE '^=== [1-9][0-9]* passed, 0 failed ===$' "$OUT/step.out" || FAILED+=("cyrius bench (no clean summary)")
+nbenches=$(ls tests/*.bcyr tests/f64/*.bcyr 2>/dev/null | wc -l)
+grep -qE "^=== $nbenches passed, 0 failed ===\$" "$OUT/step.out" || FAILED+=("cyrius bench (not all $nbenches benches)")
 # The benches compile warning-free too (a float sink in tests/kinematics.bcyr warned in the f64 tier until M4 part 3).
 bw=$(grep -i warning "$OUT/step.out" | grep -viE "$KNOWN" | grep -vE "$ADVISORY" | wc -l)
 bbad=$(adv_suites bench "$OUT/step.out" | grep -vxF "$RY_SUITES" | wc -l)
@@ -184,13 +198,16 @@ fi
 echo "=== fmt/lint/doc per file"
 s=$(now)
 fails=0
-for f in src/*.cyr src/f64/*.cyr tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/*.fcyr tests/*.cyr \
+for f in src/*.cyr src/f64/*.cyr tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/f64/*.bcyr tests/*.fcyr tests/*.cyr \
     scripts/probes/*.cyr scripts/probes/*.bcyr docs/examples/*.cyr; do
     [ -f "$f" ] || continue
     cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f"; fails=$((fails + 1)); }
     cyrius lint "$f" 2>&1 | grep -E '^[1-9][0-9]* warnings?$|: warning' && { echo "  ^ lint $f"; fails=$((fails + 1)); }
 done
-for f in src/*.cyr src/f64/*.cyr docs/examples/*.cyr; do
+# Every file's functions are documented: the library's, the examples', and the suites' and benches' (cyrius audit
+# checks them too, but this loop names the file).
+for f in src/*.cyr src/f64/*.cyr docs/examples/*.cyr tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/f64/*.bcyr \
+    tests/*.fcyr tests/*.cyr; do
     [ -f "$f" ] || continue
     cyrius doc --check "$f" 2>&1 | grep -E '[1-9][0-9]* undocumented' && { echo "  ^ doc $f"; fails=$((fails + 1)); }
 done

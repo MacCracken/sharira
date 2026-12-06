@@ -37,6 +37,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   lie in the transforms themselves.
 - **logging** (P(-1) part 2a): `shar_log_try_init` claims its once-only flag by compare-and-swap, so of two threads
   installing at once exactly one succeeds, as Rust's `set_global_default` does.
+- **owned** (P(-1) part 2b):
+  - a name longer than a chunk (1,016 bytes) became the arena's open chunk, stranding the free tail of the one before;
+    it now gets a chunk of its own behind the open one;
+  - a scratch slot that can't grow to twice its size now tries the size asked before reporting out of memory.
+- **Guides** (P(-1) part 2b):
+  - **getting-started, the IK snippet:** it used and dropped a chain without checking that it had been found. In the
+    guide's own flow the chain could not exist, so the drop freed whatever the stack held. It now runs on a
+    three-bone leg, its solves guarded on `found`, with the drops the guide's rules ask for. The whole guide, run as
+    one program, builds warning-free and runs clean under poison;
+  - **getting-started:** it now says allometry's mass is an f64; `f32_from(70.0)` there reads garbage silently;
+  - **migration guide:** the f64 islands' literals, and `validate`'s two error names;
+  - **architecture overview:** the `<module>_shared` files are hand-written.
+- **gen_f64.py** (P(-1) part 2b). It now refuses what it cannot carry into the f64 tier:
+  - an `f32_from` of anything but a decimal literal;
+  - a `_shar_cr_<fn>f` that is not a direct call;
+  - a kept name that is f32-only (`_shar_fmt_f32_debug`, glam's `_SHAR_ACOS_APPROX_*`).
+
+  Each of these had passed `--check`, `--build` and `--self-test`, leaving f32 code in the f64 tier. A `#` inside a
+  string no longer ends the transformed code. A `[lib]` or `[lib.bio]` list that parses empty, or short of its last
+  file, is refused: a comment in the manifest could cut it short, and the truncated f64 lists then passed. `--build`
+  allows the large-static-data advisory only where rasayan's bundle is in, as the gates do. The self-test covers each
+  case.
+- **Gates** (P(-1) part 2b):
+  - the build and vet steps checked `src/main.cyr`, a stub that included nothing. It now takes `[lib]`'s list, which
+    `gen_f64.py` writes and `--check` keeps current, and smoke-runs the library, so the library is built warning-free
+    and vetted;
+  - the six cross-checks against sibling repos fail on "unverified" instead of passing;
+  - every suite and bench on disk must run;
+  - the per-file loops cover the f64 benches (fmt, lint) and the suites (docs).
+- **CI and the release** (P(-1) part 2b):
+  - CI builds the library warning-free, then smoke-runs and vets it;
+  - CI requires the suites warning-free, every one of them run;
+  - CI runs `cyrius audit`, the fuzz, class F (2)'s record, surface parity and the Rust-test ledger;
+  - the release resolves its dependencies `--locked`, and a tag with no CHANGELOG section fails.
 - **Docs** (P(-1) part 2a). Doc comments that misstated their code:
   - FABRIK saturates its `max_iterations`;
   - the support polygon's count bound is 2n − 1, and ±∞ contacts are dropped for the reason now given (ADR 002 row
