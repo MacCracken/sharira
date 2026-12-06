@@ -912,6 +912,9 @@ filed requests:
 
 ## 12. After 2.0.0
 
+*(After the port, the [roadmap](roadmap.md) holds the live plan; P(-1) part 1 reorganized it from this list, the
+ledger and the open items, 2026-12-05.)*
+
 - **2.0.x** (no API change):
   - delete `rust-old/` (the maintainer);
   - retire `surface_parity.py` and `rust_test_ledger.py` (their records stay);

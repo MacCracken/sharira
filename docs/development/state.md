@@ -9,6 +9,37 @@
 completes the port. The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec
 for the port.
 
+## After the port: the P(-1) pass on 2.1.0
+
+`CLAUDE.md`'s P(-1) process, in parts, each ending with a request to commit:
+
+| Part | Status |
+|---|---|
+| 1: steps 0–3: the open items read and collected, the sweep, the baseline benchmarks; the roadmap reorganized | done 2026-12-05 |
+| 2: step 4, the internal deep review, module group by module group (gaps, bit-identical optimizations, security, logging and errors, docs), with its repairs | — |
+| 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | — |
+| 4: steps 6–8: the tests and benchmarks the findings call for, the post-review A/B benchmarks, docs; a 2.1.1 if code changed | — |
+
+**Part 1, 2026-12-05:**
+- **Step 0:** read the roadmap, the port plan (§10's ledger, §12), the CHANGELOG and `docs/development/issues/`. No
+  TODO or FIXME marker is left in `src/`, `tests/` or `scripts/`. 6.7.18 is still the newest toolchain and cyrius's
+  own version, so every ledger row (L1–L17) stays open.
+- **A finding for 2.1.x:** the reference tooling still reads `rust-old/`. `gen.py` takes 1.2.0's constants, defaults,
+  presets and literals from it through `rustsrc.py`, and `surface_parity.py` and `rust_test_ledger.py` read every
+  public item and test. Deleting `rust-old/` (planned for 2.1.x) waits on detaching them. The roadmap lists it.
+- **Steps 1–2:** the gate run on the release tree (identical to the 2.1.0 tag) is the sweep: every step exits 0 in
+  1,759 s (`port-parity.md` §46).
+- **Step 3, the baseline:** all 137 benches, both tiers, three times on core 3. Each bench's runs agree within 5 %;
+  every minimum is 3–9 % above the 2.0.0 record, the control `fk_biped_20` included (4.24 µs against 4.06–4.09). That
+  is machine state, so the record stands (`docs/benchmarks-rust-v-cyrius.md`).
+- **The roadmap**, reorganized from the open items:
+  - the port's milestones and the 1.2.0 backlog items 2.0.0 closed move to Completed;
+  - **2.1.x** holds the post-port work with no API change: this audit, detaching the tooling from `rust-old/`, the
+    process for new models, the benchmark regression gate, bit-identical performance, packaging and upstream;
+  - **2.2** holds the D11 model backlog, in two parts (joints and IK; mass and muscle);
+  - **2.3–2.7** hold the 1.x milestones, their Rust-shaped API sketches rewritten as capabilities;
+  - **Unscheduled** holds the upstream conversions (L1–L17, as a table), SIMD and consumer integration guides.
+
 ## Port progress
 
 The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decisions D1–D17 accepted 2026-12-02
@@ -811,8 +842,7 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is ready to tag (the maintainer's). The port is complete. After it, the roadmap has:
-- for 2.1.x, the maintainer deletes `rust-old/`;
-- the zugot recipe moves to the Cyrius bundles;
-- a deprecation notice for crates.io 1.2.x;
-- then 2.2, 1.2.0's backlog of model changes (D11), each in both tiers, starting with a P(-1) hardening pass.
+2.1.0 is tagged; the port is complete. Next is P(-1) part 2: the internal deep review of every module, with its
+repairs. Then part 3, the external research, and part 4, the tests, benchmarks and docs it calls for. The roadmap's
+2.1.x list follows: detaching the tooling from `rust-old/` before the maintainer deletes it, and the process for new
+models before 2.2.

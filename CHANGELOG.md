@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+- **Roadmap** (P(-1) part 1): reorganized after the port. The port's milestones and closed backlog items move to
+  Completed. 2.1.x lists the post-port work with no API change, among it detaching the reference tooling from
+  `rust-old/`, which it still reads, before the maintainer deletes it. 2.2 holds 1.2.0's model backlog in two parts,
+  and 2.3–2.7 the 1.x milestones as capabilities. The upstream conversions (L1–L17) are a table under Unscheduled.
+- **Benchmarks** (P(-1) part 1): the 2.1.0 baseline, all 137 benches three times, recorded against the 2.0.0 record.
+  Every bench sits 3–9 % above the record, its control too, so the record stands.
+
 ## [2.1.0] - 2026-12-05
 
 The f64 tier: every function of 2.0.0 in binary64 (`shar64_*`), generated from the f32 source, which completes the

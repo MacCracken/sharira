@@ -19,6 +19,13 @@ busy on another core), `fk_biped_20` at 4.06–4.09 µs throughout; each figure 
 world center of mass), as each module's notes below explain. The notes keep the figures of the part that measured
 them first.
 
+**The 2.1.0 baseline (P(-1), 2026-12-05).** 2.1.0 changed no line of `src/` or of a bench since 2.0.0, so the tables
+stand. The P(-1) pass took the whole suite again, both tiers, three times on core 3 (load average 1.0), as its
+baseline. Every one of the 137 benches agrees with itself within 5 % across the three runs. Every minimum sits 3–9 %
+above the record above, and so does the control, `fk_biped_20`, at 4.24 µs. The machine ran slower that day; nothing
+changed, and the record still describes the code. A speedup the audit finds is proven, as the method says, by an A/B
+of both forms in one run.
+
 ## The 35 Rust benches
 
 | Benchmark | Rust 1.2.0 (ns) | Cyrius f32 tier | Cyrius f64 tier | Module (milestone) |
