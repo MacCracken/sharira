@@ -97,6 +97,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   - the pose's `get_joint` and `clear_joint`;
   - the JSON reader's refusal of repeated keys.
 
+### Performance
+Bit-identical speedups (P(-1) part 4a; `port-parity.md` §49). Every result keeps its bits: the parity corpus is
+unchanged at 321,910 rows. Each change is an A/B of both forms in one run, alternating, on one core; the figures are
+minima in ns per call, f32 tier, with the f64 tier where it was measured.
+- **crf32:** the binary32 primitives' midpoint test reads the binary64's bits instead of rounding and averaging.
+  `tests/crf32.tcyr`, a new suite, holds it to the old test over special values, every constructed midpoint and its
+  neighbours, and 400,000 seeded patterns. `fatigue_time_to_exhaustion` 120 → 108 (−10 %); the f64 tier has no
+  midpoint test.
+- **muscle:** the passive curve's e⁴ − 1 is a generated constant, the value the expression rounded to; `cos` is skipped
+  at zero pennation, where it is exactly 1. With the midpoint test:
+  - `muscle_current_force` 124 → 92 (−26 %);
+  - `muscle_force_at_with_velocity` 123 → 92 (−25 %);
+  - a muscle past rest length (new bench `muscle_force_at_stretched`) 264 → 153 (−42 %);
+  - f64: −5.5 %, −8.0 % and −27.5 %.
+- **pose:** a slot's rotation is copied by words, not by the stdlib's byte-at-a-time `memcpy`. FK with every joint set
+  (new bench `fk_chain_100_posed`) 22,393 → 20,609 (−8 %); f64 −14.7 %.
+- **biomechanics:** `center_of_mass` sums in locals, with Vec3's operations in Vec3's order. `center_of_mass_100`
+  1,860 → 1,082 (−42 %); f64 −41.6 %.
+- **gait:** `foot_placements` computes the shared cycle position once, not once per limb, and reuses the swing
+  fraction. `foot_placements_4_limbs` 575 → 504 (−12 %); f64 −10.5 %.
+- **soorat:** the skeleton visualization builds every bone's child sum in one pass, where 1.2.0's shape scans every
+  bone per bone. A new test compares every segment's bits with the per-bone scan on records edited in place.
+  - `soorat_skeleton_viz_20` 8,110 → 5,812 (−28 %);
+  - at 100 bones (new bench) 105,361 → 38,373 (−64 %);
+  - f64: −26 % and −62 %.
+- **Measured and not taken:**
+  - `to_euler` computing only the matrix entries it reads (+0.6 %);
+  - the joint clamp's ∞ computed only for a NaN bound (noise).
+- **Unchanged code that moved:** `gait_controller_update` reads 7 against 6 ns in the f32 tier (the f64 tier is
+  level). Its code is untouched and follows `foot_placements` in the file.
+
 ## [2.1.0] - 2026-12-05
 
 The f64 tier: every function of 2.0.0 in binary64 (`shar64_*`), generated from the f32 source, which completes the

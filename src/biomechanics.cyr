@@ -50,17 +50,32 @@ fn shar_center_of_mass(out: *SharVec3, masses: *f32, n_masses, positions, n_posi
         shar_vec3_zero(out);
         return 0;
     }
-    var com: SharVec3;
-    shar_vec3_zero(&com);
-    var wp: SharVec3;
+    # glam's `com += p * m`, written out per component in three locals (P(-1) part 4): each component's operations,
+    # operands and order are Vec3's (p.x · m, then com.x + that), so the bits are the same without two calls a body.
+    var cx: f32 = zero;
+    var cy: f32 = zero;
+    var cz: f32 = zero;
     i = 0;
     while (i < n_masses) {
         var mw: f32 = masses[i];
-        shar_vec3_scale(&wp, _shar_vec3_at(positions, i), mw);
-        shar_vec3_add(&com, &com, &wp);
+        var p: *SharVec3 = _shar_vec3_at(positions, i);
+        var px: f32 = p.x;
+        var py: f32 = p.y;
+        var pz: f32 = p.z;
+        var wx: f32 = px * mw;
+        var wy: f32 = py * mw;
+        var wz: f32 = pz * mw;
+        cx = cx + wx;
+        cy = cy + wy;
+        cz = cz + wz;
         i = i + 1;
     }
-    shar_vec3_div(out, &com, total);
+    var rx: f32 = cx / total;
+    var ry: f32 = cy / total;
+    var rz: f32 = cz / total;
+    out.x = rx;
+    out.y = ry;
+    out.z = rz;
     return 0;
 }
 

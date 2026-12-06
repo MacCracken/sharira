@@ -61,6 +61,18 @@ fn _shar_arr_at(a: *SharArray, i): i64 {
     return a.data + i * a.stride;
 }
 
+# Copies the n bytes at src to dst (n a multiple of 8) a word at a time: the stdlib's memcpy moves a byte at a time
+# (cyrius's open issue), which a hot path's 16- or 32-byte record copy notices (P(-1) part 4: a posed FK). The same
+# bytes either way.
+fn _shar_copy_words(dst, src, n) {
+    var k = 0;
+    while (k < n) {
+        store64(dst + k, load64(src + k));
+        k = k + 8;
+    }
+    return 0;
+}
+
 # Frees the records and leaves *a empty, its stride kept: it can be grown or dropped again.
 fn _shar_arr_drop(a: *SharArray) {
     if (a.data != 0) { fl_free(a.data); }

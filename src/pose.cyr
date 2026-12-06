@@ -115,7 +115,7 @@ fn _shar_pose_get(out: *SharQuat, p: *SharPose, i) {
     if (i >= 0 && i < slots.len) {
         var slot: *SharPoseSlot = _shar_pose_slot_at(slots.data, i);
         if (slot.has != 0) {
-            memcpy(out, _shar_pose_slot_rotation_at(slot), sizeof(SharQuat));
+            _shar_copy_words(out, _shar_pose_slot_rotation_at(slot), sizeof(SharQuat));
             return 0;
         }
     }

@@ -124,8 +124,8 @@ fn _shar_muscle_active_fl(x: f32): i64 {  # f32
 
 # The passive force-length factor at length ratio x for the strain at which it reaches max force: 0 at or below rest
 # length or for a non-positive strain, else (e^(4·(x − 1)/strain) − 1) / (e⁴ − 1): a shape factor of 4, De Groote
-# 2016's (Thelen 2003, which 1.2.0 cites, sets 5). Returns the bits. Mirrors 1.2.0's private
-# `Muscle::passive_force_length`.
+# 2016's (Thelen 2003, which 1.2.0 cites, sets 5). e⁴ − 1 is the generated SHAR_MUSCLE_PASSIVE_DENOM, the value the
+# expression rounds to at this tier's width. Returns the bits. Mirrors 1.2.0's private `Muscle::passive_force_length`.
 #must_use
 fn _shar_muscle_passive_fl(x: f32, strain: f32): i64 {  # f32
     var zero: f32 = f32_from(0.0);
@@ -137,8 +137,7 @@ fn _shar_muscle_passive_fl(x: f32, strain: f32): i64 {  # f32
     var kn: f32 = k * n;
     var e: f32 = _shar_cr_expf(kn);
     var num: f32 = e - one;
-    var ek: f32 = _shar_cr_expf(k);
-    var den: f32 = ek - one;
+    var den: f32 = SHAR_MUSCLE_PASSIVE_DENOM;
     var r: f32 = num / den;
     return r;
 }
@@ -188,8 +187,11 @@ fn shar_muscle_force_at(m: *SharMuscle, current_length: f32, velocity: f32): i64
     var flp: f32 = _shar_muscle_passive_fl(x, strain);
     var vmax: f32 = m.max_velocity;
     var fv: f32 = _shar_muscle_force_velocity(velocity, vmax);
+    # cos(±0) is exactly 1 (no pennation, Muscle::new's default): the call is skipped there, every bit the same.
     var pen: f32 = m.pennation_angle;
-    var pc: f32 = _shar_cr_cosf(pen);
+    var pc: f32 = f32_from(1.0);
+    var z: f32 = f32_from(0.0);
+    if (pen != z) { pc = _shar_cr_cosf(pen); }
     var act: f32 = m.activation;
     var a: f32 = act * fla;
     var b: f32 = a * fv;

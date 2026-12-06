@@ -651,6 +651,14 @@ def module_data(module):
                 out.append(f'var _SHAR_{base} = "{val}";')
                 out.append(f"const _SHAR_{base}_LEN = {len(val.encode())};")
         out.append("")
+    if module == "muscle":
+        # P(-1) part 4: the passive curve's normalizer, which the port had computed on every call.
+        d32 = f32(f32(mpfr_ref.expf(4.0)) - 1.0)
+        d64 = mpfr_ref.exp(4.0) - 1.0
+        out += ["# Derived: `Muscle::passive_force_length`'s normalizer e^4 − 1, at each tier's width: the correctly rounded",
+                "# exp of 4, then the subtraction rounded, as the port computed it on every call before (P(-1) part 4).",
+                f"var SHAR_MUSCLE_PASSIVE_DENOM: f32 = {f32_literal(d32)};",
+                f"var SHAR64_MUSCLE_PASSIVE_DENOM: f64 = {rs.positional_literal(d64)};", ""]
     return "\n".join(out).rstrip() + "\n"
 
 

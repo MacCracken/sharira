@@ -26,6 +26,32 @@ above the record above, and so does the control, `fk_biped_20`, at 4.24 µs. The
 changed, and the record still describes the code. A speedup the audit finds is proven, as the method says, by an A/B
 of both forms in one run.
 
+**The P(-1) speedups (part 4a, 2026-12-05;** `port-parity.md` **§49).** Seven bit-identical changes, each an A/B of
+HEAD's form against the new one in one run, five passes alternating on core 3, minima in ns per call. Three benches
+are new, so that a change shows where it acts: `muscle_force_at_stretched` (the bench muscle at 0.36 m, where the
+passive curve runs, shortening at 2 lengths/s), `fk_chain_100_posed` (every joint set, so FK reads every pose slot) and
+`soorat_skeleton_viz_100` (the visualization at 100 bones). The table above keeps the 2.0.0 record until the 2.1.1
+release takes the whole suite again.
+
+| Bench | f32 before → after | f64 before → after | The change |
+|---|---|---|---|
+| muscle_current_force | 124 → 92 (−25.8 %) | 91 → 86 (−5.5 %) | the midpoint test as a bit test; e⁴ − 1 a constant; `cos` skipped at zero pennation |
+| muscle_force_at_with_velocity | 123 → 92 (−25.2 %) | 88 → 81 (−8.0 %) | the same |
+| muscle_force_at_stretched | 264 → 153 (−42.0 %) | 182 → 132 (−27.5 %) | the same; the passive curve's second `exp` gone |
+| fatigue_time_to_exhaustion | 120 → 108 (−10.0 %) | 104 → 104 (level) | the midpoint test, in its `ln` |
+| fk_chain_100_posed | 22,393 → 20,609 (−8.0 %) | 24,706 → 21,085 (−14.7 %) | a pose slot copied by words |
+| center_of_mass_100 | 1,860 → 1,082 (−41.8 %) | 1,844 → 1,076 (−41.6 %) | the sums in locals |
+| foot_placements_4_limbs | 575 → 504 (−12.3 %) | 626 → 560 (−10.5 %) | the shared cycle position once |
+| soorat_skeleton_viz_20 | 8,110 → 5,812 (−28.3 %) | 9,161 → 6,825 (−25.5 %) | the child sums in one pass |
+| soorat_skeleton_viz_100 | 105,361 → 38,373 (−63.6 %) | 107,398 → 40,683 (−62.1 %) | the same: linear where it was quadratic |
+
+The midpoint test is most of the f32 tier's gain on the muscle: alone, it took `muscle_current_force` 10.6 % lower.
+That is why the f64 tier, whose primitives have no midpoint test, gains less there. FK at rest, the world center of
+mass and the soorat overlay are level within noise. The f64 tier's slot is 32 bytes, so the word copy saves more
+there. `gait_controller_update` reads 7 against 6 ns in the f32 tier, level in the f64 tier, with its code untouched:
+it follows `foot_placements` in the file and moved. Two candidates measured nothing and were reverted:
+`to_euler` computing only the matrix entries it reads (+0.6 %), and the joint clamp's ∞ computed only for a NaN bound.
+
 ## The 35 Rust benches
 
 | Benchmark | Rust 1.2.0 (ns) | Cyrius f32 tier | Cyrius f64 tier | Module (milestone) |

@@ -60,27 +60,29 @@ fn _shar_f32_val(b): f64 {
 }
 
 # 1 when the f64 y is exactly halfway between two adjacent binary32 values (normal, subnormal, or f32::MAX and the
-# overflow threshold 2^128), else 0. Their mean is exact in binary64 (25 significant bits, far from underflow).
+# overflow threshold 2^128), else 0, read off y's bits (P(-1) part 4: three times cheaper than rounding y to binary32
+# and averaging its neighbours, which it replaces, with the same answer for every y). With e y's unbiased exponent and
+# M its 53-bit significand: for −126 ≤ e ≤ 127 a binary32 keeps M's top 24 bits, so y is a midpoint when the 29 below
+# them read exactly 1000…0; for −150 ≤ e < −126 the binary32 spacing is 2^−149, so y is a midpoint when y·2^150 is an
+# odd integer, M's low s + 1 bits reading 1 << s with s = −e − 98; anything else (NaN, ±∞, |y| ≥ 2^128, below 2^−150,
+# zero, an f64 subnormal) is no midpoint.
 #must_use
 #pure
 fn _shar_f32_is_mid(y: f64): i64 {
-    if (y != y) { return 0; }
-    var ay: f64 = f64_abs(y);
-    var big: f64 = 0x47F0000000000000;              # 2^128: at or past it, y overflows binary32 outright
-    if (ay >= big) { return 0; }
-    var c = f32_from(y);
-    var cv: f64 = _shar_f32_val(c);
-    if (cv == y) { return 0; }
-    var n = 0;
-    if (y > cv) {
-        n = _shar_f32_unord(_shar_f32_ord(c) + 1);
-    } else {
-        n = _shar_f32_unord(_shar_f32_ord(c) - 1);
+    var b = load64(&y);
+    var be = (b >> 52) & 0x7FF;
+    if (be == 0x7FF || be == 0) { return 0; }
+    var e = be - 1023;
+    if (e >= 128 || e < 0 - 150) { return 0; }
+    var m = b & 0xFFFFFFFFFFFFF;
+    if (e >= 0 - 126) {
+        if ((m & 0x1FFFFFFF) == 0x10000000) { return 1; }
+        return 0;
     }
-    var nv: f64 = _shar_f32_val(n);
-    var s: f64 = cv + nv;
-    var m: f64 = s * 0.5;
-    if (m == y) { return 1; }
+    var s = 0 - e - 98;
+    var full = m | 0x10000000000000;
+    var mask = (1 << (s + 1)) - 1;
+    if ((full & mask) == (1 << s)) { return 1; }
     return 0;
 }
 

@@ -117,7 +117,7 @@ fn _shar64_pose_get(out: *Shar64Quat, p: *Shar64Pose, i) {
     if (i >= 0 && i < slots.len) {
         var slot: *Shar64PoseSlot = _shar64_pose_slot_at(slots.data, i);
         if (slot.has != 0) {
-            memcpy(out, _shar64_pose_slot_rotation_at(slot), sizeof(Shar64Quat));
+            _shar_copy_words(out, _shar64_pose_slot_rotation_at(slot), sizeof(Shar64Quat));
             return 0;
         }
     }

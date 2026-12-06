@@ -8,7 +8,8 @@
 # gait presets and drawn gaits, in both tiers. This suite ports soorat.rs's tests (body_plan_serializes comes with the
 # JSON at part 2b) and covers what the rows can't: a refusal leaving its target as it was, records pushed by hand with
 # their texts copied in and their integers saturated, add_joints appending, a clone outliving its original, equality
-# on ±0, NaN and texts, and dropping twice. Comments here name no precision: every test holds in both tiers.
+# on ±0, NaN and texts, dropping twice, and the skeleton builder's single pass giving bone_direction's bits on records
+# edited in place. Comments here name no precision: every test holds in both tiers.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -381,6 +382,145 @@ fn segments() {
     return 0;
 }
 
+# ── the single pass against the scan ──
+
+# 1 when a and b are the same value with the same sign of zero (no NaN expected).
+fn same(a: f64, b: f64): i64 {
+    if (a != b) { return 0; }
+    if (a != 0.0) { return 1; }
+    var ra: f64 = 1.0 / a;
+    var rb: f64 = 1.0 / b;
+    if (ra == rb) { return 1; }
+    return 0;
+}
+
+# A branched six-bone skeleton into s (a root with three children, two of them with a child; one bone turned), and
+# its rest transforms with the root at (0, 1, 0) into wt (set up here).
+fn branched(s: *Shar64Skeleton, wt: *Shar64WorldTransforms) {
+    var t, e = shar64_skeleton_new(s, "branched", 8);
+    var b: Shar64Bone;
+    var at: Shar64Vec3;
+    var z: f64 = 0.0;
+    shar64_bone_new(&b, 0, "root", 4, 0.2, 10.0, SHAR_BONE_NONE);
+    var t0, e0 = shar64_skeleton_add_bone(s, &b);
+    shar64_bone_new(&b, 1, "a", 1, 0.45, 4.0, 0);
+    shar64_vec3_new(&at, 0.1, -0.1, z);
+    shar64_bone_with_position(&b, &at);
+    var t1, e1 = shar64_skeleton_add_bone(s, &b);
+    shar64_bone_new(&b, 2, "b", 1, 0.4, 3.0, 1);
+    shar64_vec3_new(&at, z, -0.45, 0.03);
+    shar64_bone_with_position(&b, &at);
+    var q: Shar64Quat;
+    shar64_quat_from_rotation_z(&q, 0.3);
+    shar64_bone_with_rotation(&b, &q);
+    var t2, e2 = shar64_skeleton_add_bone(s, &b);
+    shar64_bone_new(&b, 3, "c", 1, 0.45, 4.0, 0);
+    shar64_vec3_new(&at, -0.1, -0.1, z);
+    shar64_bone_with_position(&b, &at);
+    var t3, e3 = shar64_skeleton_add_bone(s, &b);
+    shar64_bone_new(&b, 4, "d", 1, 0.4, 3.0, 3);
+    shar64_vec3_new(&at, 0.02, -0.45, z);
+    shar64_bone_with_position(&b, &at);
+    var t4, e4 = shar64_skeleton_add_bone(s, &b);
+    shar64_bone_new(&b, 5, "e", 1, 0.3, 5.0, 0);
+    shar64_vec3_new(&at, z, 0.3, z);
+    shar64_bone_with_position(&b, &at);
+    var t5, e5 = shar64_skeleton_add_bone(s, &b);
+    var p: Shar64Pose;
+    var tp, ep = shar64_pose_rest(&p, 6);
+    var root: Shar64Vec3;
+    shar64_vec3_new(&root, z, 1.0, z);
+    shar64_quat_identity(&q);
+    shar64_world_transforms_init(wt);
+    var tf, ef = shar64_forward_kinematics(wt, s, &p, &root, &q);
+    shar64_pose_drop(&p);
+    return 0;
+}
+
+# 1 when every segment of s's visualization over wt has the bits the per-bone scan gives (the builder before its
+# single pass): `bone_direction` for the bone's id (+Y without one), its length along it, both carried by the world
+# matrix of that id; the origin to the origin without one. Also 1 only when every scratch slot is given back.
+fn scan_agrees(s: *Shar64Skeleton, wt: *Shar64WorldTransforms) {
+    var v: Shar64SkeletonVisualization;
+    var t, e = shar64_skeleton_visualization_from_skeleton(&v, s, wt);
+    if (is_ok(t) != 1) { return 0; }
+    var n = shar64_skeleton_bone_count(s);
+    if (shar64_skeleton_visualization_bone_count(&v) != n) { return 0; }
+    var ok = 1;
+    var zero: Shar64Vec3;
+    shar64_vec3_zero(&zero);
+    var i = 0;
+    while (i < n) {
+        var b: *Shar64Bone = shar64_skeleton_bone_at(s, i);
+        var bid = _shar_bone_id_sat(b.id);
+        var m: *Shar64Mat4 = _shar64_world_transforms_matrix_ref(wt, bid);
+        var st: Shar64Vec3;
+        var en: Shar64Vec3;
+        shar64_vec3_zero(&st);
+        shar64_vec3_zero(&en);
+        if (m != 0) {
+            var dir: Shar64Vec3;
+            if (shar64_skeleton_bone_direction(s, bid, &dir) == 0) {
+                shar64_vec3_new(&dir, 0.0, 1.0, 0.0);
+            }
+            var len: f64 = b.length;
+            var d: Shar64Vec3;
+            shar64_vec3_scale(&d, &dir, len);
+            shar64_mat4_transform_point3(&st, m, &zero);
+            shar64_mat4_transform_point3(&en, m, &d);
+        }
+        var sg: *Shar64BoneSegment = shar64_skeleton_visualization_bone_at(&v, i);
+        if (same(sg.start_x, st.x) == 0 || same(sg.start_y, st.y) == 0 || same(sg.start_z, st.z) == 0) { ok = 0; }
+        if (same(sg.end_x, en.x) == 0 || same(sg.end_y, en.y) == 0 || same(sg.end_z, en.z) == 0) { ok = 0; }
+        i = i + 1;
+    }
+    shar64_skeleton_visualization_drop(&v);
+    var k = 0;
+    while (k < _SHAR_SCR_SLOTS) {
+        if (load64(&_shar_scr_busy + 8 * k) != 0) { ok = 0; }
+        k = k + 1;
+    }
+    return ok;
+}
+
+# The builder's children's sums come from one pass (src/soorat.cyr); the scan it replaced is `bone_direction`'s. The
+# golden rows hold skeletons as their constructors lay them out; here the records are edited in place too, so that an
+# id names another index, an id is held twice, a parent names no bone or is negative, and an id saturates.
+fn single_pass() {
+    test_group("soorat: the single pass gives the scan's bits");
+    var s: Shar64Skeleton;
+    var wt: Shar64WorldTransforms;
+    branched(&s, &wt);
+    assert_eq(scan_agrees(&s, &wt), 1, "as built: a root of three children, a turned leaf");
+    var b1: *Shar64Bone = shar64_skeleton_bone_at(&s, 1);
+    var b2: *Shar64Bone = shar64_skeleton_bone_at(&s, 2);
+    var b3: *Shar64Bone = shar64_skeleton_bone_at(&s, 3);
+    var b4: *Shar64Bone = shar64_skeleton_bone_at(&s, 4);
+    var b5: *Shar64Bone = shar64_skeleton_bone_at(&s, 5);
+    b1.id = 3;
+    b3.id = 1;
+    assert_eq(scan_agrees(&s, &wt), 1, "ids 1 and 3 swapped: each names the other's index");
+    b4.id = 3;
+    assert_eq(scan_agrees(&s, &wt), 1, "id 3 held twice: the first is the one found");
+    b5.parent = 40;
+    assert_eq(scan_agrees(&s, &wt), 1, "a parent no bone has: the root loses that child");
+    b2.parent = 0 - 2;
+    assert_eq(scan_agrees(&s, &wt), 1, "a parent of -2 is None: its old parent falls back to its own offset");
+    b3.id = 70000;
+    b4.parent = 70001;
+    assert_eq(scan_agrees(&s, &wt), 1, "an id and a parent past 65535 saturate");
+    shar64_world_transforms_drop(&wt);
+    shar64_skeleton_drop(&s);
+    var es: Shar64Skeleton;
+    var te, ee = shar64_skeleton_new(&es, "empty", 5);
+    var ewt: Shar64WorldTransforms;
+    shar64_world_transforms_init(&ewt);
+    assert_eq(scan_agrees(&es, &ewt), 1, "an empty skeleton: no segment, no scratch claimed");
+    shar64_world_transforms_drop(&ewt);
+    shar64_skeleton_drop(&es);
+    return 0;
+}
+
 # The joints add_joints places on the leg: their child bones' positions, type names and degrees of freedom.
 fn joints() {
     test_group("soorat: joint markers");
@@ -620,6 +760,7 @@ fn main() {
     gait_by_hand();
     manual();
     segments();
+    single_pass();
     joints();
     muscles();
     refusals();

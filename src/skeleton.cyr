@@ -326,7 +326,14 @@ fn shar_skeleton_bone_direction(s: *SharSkeleton, id, out: *SharVec3): i64 {
         }
         i = i + 1;
     }
-    if (shar_vec3_try_normalize(out, &sum) == 1) { return 1; }
+    return _shar_bone_direction_finish(out, bone, &sum);
+}
+
+# bone_direction's choice for the bone, given the sum of its children's normalized `local_position`s, into out: that
+# sum normalized; else, with a parent, the bone's offset rotated by the inverse of its rotation, normalized; else +Y.
+# Returns 1. Shared by `shar_skeleton_bone_direction` and soorat's single-pass builder, so the two agree bit for bit.
+fn _shar_bone_direction_finish(out: *SharVec3, bone: *SharBone, sum: *SharVec3): i64 {
+    if (shar_vec3_try_normalize(out, sum) == 1) { return 1; }
     if (bone.parent >= 0) {
         var inv: SharQuat;
         var v: SharVec3;

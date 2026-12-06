@@ -55,3 +55,8 @@ var SHAR_MUSCLE_NEW_TAU_DEACTIVATION: f32 = 0.05;
 var SHAR64_MUSCLE_NEW_TAU_DEACTIVATION: f64 = 0.05;
 var SHAR_MUSCLE_NEW_TENDON_STIFFNESS: f32 = 35.0;
 var SHAR64_MUSCLE_NEW_TENDON_STIFFNESS: f64 = 35.0;
+
+# Derived: `Muscle::passive_force_length`'s normalizer e^4 − 1, at each tier's width: the correctly rounded
+# exp of 4, then the subtraction rounded, as the port computed it on every call before (P(-1) part 4).
+var SHAR_MUSCLE_PASSIVE_DENOM: f32 = 53.59815;
+var SHAR64_MUSCLE_PASSIVE_DENOM: f64 = 53.598150033144236;

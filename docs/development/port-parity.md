@@ -3149,3 +3149,60 @@ The tooling reviewer's findings (§47), each checked here, and what part 2b did:
 - The fuzz is ok, and coverage is 774 of 774.
 
 CI's new steps have not run yet; they run on the next push.
+
+## 49. P(-1) part 4a: the bit-identical speedups (2026-12-05)
+
+The speedups part 2a's reviewers measured (§47), each kept only when an A/B proves it. Each one computes the same bits
+as before, and the parity line is unchanged: 321,910 rows, both tiers. The method:
+- HEAD's copies of the changed files against the working tree's, each built into the same bench file;
+- alternating, five passes (six or eight for a recheck) on core 3, comparing minima in ns per call;
+- the f32 tier first, then the f64 tier's transformed twin.
+
+| Change | Why the bits are the same | Bench (f32) | Before → after |
+|---|---|---|---|
+| `_shar_f32_is_mid` (`src/crf32.cyr`, every binary32 primitive's double-rounding guard) reads a binary32 midpoint off the f64's exponent and mantissa, where it rounded to binary32 and averaged the neighbours | a midpoint is the value whose bits below binary32's last place are exactly one half (a normal binary32 has 29 such bits, a subnormal more, by its exponent); `tests/crf32.tcyr`, a new shared suite, keeps the old test and compares the two over the special values, every constructed midpoint with its f64 neighbours, either sign, and 400,000 seeded patterns. A mutated mask fails 3 of its 5 assertions | `fatigue_time_to_exhaustion` (one `ln`) | 120 → 108 (−10.0 %) |
+| the passive curve's e⁴ − 1 is `SHAR_MUSCLE_PASSIVE_DENOM`, which `gen.py` writes | the constant is the expression rounded as the code rounded it: f32(f32(eˣ at 4, correctly rounded) − 1) in the f32 tier, binary64's in the f64 tier | | |
+| `force_at` skips `cos` at zero pennation (`Muscle::new`'s default) | cos(±0) is exactly 1; a NaN or any other angle still takes the call | `muscle_current_force` | 124 → 92 (−25.8 %) |
+| | | `muscle_force_at_with_velocity` | 123 → 92 (−25.2 %) |
+| | | `muscle_force_at_stretched` (new: 0.36 m, past rest length, so the passive curve runs, at −2 lengths/s) | 264 → 153 (−42.0 %) |
+| a pose slot's rotation is copied by words (`_shar_copy_words`, `src/owned.cyr`), where the stdlib's `memcpy` copies bytes | a quaternion is 16 or 32 bytes, whole words; the same bytes land | `fk_chain_100_posed` (new: every joint set, so FK reads every slot) | 22,393 → 20,609 (−8.0 %) |
+| `center_of_mass` accumulates in three locals, not through `vec3_scale` and `vec3_add` on a struct | each component's operations, operands and order are Vec3's: p.x · m, then com.x plus that, from +0, and the division by the total last | `center_of_mass_100` | 1,860 → 1,082 (−41.8 %) |
+| `foot_placements` takes the cycle position time / duration and its checks once, not per limb; each limb takes `limb_cycle_position`'s last step inline; the swing height reuses the stance branch's fraction, and 0.05 · 4 is written 0.2 | the shared division has the same operands for every limb; swing means pos ≥ duty, where the branch above computed the same (pos − duty) / (1 − duty); 0.05 · 4 is exact in either width and gives the binary32 and binary64 nearest 0.2 | `foot_placements_4_limbs` | 575 → 504 (−12.3 %) |
+| soorat's skeleton visualization builds every bone's child sum in one pass over scratch, where `bone_direction` scanned every bone per bone (1.2.0's quadratic shape); `bone_direction`'s tail is `_shar_bone_direction_finish`, shared by both | each sum starts at +0 and adds the same normalized offsets in storage order, keyed by the index `get_bone` finds for the parent's id; a new test in `tests/soorat.tcyr` compares every segment's bits with the scan on records edited in place (ids swapped, an id held twice, a missing and a negative parent, ids past 65535, an empty skeleton, the scratch given back). Two mutations fail 4 and 7 of its assertions | `soorat_skeleton_viz_20` | 8,110 → 5,812 (−28.3 %) |
+| | | `soorat_skeleton_viz_100` (new: the same chain at 100 bones) | 105,361 → 38,373 (−63.6 %) |
+
+The midpoint test measured alone, before the muscle's changes, took `muscle_current_force` 10.6 % and
+`fatigue_time_to_exhaustion` 13.0 % lower; it is most of the f32 tier's gain on the muscle, which is why the f64
+tier's is smaller there.
+
+**The f64 tier** (ns):
+- `muscle_current_force` 91 → 86 (−5.5 %), `force_at_with_velocity` 88 → 81 (−8.0 %), `force_at_stretched` 182 → 132
+  (−27.5 %);
+- `fatigue_time_to_exhaustion` 104 → 104: its primitives have no midpoint test;
+- `fk_chain_100_posed` 24,706 → 21,085 (−14.7 %): its slot is 32 bytes, so the word copy saves more;
+- `center_of_mass_100` 1,844 → 1,076 (−41.6 %);
+- `foot_placements_4_limbs` 626 → 560 (−10.5 %), and `gait_controller_update` level at 6;
+- `soorat_skeleton_viz_20` 9,161 → 6,825 (−25.5 %) and `_100` 107,398 → 40,683 (−62.1 %).
+
+**Unchanged code that moved:** the rest-pose FK benches read −0.6 % and −1.5 %, the world center of mass −0.2 %, the
+soorat overlay +1.7 % (f64 +1.3 %), all within the method's noise. `gait_controller_update` reads 7 against 6 ns in
+every f32 run (level in the f64 tier), with the position step as a helper or inline: its code is untouched and follows `foot_placements` in
+`src/gait.cyr`, so it moved in memory, and at a 6 ns call the timer's 1 ns step shows it. Part 4a's first form of the
+gait change, a helper placed before `limb_phase`, took that function 7–10 % higher the same way; the inline form
+leaves it level.
+
+**Measured and not taken** (both reverted):
+- `to_euler` computing only the seven matrix entries its extraction reads, each by `mat3_from_quat`'s expression:
+  `Quat::to_euler` 462 → 465 ns (+0.6 %), `body_update_20` −0.2 %. The two or three `atan2` calls are the cost;
+  `Quat::from_euler`, untouched, read +6.2 % from layout alone.
+- The joint clamp's ∞ computed only when a bound is NaN: `ik_two_bone` −0.1 %, `ik_fabrik_5_bone` +1.2 %, the oriented
+  FABRIK +1.4 %, `body_update_20` −1.3 %, all noise.
+
+**The gates:** every step passes, in 1,188 s plus a rerun of the three steps that read `dist/`.
+- One parity line (321,910 rows) on all four runs, and both class F records are reproduced.
+- The suites are warning-free (42 of them, `tests/crf32.tcyr` the new one), and so are the benches.
+- The fuzz is ok, coverage is 774 of 774, vet reports 43 deps with 0 untrusted, and surface parity has 0 missing.
+
+The run's one failure was `distlib --check`: four of the five bundles predated the last soorat and gait edits. After
+`cyrius distlib --all`, the check passes, and the examples and probes, which compile against the bundles, are
+identical on all three targets.

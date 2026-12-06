@@ -90,12 +90,22 @@ fn bench_build(s: *SharSkeleton, count) {
     return 0;
 }
 
-# fk_biped_20 and fk_chain_100: FK of an n-bone chain at rest, into the reused transforms.
-fn bench_fk(label, count, iters) {
+# fk_biped_20 and fk_chain_100: FK of an n-bone chain at rest, into the reused transforms. fk_chain_100_posed (Cyrius
+# only, P(-1) part 4): every slot set, so each bone's pose rotation is read from its slot, which the rest pose skips.
+fn bench_fk(label, count, iters, posed) {
     var s: SharSkeleton;
     bench_build(&s, count);
     var p: SharPose;
     var tp, ep = shar_pose_rest(&p, count);
+    if (posed == 1) {
+        var q: SharQuat;
+        shar_quat_from_rotation_z(&q, f32_from(0.05));
+        var k = 0;
+        while (k < count) {
+            var tk, ek = shar_pose_set_joint(&p, k, &q);
+            k = k + 1;
+        }
+    }
     var wt: SharWorldTransforms;
     shar_world_transforms_init(&wt);
     var zero: SharVec3;
@@ -157,8 +167,9 @@ fn bench_com(iters) {
 # Runs the benches.
 fn main() {
     alloc_init();
-    bench_fk("fk_biped_20 (f32)", 20, 20000);
-    bench_fk("fk_chain_100 (f32)", 100, 5000);
+    bench_fk("fk_biped_20 (f32)", 20, 20000, 0);
+    bench_fk("fk_chain_100 (f32)", 100, 5000, 0);
+    bench_fk("fk_chain_100_posed (f32)", 100, 5000, 1);
     bench_com(20000);
     return 0;
 }

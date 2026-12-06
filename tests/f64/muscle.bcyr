@@ -109,6 +109,29 @@ fn bench_force(which, n) {
     return 0;
 }
 
+# muscle_force_at_stretched (Cyrius only, P(-1) part 4): the force at 0.36 m, 1.2 rest lengths, so the passive curve
+# runs, while shortening at 2 lengths/s. 1.2.0's benches stay at 0.25 m, below rest length, where it returns 0 early.
+fn bench_stretched(n) {
+    var m: Shar64Muscle;
+    bench_muscle(&m);
+    shar64_muscle_set_activation(&m, 0.8);
+    var len: f64 = 0.36;
+    var v: f64 = -2.0;
+    var acc: f64 = 0.0;
+    var bn = bench_new("muscle_force_at_stretched (f64)");
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        var g: f64 = shar64_muscle_force_at(&m, len, v);
+        acc = acc + g;
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_sink = bench_sink + acc;
+    bench_report(bn);
+    return 0;
+}
+
 # muscle_activation_update.
 fn bench_activation(n) {
     var m: Shar64Muscle;
@@ -135,6 +158,7 @@ fn main() {
     bench_floor(1000000);
     bench_force(0, 1000000);
     bench_force(1, 1000000);
+    bench_stretched(1000000);
     bench_activation(1000000);
     return 0;
 }

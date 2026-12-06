@@ -1,0 +1,142 @@
+# sharira — src/crf32.cyr's midpoint test (P(-1) part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# `_shar_f32_is_mid` reads a binary32 midpoint off the f64's bits. It replaced a test that rounded the f64 to binary32
+# and averaged its neighbours, and must give the same answer for every f64: this suite keeps that test as the
+# reference and compares them over the special values, constructed midpoints with their f64 neighbours on both sides,
+# and seeded bit patterns across binary32's exponent range. The golden corpus's 34 midpoint rows (scripts/oracle/
+# midpoints32.tsv) exercise it through the primitives. A shared file: the f64 tier has no twin of this suite.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+
+# The replaced test, as it stood (2.1.0): y rounded to binary32, its neighbour on y's side, their mean against y.
+fn ref_is_mid(y: f64): i64 {
+    if (y != y) { return 0; }
+    var ay: f64 = f64_abs(y);
+    var big: f64 = 0x47F0000000000000;
+    if (ay >= big) { return 0; }
+    var c = f32_from(y);
+    var cv: f64 = _shar_f32_val(c);
+    if (cv == y) { return 0; }
+    var n = 0;
+    if (y > cv) {
+        n = _shar_f32_unord(_shar_f32_ord(c) + 1);
+    } else {
+        n = _shar_f32_unord(_shar_f32_ord(c) - 1);
+    }
+    var nv: f64 = _shar_f32_val(n);
+    var s: f64 = cv + nv;
+    var m: f64 = s * 0.5;
+    if (m == y) { return 1; }
+    return 0;
+}
+
+var seed = 0x2545F4914F6CDD1D;
+
+# The next seeded 64-bit word (xorshift64).
+fn next() {
+    seed = seed ^ (seed << 13);
+    seed = seed ^ (seed >> 7);
+    seed = seed ^ (seed << 17);
+    return seed;
+}
+
+var disagree = 0;
+var mids = 0;
+
+# Compares the two tests on the f64 with bits b; counts a disagreement and a midpoint.
+fn check(b) {
+    var y: f64 = 0.0;
+    store64(&y, b);
+    var a = _shar_f32_is_mid(y);
+    var r = ref_is_mid(y);
+    if (a != r) { disagree = disagree + 1; }
+    mids = mids + r;
+    return 0;
+}
+
+# The special values, and both edges of the binary32 range.
+fn specials() {
+    test_group("crf32: special values");
+    disagree = 0;
+    mids = 0;
+    check(0);
+    check(0x8000000000000000);
+    check(0x7FF0000000000000);
+    check(0xFFF0000000000000);
+    check(0x7FF8000000000000);
+    check(0x7FF0000000000001);
+    check(1);
+    check(0x47F0000000000000);
+    check(0x47EFFFFFF0000000);
+    check(0x47EFFFFFE0000000);
+    check(0x3690000000000000);
+    check(0x3690000000000001);
+    check(0x368FFFFFFFFFFFFF);
+    check(0x36A8000000000000);
+    check(0x3FF0000010000000);
+    check(0x3FF0000000000000);
+    assert_eq(disagree, 0, "no disagreement on the special values");
+    assert(mids >= 4, "f32::MAX's and 2^-150's midpoints among them");
+    return 0;
+}
+
+# Every binary32 pattern a stride apart, both signs: its midpoint with the next pattern up, and the f64s either side.
+fn constructed() {
+    test_group("crf32: constructed midpoints");
+    disagree = 0;
+    mids = 0;
+    var k = 0;
+    var n = 0;
+    while (k < 0x7F800000) {
+        var lo: f64 = _shar_f32_val(k);
+        var hi: f64 = _shar_f32_val(k + 1);
+        var s: f64 = lo + hi;
+        var m: f64 = s * 0.5;
+        var mb = load64(&m);
+        check(mb);
+        check(mb + 1);
+        check(mb - 1);
+        check(mb | 0x8000000000000000);
+        n = n + 1;
+        k = k + 4093;
+    }
+    assert_eq(disagree, 0, "no disagreement at any midpoint or its f64 neighbours");
+    assert_eq(mids, 2 * n, "every constructed midpoint found, either sign");
+    return 0;
+}
+
+# Seeded f64 bit patterns, their exponents spread over binary32's range and past both ends.
+fn seeded() {
+    test_group("crf32: seeded patterns");
+    disagree = 0;
+    var i = 0;
+    while (i < 400000) {
+        var r = next();
+        var e = 1023 - 160 + (r >> 55) % 300;
+        var b = (r & 0x800FFFFFFFFFFFFF) | (e << 52);
+        check(b);
+        if ((r & 7) == 0) {
+            check(b & 0xFFFFFFFFE0000000 | 0x10000000);
+        }
+        i = i + 1;
+    }
+    assert_eq(disagree, 0, "no disagreement on 400,000 seeded patterns and their midpoint-shaped variants");
+    return 0;
+}
+
+# Runs the suite; returns the number of failed assertions.
+fn main() {
+    alloc_init();
+    specials();
+    constructed();
+    seeded();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

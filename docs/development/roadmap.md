@@ -30,9 +30,8 @@ Every result is correctly rounded and the same bits on every target. Rust 1.2.0 
 - [ ] **P(-1) audit of 2.1.0** (from 2026-12-05):
   - done: the sweep and baseline (part 1); the internal review and its repairs (parts 2a, 2b: `port-parity.md`
     §47–§48); the research on the models (part 3: [`research-2.1.md`](research-2.1.md)), whose findings shaped 2.2–2.4
-    below;
-  - left: part 4, the bit-identical speedups the reviewers measured, proven by A/B, and an allocation-failure hook for
-    the out-of-memory paths; then 2.1.1.
+    below; the bit-identical speedups, each proven by A/B (part 4a: §49);
+  - left: part 4b, an allocation-failure hook and tests of the out-of-memory paths; then 2.1.1 (4c).
 - [ ] **Detach the reference tooling from `rust-old/`**, so the maintainer can delete it:
   - `gen.py` reads 1.2.0's constants, `Default`s, presets and literals from `rust-old/src` through `rustsrc.py`;
     freeze what it reads into a committed spec snapshot, or make the generated tables the source;

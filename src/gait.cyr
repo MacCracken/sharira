@@ -430,9 +430,24 @@ fn shar_gait_foot_placements(g: *SharGait, time_s: f32, stride_origin: *SharVec3
     var stride: f32 = c.stride_length_m;
     var half_stride: f32 = stride * half;
     var spread: f32 = f32_from(0.1);
+    # The cycle position every limb shares, and its checks, once (P(-1) part 4): limb_cycle_position's, hoisted; each
+    # limb then takes that function's last step, `(cycle_pos − offset).rem_euclid(1)` with 1 read as 0.
+    var duration: f32 = c.cycle_duration_s;
+    var valid = 1;
+    if (_shar_is_finite(duration) == 0 || duration <= zero || _shar_is_finite(time_s) == 0) { valid = 0; }
+    var cycle_pos: f32 = zero;
+    if (valid == 1) { cycle_pos = time_s / duration; }
     var i = 0;
     while (i < count && i < cap) {
-        var pos: f32 = _shar_gait_limb_cycle_position(g, i, time_s);
+        var pos: f32 = f32_from(-1.0);
+        if (valid == 1) {
+            var rec: *SharPhaseOffset = _shar_phase_offset_at(a.data, i);
+            var off: f32 = rec.offset;
+            var diff: f32 = cycle_pos - off;
+            var rp: f32 = _shar_rem_euclid(diff, one);
+            pos = rp;
+            if (rp >= one) { pos = zero; }
+        }
         var duty_now: f32 = c.duty_factor;
         var phase = _shar_gait_phase_at(pos, duty_now);
         var fp: *SharFootPlacement = _shar_foot_placement_at(out, i);
@@ -442,6 +457,7 @@ fn shar_gait_foot_placements(g: *SharGait, time_s: f32, stride_origin: *SharVec3
         } else {
             var duty: f32 = c.duty_factor;
             var forward_t: f32 = zero;
+            var st: f32 = zero;
             if (pos < duty) {
                 var q: f32 = pos / duty;
                 var m: f32 = q - half;
@@ -449,7 +465,7 @@ fn shar_gait_foot_placements(g: *SharGait, time_s: f32, stride_origin: *SharVec3
             } else {
                 var num: f32 = pos - duty;
                 var den: f32 = one - duty;
-                var st: f32 = num / den;
+                st = num / den;
                 forward_t = st - half;
             }
             var fs: f32 = forward_t * half_stride;
@@ -462,12 +478,10 @@ fn shar_gait_foot_placements(g: *SharGait, time_s: f32, stride_origin: *SharVec3
             shar_vec3_scale(&lat, &lateral, ls);
             var height: f32 = zero;
             if (phase != SHAR_GAIT_PHASE_STANCE) {
-                var num2: f32 = pos - duty;
-                var den2: f32 = one - duty;
-                var sw: f32 = num2 / den2;
-                var arc: f32 = f32_from(0.05);
-                var four: f32 = f32_from(4.0);
-                var k: f32 = arc * four;
+                # Swing means pos ≥ duty, so the branch above computed this same (pos − duty) / (1 − duty) as st; and
+                # 0.05 · 4 is exactly 0.2 at either width (P(-1) part 4).
+                var sw: f32 = st;
+                var k: f32 = f32_from(0.2);
                 var h1: f32 = k * sw;
                 var rest: f32 = one - sw;
                 height = h1 * rest;

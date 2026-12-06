@@ -19,7 +19,28 @@ for the port.
 | 2a: step 4, the internal deep review (six reviewers, every finding checked), and the library's repairs | done 2026-12-05 |
 | 2b: the review's tooling, gates, CI and guide findings | done 2026-12-05 |
 | 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | done 2026-12-05 |
-| 4: steps 6–8: the tests and benchmarks the findings call for, the post-review A/B benchmarks, docs; a 2.1.1 if code changed | — |
+| 4a: steps 7–8: the bit-identical speedups the reviewers measured, each kept only when an A/B proves it | done 2026-12-05 |
+| 4b: step 7: an allocation-failure hook, and tests of every out-of-memory path's promise | — |
+| 4c: 2.1.1: the version, the whole bench suite retaken, the docs | — |
+
+**Part 4a, 2026-12-05** (`port-parity.md` §49):
+- **Kept**, each an A/B of both forms in one run, every result the same bits (321,910 parity rows):
+  - the binary32 midpoint test as a bit test, with its own suite (`tests/crf32.tcyr`, 42 suites now);
+  - the muscle's e⁴ − 1 as a generated constant, and `cos` skipped at zero pennation;
+  - a pose slot copied by words;
+  - `center_of_mass` in locals;
+  - `foot_placements`' shared cycle position;
+  - soorat's child sums in one pass, with a test against the scan on edited records.
+- **Gains (f32):**
+  - the muscle's force −25 % to −42 %;
+  - `center_of_mass_100` −42 %;
+  - the skeleton visualization −28 % at 20 bones and −64 % at 100;
+  - `foot_placements_4_limbs` −12 %, `fatigue_time_to_exhaustion` −10 %, posed FK −8 %.
+- **New benches:** `muscle_force_at_stretched`, `fk_chain_100_posed`, `soorat_skeleton_viz_100`.
+- **Not taken:** `to_euler`'s seven entries and the clamp's ∞, measured as noise.
+- **Moved:** `gait_controller_update` reads 7 against 6 ns from layout; its code is untouched.
+- **Gates:** every step passes (1,188 s), with one parity line on all four runs and both class F records reproduced;
+  `distlib --check` passed on a rerun once the bundles were regenerated, with the examples and probes rerun on them.
 
 **Part 3, 2026-12-05** ([`research-2.1.md`](research-2.1.md)):
 - **The review:** four web-research reviews: the muscle, fatigue and energetics, gait and balance, and joints, IK,
@@ -875,8 +896,8 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 ## Tests
 
-`cyrius test` runs 41 suites: 24 in `tests/` (the parity harness among them) and their 17 transformed twins in
-`tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
+`cyrius test` runs 42 suites: 25 in `tests/` (the parity harness among them, and `crf32`, a shared suite with no
+twin) and 17 transformed twins in `tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
 five on every target since M5 part 1; at M4 part 3 the layout tests stayed under the line on PE). The parity harness
 replays 321,910 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs, each also
 read as every soorat structure. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 244
@@ -898,9 +919,9 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is tagged; the port is complete. Next is P(-1) part 4: the bit-identical speedups the reviewers measured,
-proven by A/B (`port-parity.md` §47 lists them), and an allocation-failure hook for the out-of-memory paths; then a
-2.1.1. After it, the roadmap's 2.1.x list (detaching the tooling from `rust-old/`, the ADR on how new models are
-specified, a benchmark regression gate), then 2.2. The roadmap's
-2.1.x list follows: detaching the tooling from `rust-old/` before the maintainer deletes it, and the process for new
-models before 2.2.
+2.1.0 is tagged; the port is complete. P(-1) part 4a's speedups are in (`port-parity.md` §49). Next is part 4b, an
+allocation-failure hook and tests of the out-of-memory paths' promises, then 4c, the 2.1.1 release. After it comes
+the roadmap's 2.1.x list, then 2.2:
+- detaching the tooling from `rust-old/`, before the maintainer deletes it;
+- the ADR on how new models are specified, before 2.2;
+- a benchmark regression gate.
