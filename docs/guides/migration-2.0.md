@@ -1,10 +1,11 @@
-# Migrating from sharira 1.x (Rust) to 2.0 (Cyrius)
+# Migrating from sharira 1.x (Rust) to 2.x (Cyrius)
 
 sharira 2.0.0 is the Cyrius port of the Rust crate 1.2.0: the same modules, functions, formulas and JSON, with every
 result correctly rounded and the same bits on every target. It keeps 1.2.0's types: bones, joints, muscles, poses,
 gaits and every vector are f32, and allometry, the bridges and the bioenergetics coupling compute in f64 as before
-(ADR 005). An f64 version of everything (`shar64_*`) follows in 2.1.0. Rust users who don't move stay on crates.io
-sharira 1.2.x, which is frozen.
+(ADR 005). Since 2.1.0 an f64 version of everything (`shar64_*`) sits beside it; the
+[precision guide](precision.md) says when to take it. Moving from 1.x, start with the f32 tier: it is 1.2.0's
+contract. Rust users who don't move stay on crates.io sharira 1.2.x, which is frozen.
 
 This guide covers what changes in your code. The full list of differences, with how each is tested, is
 [ADR 002](../adr/002-port-api-divergences.md); the numbers 2.0.0 gives where 1.2.0's differ are
@@ -18,7 +19,7 @@ stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.0.0"
+tag = "2.1.0"
 modules = ["dist/sharira.cyr"]
 ```
 
@@ -30,6 +31,9 @@ The stdlib leaves are the bundle's (`dist/sharira.deps`). 1.2.0's Cargo features
 | `soorat-compat` | in `dist/sharira.cyr`: with `dce = true` in your manifest, a program that never calls the soorat builders carries none of their code (checked: the binary is byte-identical without them) |
 | `logging` | in every bundle: `shar_log_init()` reads `SHARIRA_LOG` |
 | `bioenergetics` | `dist/sharira-bio.cyr`, on rasayan 2.0.1: declare `[deps.rasayan]` (tag 2.0.1, `dist/rasayan.cyr`) before sharira |
+
+The f64 tier, which 1.2.0 never had, has the same two bundles, `dist/sharira-f64.cyr` and `dist/sharira-bio64.cyr`.
+`dist/sharira-dual.cyr` carries both tiers.
 
 There is no `pub use hisab`: sharira carries its own vector layer (`SharVec3`, `SharQuat`, `SharMat4`, …, glam
 0.29.3's scalar path, ADR 006).
@@ -119,6 +123,10 @@ host's libm, and on x86_64 glam computed `Quat` and `Mat4` products in SSE2 orde
 glibc misrounding or the SSE2 order. A verdict changes only at a decision edge (IK's reach test, the pose blend's
 identity threshold) or on a skeleton at f32's overflow limit. JSON written by 1.x reads in 2.0.0, and 2.0.0 writes the
 same text for the same values.
+
+The f64 tier has no 1.x counterpart. It runs the same formulas in binary64 (`Shar64Skeleton`, `shar64_*`, plain f64
+arguments and results) and writes serde_json's f64 text, so its JSON is not 1.x's. A 1.x document reads into it as the
+nearest f64 of each number.
 
 ## Side by side
 

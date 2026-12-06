@@ -6,7 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-05
+
+The f64 tier: every function of 2.0.0 in binary64 (`shar64_*`), generated from the f32 source, which completes the
+port of the Rust crate 1.2.0. Nothing 2.0.0 had changes. [`docs/guides/precision.md`](docs/guides/precision.md) says
+which tier to take.
+
+### Changed
+- **Version** (M8 part 3): `VERSION` is 2.1.0, and so are the five bundles.
+- **Documentation** (M8 part 3): the README (the f64 tier, all five bundles), `docs/guides/getting-started.md` (the
+  f64 tier's names and bundles), `docs/guides/migration-2.0.md` (the f64 tier beside 1.x's types),
+  `docs/architecture/overview.md` (the bundles, both class F reports and P6), `SECURITY.md` (2.1.x supported, the five
+  bundles in scope), `CONTRIBUTING.md` and the roadmap, for the port complete.
+- **Benchmarks**: not taken again. `src/` and the suites are unchanged since 2.0.0, whose record measured both tiers
+  (`docs/benchmarks-rust-v-cyrius.md`); every gate run still builds and runs every bench of both.
+
 ### Added
+- **The f64 tier** (M1–M8; ADR 005): every f32-tier function, type and float constant in binary64 (`shar64_*`,
+  `Shar64*`, `SHAR64_*`), written by `scripts/gen_f64.py` from the hand-written f32 tier. It has the same formulas in
+  the same order, every operation and transcendental correctly rounded at binary64, and `slerp` on the correctly
+  rounded `acos` (ADR 006). It has its own rows in the golden corpus, at 0 ulp on x86_64 ELF, PE and aarch64; all 244
+  of 1.2.0's tests through the transformed suites; and serde_json's f64 text and Rust's f64 Debug. Enum members, error
+  codes, integer constants, logging and the IK scratch pool are the f32 tier's.
 - **Bundles** (M8 part 1; D1, D5): `[lib.f64]` (`dist/sharira-f64.cyr`: the f64 tier, every f32-tier module's
   generated `shar64_*` twin with the shared files), `[lib.bio64]` (`dist/sharira-bio64.cyr`, the same on rasayan
   2.0.1) and `[lib.dual]` (`dist/sharira-dual.cyr`: both tiers in one program, the shared files once).

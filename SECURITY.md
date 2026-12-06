@@ -23,15 +23,17 @@ responsibly through **GitHub Security Advisories**:
 
 ## Scope
 
-This policy covers the `sharira` Cyrius library (2.x) and its published API, the bundles `dist/sharira.cyr` and
-`dist/sharira-bio.cyr`. Vulnerabilities in dependencies (the Cyrius stdlib, rasayan) should be reported to the
+This policy covers the `sharira` Cyrius library (2.x) and its published API in both precision tiers: the bundles
+`dist/sharira.cyr`, `dist/sharira-bio.cyr`, `dist/sharira-f64.cyr`, `dist/sharira-bio64.cyr` and
+`dist/sharira-dual.cyr`. Vulnerabilities in dependencies (the Cyrius stdlib, rasayan) should be reported to the
 respective upstream projects (and flagged here if they affect sharira users).
 
 ## Supported Versions
 
 | Version | Supported |
 |---------|-----------|
-| 2.0.x (Cyrius) | Yes |
+| 2.1.x (Cyrius) | Yes — the current release; fixes land here |
+| 2.0.x (Cyrius) | Upgrade to 2.1.x: it adds the f64 tier and changes nothing 2.0 had |
 | 1.2.x (Rust, crates.io) | Frozen: the functional spec of the port, never re-released |
 | < 1.2 | No |
 
@@ -43,7 +45,7 @@ respective upstream projects (and flagged here if they affect sharira users).
   text writers fill a caller's buffer and never write past it; the JSON reader's tree is capped at 128 times its text
 - **No I/O** — pure computation; the only input outside the arguments is the `SHARIRA_LOG` variable, and the only
   output is log events (to stderr, at the level it sets)
-- **Minimal dependencies** — the Cyrius stdlib, and optionally rasayan 2.0.1 (`[lib.bio]`); vendored code (the
+- **Minimal dependencies** — the Cyrius stdlib, and optionally rasayan 2.0.1 (`[lib.bio]`, `[lib.bio64]`); vendored code (the
   correctly rounded primitives, the float printer, the string escape table) is checked against its source tag in
   every gate run
 - **Supply chain** — `cyrius deps --locked` and `cyrius audit` in every gate run and in CI

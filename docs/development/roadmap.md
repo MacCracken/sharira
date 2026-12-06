@@ -2,11 +2,11 @@
 
 > **Sharira** (Sanskrit: body) — physiology engine for skeletal structures, musculature, locomotion, and biomechanics.
 
-## Now: the Cyrius port
+## The Cyrius port (complete)
 
 sharira has moved from Rust to Cyrius: **2.0.0** (M7, 2026-12-05) is the f32 tier, 1.2.0's types with every result
-correctly rounded, and **2.1.0** (M8) adds the f64 tier. Rust 1.2.0 is the last Rust release and the functional spec,
-frozen in `rust-old/`. The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), its decisions are in
+correctly rounded, and **2.1.0** (M8, 2026-12-05) adds the f64 tier, which completes the port. Rust 1.2.0 is the last
+Rust release and the functional spec, frozen in `rust-old/`. The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), its decisions are in
 [ADR 001](../adr/001-cyrius-port-rust-spec-accuracy-reference.md), and progress is in [`state.md`](state.md).
 
 | Milestone | Scope | Release |
@@ -22,7 +22,7 @@ frozen in `rust-old/`. The plan of record is [`sharira-port-plan.md`](sharira-po
 | M5 | locomotion and balance: gait, biomechanics | — |
 | M6 | bridges and visualization: bridge, soorat | — |
 | M7 | the f32 tier: 1.2.0's types, correctly rounded | **2.0.0** |
-| M8 | the f64 tier (`shar64_*`), generated from the f32 source | **2.1.0** |
+| M8 | the f64 tier (`shar64_*`), generated from the f32 source; `[lib.f64]`, `[lib.bio64]`, `[lib.dual]`; the precision guide | **2.1.0** |
 
 ## Scope
 
@@ -76,7 +76,7 @@ Sharira does NOT own:
 
 ## After the port
 
-- **2.0.x**: delete `rust-old/` (the maintainer); move the zugot recipe to the Cyrius bundle; a deprecation notice for
+- **2.1.x**: delete `rust-old/` (the maintainer); move the zugot recipe to the Cyrius bundles; a deprecation notice for
   crates.io 1.2.x; bit-identical performance work.
 - **2.3 onward**: the 1.x roadmap's milestones, in order. Each lands in both tiers.
 

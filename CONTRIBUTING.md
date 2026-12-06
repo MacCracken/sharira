@@ -2,9 +2,10 @@
 
 Thank you for your interest in contributing to Sharira.
 
-sharira is the Cyrius port of the Rust crate 1.2.0: 2.0.0 is the f32 tier, and 2.1.0 adds the f64 tier. The Rust
-1.2.0 crate is frozen in `rust-old/` as the functional spec, and is not edited. New work follows the port plan,
-[`docs/development/sharira-port-plan.md`](docs/development/sharira-port-plan.md), one milestone part at a time.
+sharira is the Cyrius port of the Rust crate 1.2.0: 2.0.0 is the f32 tier, and 2.1.0 adds the f64 tier, which
+completes the port. The Rust 1.2.0 crate is frozen in `rust-old/` as the functional spec, and is not edited. The port
+plan, [`docs/development/sharira-port-plan.md`](docs/development/sharira-port-plan.md), records how it was built; new
+work follows the [roadmap](docs/development/roadmap.md), one milestone part at a time, in both tiers.
 [`CLAUDE.md`](CLAUDE.md) holds the rules.
 
 ## Development Workflow

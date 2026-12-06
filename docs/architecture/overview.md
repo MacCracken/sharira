@@ -1,7 +1,7 @@
 # Architecture overview
 
-sharira 2.0.0 is a flat Cyrius library: one global namespace, every public name prefixed (`shar_`, `Shar`, `SHAR_`),
-and no `src/` file including another. The bundles in `cyrius.cyml` list the files in dependency order. The Rust crate
+sharira 2.x is a flat Cyrius library: one global namespace, every public name prefixed (`shar_`, `Shar`, `SHAR_`;
+`shar64_`, `Shar64`, `SHAR64_` in the f64 tier), and no `src/` file including another. The bundles in `cyrius.cyml` list the files in dependency order. The Rust crate
 1.2.0 (`rust-old/`) is the functional spec; the Rust-era overview is `rust-old/docs/architecture/overview.md`.
 
 ## Module map
@@ -17,7 +17,7 @@ the shared layer (both precision tiers, never transformed)
 ├── logging              SHARIRA_LOG, shar_log_init / try_init, the event helpers (sakshi + lib/log)
 ├── json, debug          serde_json's text both ways (bayan's tree), and Rust's {:?} layout
 └── owned                SharArray (record arrays), SharArena (names), the IK scratch pool
-the f32 tier (written by hand; src/f64/ holds the generated f64 tier, shipped at 2.1.0)
+the f32 tier (written by hand; src/f64/ holds the generated f64 tier, the same modules, since 2.1.0)
 ├── vecmath              glam 0.29.3's scalar path: SharVec2/3/4, SharQuat, SharMat3/4, by pointer, out pointers
 ├── skeleton, joint, pose            bone hierarchies, joints and their limits, sparse joint rotations
 ├── preset, allometry, morphology    body plans, allometric skeletons (an f64 island), anatomical variation
@@ -38,8 +38,12 @@ layout_*_data (each nested field's address helper, since `&p.f` is refused)
 |---|---|---|
 | `[lib]` | `dist/sharira.cyr` | the shared layer and the f32 tier, soorat and logging included |
 | `[lib.bio]` | `dist/sharira-bio.cyr` | `[lib]` plus bioenergetics, on rasayan 2.0.1 |
+| `[lib.f64]` | `dist/sharira-f64.cyr` | the shared layer and the f64 tier, as `[lib]` |
+| `[lib.bio64]` | `dist/sharira-bio64.cyr` | `[lib.f64]` plus bioenergetics, on rasayan 2.0.1 |
+| `[lib.dual]` | `dist/sharira-dual.cyr` | both tiers, the shared layer once |
 
-With `dce = true` a consumer carries only what it calls. 2.1.0 adds `[lib.f64]`, `[lib.bio64]` and `[lib.dual]`.
+With `dce = true` a consumer carries only what it calls; a program on `[lib.dual]` that calls one tier carries none of
+the other's code. `gen_f64.py` writes the three f64 lists into `cyrius.cyml` from `[lib]` and `[lib.bio]`.
 
 ## Conventions
 
@@ -87,7 +91,9 @@ operand's precision, so a result is the same bits on x86_64, aarch64 and Windows
 
 The f32 tier is written by hand. `scripts/gen_f64.py` transforms it, its tests and its benches into the f64 tier
 (`shar64_*`, `Shar64*`): one source, two precisions, checked to compile warning-free in every gate run. Where the two
-differ in definition (glam's `acos_approx` in `slerp`), the difference is a hand-written helper pair in `mathx`.
+differ in definition (glam's `acos_approx` in `slerp`), the difference is a hand-written helper pair in `mathx`. The
+shared layer, the enums, the error codes and integer constants (`SHAR_*`), logging and the IK scratch pool serve both
+tiers once. `docs/guides/precision.md` says which tier a consumer wants.
 
 ## Verification
 
@@ -97,8 +103,10 @@ differ in definition (glam's `acos_approx` in `slerp`), the difference is a hand
   checking, on Windows PE and on aarch64, at 0 ulp; its digests are committed and `gen.py --check` keeps it current.
 - **The suites** port all 244 of 1.2.0's tests, and `surface_parity.py` checks every Rust public item has its Cyrius
   name; the fuzz harness covers every reader of untrusted input and skeleton building from arbitrary bone tables.
-- **Class F** measures what the reference changes from 1.2.0's own bits (ADR 005), and P6 what f32 costs against f64.
-- `scripts/gates.sh` runs all of it, with fmt, lint, docs, coverage, the example on three targets and the audit.
+- **Class F** measures what the reference changes from 1.2.0's own bits (class F (1)) and what the f64 tier changes
+  from the f32 tier on the same inputs (class F (2)); probe P6 measures what f32 costs in typical use, on the library
+  in both tiers (ADR 005).
+- `scripts/gates.sh` runs all of it, with fmt, lint, docs, coverage, both examples on three targets and the audit.
 
 Non-obvious constraints a reader can't derive from the code are numbered notes beside this file
 ([README](README.md)); decisions are [ADRs](../adr/).

@@ -12,7 +12,7 @@ stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.0.0"
+tag = "2.1.0"
 modules = ["dist/sharira.cyr"]
 
 [build]
@@ -20,7 +20,9 @@ dce = true          # a program carries only the functions it calls
 ```
 
 `cyrius deps` vendors it; your sources call `shar_*` with no include. For the bioenergetics coupling, take
-`dist/sharira-bio.cyr` instead and declare rasayan 2.0.1 (`dist/rasayan.cyr`) before it.
+`dist/sharira-bio.cyr` instead and declare rasayan 2.0.1 (`dist/rasayan.cyr`) before it. For the f64 tier take
+`dist/sharira-f64.cyr` (or `dist/sharira-bio64.cyr`), and for both tiers in one program `dist/sharira-dual.cyr`
+([Precision](#precision), below).
 
 ## Two rules first
 
@@ -173,6 +175,21 @@ structures can be used from separate threads; one structure is not internally lo
 
 ## Precision
 
-2.0.0 is the f32 tier, 1.2.0's types; allometry, the bridges and the bioenergetics coupling compute in f64 as 1.2.0
-does. Every result is correctly rounded and the same on every target. Simulations that run for days of simulated time,
-or need more than f32, get the f64 tier (`shar64_*`) at 2.1.0 (ADR 005).
+Everything above is the f32 tier, 1.2.0's types; allometry, the bridges and the bioenergetics coupling compute in f64
+as 1.2.0 does. Since 2.1.0 the f64 tier runs every function in binary64. Its names carry `64` (`shar64_*`,
+`Shar64Skeleton`, `SHAR64_*` floats), it takes and returns plain f64, and the enums, error codes and logging are the
+f32 tier's:
+
+```cyrius
+var skeleton: Shar64Skeleton;
+var t, e = shar64_skeleton_new(&skeleton, "leg", 3);
+var b: Shar64Bone;
+shar64_bone_new(&b, 0, "pelvis", 6, 0.2, 10.0, SHAR_BONE_NONE);
+var t0, e0 = shar64_skeleton_add_bone(&skeleton, &b);
+var mass: f64 = shar64_skeleton_total_mass(&skeleton);
+```
+
+Every result is correctly rounded and the same on every target, in either tier. Simulations that run for days of
+simulated time, step fatigue at frame rate, or solve IK below about 10⁻⁷ m want the f64 tier; the
+[precision guide](precision.md) gives the measurements, and shows how to keep a long clock on the f32 tier.
+[`docs/examples/dual.cyr`](../examples/dual.cyr) builds the same leg in both.

@@ -3000,3 +3000,32 @@ run behind the builds, and P6's 38 lines are identical on all three targets. The
 records are reproduced; both examples are identical on three targets. There is one parity line (321,910 rows) on all
 four runs, with the static-data advisory five times on each, only from rasayan's suites. Surface parity: 0 missing.
 The fuzz is ok, and coverage is 774 of 774. Part 3 is the 2.1.0 release.
+
+## 46. M8 part 3: the release, and M8 complete (2026-12-05)
+
+**Docs.** The README, `docs/guides/getting-started.md`, `docs/guides/migration-2.0.md`,
+`docs/architecture/overview.md`, `SECURITY.md`, `CONTRIBUTING.md` and the roadmap now cover the f64 tier and its three
+bundles, and link the precision guide. The two snippets the guides gain were wrapped in a `main` on
+`dist/sharira-dual.cyr`: getting-started's f64 skeleton and the precision guide's wrapped clock. Both build
+warning-free; they print 10.0 kg and a phase.
+
+**The release workflow** needs no change. Its assets are the source tarball (with `dist/`, so all five bundles), the
+checksums and the binary. CI already checks the f64 tier: `gen_f64.py --check` and `--build`, and `distlib --check`
+over all five bundles.
+
+**The benchmarks** are not taken again. `src/` and every suite are unchanged since 2.0.0 (the M7 part 3 commit; only
+`cyrius.cyml` gained the generated lists), and 2.0.0's record measured both tiers. Every gate run still builds and runs
+every bench.
+
+**Version.** `VERSION` is 2.1.0, and so are the five bundles; each changes only in its version line. The CHANGELOG's
+`[2.1.0] - 2026-12-05` section is the release body `.github/workflows/release.yml` extracts.
+
+**The gates:** every step exits 0 in 1,759 s on the first run.
+- The corpus is current, and both class F records are reproduced.
+- The five bundles are current at 2.1.0, and both examples are identical on three targets.
+- There is one parity line (321,910 rows) on all four runs, with the static-data advisory five times on each, only
+  from rasayan's suites.
+- The probes are all ok, P6 included. Surface parity: 0 missing.
+- The fuzz is ok, and coverage is 774 of 774.
+
+M8 is complete: 2.1.0, the f64 tier, is ready to tag, and the port of the Rust crate 1.2.0 is complete.

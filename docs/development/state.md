@@ -5,8 +5,9 @@
 
 ## Version
 
-**2.0.0** in `VERSION` (M7 part 3, 2026-12-05): the Cyrius port's f32 tier. The Rust crate 1.2.0 (tag `1.2.0`,
-`9543df3`) is the last Rust release, and the functional spec for the port.
+**2.1.0** in `VERSION` (M8 part 3, 2026-12-05): the Cyrius port's f32 tier (since 2.0.0) and f64 tier, which
+completes the port. The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec
+for the port.
 
 ## Port progress
 
@@ -61,7 +62,17 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M8 part 1: the f64 bundles (`[lib.f64]`, `[lib.bio64]`, `[lib.dual]`), both tiers in one program | done 2026-12-05 |
 | M8 part 2a: the class F (2) report (the f64 tier on the f32 tier's rows) | done 2026-12-05 |
 | M8 part 2b: P6 taken again on the library in both tiers; the precision guide | done 2026-12-05 |
-| M8 part 3: the release docs, 2.1.0 | — |
+| M8 part 3: the release docs, 2.1.0 | done 2026-12-05: **M8 complete; the port is complete** |
+
+**M8 part 3, 2026-12-05** (`port-parity.md` §46):
+- **Docs:** the README, the getting-started and migration guides, the architecture overview, `SECURITY.md`,
+  `CONTRIBUTING.md` and the roadmap cover the f64 tier and its bundles, and link `docs/guides/precision.md`. The
+  guides' new snippets build warning-free on `[lib.dual]`. The release workflow needs no change: the source tarball
+  carries all five bundles.
+- **Version:** `VERSION` 2.1.0, and the five bundles with it; the CHANGELOG's `[2.1.0] - 2026-12-05`. `src/` is
+  unchanged since 2.0.0, so 2.0.0's benchmark record (both tiers) stands.
+- **Gates:** every step exits 0 in 1,759 s on the first run. One parity line (321,910 rows) on all four runs; the
+  bundles current at 2.1.0; coverage 774 of 774.
 
 **M8 part 2b, 2026-12-05** (ADR 005, `port-parity.md` §45):
 - **P6 on the library:** `scripts/probes/p6_drift.cyr` runs P6's cases through sharira's own functions, both tiers on
@@ -800,9 +811,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M8 part 3, the 2.1.0 release:
-- the README (the Bundles table, the f64 tier);
-- the getting-started and migration guides, and the architecture overview, for the f64 tier and its bundles, linking
-  `docs/guides/precision.md`;
-- the release workflow's assets, if they need the new bundles;
-- `VERSION` 2.1.0 and the CHANGELOG's `[2.1.0]`.
+2.1.0 is ready to tag (the maintainer's). The port is complete. After it, the roadmap has:
+- for 2.1.x, the maintainer deletes `rust-old/`;
+- the zugot recipe moves to the Cyrius bundles;
+- a deprecation notice for crates.io 1.2.x;
+- then 2.2, 1.2.0's backlog of model changes (D11), each in both tiers, starting with a P(-1) hardening pass.
