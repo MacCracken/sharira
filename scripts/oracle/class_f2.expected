@@ -204,11 +204,11 @@ bridge::bone_density_to_youngs_modulus	84	84	0	0	0	0	0	0	0	0	0
 bridge::bone_density_to_yield_strength	84	84	0	0	0	0	0	0	0	0	0
 bridge::muscle_force_to_tendon_stress	291	291	0	0	0	0	0	0	0	0	0
 soorat::from_skeleton	254	63	28	27	58	61	2153840185	inf	0	17	0
-soorat::add_joints	372	269	49	17	24	11	7142738	3.12e+31	0	2	0
+soorat::add_joints	372	265	53	17	24	11	7142738	3.12e+31	0	2	0
 soorat::from_muscles	186	117	34	11	14	8	7091144	2.68e+31	0	2	0
 soorat::from_gait	49	49	0	0	0	0	0	0	0	0	0
 soorat::from_body_plan	11	11	0	0	0	0	0	0	0	0	0
-# total	112466	87840	11202	2789	3783	5819	-	-	0	1033	0
+# total	112466	87836	11206	2789	3783	5819	-	-	0	1033	0
 # flips by cause: range 573, phase 378, reach 74, threshold 4, other 4
 # Vec3::cross: tests/golden/vecmath.tsv:949: range: output 2: NaN against -3.4028234663852886e+38 (f32 against f64)
 # Vec3::cross: tests/golden/vecmath.tsv:1369: range: output 2: NaN against 0.0 (f32 against f64)

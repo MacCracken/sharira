@@ -125,14 +125,16 @@ fn _shar64_pose_get(out: *Shar64Quat, p: *Shar64Pose, i) {
     return 0;
 }
 
-# out = bone_id's rotation, or the identity when it is unset (the rest pose) or past the pose's slots. Mirrors
-# `Pose::get_joint`.
+# out = bone_id's rotation, or the identity when it is unset (the rest pose) or past the pose's slots. An id outside
+# 0 … 65535 names no slot, so it reads the identity; shar64_pose_set_joint, a write, saturates such an id instead
+# (ADR 002 row 8). Mirrors `Pose::get_joint`.
 fn shar64_pose_get_joint(out: *Shar64Quat, p: *Shar64Pose, bone_id) {
     _shar64_pose_get(out, p, bone_id);
     return 0;
 }
 
-# Sets bone_id's slot back to None (the rest pose); an id past the slots changes nothing. Mirrors `Pose::clear_joint`.
+# Sets bone_id's slot back to None (the rest pose); an id past the slots, or outside 0 … 65535, changes nothing
+# (ADR 002 row 8). Mirrors `Pose::clear_joint`.
 fn shar64_pose_clear_joint(p: *Shar64Pose, bone_id) {
     var slots: *SharArray = _shar64_pose_slots_at(p);
     if (bone_id < 0 || bone_id >= slots.len) { return 0; }

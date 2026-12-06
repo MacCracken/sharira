@@ -14,6 +14,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Benchmarks** (P(-1) part 1): the 2.1.0 baseline, all 137 benches three times, recorded against the 2.0.0 record.
   Every bench sits 3–9 % above the record, its control too, so the record stands.
 
+### Fixed
+- **BoneIds edited in place** (P(-1) part 2a; ADR 002 row 8). A bone record's `id` and `parent`, a joint's bones and
+  a muscle's bones are public fields, and a record edited in place can hold any value. Every reader now takes them
+  as `shar_skeleton_validate` always did: an id saturated into 0 … 65535, a negative parent None. Before:
+  - forward kinematics indexed by the raw values, so an id of −3 wrote below its index, and a parent of −10¹¹ or an
+    id of i64's maximum crashed it;
+  - IK's chain and the morphology read a parent of −2 or −3 as a real one;
+  - the JSON and Debug writers wrote ids their readers refuse.
+
+  A query id outside the range still names nothing, as before, now written down in ADR 002 row 8. One family of golden
+  rows changes: `soorat::add_joints` drew joints whose child is −1, and its reference model read that raw ("no
+  transform", the origin). The model now reads it as the port does, as bone 0, and 87 rows change (41 in the f32 tier,
+  46 in the f64); `scripts/oracle/digests.txt` carries the new digest. Class F (2)'s record moves by four rows (ADR
+  005).
+- **json** (P(-1) part 2a): an f32-tier document full of numbers on a binary32 midpoint read in quadratic time. Such a
+  document is crafted, for example with odd integers past 2²⁴; 1.x never writes one. 8,000 such quaternions took 44 s
+  and now take 0.04 s, through a number index each document builds once. Every value is unchanged.
+- **body** (P(-1) part 2a): `shar_body_set_pose` given the body's own pose emptied it. It now keeps the pose and
+  invalidates the cached values, as Rust's `set_pose(mem::take(…))` does.
+- **kinematics** (P(-1) part 2a): FK reads its root position and rotation before its output can grow, so they may
+  lie in the transforms themselves.
+- **logging** (P(-1) part 2a): `shar_log_try_init` claims its once-only flag by compare-and-swap, so of two threads
+  installing at once exactly one succeeds, as Rust's `set_global_default` does.
+- **Docs** (P(-1) part 2a). Doc comments that misstated their code:
+  - FABRIK saturates its `max_iterations`;
+  - the support polygon's count bound is 2n − 1, and ±∞ contacts are dropped for the reason now given (ADR 002 row
+    11 amended);
+  - `Gait::blend` at t = 0 and 1, `limb_phase` and the cycle position;
+  - the pose's `get_joint` and `clear_joint`;
+  - the JSON reader's refusal of repeated keys.
+
 ## [2.1.0] - 2026-12-05
 
 The f64 tier: every function of 2.0.0 in binary64 (`shar64_*`), generated from the f32 source, which completes the

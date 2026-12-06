@@ -11,13 +11,14 @@
 # row 7; at most 2n − 1 vertices for n contacts). `zero_moment_point`'s Option<Vec2> writes out and returns 1, or
 # returns 0 and leaves out as it was.
 #
-# **The hull.** A contact point with a NaN or ±∞ x or z is dropped first (D11, ADR 002 row 11: 1.2.0's
-# `sort_unstable_by(partial_cmp…)` has no total order over it, and may panic). The rest are sorted on x, then y, by a
-# stable merge sort (a local stand-in, UPSTREAM(L11): the stdlib's one sort is an unstable introsort over a vec). On
-# finite points the comparison is a total order, so the hull is 1.2.0's, and points equal but for a zero's sign keep
-# their input order, where 1.2.0's unstable sort leaves unspecified which one a vertex carries. hisab 3.5.0's
-# `convex_hull_2d` decides each turn exactly, on f64 handles, which near collinear points is another hull than 1.2.0's
-# rounded cross products, so the monotone chain is hisab 1.4's, transcribed. Its scratch (the sorted points, the
+# **The hull.** A contact point with a NaN or ±∞ x or z is dropped first (D11, ADR 002 row 11, from 1.2.0's own
+# backlog). 1.2.0's `sort_unstable_by(partial_cmp…)` has no order for a NaN and may panic on it; a ±∞ sorts, but the
+# differences and cross products around it turn infinite or NaN, so the hull it gives is degenerate. The rest are sorted
+# on x, then y, by a stable merge sort (a local stand-in, UPSTREAM(L11): the stdlib's one sort is an unstable introsort
+# over a vec). On finite points the comparison is a total order, so the hull is 1.2.0's, and points equal but for a
+# zero's sign keep their input order, where 1.2.0's unstable sort leaves unspecified which one a vertex carries. hisab
+# 3.5.0's `convex_hull_2d` decides each turn exactly, on f64 handles, which near collinear points is another hull than
+# 1.2.0's rounded cross products, so the monotone chain is hisab 1.4's, transcribed. Its scratch (the sorted points, the
 # merge's buffer and the chain) comes from the work-table pool (D8), so after the first call at a size it allocates
 # nothing.
 #
@@ -230,10 +231,11 @@ fn _shar_hull_push(hull, h, floor, p: *SharVec2): i64 {
 # as (x, z), those with a NaN or ±∞ coordinate there dropped (D11), then their convex hull, counter-clockwise from the
 # least x (then z), collinear points left out; fewer than two points come back as they are (hisab 1.4). Writes the
 # first cap vertices into out (SharVec2 records) and returns Ok(count), so a count past cap says how many did not fit;
-# Err(SHAR_ERR_OUT_OF_MEMORY) when the scratch can't be had, out untouched. The count is at most n while the cross
-# products stay finite; near the largest finite coordinates a difference overflows, a NaN turn pops nothing, and the
-# chain keeps up to 2n − 1 points, as 1.2.0's does, so a cap of 2n − 1 always holds them all. Every input is read
-# before out is written. Mirrors `biomechanics::support_polygon` (ADR 002 rows 7 and 11).
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the scratch can't be had, out untouched. The count is at most 2n − 1, so a cap of
+# 2n − 1 always holds them all; it can pass n, as 1.2.0's does, when a turn rounds to the left both ways (nearly
+# collinear points, kept by both chains) or, near the largest finite coordinates, a difference overflows and a NaN turn
+# pops nothing. Every input is read before out is written. Mirrors `biomechanics::support_polygon` (ADR 002 rows 7
+# and 11).
 fn shar_support_polygon(contacts, n, out, cap): Result {
     if (n <= 0) { return Ok(0); }
     if (n > _SHAR_ARR_MAX_BYTES / (4 * sizeof(SharVec2))) { return Err(SHAR_ERR_OUT_OF_MEMORY); }

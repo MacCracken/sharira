@@ -61,7 +61,8 @@ const SHAR_LOG_OFF = 6;
 const _SHAR_EV_CAP = 2048;
 
 # 1 once sharira has installed its level (the first shar_log_init or shar_log_try_init), as Rust's global subscriber
-# is set once.
+# is set once. Claimed by atomic compare-and-swap, so of two threads installing at once exactly one succeeds, as Rust's
+# `set_global_default` does.
 var _shar_log_installed = 0;
 
 # ── SHARIRA_LOG ──
@@ -192,8 +193,7 @@ fn _shar_log_install(env, env_len): i64 {
 # (with one warning). Ok(the level applied: LOG_TRACE … LOG_ERROR or SHAR_LOG_OFF) the first time;
 # Err(SHAR_ERR_ALREADY_INITIALIZED), changing nothing, once sharira's level is installed. Mirrors `logging::try_init`.
 fn shar_log_try_init(): Result {
-    if (_shar_log_installed == 1) { return Err(SHAR_ERR_ALREADY_INITIALIZED); }
-    _shar_log_installed = 1;
+    if (atomic_cas(&_shar_log_installed, 0, 1) != 1) { return Err(SHAR_ERR_ALREADY_INITIALIZED); }
     var env = getenv("SHARIRA_LOG");
     var en = 0;
     if (env != 0) { en = strlen(env); }

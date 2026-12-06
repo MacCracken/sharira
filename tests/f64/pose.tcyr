@@ -303,6 +303,90 @@ fn text() {
     return 0;
 }
 
+# Appends the quaternion pattern k (0, 1 or 2) as a JSON array: four of three texts next to 2^24 + 1, just above it,
+# just below it and exactly on it, so a reader that rounds by the text gives each its own value.
+fn mid_quat(buf, o, k) {
+    var j = 0;
+    var at = o;
+    store8(buf + at, 91);
+    at = at + 1;
+    while (j < 4) {
+        var w = "16777217";
+        if ((k + j) % 3 == 0) { w = "16777217.000000001"; }
+        if ((k + j) % 3 == 1) { w = "16777216.999999999"; }
+        if (j > 0) {
+            store8(buf + at, 44);
+            at = at + 1;
+        }
+        var wl = strlen(w);
+        memcpy(buf + at, w, wl);
+        at = at + wl;
+        j = j + 1;
+    }
+    store8(buf + at, 93);
+    return at + 1;
+}
+
+# 1 when the two quaternions' components are equal.
+fn same_quat(a: *Shar64Quat, b: *Shar64Quat) {
+    var ax: f64 = a.x;
+    var ay: f64 = a.y;
+    var az: f64 = a.z;
+    var aw: f64 = a.w;
+    var bx: f64 = b.x;
+    var by: f64 = b.y;
+    var bz: f64 = b.z;
+    var bw: f64 = b.w;
+    if (ax == bx && ay == by && az == bz && aw == bw) { return 1; }
+    return 0;
+}
+
+# A pose of 300 quaternions whose 1200 numbers are texts that decide their own rounding reads each quaternion as that
+# quaternion's document alone does. Such a number's text is found through its document's number index (src/json.cyr),
+# which made the read O(N log N) where it had been O(N²).
+fn many_midpoints() {
+    test_group("pose: a document of numbers whose text decides their rounding");
+    var single[96];
+    var one[128];
+    var k = 0;
+    while (k < 3) {
+        var len = mid_quat(&one, 0, k);
+        var tq, eq = shar64_quat_from_json(&one, len, &single + k * sizeof(Shar64Quat));
+        k = k + 1;
+    }
+    var n = 300;
+    var cap = 64 + n * 90;
+    var buf = alloc(cap);
+    memcpy(buf, "{\"joint_rotations\":[", 20);
+    var o = 20;
+    var i = 0;
+    while (i < n) {
+        if (i > 0) {
+            store8(buf + o, 44);
+            o = o + 1;
+        }
+        o = mid_quat(buf, o, i % 3);
+        i = i + 1;
+    }
+    store8(buf + o, 93);
+    store8(buf + o + 1, 125);
+    o = o + 2;
+    var p: Shar64Pose;
+    var t, e = shar64_pose_from_json(buf, o, &p);
+    assert(is_ok(t) == 1 && shar64_pose_len(&p) == n, "the document reads");
+    var ok = 1;
+    var q: Shar64Quat;
+    i = 0;
+    while (i < n) {
+        shar64_pose_get_joint(&q, &p, i);
+        if (same_quat(&q, &single + (i % 3) * sizeof(Shar64Quat)) == 0) { ok = 0; }
+        i = i + 1;
+    }
+    assert_eq(ok, 1, "each quaternion as its own document reads it");
+    shar64_pose_drop(&p);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -311,6 +395,7 @@ fn main() {
     blending();
     storage();
     text();
+    many_midpoints();
     return assert_summary();
 }
 

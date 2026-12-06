@@ -793,10 +793,32 @@ fn fabrik_edges() {
     return 0;
 }
 
+# A stored parent edited to a negative value other than -1 is None, as the skeleton reads it (ADR 002 row 8): the
+# chain's first joint is the bone's own, as Rust's `parent.unwrap_or(current)` gives. It once took the saturated -2.
+fn chains_edited() {
+    test_group("ik: a parent edited out of range");
+    var s: Shar64Skeleton;
+    three_bones(&s);
+    var mid: *Shar64Bone = shar64_skeleton_bone_at(&s, 1);
+    mid.parent = 0 - 2;
+    var c: Shar64IKChain;
+    var t, got = shar64_ik_chain_from_skeleton(&c, &s, 1, 2);
+    assert(is_ok(t) == 1 && got == 1, "a chain from the bone now a root");
+    var j: *Shar64Joint = shar64_ik_chain_joint_at(&c, 0);
+    assert(j.parent_bone == 1 && j.child_bone == 1, "its joint is its own: parent -2 read as None");
+    var c2: Shar64IKChain;
+    var t2, got2 = shar64_ik_chain_from_skeleton(&c2, &s, 0, 2);
+    assert(is_ok(t2) == 1 && got2 == 0, "and bone 0 is no longer its ancestor");
+    shar64_ik_chain_drop(&c);
+    shar64_skeleton_drop(&s);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
     chains();
+    chains_edited();
     pool();
     geometry();
     text();

@@ -16,9 +16,30 @@ for the port.
 | Part | Status |
 |---|---|
 | 1: steps 0–3: the open items read and collected, the sweep, the baseline benchmarks; the roadmap reorganized | done 2026-12-05 |
-| 2: step 4, the internal deep review, module group by module group (gaps, bit-identical optimizations, security, logging and errors, docs), with its repairs | — |
+| 2a: step 4, the internal deep review (six reviewers, every finding checked), and the library's repairs | done 2026-12-05 |
+| 2b: the review's tooling, gates, CI and guide findings | — |
 | 3: step 5, external research: the models against their literature and current practice, accuracy, missing capabilities; findings into the roadmap and ADRs | — |
 | 4: steps 6–8: the tests and benchmarks the findings call for, the post-review A/B benchmarks, docs; a 2.1.1 if code changed | — |
+
+**Part 2a, 2026-12-05** (`port-parity.md` §47):
+- **The review:** six reviewers read the module groups and the tooling cold, and every finding was checked before any
+  repair. The numerics and orders of every module matched 1.2.0.
+- **High:**
+  - **A bone record edited in place out of BoneId's range:** FK indexed by the raw id and parent, so it wrote below
+    its index or crashed. Every reader of a stored BoneId now saturates it, as `validate` did (ADR 002 row 8: stored
+    values saturate; a query outside the range names nothing).
+  - **f32 JSON:** a document of binary32-midpoint numbers read in O(N²); a per-document number index makes it
+    O(N log N) (44 s to 0.04 s on 8,000 quaternions).
+- **Low:**
+  - `set_pose` with the body's own pose emptied it;
+  - FK read a root inside its own output after growing it;
+  - the log flag's race;
+  - doc comments (ADR 002 row 11 amended).
+- **Rows:** 87 soorat `add_joints` rows change: their model now reads a joint child of −1 as bone 0, as the port does.
+  Class F (2) moves four rows. Every new test fails on the old code.
+- **Benchmarks:** an A/B shows FK level with the old code once its saturations are written out in the loop (the
+  shared helpers' calls had cost 4–5 %).
+- **Gates:** every step exits 0 in 1,253 s. One parity line (321,910 rows) on all four runs; coverage 774 of 774.
 
 **Part 1, 2026-12-05:**
 - **Step 0:** read the roadmap, the port plan (§10's ledger, §12), the CHANGELOG and `docs/development/issues/`. No
@@ -842,7 +863,8 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-2.1.0 is tagged; the port is complete. Next is P(-1) part 2: the internal deep review of every module, with its
-repairs. Then part 3, the external research, and part 4, the tests, benchmarks and docs it calls for. The roadmap's
+2.1.0 is tagged; the port is complete. Next is P(-1) part 2b, the review's tooling, gates, CI and guide findings
+(`port-parity.md` §47 lists them). Then part 3, the external research, and part 4: the bit-identical speedups the
+reviewers measured, proven by A/B, and the tests, benchmarks and docs the findings call for. The roadmap's
 2.1.x list follows: detaching the tooling from `rust-old/` before the maintainer deletes it, and the process for new
 models before 2.2.

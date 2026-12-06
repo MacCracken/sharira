@@ -31,10 +31,11 @@ fn _shar_bone_parent_sat(x): i64 {
 var _SHAR_BONE_FIELDS = "id\0name\0parent\0length\0mass\0local_position\0local_rotation\0";
 var _SHAR_SKELETON_FIELDS = "name\0bones\0";
 
-# Appends the BoneId as serde_json writes a newtype struct: its u16, a bare number (`3`). Returns its length. Rust:
+# Appends the BoneId as serde_json writes a newtype struct: its u16, a bare number (`3`); an id outside 0 … 65535 is
+# written saturated (ADR 002 row 8), so the text always reads back. Returns its length. Rust:
 # `serde_json::to_string(&BoneId(3))`.
 fn shar_bone_id_to_json(sb, id): i64 {
-    return _shar_jw_u64(sb, id);
+    return _shar_jw_u64(sb, _shar_bone_id_sat(id));
 }
 
 # Reads a BoneId document, the n bytes at text: a JSON integer from 0 to 65535 (serde_json reads a newtype struct as
@@ -52,21 +53,22 @@ fn shar_bone_id_from_json(text, n): Result {
     return Ok(load64(&id));
 }
 
-# Appends the derived Debug of a BoneId at depth: `BoneId(3)`; alternate, the number on its own line. Returns its
-# length. Rust: `format!("{:?}", BoneId(3))`.
+# Appends the derived Debug of a BoneId at depth: `BoneId(3)`; alternate, the number on its own line; an id outside
+# 0 … 65535 saturated. Returns its length. Rust: `format!("{:?}", BoneId(3))`.
 fn shar_bone_id_debug(sb, id, alt, depth): i64 {
     var w = _shar_dbg_text(sb, "BoneId");
     w = w + _shar_dbg_tfield(sb, alt, depth, 1);
-    w = w + _shar_dbg_u64(sb, id);
+    w = w + _shar_dbg_u64(sb, _shar_bone_id_sat(id));
     w = w + _shar_dbg_next(sb, alt);
     return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
 }
 
-# Appends an `Option<BoneId>` as serde_json writes it: `null` for SHAR_BONE_NONE (any negative value), else the id.
+# Appends an `Option<BoneId>` as serde_json writes it: `null` for SHAR_BONE_NONE (any negative value), else the id
+# (saturated).
 # Returns its length.
 fn _shar_jw_bone_parent(sb, parent): i64 {
     if (parent < 0) { return _shar_sb_fit(sb, "null", 4); }
-    return _shar_jw_u64(sb, parent);
+    return _shar_jw_u64(sb, _shar_bone_id_sat(parent));
 }
 
 # Appends an `Option<BoneId>`'s Debug at depth: `None`, or `Some(BoneId(1))`. Returns its length.

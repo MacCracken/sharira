@@ -307,9 +307,10 @@ fn shar_skeleton_visualization_from_skeleton(out: *SharSkeletonVisualization, s:
     var i = 0;
     while (i < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        var m: *SharMat4 = _shar_world_transforms_matrix_ref(wt, b.id);
+        var bid = _shar_bone_id_sat(b.id);
+        var m: *SharMat4 = _shar_world_transforms_matrix_ref(wt, bid);
         if (m != 0) {
-            if (shar_skeleton_bone_direction(s, b.id, &dir) == 0) {
+            if (shar_skeleton_bone_direction(s, bid, &dir) == 0) {
                 shar_vec3_new(&dir, f32_from(0.0), f32_from(1.0), f32_from(0.0));
             }
             var len: f32 = b.length;
@@ -364,7 +365,8 @@ fn shar_skeleton_visualization_add_joints(v: *SharSkeletonVisualization, joints,
     i = 0;
     while (i < n) {
         var j: *SharJoint = _shar_joint_at(joints, i);
-        if (shar_world_transforms_position(&pos, wt, j.child_bone) == 0) { shar_vec3_zero(&pos); }
+        var child = _shar_bone_id_sat(j.child_bone);
+        if (shar_world_transforms_position(&pos, wt, child) == 0) { shar_vec3_zero(&pos); }
         _shar_joint_viz_put(&rec, &pos);
         var name = _shar_name_at(_SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, j.joint_type);
         var nl = strlen(name);
@@ -549,8 +551,10 @@ fn shar_muscle_overlay_from_muscles(out: *SharMuscleOverlay, muscles, n, wt: *Sh
     i = 0;
     while (i < n) {
         var m: *SharMuscle = _shar_muscle_at(muscles, i);
-        _shar_muscle_overlay_attach(&org, wt, m.origin_bone, _shar_muscle_origin_offset_at(m));
-        _shar_muscle_overlay_attach(&ins, wt, m.insertion_bone, _shar_muscle_insertion_offset_at(m));
+        var ob = _shar_bone_id_sat(m.origin_bone);
+        var ib = _shar_bone_id_sat(m.insertion_bone);
+        _shar_muscle_overlay_attach(&org, wt, ob, _shar_muscle_origin_offset_at(m));
+        _shar_muscle_overlay_attach(&ins, wt, ib, _shar_muscle_insertion_offset_at(m));
         var ox: f32 = org.x;
         var oy: f32 = org.y;
         var oz: f32 = org.z;

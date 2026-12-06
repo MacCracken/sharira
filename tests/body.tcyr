@@ -216,6 +216,11 @@ fn ownership() {
     shar_skeleton_drop(&s);
     assert_eq(shar_skeleton_bone_count(shar_body_skeleton(&b)), 3, "the body has its bones");
     assert_eq(shar_pose_len(shar_body_pose(&b)), 3, "and a rest pose of as many slots");
+    var okp = update(&b);
+    shar_body_set_pose(&b, shar_body_pose(&b));
+    assert_eq(shar_pose_len(shar_body_pose(&b)), 3, "set_pose with the body's own pose keeps it");
+    var cm: SharVec3;
+    assert_eq(shar_body_center_of_mass(&cm, &b), 0, "and invalidates the cached values");
     var none: f32 = shar_body_total_violation(&b);
     var wide: f64 = _shar_widen(none);
     var inv: f64 = 1.0 / wide;

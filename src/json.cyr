@@ -39,9 +39,10 @@
 #    - a unit variant: `"Name"` or `{"Name":null}`; a newtype variant: `{"Name":value}`.
 # A codec reads every field before it judges any value: serde reports a malformed field before a constructor sees it.
 #
-# Where bayan refuses what serde_json reads, the document is refused: a repeated key or a lone surrogate escape in an
-# unread member, nesting past 128 levels in one. Each is a filed bayan issue (port-parity.md §11); none appears in a
-# document serde_json writes.
+# Where bayan refuses what serde_json reads, the document is refused: a key repeated in any object (an unknown member's
+# too, which serde's derive skips, so `{"damping":0,"x":1,"x":2}` refuses where serde_json reads it), a lone surrogate
+# escape in an unread member, nesting past 128 levels in one. Each is a filed bayan issue (port-parity.md §11); none
+# appears in a document serde_json writes.
 #
 # UPSTREAM(L13): bayan:docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md
 #   (with -0, raw control bytes and numbers past binary64: bayan's 2026-11-11 and 2026-11-12 issues) the pre-pass goes
@@ -511,8 +512,9 @@ const _SHAR_JSON_INLINE = 4096;
 
 # A document's state, in the caller's storage (`var doc[_SHAR_JSON_DOC]`): the root node (+0), the freelist arena block
 # or 0 (+8), the rewritten text's block (+16) and length (+24), the arena's Allocator (+32, 40 bytes), its bump state
-# (+72, 32 bytes: next, end, base, refusals), then the inline arena (+104).
-const _SHAR_JSON_DOC = 4200;
+# (+72, 32 bytes: next, end, base, refusals), the number index's block (+104: 0 until the f32 reader first needs a
+# number's text, -1 when it could not be had; _shar_jr_num_index), then the inline arena (+112).
+const _SHAR_JSON_DOC = 4208;
 
 # A freelist arena starts at this many bytes per byte of rewritten text, plus _SHAR_JSON_ARENA_PAD, and doubles up to
 # _SHAR_JSON_ARENA_LIMIT per byte (plus 64 KiB): a tree is at most 88 times its text (pramana measured: an empty
@@ -593,6 +595,8 @@ fn _shar_json_parse_in(doc, buf, cap): i64 {
 fn _shar_json_close(doc): i64 {
     if (load64(doc + 8) != 0) { fl_free(load64(doc + 8)); }
     if (load64(doc + 16) != 0) { fl_free(load64(doc + 16)); }
+    if (load64(doc + 104) > 0) { fl_free(load64(doc + 104)); }
+    store64(doc + 104, 0);
     store64(doc, 0);
     store64(doc + 8, 0);
     store64(doc + 16, 0);
@@ -609,6 +613,7 @@ fn _shar_json_open(doc, text, n): i64 {
     store64(doc + 8, 0);
     store64(doc + 16, 0);
     store64(doc + 24, 0);
+    store64(doc + 104, 0);
     if (n < 0 || (text == 0 && n > 0)) { return SHAR_ERR_DESERIALIZE; }
     # UPSTREAM(L16) stand-in: vec_push_a aborts the process when a vec of capacity c would double past VEC_CAP_MAX,
     # and an array holds at most (n + 1) / 2 elements. A vec starts at 16 and doubles, so it can hold the largest
@@ -623,7 +628,7 @@ fn _shar_json_open(doc, text, n): i64 {
     var m = _shar_json_lift(text, n, lb, lcap);
     if (m < 0) { return SHAR_ERR_DESERIALIZE; }
     store64(doc + 24, m);
-    var r = _shar_json_parse_in(doc, doc + 104, _SHAR_JSON_DOC - 104);
+    var r = _shar_json_parse_in(doc, doc + 112, _SHAR_JSON_DOC - 112);
     if (r == 1) { return SHAR_ERR_NONE; }
     if (r == 0) { return SHAR_ERR_DESERIALIZE; }
     var cap = _SHAR_JSON_ARENA_FACTOR * m + _SHAR_JSON_ARENA_PAD;
@@ -1070,18 +1075,176 @@ fn _shar_jr_num_byte(b): i64 {
     return 0;
 }
 
+# The number tokens of the rewritten text s[0, n), in text order: their (start, length) pairs into the words at out,
+# unless out is 0. Returns how many there are. The scan skips strings with their escapes, so only a number starts with
+# `-` or a digit; the k-th token is the k-th number of the tree in pre-order (bayan keeps members and elements in
+# document order).
+fn _shar_jr_num_scan(s, n, out): i64 {
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(s + i);
+        if (c == 34) {
+            i = i + 1;
+            var open = 1;
+            while (i < n && open == 1) {
+                var d = load8(s + i);
+                if (d == 92) {
+                    i = i + 2;
+                } else {
+                    if (d == 34) { open = 0; }
+                    i = i + 1;
+                }
+            }
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var start = i;
+            i = i + 1;
+            while (i < n && _shar_jr_num_byte(load8(s + i)) == 1) { i = i + 1; }
+            if (out != 0) {
+                store64(out + 16 * k, start);
+                store64(out + 16 * k + 8, i - start);
+            }
+            k = k + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return k;
+}
+
+# Lists the number nodes of the tree v in pre-order as (node, ordinal) pairs at out, the next ordinal in *st: 1, or 0
+# once there are more than cap. Recursion is bounded by bayan's nesting cap (128).
+fn _shar_jr_num_list(v, out, st, cap): i64 {
+    var tag = bayan_json_v_tag(v);
+    if (tag == JTAG_INT || tag == JTAG_FLOAT) {
+        var k = load64(st);
+        if (k >= cap) { return 0; }
+        store64(out + 16 * k, v);
+        store64(out + 16 * k + 8, k);
+        store64(st, k + 1);
+        return 1;
+    }
+    if (tag == JTAG_ARR) {
+        var na = bayan_json_v_arr_len(v);
+        var i = 0;
+        while (i < na) {
+            if (_shar_jr_num_list(bayan_json_v_arr_get(v, i), out, st, cap) == 0) { return 0; }
+            i = i + 1;
+        }
+    }
+    if (tag == JTAG_OBJ) {
+        var no = bayan_json_v_obj_len(v);
+        var j = 0;
+        while (j < no) {
+            if (_shar_jr_num_list(bayan_json_v_obj_val(v, j), out, st, cap) == 0) { return 0; }
+            j = j + 1;
+        }
+    }
+    return 1;
+}
+
+# Swaps the two-word records i and j of the array at a.
+fn _shar_jr_pair_swap(a, i, j) {
+    var k = load64(a + 16 * i);
+    var w = load64(a + 16 * i + 8);
+    store64(a + 16 * i, load64(a + 16 * j));
+    store64(a + 16 * i + 8, load64(a + 16 * j + 8));
+    store64(a + 16 * j, k);
+    store64(a + 16 * j + 8, w);
+    return 0;
+}
+
+# Sifts record i down the max-heap of the first n two-word records at a, keyed by their first word.
+fn _shar_jr_sift(a, i, n) {
+    var r = i;
+    while (1 == 1) {
+        var c = 2 * r + 1;
+        if (c >= n) { return 0; }
+        if (c + 1 < n && load64(a + 16 * (c + 1)) > load64(a + 16 * c)) { c = c + 1; }
+        if (load64(a + 16 * r) >= load64(a + 16 * c)) { return 0; }
+        _shar_jr_pair_swap(a, r, c);
+        r = c;
+    }
+    return 0;
+}
+
+# Sorts the n two-word records at a by their first word, ascending, in place: a heapsort, O(n log n), allocating
+# nothing.
+fn _shar_jr_sort_pairs(a, n) {
+    var i = n / 2 - 1;
+    while (i >= 0) {
+        _shar_jr_sift(a, i, n);
+        i = i - 1;
+    }
+    var e = n - 1;
+    while (e > 0) {
+        _shar_jr_pair_swap(a, 0, e);
+        _shar_jr_sift(a, 0, e);
+        e = e - 1;
+    }
+    return 0;
+}
+
+# The open document's number index, built on its first use: its block, or 0 when it can't be had (the caller then
+# finds the text as before, slowly but rightly). The block holds the count N (+0); N (node, ordinal) pairs sorted by
+# node (+8); then the N number tokens' (start, length) spans in text order (+8 + 16N). Built once per document in
+# O(N log N) time and freed by _shar_json_close, it makes finding a number's text a binary search, so a document full
+# of binary32 midpoints reads in O(N log N), not O(N²).
+fn _shar_jr_num_index(doc): i64 {
+    var ix = load64(doc + 104);
+    if (ix > 0) { return ix; }
+    if (ix < 0) { return 0; }
+    store64(doc + 104, 0 - 1);
+    var s = load64(doc + 16);
+    var n = load64(doc + 24);
+    var cnt = _shar_jr_num_scan(s, n, 0);
+    if (cnt <= 0) { return 0; }
+    var blk = fl_alloc(8 + 32 * cnt);
+    if (blk == 0) { return 0; }
+    store64(blk, cnt);
+    var st[8];
+    store64(&st, 0);
+    if (_shar_jr_num_list(_shar_json_root(doc), blk + 8, &st, cnt) == 0 || load64(&st) != cnt) {
+        fl_free(blk);
+        return 0;
+    }
+    _shar_jr_num_scan(s, n, blk + 8 + 16 * cnt);
+    _shar_jr_sort_pairs(blk + 8, cnt);
+    store64(doc + 104, blk);
+    return blk;
+}
+
 # The text of the number node v of the open document doc: (pointer, length) into its rewritten text, or (0, 0) when v
-# is no number of its tree. The k-th number of the tree in pre-order (bayan keeps members and elements in document
-# order) is the k-th number token of the text; the scan skips strings with their escapes, so only a number starts
-# with `-` or a digit.
+# is no number of its tree. Through the document's number index (_shar_jr_num_index); without one, v's pre-order place
+# among the tree's numbers, then the text scanned to that token.
 fn _shar_jr_num_text(doc, v) {
     var tag = bayan_json_v_tag(v);
     if (v == 0 || (tag != JTAG_INT && tag != JTAG_FLOAT)) { return (0, 0); }
+    var s = load64(doc + 16);
+    var ix = _shar_jr_num_index(doc);
+    if (ix != 0) {
+        var cnt = load64(ix);
+        var lo = 0;
+        var hi = cnt;
+        while (lo < hi) {
+            var mid = (lo + hi) / 2;
+            var key = load64(ix + 8 + 16 * mid);
+            if (key == v) {
+                var sp = ix + 8 + 16 * cnt + 16 * load64(ix + 16 + 16 * mid);
+                return (s + load64(sp), load64(sp + 8));
+            }
+            if (key < v) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return (0, 0);
+    }
     var st[8];
     store64(&st, 0);
     if (_shar_jr_num_pos(_shar_json_root(doc), v, &st) == 0) { return (0, 0); }
     var want = load64(&st);
-    var s = load64(doc + 16);
     var n = load64(doc + 24);
     var k = 0;
     var i = 0;

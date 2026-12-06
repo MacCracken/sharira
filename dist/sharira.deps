@@ -6,8 +6,8 @@ vec
 result
 string
 str
+atomic
 io
 fmt
 bayan
 freelist
-atomic

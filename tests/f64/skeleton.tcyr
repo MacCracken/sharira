@@ -430,6 +430,51 @@ fn saturation() {
     return 0;
 }
 
+# Bone records edited in place outside BoneId's range read as validate reads them (ADR 002 row 8): a stored id
+# saturated, a negative parent None; the text writes what is read, so it reads back. A query id outside the range
+# names no bone.
+fn edited() {
+    test_group("skeleton: records edited out of range");
+    var s: Shar64Skeleton;
+    test_skeleton(&s);
+    var head: *Shar64Bone = shar64_skeleton_bone_at(&s, 2);
+    head.id = 70000;
+    assert(named(shar64_skeleton_get_bone(&s, 65535), "head") == 1, "an id of 70000 is found as 65535");
+    assert(shar64_skeleton_get_bone(&s, 70000) == 0, "and 70000 names no bone");
+    var want[24];
+    store64(&want, 65535);
+    store64(&want + 8, 1);
+    store64(&want + 16, 0);
+    assert(chain_is(&s, 65535, &want, 3) == 1, "its chain to the root");
+    var dir: Shar64Vec3;
+    assert_eq(shar64_skeleton_bone_direction(&s, 70000, &dir), 0, "no direction for 70000");
+    head.id = 2;
+    var arm: *Shar64Bone = shar64_skeleton_bone_at(&s, 3);
+    arm.parent = 0 - 2;
+    var out[64];
+    assert_eq(shar64_skeleton_roots(&s, &out, 8), 2, "a parent of -2 is None: a second root");
+    assert_eq(shar64_skeleton_children(&s, 1, &out, 8), 2, "and no longer the spine's child");
+    arm.parent = 70001;
+    var want2[16];
+    store64(&want2, 3);
+    store64(&want2 + 8, 65535);
+    assert(chain_is(&s, 3, &want2, 2) == 1, "a parent of 70001 is 65535");
+    assert_eq(validate_code(&s), SHAR_ERR_BONE_NOT_FOUND, "which no bone has, for validate too");
+    head.id = 0 - 3;
+    var sb = sbuf();
+    var n = shar64_bone_to_json(sb, head);
+    var back: Shar64Bone;
+    var nb[64];
+    var t, e = shar64_bone_from_json(&_t_buf, n, &back, &nb, 64);
+    assert(is_ok(t) == 1 && back.id == 0, "an id of -3 is written as 0, and reads back");
+    sb = sbuf();
+    n = shar64_bone_to_json(sb, arm);
+    var t2, e2 = shar64_bone_from_json(&_t_buf, n, &back, &nb, 64);
+    assert(is_ok(t2) == 1 && back.parent == 65535, "a parent of 70001 is written as 65535, and reads back");
+    shar64_skeleton_drop(&s);
+    return 0;
+}
+
 # ── text (M2a part 1b) ──
 
 var _t_hdr[24];
@@ -714,6 +759,7 @@ fn main() {
     storage();
     buffers();
     saturation();
+    edited();
     text_json();
     text_debug();
     events();

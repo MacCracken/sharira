@@ -135,7 +135,7 @@ fn shar64_skeleton_add_bone(s: *Shar64Skeleton, bone: *Shar64Bone): Result {
         var h[24];
         var b[_SHAR_EV_CAP];
         var e = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "adding bone");
-        _shar_ev_i(e, "bone_id", bone.id);
+        _shar_ev_i(e, "bone_id", _shar_bone_id_sat(bone.id));
         _shar_ev_s(e, "name", bone.name, bone.name_len);
         _shar_trace(e);
     }
@@ -206,18 +206,19 @@ fn shar64_skeleton_find_bone(s: *Shar64Skeleton, name, n): *Shar64Bone {
 }
 
 # The bone with this id, or 0: the record at index id when its id matches (every constructor's layout), else the first
-# match of a scan. Mirrors `Skeleton::get_bone`.
+# match of a scan. A stored id is read as a BoneId (saturated into 0 … 65535); an id outside that range names no bone
+# (ADR 002 row 8). Mirrors `Skeleton::get_bone`.
 #must_use
 fn shar64_skeleton_get_bone(s: *Shar64Skeleton, id): *Shar64Bone {
     var bones: *SharArray = _shar64_skeleton_bones_at(s);
     if (id >= 0 && id < bones.len) {
         var b: *Shar64Bone = _shar64_bone_at(bones.data, id);
-        if (b.id == id) { return b; }
+        if (_shar_bone_id_sat(b.id) == id) { return b; }
     }
     var i = 0;
     while (i < bones.len) {
         var c: *Shar64Bone = _shar64_bone_at(bones.data, i);
-        if (c.id == id) { return c; }
+        if (_shar_bone_id_sat(c.id) == id) { return c; }
         i = i + 1;
     }
     return 0;
@@ -258,7 +259,8 @@ fn shar64_skeleton_roots(s: *Shar64Skeleton, out, cap): i64 {
 }
 
 # The bones whose parent is parent_id, in storage order: as many pointers as fit into out's cap entries. Returns their
-# number. Mirrors `Skeleton::children`.
+# number. A stored parent is read as an Option<BoneId> (negative None, else saturated); a parent_id outside 0 … 65535
+# names no bone (ADR 002 row 8). Mirrors `Skeleton::children`.
 fn shar64_skeleton_children(s: *Shar64Skeleton, parent_id, out, cap): i64 {
     var bones: *SharArray = _shar64_skeleton_bones_at(s);
     var n = 0;
@@ -266,7 +268,7 @@ fn shar64_skeleton_children(s: *Shar64Skeleton, parent_id, out, cap): i64 {
     var i = 0;
     while (i < bones.len) {
         var b: *Shar64Bone = _shar64_bone_at(bones.data, i);
-        if (b.parent == parent_id) {
+        if (_shar_bone_parent_sat(b.parent) == parent_id) {
             if (n < cap) { store64(out + 8 * n, b); }
             n = n + 1;
         }
@@ -277,7 +279,8 @@ fn shar64_skeleton_children(s: *Shar64Skeleton, parent_id, out, cap): i64 {
 
 # The chain from bone_id to its root, both included (bone_id first, whether or not a bone has it): as many ids as fit
 # into out's cap entries. Returns the chain's length, at most bone_count + 1: a parent cycle stops the walk once the
-# chain is longer than the skeleton, with a WARN event (1.2.0's guard). Mirrors `Skeleton::chain_to_root`.
+# chain is longer than the skeleton, with a WARN event (1.2.0's guard). Each stored parent is read as an Option<BoneId>
+# (negative None, else saturated; ADR 002 row 8). Mirrors `Skeleton::chain_to_root`.
 fn shar64_skeleton_chain_to_root(s: *Shar64Skeleton, bone_id, out, cap): i64 {
     var bones: *SharArray = _shar64_skeleton_bones_at(s);
     if (cap > 0) { store64(out, bone_id); }
@@ -286,7 +289,7 @@ fn shar64_skeleton_chain_to_root(s: *Shar64Skeleton, bone_id, out, cap): i64 {
     while (1 == 1) {
         var b: *Shar64Bone = shar64_skeleton_get_bone(s, current);
         if (b == 0 || b.parent < 0) { break; }
-        var parent = b.parent;
+        var parent = _shar_bone_parent_sat(b.parent);
         if (n > bones.len) {
             if (_shar_warn_on() == 1) {
                 var h[24];
@@ -319,7 +322,7 @@ fn shar64_skeleton_bone_direction(s: *Shar64Skeleton, id, out: *Shar64Vec3): i64
     var i = 0;
     while (i < bones.len) {
         var b: *Shar64Bone = _shar64_bone_at(bones.data, i);
-        if (b.parent >= 0 && b.parent == id) {
+        if (_shar_bone_parent_sat(b.parent) == id) {
             shar64_vec3_normalize_or_zero(&n, _shar64_bone_local_position_at(b));
             shar64_vec3_add(&sum, &sum, &n);
         }
@@ -342,7 +345,8 @@ fn shar64_skeleton_bone_direction(s: *Shar64Skeleton, id, out: *Shar64Vec3): i64
 # The refusal `code` for bone b, violation k: 1 a duplicate id, 2 stored before its parent, 3 a parent no bone has,
 # 4 an invalid length, 5 an invalid mass, 6 a non-finite local transform. With DEBUG on it first writes the error's
 # Display text, 1.2.0's `format!` (`invalid skeleton: bone 1 ('spine') has invalid mass NaN`), as one event built on
-# the stack (src/logging.cyr's _shar_fail_text). Returns code.
+# the stack (src/logging.cyr's _shar_fail_text). The ids are printed as the BoneIds validate reads (saturated). Returns
+# code.
 fn _shar64_skeleton_refuse(code, k, b: *Shar64Bone): i64 {
     if (_shar_debug_on() == 0) { return code; }
     var hdr[24];
@@ -350,15 +354,15 @@ fn _shar64_skeleton_refuse(code, k, b: *Shar64Bone): i64 {
     var sb = shar_sb_on(&hdr, &buf, _SHAR_EV_CAP);
     if (k == 1) {
         _shar_sb_cstr(sb, "duplicate bone id ");
-        _shar_dbg_u64(sb, b.id);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.id));
     } elif (k == 3) {
         _shar_sb_cstr(sb, "parent ");
-        _shar_dbg_u64(sb, b.parent);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.parent));
         _shar_sb_cstr(sb, " of bone ");
-        _shar_dbg_u64(sb, b.id);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.id));
     } else {
         _shar_sb_cstr(sb, "bone ");
-        _shar_dbg_u64(sb, b.id);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.id));
     }
     _shar_sb_cstr(sb, " ('");
     _shar_text_display(sb, b.name, b.name_len);
@@ -367,7 +371,7 @@ fn _shar64_skeleton_refuse(code, k, b: *Shar64Bone): i64 {
         _shar_sb_byte(sb, 41);
     } elif (k == 2) {
         _shar_sb_cstr(sb, ") is stored before its parent ");
-        _shar_dbg_u64(sb, b.parent);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.parent));
     } elif (k == 4) {
         _shar_sb_cstr(sb, ") has invalid length ");
         var len: f64 = b.length;
@@ -395,7 +399,8 @@ fn _shar64_skeleton_nonneg(x: f64): i64 {
 # with `skeleton validated` at TRACE; or the first violation in storage order: Err(SHAR_ERR_INVALID_SKELETON), or
 # Err(SHAR_ERR_BONE_NOT_FOUND) for a parent no bone has. The set of seen ids is a bit set on the stack over the 65,536
 # BoneIds, cleared up to the largest id present (Rust sizes its `Vec<bool>` so); nothing allocates. An id or parent
-# a caller wrote outside the BoneId range is read saturated into it. Mirrors `Skeleton::validate`.
+# a caller wrote outside the BoneId range is read saturated into it, a negative parent as None, as every other reader
+# of a stored bone reads it (ADR 002 row 8). Mirrors `Skeleton::validate`.
 fn shar64_skeleton_validate(s: *Shar64Skeleton): Result {
     var bones: *SharArray = _shar64_skeleton_bones_at(s);
     var seen[8192];
@@ -427,7 +432,7 @@ fn shar64_skeleton_validate(s: *Shar64Skeleton): Result {
                 var j = 0;
                 while (j < bones.len) {
                     var other: *Shar64Bone = _shar64_bone_at(bones.data, j);
-                    if (other.id == bone.parent) {
+                    if (_shar_bone_id_sat(other.id) == pidx) {
                         return Err(_shar64_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 2, bone));
                     }
                     j = j + 1;
@@ -475,7 +480,7 @@ fn shar64_skeleton_validate(s: *Shar64Skeleton): Result {
 fn shar64_bone_to_json(sb, b: *Shar64Bone): i64 {
     var w = _shar_sb_byte(sb, 123);
     w = w + _shar_jw_key(sb, "id", 1);
-    w = w + _shar_jw_u64(sb, b.id);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(b.id));
     w = w + _shar_jw_key(sb, "name", 0);
     w = w + _shar_jw_str(sb, b.name, b.name_len);
     w = w + _shar_jw_key(sb, "parent", 0);

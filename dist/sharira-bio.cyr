@@ -11,11 +11,11 @@ include "lib/vec.cyr"
 include "lib/result.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
+include "lib/atomic.cyr"
 include "lib/io.cyr"
 include "lib/fmt.cyr"
 include "lib/bayan.cyr"
 include "lib/freelist.cyr"
-include "lib/atomic.cyr"
 
 # --- constants.cyr ---
 
@@ -6638,7 +6638,8 @@ const SHAR_LOG_OFF = 6;
 const _SHAR_EV_CAP = 2048;
 
 # 1 once sharira has installed its level (the first shar_log_init or shar_log_try_init), as Rust's global subscriber
-# is set once.
+# is set once. Claimed by atomic compare-and-swap, so of two threads installing at once exactly one succeeds, as Rust's
+# `set_global_default` does.
 var _shar_log_installed = 0;
 
 # ── SHARIRA_LOG ──
@@ -6769,8 +6770,7 @@ fn _shar_log_install(env, env_len): i64 {
 # (with one warning). Ok(the level applied: LOG_TRACE … LOG_ERROR or SHAR_LOG_OFF) the first time;
 # Err(SHAR_ERR_ALREADY_INITIALIZED), changing nothing, once sharira's level is installed. Mirrors `logging::try_init`.
 fn shar_log_try_init(): Result {
-    if (_shar_log_installed == 1) { return Err(SHAR_ERR_ALREADY_INITIALIZED); }
-    _shar_log_installed = 1;
+    if (atomic_cas(&_shar_log_installed, 0, 1) != 1) { return Err(SHAR_ERR_ALREADY_INITIALIZED); }
     var env = getenv("SHARIRA_LOG");
     var en = 0;
     if (env != 0) { en = strlen(env); }
@@ -7133,9 +7133,10 @@ fn _shar_fail_text(code, p, n): i64 {
 #    - a unit variant: `"Name"` or `{"Name":null}`; a newtype variant: `{"Name":value}`.
 # A codec reads every field before it judges any value: serde reports a malformed field before a constructor sees it.
 #
-# Where bayan refuses what serde_json reads, the document is refused: a repeated key or a lone surrogate escape in an
-# unread member, nesting past 128 levels in one. Each is a filed bayan issue (port-parity.md §11); none appears in a
-# document serde_json writes.
+# Where bayan refuses what serde_json reads, the document is refused: a key repeated in any object (an unknown member's
+# too, which serde's derive skips, so `{"damping":0,"x":1,"x":2}` refuses where serde_json reads it), a lone surrogate
+# escape in an unread member, nesting past 128 levels in one. Each is a filed bayan issue (port-parity.md §11); none
+# appears in a document serde_json writes.
 #
 # UPSTREAM(L13): bayan:docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md
 #   (with -0, raw control bytes and numbers past binary64: bayan's 2026-11-11 and 2026-11-12 issues) the pre-pass goes
@@ -7605,8 +7606,9 @@ const _SHAR_JSON_INLINE = 4096;
 
 # A document's state, in the caller's storage (`var doc[_SHAR_JSON_DOC]`): the root node (+0), the freelist arena block
 # or 0 (+8), the rewritten text's block (+16) and length (+24), the arena's Allocator (+32, 40 bytes), its bump state
-# (+72, 32 bytes: next, end, base, refusals), then the inline arena (+104).
-const _SHAR_JSON_DOC = 4200;
+# (+72, 32 bytes: next, end, base, refusals), the number index's block (+104: 0 until the f32 reader first needs a
+# number's text, -1 when it could not be had; _shar_jr_num_index), then the inline arena (+112).
+const _SHAR_JSON_DOC = 4208;
 
 # A freelist arena starts at this many bytes per byte of rewritten text, plus _SHAR_JSON_ARENA_PAD, and doubles up to
 # _SHAR_JSON_ARENA_LIMIT per byte (plus 64 KiB): a tree is at most 88 times its text (pramana measured: an empty
@@ -7687,6 +7689,8 @@ fn _shar_json_parse_in(doc, buf, cap): i64 {
 fn _shar_json_close(doc): i64 {
     if (load64(doc + 8) != 0) { fl_free(load64(doc + 8)); }
     if (load64(doc + 16) != 0) { fl_free(load64(doc + 16)); }
+    if (load64(doc + 104) > 0) { fl_free(load64(doc + 104)); }
+    store64(doc + 104, 0);
     store64(doc, 0);
     store64(doc + 8, 0);
     store64(doc + 16, 0);
@@ -7703,6 +7707,7 @@ fn _shar_json_open(doc, text, n): i64 {
     store64(doc + 8, 0);
     store64(doc + 16, 0);
     store64(doc + 24, 0);
+    store64(doc + 104, 0);
     if (n < 0 || (text == 0 && n > 0)) { return SHAR_ERR_DESERIALIZE; }
     # UPSTREAM(L16) stand-in: vec_push_a aborts the process when a vec of capacity c would double past VEC_CAP_MAX,
     # and an array holds at most (n + 1) / 2 elements. A vec starts at 16 and doubles, so it can hold the largest
@@ -7717,7 +7722,7 @@ fn _shar_json_open(doc, text, n): i64 {
     var m = _shar_json_lift(text, n, lb, lcap);
     if (m < 0) { return SHAR_ERR_DESERIALIZE; }
     store64(doc + 24, m);
-    var r = _shar_json_parse_in(doc, doc + 104, _SHAR_JSON_DOC - 104);
+    var r = _shar_json_parse_in(doc, doc + 112, _SHAR_JSON_DOC - 112);
     if (r == 1) { return SHAR_ERR_NONE; }
     if (r == 0) { return SHAR_ERR_DESERIALIZE; }
     var cap = _SHAR_JSON_ARENA_FACTOR * m + _SHAR_JSON_ARENA_PAD;
@@ -8164,18 +8169,176 @@ fn _shar_jr_num_byte(b): i64 {
     return 0;
 }
 
+# The number tokens of the rewritten text s[0, n), in text order: their (start, length) pairs into the words at out,
+# unless out is 0. Returns how many there are. The scan skips strings with their escapes, so only a number starts with
+# `-` or a digit; the k-th token is the k-th number of the tree in pre-order (bayan keeps members and elements in
+# document order).
+fn _shar_jr_num_scan(s, n, out): i64 {
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(s + i);
+        if (c == 34) {
+            i = i + 1;
+            var open = 1;
+            while (i < n && open == 1) {
+                var d = load8(s + i);
+                if (d == 92) {
+                    i = i + 2;
+                } else {
+                    if (d == 34) { open = 0; }
+                    i = i + 1;
+                }
+            }
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var start = i;
+            i = i + 1;
+            while (i < n && _shar_jr_num_byte(load8(s + i)) == 1) { i = i + 1; }
+            if (out != 0) {
+                store64(out + 16 * k, start);
+                store64(out + 16 * k + 8, i - start);
+            }
+            k = k + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return k;
+}
+
+# Lists the number nodes of the tree v in pre-order as (node, ordinal) pairs at out, the next ordinal in *st: 1, or 0
+# once there are more than cap. Recursion is bounded by bayan's nesting cap (128).
+fn _shar_jr_num_list(v, out, st, cap): i64 {
+    var tag = bayan_json_v_tag(v);
+    if (tag == JTAG_INT || tag == JTAG_FLOAT) {
+        var k = load64(st);
+        if (k >= cap) { return 0; }
+        store64(out + 16 * k, v);
+        store64(out + 16 * k + 8, k);
+        store64(st, k + 1);
+        return 1;
+    }
+    if (tag == JTAG_ARR) {
+        var na = bayan_json_v_arr_len(v);
+        var i = 0;
+        while (i < na) {
+            if (_shar_jr_num_list(bayan_json_v_arr_get(v, i), out, st, cap) == 0) { return 0; }
+            i = i + 1;
+        }
+    }
+    if (tag == JTAG_OBJ) {
+        var no = bayan_json_v_obj_len(v);
+        var j = 0;
+        while (j < no) {
+            if (_shar_jr_num_list(bayan_json_v_obj_val(v, j), out, st, cap) == 0) { return 0; }
+            j = j + 1;
+        }
+    }
+    return 1;
+}
+
+# Swaps the two-word records i and j of the array at a.
+fn _shar_jr_pair_swap(a, i, j) {
+    var k = load64(a + 16 * i);
+    var w = load64(a + 16 * i + 8);
+    store64(a + 16 * i, load64(a + 16 * j));
+    store64(a + 16 * i + 8, load64(a + 16 * j + 8));
+    store64(a + 16 * j, k);
+    store64(a + 16 * j + 8, w);
+    return 0;
+}
+
+# Sifts record i down the max-heap of the first n two-word records at a, keyed by their first word.
+fn _shar_jr_sift(a, i, n) {
+    var r = i;
+    while (1 == 1) {
+        var c = 2 * r + 1;
+        if (c >= n) { return 0; }
+        if (c + 1 < n && load64(a + 16 * (c + 1)) > load64(a + 16 * c)) { c = c + 1; }
+        if (load64(a + 16 * r) >= load64(a + 16 * c)) { return 0; }
+        _shar_jr_pair_swap(a, r, c);
+        r = c;
+    }
+    return 0;
+}
+
+# Sorts the n two-word records at a by their first word, ascending, in place: a heapsort, O(n log n), allocating
+# nothing.
+fn _shar_jr_sort_pairs(a, n) {
+    var i = n / 2 - 1;
+    while (i >= 0) {
+        _shar_jr_sift(a, i, n);
+        i = i - 1;
+    }
+    var e = n - 1;
+    while (e > 0) {
+        _shar_jr_pair_swap(a, 0, e);
+        _shar_jr_sift(a, 0, e);
+        e = e - 1;
+    }
+    return 0;
+}
+
+# The open document's number index, built on its first use: its block, or 0 when it can't be had (the caller then
+# finds the text as before, slowly but rightly). The block holds the count N (+0); N (node, ordinal) pairs sorted by
+# node (+8); then the N number tokens' (start, length) spans in text order (+8 + 16N). Built once per document in
+# O(N log N) time and freed by _shar_json_close, it makes finding a number's text a binary search, so a document full
+# of binary32 midpoints reads in O(N log N), not O(N²).
+fn _shar_jr_num_index(doc): i64 {
+    var ix = load64(doc + 104);
+    if (ix > 0) { return ix; }
+    if (ix < 0) { return 0; }
+    store64(doc + 104, 0 - 1);
+    var s = load64(doc + 16);
+    var n = load64(doc + 24);
+    var cnt = _shar_jr_num_scan(s, n, 0);
+    if (cnt <= 0) { return 0; }
+    var blk = fl_alloc(8 + 32 * cnt);
+    if (blk == 0) { return 0; }
+    store64(blk, cnt);
+    var st[8];
+    store64(&st, 0);
+    if (_shar_jr_num_list(_shar_json_root(doc), blk + 8, &st, cnt) == 0 || load64(&st) != cnt) {
+        fl_free(blk);
+        return 0;
+    }
+    _shar_jr_num_scan(s, n, blk + 8 + 16 * cnt);
+    _shar_jr_sort_pairs(blk + 8, cnt);
+    store64(doc + 104, blk);
+    return blk;
+}
+
 # The text of the number node v of the open document doc: (pointer, length) into its rewritten text, or (0, 0) when v
-# is no number of its tree. The k-th number of the tree in pre-order (bayan keeps members and elements in document
-# order) is the k-th number token of the text; the scan skips strings with their escapes, so only a number starts
-# with `-` or a digit.
+# is no number of its tree. Through the document's number index (_shar_jr_num_index); without one, v's pre-order place
+# among the tree's numbers, then the text scanned to that token.
 fn _shar_jr_num_text(doc, v) {
     var tag = bayan_json_v_tag(v);
     if (v == 0 || (tag != JTAG_INT && tag != JTAG_FLOAT)) { return (0, 0); }
+    var s = load64(doc + 16);
+    var ix = _shar_jr_num_index(doc);
+    if (ix != 0) {
+        var cnt = load64(ix);
+        var lo = 0;
+        var hi = cnt;
+        while (lo < hi) {
+            var mid = (lo + hi) / 2;
+            var key = load64(ix + 8 + 16 * mid);
+            if (key == v) {
+                var sp = ix + 8 + 16 * cnt + 16 * load64(ix + 16 + 16 * mid);
+                return (s + load64(sp), load64(sp + 8));
+            }
+            if (key < v) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return (0, 0);
+    }
     var st[8];
     store64(&st, 0);
     if (_shar_jr_num_pos(_shar_json_root(doc), v, &st) == 0) { return (0, 0); }
     var want = load64(&st);
-    var s = load64(doc + 16);
     var n = load64(doc + 24);
     var k = 0;
     var i = 0;
@@ -10423,10 +10586,11 @@ fn _shar_bone_parent_sat(x): i64 {
 var _SHAR_BONE_FIELDS = "id\0name\0parent\0length\0mass\0local_position\0local_rotation\0";
 var _SHAR_SKELETON_FIELDS = "name\0bones\0";
 
-# Appends the BoneId as serde_json writes a newtype struct: its u16, a bare number (`3`). Returns its length. Rust:
+# Appends the BoneId as serde_json writes a newtype struct: its u16, a bare number (`3`); an id outside 0 … 65535 is
+# written saturated (ADR 002 row 8), so the text always reads back. Returns its length. Rust:
 # `serde_json::to_string(&BoneId(3))`.
 fn shar_bone_id_to_json(sb, id): i64 {
-    return _shar_jw_u64(sb, id);
+    return _shar_jw_u64(sb, _shar_bone_id_sat(id));
 }
 
 # Reads a BoneId document, the n bytes at text: a JSON integer from 0 to 65535 (serde_json reads a newtype struct as
@@ -10444,21 +10608,22 @@ fn shar_bone_id_from_json(text, n): Result {
     return Ok(load64(&id));
 }
 
-# Appends the derived Debug of a BoneId at depth: `BoneId(3)`; alternate, the number on its own line. Returns its
-# length. Rust: `format!("{:?}", BoneId(3))`.
+# Appends the derived Debug of a BoneId at depth: `BoneId(3)`; alternate, the number on its own line; an id outside
+# 0 … 65535 saturated. Returns its length. Rust: `format!("{:?}", BoneId(3))`.
 fn shar_bone_id_debug(sb, id, alt, depth): i64 {
     var w = _shar_dbg_text(sb, "BoneId");
     w = w + _shar_dbg_tfield(sb, alt, depth, 1);
-    w = w + _shar_dbg_u64(sb, id);
+    w = w + _shar_dbg_u64(sb, _shar_bone_id_sat(id));
     w = w + _shar_dbg_next(sb, alt);
     return w + _shar_dbg_tuple_end(sb, alt, depth, 1);
 }
 
-# Appends an `Option<BoneId>` as serde_json writes it: `null` for SHAR_BONE_NONE (any negative value), else the id.
+# Appends an `Option<BoneId>` as serde_json writes it: `null` for SHAR_BONE_NONE (any negative value), else the id
+# (saturated).
 # Returns its length.
 fn _shar_jw_bone_parent(sb, parent): i64 {
     if (parent < 0) { return _shar_sb_fit(sb, "null", 4); }
-    return _shar_jw_u64(sb, parent);
+    return _shar_jw_u64(sb, _shar_bone_id_sat(parent));
 }
 
 # Appends an `Option<BoneId>`'s Debug at depth: `None`, or `Some(BoneId(1))`. Returns its length.
@@ -10608,7 +10773,7 @@ fn shar_skeleton_add_bone(s: *SharSkeleton, bone: *SharBone): Result {
         var h[24];
         var b[_SHAR_EV_CAP];
         var e = _shar_ev(&h, &b, _SHAR_EV_CAP, "sharira::skeleton", "adding bone");
-        _shar_ev_i(e, "bone_id", bone.id);
+        _shar_ev_i(e, "bone_id", _shar_bone_id_sat(bone.id));
         _shar_ev_s(e, "name", bone.name, bone.name_len);
         _shar_trace(e);
     }
@@ -10679,18 +10844,19 @@ fn shar_skeleton_find_bone(s: *SharSkeleton, name, n): *SharBone {
 }
 
 # The bone with this id, or 0: the record at index id when its id matches (every constructor's layout), else the first
-# match of a scan. Mirrors `Skeleton::get_bone`.
+# match of a scan. A stored id is read as a BoneId (saturated into 0 … 65535); an id outside that range names no bone
+# (ADR 002 row 8). Mirrors `Skeleton::get_bone`.
 #must_use
 fn shar_skeleton_get_bone(s: *SharSkeleton, id): *SharBone {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
     if (id >= 0 && id < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, id);
-        if (b.id == id) { return b; }
+        if (_shar_bone_id_sat(b.id) == id) { return b; }
     }
     var i = 0;
     while (i < bones.len) {
         var c: *SharBone = _shar_bone_at(bones.data, i);
-        if (c.id == id) { return c; }
+        if (_shar_bone_id_sat(c.id) == id) { return c; }
         i = i + 1;
     }
     return 0;
@@ -10731,7 +10897,8 @@ fn shar_skeleton_roots(s: *SharSkeleton, out, cap): i64 {
 }
 
 # The bones whose parent is parent_id, in storage order: as many pointers as fit into out's cap entries. Returns their
-# number. Mirrors `Skeleton::children`.
+# number. A stored parent is read as an Option<BoneId> (negative None, else saturated); a parent_id outside 0 … 65535
+# names no bone (ADR 002 row 8). Mirrors `Skeleton::children`.
 fn shar_skeleton_children(s: *SharSkeleton, parent_id, out, cap): i64 {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
     var n = 0;
@@ -10739,7 +10906,7 @@ fn shar_skeleton_children(s: *SharSkeleton, parent_id, out, cap): i64 {
     var i = 0;
     while (i < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        if (b.parent == parent_id) {
+        if (_shar_bone_parent_sat(b.parent) == parent_id) {
             if (n < cap) { store64(out + 8 * n, b); }
             n = n + 1;
         }
@@ -10750,7 +10917,8 @@ fn shar_skeleton_children(s: *SharSkeleton, parent_id, out, cap): i64 {
 
 # The chain from bone_id to its root, both included (bone_id first, whether or not a bone has it): as many ids as fit
 # into out's cap entries. Returns the chain's length, at most bone_count + 1: a parent cycle stops the walk once the
-# chain is longer than the skeleton, with a WARN event (1.2.0's guard). Mirrors `Skeleton::chain_to_root`.
+# chain is longer than the skeleton, with a WARN event (1.2.0's guard). Each stored parent is read as an Option<BoneId>
+# (negative None, else saturated; ADR 002 row 8). Mirrors `Skeleton::chain_to_root`.
 fn shar_skeleton_chain_to_root(s: *SharSkeleton, bone_id, out, cap): i64 {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
     if (cap > 0) { store64(out, bone_id); }
@@ -10759,7 +10927,7 @@ fn shar_skeleton_chain_to_root(s: *SharSkeleton, bone_id, out, cap): i64 {
     while (1 == 1) {
         var b: *SharBone = shar_skeleton_get_bone(s, current);
         if (b == 0 || b.parent < 0) { break; }
-        var parent = b.parent;
+        var parent = _shar_bone_parent_sat(b.parent);
         if (n > bones.len) {
             if (_shar_warn_on() == 1) {
                 var h[24];
@@ -10792,7 +10960,7 @@ fn shar_skeleton_bone_direction(s: *SharSkeleton, id, out: *SharVec3): i64 {
     var i = 0;
     while (i < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        if (b.parent >= 0 && b.parent == id) {
+        if (_shar_bone_parent_sat(b.parent) == id) {
             shar_vec3_normalize_or_zero(&n, _shar_bone_local_position_at(b));
             shar_vec3_add(&sum, &sum, &n);
         }
@@ -10815,7 +10983,8 @@ fn shar_skeleton_bone_direction(s: *SharSkeleton, id, out: *SharVec3): i64 {
 # The refusal `code` for bone b, violation k: 1 a duplicate id, 2 stored before its parent, 3 a parent no bone has,
 # 4 an invalid length, 5 an invalid mass, 6 a non-finite local transform. With DEBUG on it first writes the error's
 # Display text, 1.2.0's `format!` (`invalid skeleton: bone 1 ('spine') has invalid mass NaN`), as one event built on
-# the stack (src/logging.cyr's _shar_fail_text). Returns code.
+# the stack (src/logging.cyr's _shar_fail_text). The ids are printed as the BoneIds validate reads (saturated). Returns
+# code.
 fn _shar_skeleton_refuse(code, k, b: *SharBone): i64 {
     if (_shar_debug_on() == 0) { return code; }
     var hdr[24];
@@ -10823,15 +10992,15 @@ fn _shar_skeleton_refuse(code, k, b: *SharBone): i64 {
     var sb = shar_sb_on(&hdr, &buf, _SHAR_EV_CAP);
     if (k == 1) {
         _shar_sb_cstr(sb, "duplicate bone id ");
-        _shar_dbg_u64(sb, b.id);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.id));
     } elif (k == 3) {
         _shar_sb_cstr(sb, "parent ");
-        _shar_dbg_u64(sb, b.parent);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.parent));
         _shar_sb_cstr(sb, " of bone ");
-        _shar_dbg_u64(sb, b.id);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.id));
     } else {
         _shar_sb_cstr(sb, "bone ");
-        _shar_dbg_u64(sb, b.id);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.id));
     }
     _shar_sb_cstr(sb, " ('");
     _shar_text_display(sb, b.name, b.name_len);
@@ -10840,7 +11009,7 @@ fn _shar_skeleton_refuse(code, k, b: *SharBone): i64 {
         _shar_sb_byte(sb, 41);
     } elif (k == 2) {
         _shar_sb_cstr(sb, ") is stored before its parent ");
-        _shar_dbg_u64(sb, b.parent);
+        _shar_dbg_u64(sb, _shar_bone_id_sat(b.parent));
     } elif (k == 4) {
         _shar_sb_cstr(sb, ") has invalid length ");
         var len: f32 = b.length;
@@ -10868,7 +11037,8 @@ fn _shar_skeleton_nonneg(x: f32): i64 {
 # with `skeleton validated` at TRACE; or the first violation in storage order: Err(SHAR_ERR_INVALID_SKELETON), or
 # Err(SHAR_ERR_BONE_NOT_FOUND) for a parent no bone has. The set of seen ids is a bit set on the stack over the 65,536
 # BoneIds, cleared up to the largest id present (Rust sizes its `Vec<bool>` so); nothing allocates. An id or parent
-# a caller wrote outside the BoneId range is read saturated into it. Mirrors `Skeleton::validate`.
+# a caller wrote outside the BoneId range is read saturated into it, a negative parent as None, as every other reader
+# of a stored bone reads it (ADR 002 row 8). Mirrors `Skeleton::validate`.
 fn shar_skeleton_validate(s: *SharSkeleton): Result {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
     var seen[8192];
@@ -10900,7 +11070,7 @@ fn shar_skeleton_validate(s: *SharSkeleton): Result {
                 var j = 0;
                 while (j < bones.len) {
                     var other: *SharBone = _shar_bone_at(bones.data, j);
-                    if (other.id == bone.parent) {
+                    if (_shar_bone_id_sat(other.id) == pidx) {
                         return Err(_shar_skeleton_refuse(SHAR_ERR_INVALID_SKELETON, 2, bone));
                     }
                     j = j + 1;
@@ -10948,7 +11118,7 @@ fn shar_skeleton_validate(s: *SharSkeleton): Result {
 fn shar_bone_to_json(sb, b: *SharBone): i64 {
     var w = _shar_sb_byte(sb, 123);
     w = w + _shar_jw_key(sb, "id", 1);
-    w = w + _shar_jw_u64(sb, b.id);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(b.id));
     w = w + _shar_jw_key(sb, "name", 0);
     w = w + _shar_jw_str(sb, b.name, b.name_len);
     w = w + _shar_jw_key(sb, "parent", 0);
@@ -11636,9 +11806,9 @@ fn shar_joint_to_json(sb, j: *SharJoint): i64 {
     w = w + _shar_jw_key(sb, "joint_type", 0);
     w = w + shar_joint_type_to_json(sb, j.joint_type);
     w = w + _shar_jw_key(sb, "parent_bone", 0);
-    w = w + _shar_jw_u64(sb, j.parent_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(j.parent_bone));
     w = w + _shar_jw_key(sb, "child_bone", 0);
-    w = w + _shar_jw_u64(sb, j.child_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(j.child_bone));
     w = w + _shar_jw_key(sb, "limits", 0);
     w = w + shar_joint_limits_to_json(sb, _shar_joint_limits_at(j));
     w = w + _shar_jw_key(sb, "stiffness", 0);
@@ -11871,14 +12041,16 @@ fn _shar_pose_get(out: *SharQuat, p: *SharPose, i) {
     return 0;
 }
 
-# out = bone_id's rotation, or the identity when it is unset (the rest pose) or past the pose's slots. Mirrors
-# `Pose::get_joint`.
+# out = bone_id's rotation, or the identity when it is unset (the rest pose) or past the pose's slots. An id outside
+# 0 … 65535 names no slot, so it reads the identity; shar_pose_set_joint, a write, saturates such an id instead
+# (ADR 002 row 8). Mirrors `Pose::get_joint`.
 fn shar_pose_get_joint(out: *SharQuat, p: *SharPose, bone_id) {
     _shar_pose_get(out, p, bone_id);
     return 0;
 }
 
-# Sets bone_id's slot back to None (the rest pose); an id past the slots changes nothing. Mirrors `Pose::clear_joint`.
+# Sets bone_id's slot back to None (the rest pose); an id past the slots, or outside 0 … 65535, changes nothing
+# (ADR 002 row 8). Mirrors `Pose::clear_joint`.
 fn shar_pose_clear_joint(p: *SharPose, bone_id) {
     var slots: *SharArray = _shar_pose_slots_at(p);
     if (bone_id < 0 || bone_id >= slots.len) { return 0; }
@@ -13047,14 +13219,16 @@ fn shar_apply_morphology(out: *SharSkeleton, s: *SharSkeleton, m: *SharMorpholog
     var i = 0;
     while (i < n) {
         var b: *SharBone = shar_skeleton_bone_at(s, i);
-        var ls: f32 = _shar_morphology_bone_length_scale(m, b.id);
-        var ms: f32 = _shar_morphology_bone_mass_scale(m, b.id);
+        var bid = _shar_bone_id_sat(b.id);
+        var ls: f32 = _shar_morphology_bone_length_scale(m, bid);
+        var ms: f32 = _shar_morphology_bone_mass_scale(m, bid);
         var len: f32 = b.length;
         var mass: f32 = b.mass;
         var len2: f32 = len * ls;
         var mass2: f32 = mass * ms;
         var ps: f32 = f32_from(1.0);
-        if (b.parent != SHAR_BONE_NONE) { ps = _shar_morphology_bone_length_scale(m, b.parent); }
+        var bp = _shar_bone_parent_sat(b.parent);
+        if (bp != SHAR_BONE_NONE) { ps = _shar_morphology_bone_length_scale(m, bp); }
         var bone: SharBone;
         shar_bone_new(&bone, b.id, b.name, b.name_len, len2, mass2, b.parent);
         shar_vec3_scale(_shar_bone_local_position_at(&bone), _shar_bone_local_position_at(b), ps);
@@ -13416,18 +13590,27 @@ fn shar_world_transforms_is_empty(wt: *SharWorldTransforms): i64 {
 # Computes the world transforms of skeleton s in pose p, placed at root_position with root_rotation, into wt (set up
 # by shar_world_transforms_init; whatever it held is replaced): each bone's world matrix is its parent's, or the root
 # matrix for a root or a parent stored after it, times its local matrix from `local_rotation * pose rotation` and
-# `local_position`. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must grow and can't, wt then unchanged. Allocates only
-# to grow. Mirrors `forward_kinematics` (which returns a new WorldTransforms).
+# `local_position`. A bone's stored id and parent are read as BoneIds: an id saturated into 0 … 65535, a negative
+# parent None (ADR 002 row 8), as shar_skeleton_validate reads them, so a record edited in place to any value is safe.
+# The root inputs are read before wt changes, so they may lie in wt. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must
+# grow and can't, wt then unchanged. Allocates only to grow. Mirrors `forward_kinematics` (which returns a new
+# WorldTransforms).
 fn shar_forward_kinematics(wt: *SharWorldTransforms, s: *SharSkeleton, p: *SharPose, root_position: *SharVec3,
   root_rotation: *SharQuat): Result {
     var bones: *SharArray = _shar_skeleton_bones_at(s);
     var n = bones.len;
-    # The index ends as long as the bone count, or the largest id + 1 when that is more.
+    # The root is read first: root_position or root_rotation may lie in wt, which the growth below can move.
+    var root: SharMat4;
+    shar_mat4_from_rotation_translation(&root, root_rotation, root_position);
+    # The index ends as long as the bone count, or the largest id + 1 when that is more. A stored id or parent is read
+    # as a BoneId (saturated; a negative parent is None, ADR 002 row 8), so the index never passes 65536 slots.
     var ilen = n;
     var i = 0;
     while (i < n) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        if (b.id + 1 > ilen) { ilen = b.id + 1; }
+        var bid = b.id;
+        if (bid > SHAR_BONE_ID_MAX) { bid = SHAR_BONE_ID_MAX; }
+        if (bid + 1 > ilen) { ilen = bid + 1; }
         i = i + 1;
     }
     var mats: *SharArray = _shar_world_transforms_matrices_at(wt);
@@ -13435,8 +13618,6 @@ fn shar_forward_kinematics(wt: *SharWorldTransforms, s: *SharSkeleton, p: *SharP
     if (_shar_arr_reserve(mats, n) != SHAR_ERR_NONE || _shar_arr_reserve(idx, ilen) != SHAR_ERR_NONE) {
         return Err(SHAR_ERR_OUT_OF_MEMORY);
     }
-    var root: SharMat4;
-    shar_mat4_from_rotation_translation(&root, root_rotation, root_position);
     # A fresh index: bones.len() slots of NO_SLOT, grown as an id passes its end.
     var cur = n;
     i = 0;
@@ -13451,15 +13632,19 @@ fn shar_forward_kinematics(wt: *SharWorldTransforms, s: *SharSkeleton, p: *SharP
     while (i < n) {
         var bone: *SharBone = _shar_bone_at(bones.data, i);
         var parent: *SharMat4 = &root;
+        # The saturations written out (no call: this loop is FK's hot path).
         var pid = bone.parent;
-        if (pid != SHAR_BONE_NONE && pid < cur) {
+        if (pid > SHAR_BONE_ID_MAX) { pid = SHAR_BONE_ID_MAX; }
+        if (pid >= 0 && pid < cur) {
             var pk = load64(idx.data + 8 * pid);
             if (pk != SHAR_KINEMATICS_NO_SLOT) { parent = _shar_mat4_at(mats.data, pk); }
         }
-        shar_pose_get_joint(&pr, p, bone.id);
+        var slot = bone.id;
+        if (slot < 0) { slot = 0; }
+        if (slot > SHAR_BONE_ID_MAX) { slot = SHAR_BONE_ID_MAX; }
+        shar_pose_get_joint(&pr, p, slot);
         shar_quat_mul(&comb, _shar_bone_local_rotation_at(bone), &pr);
         shar_mat4_from_rotation_translation(&local, &comb, _shar_bone_local_position_at(bone));
-        var slot = bone.id;
         while (cur <= slot) {
             store64(idx.data + 8 * cur, SHAR_KINEMATICS_NO_SLOT);
             cur = cur + 1;
@@ -13494,7 +13679,7 @@ fn shar_world_center_of_mass(out: *SharVec3, s: *SharSkeleton, wt: *SharWorldTra
             # `m.col(3).truncate()`: the w axis's xyz, read in place.
             shar_vec4_truncate(&pos, _shar_mat4_w_axis_at(_shar_mat4_at(mats.data, i)));
         } else {
-            have = shar_world_transforms_position(&pos, wt, b.id);
+            have = shar_world_transforms_position(&pos, wt, _shar_bone_id_sat(b.id));
         }
         if (have == 1) {
             var mass: f32 = b.mass;
@@ -14011,9 +14196,9 @@ fn shar_muscle_to_json(sb, m: *SharMuscle): i64 {
     w = w + _shar_jw_key(sb, "group", 0);
     w = w + shar_muscle_group_to_json(sb, m.group);
     w = w + _shar_jw_key(sb, "origin_bone", 0);
-    w = w + _shar_jw_u64(sb, m.origin_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(m.origin_bone));
     w = w + _shar_jw_key(sb, "insertion_bone", 0);
-    w = w + _shar_jw_u64(sb, m.insertion_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(m.insertion_bone));
     w = w + _shar_muscle_jw(sb, "max_force_n", m.max_force_n);
     w = w + _shar_muscle_jw(sb, "rest_length", m.rest_length);
     w = w + _shar_muscle_jw(sb, "activation", m.activation);
@@ -14599,8 +14784,13 @@ fn shar_body_clone(out: *SharBody, b: *SharBody): Result {
 # ── the pose, the joints and the muscles ──
 
 # Sets the body's pose, moving it in (the body's old pose is freed and the caller's record is left an empty pose), and
-# invalidates the cached values. Mirrors `Body::set_pose`.
+# invalidates the cached values. Given the body's own pose (shar_body_pose's pointer), it keeps that pose and only
+# invalidates, as Rust's `b.set_pose(mem::take(&mut b.pose))` does. Mirrors `Body::set_pose`.
 fn shar_body_set_pose(b: *SharBody, p: *SharPose) {
+    if (p == _shar_body_pose_at(b)) {
+        _shar_body_invalidate(b);
+        return 0;
+    }
     shar_pose_drop(_shar_body_pose_at(b));
     memcpy(_shar_body_pose_at(b), p, sizeof(SharPose));
     _shar_arr_init(_shar_pose_slots_at(p), sizeof(SharPoseSlot));
@@ -14749,7 +14939,7 @@ fn shar_body_constrain_pose(b: *SharBody): Result {
     var i = 0;
     while (i < joints.len) {
         var j: *SharJoint = _shar_joint_at(joints.data, i);
-        var child = j.child_bone;
+        var child = _shar_bone_id_sat(j.child_bone);
         shar_pose_get_joint(&cur, p, child);
         var v: f32 = shar_joint_violation(j, &cur);
         if (v > eps) {
@@ -14779,7 +14969,7 @@ fn shar_body_total_violation(b: *SharBody): i64 {  # f32
     var i = 0;
     while (i < joints.len) {
         var j: *SharJoint = _shar_joint_at(joints.data, i);
-        shar_pose_get_joint(&cur, p, j.child_bone);
+        shar_pose_get_joint(&cur, p, _shar_bone_id_sat(j.child_bone));
         var v: f32 = shar_joint_violation(j, &cur);
         sum = sum + v;
         i = i + 1;
@@ -14970,8 +15160,9 @@ fn _shar_ik_reverse_words(p, n) {
 }
 
 # Builds into out the chain from root down to effector (each saturated into 0 … 65535), walking the skeleton from the
-# effector up through its parents: one free ball joint per bone (named for it, its parent the bone's parent, or the bone
-# itself for a root; stiffness and damping 0). Ok(1); Ok(0), out untouched, when root is not an ancestor of the
+# effector up through its parents (each stored parent read as an Option<BoneId>: negative None, else saturated): one
+# free ball joint per bone (named for it, its parent the bone's parent, or the bone itself for a root; stiffness and
+# damping 0). Ok(1); Ok(0), out untouched, when root is not an ancestor of the
 # effector (or itself), a bone is missing, or the walk visits more bones than the skeleton has (a parent cycle);
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors `IKChain::from_skeleton` (which returns an Option).
 fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effector): Result {
@@ -14987,8 +15178,9 @@ fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effect
         if (ids.len >= count) { break; }
         var b: *SharBone = shar_skeleton_get_bone(s, cur);
         if (b == 0) { break; }
+        var bp = _shar_bone_parent_sat(b.parent);
         var parent = cur;
-        if (b.parent != SHAR_BONE_NONE) { parent = b.parent; }
+        if (bp != SHAR_BONE_NONE) { parent = bp; }
         var j: SharJoint;
         j.name = b.name;
         j.name_len = b.name_len;
@@ -15004,8 +15196,8 @@ fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effect
         if (cur == r) {
             found = 1;
         } else {
-            if (b.parent == SHAR_BONE_NONE) { break; }
-            cur = b.parent;
+            if (bp == SHAR_BONE_NONE) { break; }
+            cur = bp;
         }
     }
     if (e != SHAR_ERR_NONE) {
@@ -15197,7 +15389,7 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
         var pc = load64(ids.data + 8 * k);
         var child: *SharBone = shar_skeleton_get_bone(s, pc);
         if (child == 0) { return 0; }
-        if (child.parent != pp) {
+        if (_shar_bone_parent_sat(child.parent) != pp) {
             if (_shar_trace_on() == 1) {
                 var h[24];
                 var buf[_SHAR_EV_CAP];
@@ -15221,9 +15413,10 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
     memcpy(&prot, root_rotation, sizeof(SharQuat));
     memcpy(&ppos, root_position, sizeof(SharVec3));
     var t: SharVec3;
-    if (first.parent != SHAR_BONE_NONE) {
+    var fp = _shar_bone_parent_sat(first.parent);
+    if (fp != SHAR_BONE_NONE) {
         var anc = p + segbytes;
-        var m = shar_skeleton_chain_to_root(s, first.parent, anc, count + 2);
+        var m = shar_skeleton_chain_to_root(s, fp, anc, count + 2);
         var j = m - 1;
         while (j >= 0) {
             var a: *SharBone = shar_skeleton_get_bone(s, load64(anc + 8 * j));
@@ -15250,7 +15443,7 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
             var next: *SharBone = shar_skeleton_get_bone(s, load64(ids.data + 8 * (i + 1)));
             memcpy(&seg, _shar_bone_local_position_at(next), sizeof(SharVec3));
         } else {
-            if (shar_skeleton_bone_direction(s, bone.id, &dir) == 0) {
+            if (shar_skeleton_bone_direction(s, _shar_bone_id_sat(bone.id), &dir) == 0) {
                 _shar_scratch_give(p, slot);
                 return 0;
             }
@@ -15260,7 +15453,7 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
         var rec: *SharIKSegment = _shar_ik_segment_at(p, i);
         var len: f32 = shar_vec3_length(&seg);
         if (shar_vec3_try_normalize(_shar_ik_segment_axis_at(rec), &seg) == 0) {
-            if (shar_skeleton_bone_direction(s, bone.id, _shar_ik_segment_axis_at(rec)) == 0) {
+            if (shar_skeleton_bone_direction(s, _shar_bone_id_sat(bone.id), _shar_ik_segment_axis_at(rec)) == 0) {
                 _shar_scratch_give(p, slot);
                 return 0;
             }
@@ -15475,9 +15668,10 @@ fn shar_solve_two_bone(out: *SharPose, c: *SharIKChain, target: *SharIKTarget, s
 # Reaching Inverse Kinematics), into out (a pose set up by shar_pose_rest, reused, as the two-bone solver's). From the
 # rest positions, each round moves the end to the goal and pulls each joint toward the one after it (the forward pass),
 # then puts the root back and pushes each joint out from the one before it (the backward pass), until the end is within
-# tolerance of the goal (a TRACE event) or max_iterations (read as a u32) rounds have run; the positions then become
-# rotations, each clamped by its joint. A finite target orientation (normalized) fixes the effector bone's world
-# rotation: the bones above it place its origin so that its tip lands on the target. The target's pole is not used.
+# tolerance of the goal (a TRACE event) or max_iterations rounds have run (saturated into 0 … 4294967295, the u32's
+# range); the positions then become rotations, each clamped by its joint. A finite target orientation (normalized)
+# fixes the effector bone's world rotation: the bones above it place its origin so that its tip lands on the target.
+# The target's pole is not used.
 # Ok(1); Ok(0), out untouched, when the target is not finite, the chain is empty, a bone is missing, consecutive bones
 # are not parent and child, or the goal lies beyond the chain's reach plus max(tolerance, 1e-6) (a TRACE event, as
 # 1.2.0's); Err(SHAR_ERR_OUT_OF_MEMORY) when scratch or out's growth can't be had. Allocates nothing once the pool and
@@ -16322,9 +16516,9 @@ fn shar_gait_speed(g: *SharGait): i64 {  # f32
 
 # Rust's private `limb_cycle_position`: limb's position within its own step cycle at time_s (any sign: the cycle is
 # periodic), 0 at touchdown and duty_factor at lift-off: `(time_s / duration − offset).rem_euclid(1)`, a result that
-# rounds up to 1 read as 0. It lies in [0, 1), or is −0 or NaN (a time over the duration that overflows). None, for a
-# limb past the offsets (or negative), a duration that is not finite and > 0, or a time that is not finite, is −1,
-# which no position is. Returns the bits.
+# rounds up to 1 read as 0. It lies in [0, 1), or is −0 or NaN (a time over the duration that overflows, or an offset
+# that is not finite). None, for a limb past the offsets (or negative), a duration that is not finite and > 0, or a
+# time that is not finite, is −1, which no position is. Returns the bits.
 #must_use
 fn _shar_gait_limb_cycle_position(g: *SharGait, limb, time_s: f32): i64 {  # f32
     var none: f32 = f32_from(-1.0);
@@ -16355,8 +16549,8 @@ fn _shar_gait_phase_at(pos: f32, duty: f32): i64 {
 }
 
 # Limb's phase at time_s (seconds, any sign): SHAR_GAIT_PHASE_SWING once its cycle position reaches the duty factor,
-# else SHAR_GAIT_PHASE_STANCE; Stance too for a limb past the offsets or a duration that is not finite and > 0.
-# Mirrors `Gait::limb_phase`.
+# else SHAR_GAIT_PHASE_STANCE; Stance too for a limb past the offsets, a duration that is not finite and > 0, a time
+# that is not finite, or a NaN position. Mirrors `Gait::limb_phase`.
 #must_use
 fn shar_gait_limb_phase(g: *SharGait, limb, time_s: f32): i64 {
     var pos: f32 = _shar_gait_limb_cycle_position(g, limb, time_s);
@@ -16490,7 +16684,9 @@ fn _shar_gait_wrap_unit(x: f32): i64 {  # f32
 # Builds the blend of gaits a and b at t into out: t NaN reads 0, else t clamped to [0, 1]; every cycle parameter and
 # the speed range interpolate linearly (`(1 − t)·a + t·b`), each limb's offset moves along the shorter way round the
 # cycle (`wrap_unit(a + t·shortest_arc(a, b))`, a limb missing from one gait read as 0), the gait type is a's below
-# t = 0.5 and b's from it, and the name is `blend(<a>,<b>)`. t = 0 gives a's values and t = 1 b's. Ok(0);
+# t = 0.5 and b's from it, and the name is `blend(<a>,<b>)`. t = 0 gives a's parameters and t = 1 b's; an offset at
+# t = 1 can land an ulp from b's (the wrap rounds), at t = 0 one outside [0, 1) comes back wrapped, and a non-finite
+# one of a's gives NaN at t = 1 (0·∞), as in 1.2.0, whose doc makes the same claim. Ok(0);
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. a and b are read before out is written, but out receives new storage:
 # naming a or b as out leaks that gait's. Mirrors `Gait::blend`.
 fn shar_gait_blend(out: *SharGait, a: *SharGait, b: *SharGait, t: f32): Result {
@@ -17398,13 +17594,14 @@ fn shar_gait_controller_debug(sb, c: *SharGaitController, alt, depth): i64 {
 # row 7; at most 2n − 1 vertices for n contacts). `zero_moment_point`'s Option<Vec2> writes out and returns 1, or
 # returns 0 and leaves out as it was.
 #
-# **The hull.** A contact point with a NaN or ±∞ x or z is dropped first (D11, ADR 002 row 11: 1.2.0's
-# `sort_unstable_by(partial_cmp…)` has no total order over it, and may panic). The rest are sorted on x, then y, by a
-# stable merge sort (a local stand-in, UPSTREAM(L11): the stdlib's one sort is an unstable introsort over a vec). On
-# finite points the comparison is a total order, so the hull is 1.2.0's, and points equal but for a zero's sign keep
-# their input order, where 1.2.0's unstable sort leaves unspecified which one a vertex carries. hisab 3.5.0's
-# `convex_hull_2d` decides each turn exactly, on f64 handles, which near collinear points is another hull than 1.2.0's
-# rounded cross products, so the monotone chain is hisab 1.4's, transcribed. Its scratch (the sorted points, the
+# **The hull.** A contact point with a NaN or ±∞ x or z is dropped first (D11, ADR 002 row 11, from 1.2.0's own
+# backlog). 1.2.0's `sort_unstable_by(partial_cmp…)` has no order for a NaN and may panic on it; a ±∞ sorts, but the
+# differences and cross products around it turn infinite or NaN, so the hull it gives is degenerate. The rest are sorted
+# on x, then y, by a stable merge sort (a local stand-in, UPSTREAM(L11): the stdlib's one sort is an unstable introsort
+# over a vec). On finite points the comparison is a total order, so the hull is 1.2.0's, and points equal but for a
+# zero's sign keep their input order, where 1.2.0's unstable sort leaves unspecified which one a vertex carries. hisab
+# 3.5.0's `convex_hull_2d` decides each turn exactly, on f64 handles, which near collinear points is another hull than
+# 1.2.0's rounded cross products, so the monotone chain is hisab 1.4's, transcribed. Its scratch (the sorted points, the
 # merge's buffer and the chain) comes from the work-table pool (D8), so after the first call at a size it allocates
 # nothing.
 #
@@ -17617,10 +17814,11 @@ fn _shar_hull_push(hull, h, floor, p: *SharVec2): i64 {
 # as (x, z), those with a NaN or ±∞ coordinate there dropped (D11), then their convex hull, counter-clockwise from the
 # least x (then z), collinear points left out; fewer than two points come back as they are (hisab 1.4). Writes the
 # first cap vertices into out (SharVec2 records) and returns Ok(count), so a count past cap says how many did not fit;
-# Err(SHAR_ERR_OUT_OF_MEMORY) when the scratch can't be had, out untouched. The count is at most n while the cross
-# products stay finite; near the largest finite coordinates a difference overflows, a NaN turn pops nothing, and the
-# chain keeps up to 2n − 1 points, as 1.2.0's does, so a cap of 2n − 1 always holds them all. Every input is read
-# before out is written. Mirrors `biomechanics::support_polygon` (ADR 002 rows 7 and 11).
+# Err(SHAR_ERR_OUT_OF_MEMORY) when the scratch can't be had, out untouched. The count is at most 2n − 1, so a cap of
+# 2n − 1 always holds them all; it can pass n, as 1.2.0's does, when a turn rounds to the left both ways (nearly
+# collinear points, kept by both chains) or, near the largest finite coordinates, a difference overflows and a NaN turn
+# pops nothing. Every input is read before out is written. Mirrors `biomechanics::support_polygon` (ADR 002 rows 7
+# and 11).
 fn shar_support_polygon(contacts, n, out, cap): Result {
     if (n <= 0) { return Ok(0); }
     if (n > _SHAR_ARR_MAX_BYTES / (4 * sizeof(SharVec2))) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
@@ -18438,9 +18636,10 @@ fn shar_skeleton_visualization_from_skeleton(out: *SharSkeletonVisualization, s:
     var i = 0;
     while (i < bones.len) {
         var b: *SharBone = _shar_bone_at(bones.data, i);
-        var m: *SharMat4 = _shar_world_transforms_matrix_ref(wt, b.id);
+        var bid = _shar_bone_id_sat(b.id);
+        var m: *SharMat4 = _shar_world_transforms_matrix_ref(wt, bid);
         if (m != 0) {
-            if (shar_skeleton_bone_direction(s, b.id, &dir) == 0) {
+            if (shar_skeleton_bone_direction(s, bid, &dir) == 0) {
                 shar_vec3_new(&dir, f32_from(0.0), f32_from(1.0), f32_from(0.0));
             }
             var len: f32 = b.length;
@@ -18495,7 +18694,8 @@ fn shar_skeleton_visualization_add_joints(v: *SharSkeletonVisualization, joints,
     i = 0;
     while (i < n) {
         var j: *SharJoint = _shar_joint_at(joints, i);
-        if (shar_world_transforms_position(&pos, wt, j.child_bone) == 0) { shar_vec3_zero(&pos); }
+        var child = _shar_bone_id_sat(j.child_bone);
+        if (shar_world_transforms_position(&pos, wt, child) == 0) { shar_vec3_zero(&pos); }
         _shar_joint_viz_put(&rec, &pos);
         var name = _shar_name_at(_SHAR_JOINT_TYPE_NAMES, SHAR_JOINT_TYPE_COUNT, j.joint_type);
         var nl = strlen(name);
@@ -18680,8 +18880,10 @@ fn shar_muscle_overlay_from_muscles(out: *SharMuscleOverlay, muscles, n, wt: *Sh
     i = 0;
     while (i < n) {
         var m: *SharMuscle = _shar_muscle_at(muscles, i);
-        _shar_muscle_overlay_attach(&org, wt, m.origin_bone, _shar_muscle_origin_offset_at(m));
-        _shar_muscle_overlay_attach(&ins, wt, m.insertion_bone, _shar_muscle_insertion_offset_at(m));
+        var ob = _shar_bone_id_sat(m.origin_bone);
+        var ib = _shar_bone_id_sat(m.insertion_bone);
+        _shar_muscle_overlay_attach(&org, wt, ob, _shar_muscle_origin_offset_at(m));
+        _shar_muscle_overlay_attach(&ins, wt, ib, _shar_muscle_insertion_offset_at(m));
         var ox: f32 = org.x;
         var oy: f32 = org.y;
         var oz: f32 = org.z;

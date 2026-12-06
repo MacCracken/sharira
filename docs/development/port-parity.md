@@ -3029,3 +3029,92 @@ every bench.
 - The fuzz is ok, and coverage is 774 of 774.
 
 M8 is complete: 2.1.0, the f64 tier, is ready to tag, and the port of the Rust crate 1.2.0 is complete.
+
+## 47. P(-1) part 2a: the internal review, and the library's repairs (2026-12-05)
+
+**The review.** Six reviewers each read one group cold: the foundation; the vector layer, skeleton, joints and poses;
+kinematics, the body, scaling, the bridges and soorat; IK, the muscle and fatigue; gaits and biomechanics; and the
+tooling, CI and user docs. Each was told what the gates already prove and asked for what they can't see. Each finding
+came with a concrete scenario, and each was checked here before any repair:
+- by rerunning the reviewer's probe;
+- by reading the code;
+- or by a test that fails on the old code.
+
+The numerics, operation orders, scratch give-backs and event texts of every module matched 1.2.0; nothing rose above
+a doc slip in those. The findings that matter:
+
+| Finding | Severity | Where | What part 2a did |
+|---|---|---|---|
+| A bone record edited in place to an id or parent outside BoneId's range: `validate` reads it saturated, FK indexed by the raw value. An id of −3 wrote below FK's index (a freelist header word); a parent of −10¹¹ or an id of i64's maximum crashed it (two reviewers, independently) | high | kinematics | every reader of a stored BoneId saturates it, a negative parent None |
+| The same reading elsewhere: IK's chain and the morphology took a parent of −2 or −3 as a real one; the JSON and Debug writers wrote ids their readers refuse; `get_bone`, `children`, `chain_to_root` and `bone_direction` compared raw stored values | low–medium | ik, morphology, skeleton, soorat, body, joint, muscle | the same reading; ADR 002 row 8 now states the rules |
+| An f32-tier document full of numbers on a binary32 midpoint reads in O(N²): each number's text was found by a walk from the root and a scan from the first byte | high (untrusted input) | json | a number index per document, built once (O(N log N)) |
+| `shar_body_set_pose(b, shar_body_pose(b))` empties the pose | low | body | keeps it, invalidates the caches |
+| FK may read a root that lies in its own output after the output has grown | low | kinematics | the root is read first |
+| `shar_log_try_init`'s once-only flag is a plain load and store | low | logging | compare-and-swap |
+| Doc comments that misstate their code | low | ik, biomechanics, gait, pose, json | rewritten; ADR 002 row 11 amended (only a NaN breaks 1.2.0's hull sort; ±∞ is dropped by D11's choice) |
+
+**The two readings of a BoneId** (ADR 002 row 8, as reviewed):
+- **A stored value saturates.** This covers a bone's id and parent, a joint's bones and a muscle's bones, however
+  they were written; a negative parent is None.
+- **A query parameter outside 0 … 65535 names nothing.** 250 golden rows of `Pose::get_joint` with a negative id pin
+  this reading, and it keeps every query bounds-safe.
+
+One family of rows changes. `soorat::add_joints` drew joint children from the skeleton's ids, one past the index,
+65535 and −1, and its model read the −1 raw (no transform, the origin). The model now saturates it, as the port does
+(`gen.py`'s `bone_id_sat`, also in the body's joint reads, which no row reaches out of range). That changes 87 rows: 41
+in the f32 tier and 46 in the f64. `--digests` rewrote soorat's digest. Class F (2) moves four `add_joints` rows from
+equal to 1 ulp, because bone 0's position differs by an ulp between the tiers; its record is rewritten (ADR 005's
+totals: 87,836 equal, 11,206 by 1 ulp).
+
+**Tests**, each shown to fail on the code before it, in both tiers:
+
+| Suite | What it pins | Against the old code |
+|---|---|---|
+| `tests/kinematics.tcyr`, `edited_ids` | ids of −3 and i64's maximum, parents of −10¹¹ and 70000, a root read from inside the transforms | fails, then SIGSEGV |
+| `tests/skeleton.tcyr`, `edited` | lookups, chains and directions on edited records; the JSON writer's text reading back | 7 failures |
+| `tests/ik.tcyr`, `chains_edited` | a parent of −2 is None | fails |
+| `tests/morphology.tcyr`, `edited_parent` | a parent of −3 takes no parent's scale | fails |
+| `tests/body.tcyr`, `ownership` | `set_pose` with the body's own pose keeps it | fails |
+| `tests/pose.tcyr`, `many_midpoints` | 1,200 numbers whose text decides their rounding, read in one document, match each quaternion read alone | the index's correctness (no wall-clock assertion) |
+
+The reviewer's 8,000-quaternion document of midpoints took 44.2 s before the index and takes 0.042 s after, with the
+same values.
+
+**Benchmarks.** Saturating through the shared helpers cost FK about 9 ns a bone, three calls at about 3 ns each, not the
+compares. An A/B of the old and new `src/kinematics.cyr`, alternating four times on core 3, measured `fk_biped_20` at
+4.22 → 4.39 µs and `fk_chain_100` at 20.68 → 21.64 µs (+4–5 %). With the saturations written out in FK's loops, the
+same A/B reads 4.211 / 20.773 µs old against 4.205 / 20.661 µs new: level, within the runs' noise. The other readers
+are off the hot paths.
+
+**Left for later parts:**
+- **Part 2b:** the tooling, gates, CI and guide findings.
+  - A getting-started IK snippet uses its chain without checking that it was found.
+  - `gen_f64.py` can pass a non-literal `f32_from` or a `#` inside a string unnoticed.
+  - The gates' build and vet steps check a stub that includes nothing.
+  - Six cross-checks pass as "unverified" without their sibling repos.
+  - The manifest parse is fragile.
+  - CI checks far less than the gates do.
+  - The arena's and the scratch pool's growth.
+- **Part 4:** the bit-identical speedups the reviewers measured, to be proven by A/B:
+  - `_shar_f32_is_mid` about 3× cheaper as a bit test;
+  - the passive force's constant e⁴ − 1;
+  - `cos(0)` skipped at zero pennation;
+  - a pose slot copied by words;
+  - `foot_placements`' shared division;
+  - the center of mass in locals;
+  - soorat's O(n) directions;
+  - `to_euler`'s seven products.
+- **Test gaps:** out-of-memory paths need an allocation-failure hook.
+
+**The gates:** every step exits 0 in 1,253 s.
+- The corpus is current (321,910 rows, soorat's new digest), and both class F records are reproduced (class F (2)'s
+  rewritten).
+- Both examples are identical on three targets, and the probes are all ok.
+- There is one parity line on all four runs, with the static-data advisory five times on each, only from rasayan's
+  suites.
+- Surface parity: 0 missing. The fuzz is ok, and coverage is 774 of 774.
+
+The first run failed in two places:
+- the soorat rows above;
+- the audit's docs check: four suites' `main` had lost its doc line to the new tests inserted above it. The per-file
+  gate step checks only `src/` and the examples; the audit covers `tests/`.

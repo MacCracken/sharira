@@ -4022,7 +4022,8 @@ def body_new(name, bones):
 
 
 def body_violation(T, P, b, j):
-    return joint_violation(T, P, j[1], j[4], pose_get(b["pose"], j[3]))
+    """A joint's violation of its child's pose rotation, the child a stored BoneId read saturated."""
+    return joint_violation(T, P, j[1], j[4], pose_get(b["pose"], bone_id_sat(j[3])))
 
 
 def body_step(T, P, b, op):
@@ -4051,9 +4052,10 @@ def body_step(T, P, b, op):
         # passes 1e-6 (a NaN does not), and any clamp invalidates.
         count = 0
         for j in b["joints"]:
-            cur = pose_get(b["pose"], j[3])
+            child = bone_id_sat(j[3])
+            cur = pose_get(b["pose"], child)
             if joint_violation(T, P, j[1], j[4], cur) > rs.decimal_to("0.000001", T.width):
-                pose_set(b["pose"], j[3], joint_clamp_rotation(P, j[1], j[4], cur))
+                pose_set(b["pose"], child, joint_clamp_rotation(P, j[1], j[4], cur))
                 count += 1
         if count:
             b["wt"], b["com"] = None, None
@@ -7186,15 +7188,22 @@ def so_segment_tokens(T, segs):
     return out
 
 
+def bone_id_sat(x):
+    """A stored BoneId field read as the port reads it (ADR 002 row 8, as reviewed at P(-1) part 2): saturated into
+    0 … 65535. (A query's id parameter is not: outside the range it names nothing.)"""
+    return max(0, min(65535, x))
+
+
 def so_joints(wt, joints):
     """`add_joints` (soorat.rs:88): per (type, child bone), the child's world position (the origin when it has none),
-    the type's name and degrees of freedom; None (the port's refusal, ADR 002 row 15) when a type is no member."""
+    the type's name and degrees of freedom; None (the port's refusal, ADR 002 row 15) when a type is no member. A
+    joint's child is a stored BoneId, read saturated."""
     names = jt_names()
     if any(not 0 <= t < len(names) for t, _ in joints):
         return None
     out = []
     for t, child in joints:
-        p = wt_position(wt, child)
+        p = wt_position(wt, bone_id_sat(child))
         out.append((SO_ORIGIN if p is None else p, names[t].encode(), JT_DOF[t]))
     return out
 
@@ -7209,8 +7218,9 @@ def so_joint_tokens(T, js):
 
 
 def so_attach(P, wt, bone, off):
-    """`from_muscles`' `attach` (soorat.rs:143): the bone's world matrix applied to the offset, or the origin."""
-    k = wt_slot(wt, bone)
+    """`from_muscles`' `attach` (soorat.rs:143): the bone's world matrix applied to the offset, or the origin. The
+    muscle's bone is a stored BoneId, read saturated."""
+    k = wt_slot(wt, bone_id_sat(bone))
     return SO_ORIGIN if k is None else gl.mat4_transform_point3(P, wt[0][k], off)
 
 

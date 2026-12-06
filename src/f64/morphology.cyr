@@ -278,14 +278,16 @@ fn shar64_apply_morphology(out: *Shar64Skeleton, s: *Shar64Skeleton, m: *Shar64M
     var i = 0;
     while (i < n) {
         var b: *Shar64Bone = shar64_skeleton_bone_at(s, i);
-        var ls: f64 = _shar64_morphology_bone_length_scale(m, b.id);
-        var ms: f64 = _shar64_morphology_bone_mass_scale(m, b.id);
+        var bid = _shar_bone_id_sat(b.id);
+        var ls: f64 = _shar64_morphology_bone_length_scale(m, bid);
+        var ms: f64 = _shar64_morphology_bone_mass_scale(m, bid);
         var len: f64 = b.length;
         var mass: f64 = b.mass;
         var len2: f64 = len * ls;
         var mass2: f64 = mass * ms;
         var ps: f64 = 1.0;
-        if (b.parent != SHAR_BONE_NONE) { ps = _shar64_morphology_bone_length_scale(m, b.parent); }
+        var bp = _shar_bone_parent_sat(b.parent);
+        if (bp != SHAR_BONE_NONE) { ps = _shar64_morphology_bone_length_scale(m, bp); }
         var bone: Shar64Bone;
         shar64_bone_new(&bone, b.id, b.name, b.name_len, len2, mass2, b.parent);
         shar64_vec3_scale(_shar64_bone_local_position_at(&bone), _shar64_bone_local_position_at(b), ps);

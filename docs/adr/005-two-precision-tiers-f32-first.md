@@ -200,9 +200,11 @@ binary32 ulps. JSON and Debug (formats, not computations), constants, errors and
 of functions both tiers share. `scripts/oracle/class_f2.expected` records every function, every flip and its cause,
 and every gate run reproduces it.
 
-**The totals.** Of **112,466** rows, **87,840 (78.1 %) are equal**: there f32 lost nothing beyond the final
-rounding. 23,593 are off: 11,202 by 1 ulp, 2,789 by 2, 3,783 by 3–16 and 5,819 by more. **1,033 flip** a discrete
-result. The corpus concentrates on edges (signed zeros, subnormals, f32's overflow limit, values placed on thresholds),
+**The totals.** Of **112,466** rows, **87,836 (78.1 %) are equal**: there f32 lost nothing beyond the final
+rounding. 23,597 are off: 11,206 by 1 ulp, 2,789 by 2, 3,783 by 3–16 and 5,819 by more. **1,033 flip** a discrete
+result. *(As reviewed, P(-1) part 2a: 87,840 equal and 11,202 off by 1 ulp at M8 part 2a. Four `add_joints` rows moved
+from equal to 1 ulp when a joint's child of −1 came to be read as bone 0, as ADR 002 row 8 reads a stored BoneId: their
+markers now sit at bone 0's position, which the tiers compute an ulp apart, where they had sat at the origin.)* The corpus concentrates on edges (signed zeros, subnormals, f32's overflow limit, values placed on thresholds),
 so these shares describe the corpus, not a typical simulation; P6 (above) measures typical use.
 
 | Module | Rows | Equal | Off ≤ 2 ulp | Off > 2 ulp | Flips | Reading |
@@ -218,7 +220,7 @@ so these shares describe the corpus, not a typical simulation; P6 (above) measur
 | gait | 19,122 | 72.9 % | 1,950 | 2,706 | 519 | 378 flips are a phase: times the corpus places at a touchdown, a lift-off or a cycle's start ±1 ulp, each within one binary32 ulp of it exactly; 140 are range (times past 2⁶⁴, NaN or ±∞ durations); 1 is a transition ending a frame later in f32 (the controller's progress reaches 0.99999905 where f64's reaches 1). A cycle position at the wrap reads 0 in one tier and just under 1 in the other: off by 1 in value, not a flip |
 | biomechanics | 4,383 | 89.1 % | 196 | 184 | 98 | 94 flips are range (hulls and forces at f32's limit); 4 are the zero-moment point at \|g + a.y\| = 10⁻⁸, where each tier reads its own `1e-8` |
 | bridge | 7,597 | 100 % | 0 | 0 | 0 | an f64 island: both tiers compute the same binary64 values |
-| soorat | 872 | 58.4 % | 166 | 176 | 21 | as FK; every flip is range |
+| soorat | 872 | 57.9 % | 170 | 176 | 21 | as FK; every flip is range |
 
 **Every flip by cause** (`class_f2.expected` lists each with its golden file and line):
 - **range, 573:** an input or either tier's output whose square leaves binary32's normal range (|x| ≥ 2⁶⁴, or nonzero

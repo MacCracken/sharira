@@ -150,8 +150,13 @@ fn shar64_body_clone(out: *Shar64Body, b: *Shar64Body): Result {
 # ── the pose, the joints and the muscles ──
 
 # Sets the body's pose, moving it in (the body's old pose is freed and the caller's record is left an empty pose), and
-# invalidates the cached values. Mirrors `Body::set_pose`.
+# invalidates the cached values. Given the body's own pose (shar64_body_pose's pointer), it keeps that pose and only
+# invalidates, as Rust's `b.set_pose(mem::take(&mut b.pose))` does. Mirrors `Body::set_pose`.
 fn shar64_body_set_pose(b: *Shar64Body, p: *Shar64Pose) {
+    if (p == _shar64_body_pose_at(b)) {
+        _shar64_body_invalidate(b);
+        return 0;
+    }
     shar64_pose_drop(_shar64_body_pose_at(b));
     memcpy(_shar64_body_pose_at(b), p, sizeof(Shar64Pose));
     _shar_arr_init(_shar64_pose_slots_at(p), sizeof(Shar64PoseSlot));
@@ -300,7 +305,7 @@ fn shar64_body_constrain_pose(b: *Shar64Body): Result {
     var i = 0;
     while (i < joints.len) {
         var j: *Shar64Joint = _shar64_joint_at(joints.data, i);
-        var child = j.child_bone;
+        var child = _shar_bone_id_sat(j.child_bone);
         shar64_pose_get_joint(&cur, p, child);
         var v: f64 = shar64_joint_violation(j, &cur);
         if (v > eps) {
@@ -330,7 +335,7 @@ fn shar64_body_total_violation(b: *Shar64Body): f64 {
     var i = 0;
     while (i < joints.len) {
         var j: *Shar64Joint = _shar64_joint_at(joints.data, i);
-        shar64_pose_get_joint(&cur, p, j.child_bone);
+        shar64_pose_get_joint(&cur, p, _shar_bone_id_sat(j.child_bone));
         var v: f64 = shar64_joint_violation(j, &cur);
         sum = sum + v;
         i = i + 1;

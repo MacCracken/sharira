@@ -344,9 +344,9 @@ fn shar64_muscle_to_json(sb, m: *Shar64Muscle): i64 {
     w = w + _shar_jw_key(sb, "group", 0);
     w = w + shar_muscle_group_to_json(sb, m.group);
     w = w + _shar_jw_key(sb, "origin_bone", 0);
-    w = w + _shar_jw_u64(sb, m.origin_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(m.origin_bone));
     w = w + _shar_jw_key(sb, "insertion_bone", 0);
-    w = w + _shar_jw_u64(sb, m.insertion_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(m.insertion_bone));
     w = w + _shar64_muscle_jw(sb, "max_force_n", m.max_force_n);
     w = w + _shar64_muscle_jw(sb, "rest_length", m.rest_length);
     w = w + _shar64_muscle_jw(sb, "activation", m.activation);

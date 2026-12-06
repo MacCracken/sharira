@@ -314,6 +314,80 @@ fn clone_and_text() {
     return 0;
 }
 
+# A bone record edited in place to an id or parent outside the BoneId range reads as validate reads it (ADR 002 row 8):
+# the id saturated, a negative parent None. FK once indexed by the raw values and wrote outside its index (id −3) or
+# crashed (a parent of −10¹¹, an id of i64's maximum); a root read from inside the transforms survives their growth.
+fn edited_ids() {
+    test_group("kinematics: ids and parents edited out of range");
+    var s: SharSkeleton;
+    chain(&s);
+    var p: SharPose;
+    var tp, ep = shar_pose_rest(&p, 3);
+    var wt: SharWorldTransforms;
+    shar_world_transforms_init(&wt);
+    var zero: SharVec3;
+    shar_vec3_zero(&zero);
+    var id: SharQuat;
+    shar_quat_identity(&id);
+    var v: SharVec3;
+    var tol: f32 = f32_from(0.00001);
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var two: f32 = f32_from(2.0);
+    var root: *SharBone = shar_skeleton_bone_at(&s, 0);
+    var tip: *SharBone = shar_skeleton_bone_at(&s, 2);
+    root.id = 0 - 3;
+    var tv, ev = shar_skeleton_validate(&s);
+    assert(is_ok(tv) == 1, "an id of -3 validates, read as 0");
+    var t1, e1 = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    assert(is_ok(t1) == 1 && shar_world_transforms_len(&wt) == 3, "FK computes with it");
+    assert(pos_of(&v, &wt, 0) == 1 && at(&v, z, z, z, tol) == 1, "the root found at 0");
+    assert(pos_of(&v, &wt, 2) == 1 && at(&v, z, two, z, tol) == 1, "the tip still under it");
+    root.id = 0;
+    tip.parent = 0 - 100000000000;
+    var t2, e2 = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    assert(is_ok(t2) == 1 && pos_of(&v, &wt, 2) == 1 && at(&v, z, one, z, tol) == 1, "a parent of -10^11 is None");
+    tip.parent = 70000;
+    var t3, e3 = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    assert(is_ok(t3) == 1 && pos_of(&v, &wt, 2) == 1 && at(&v, z, one, z, tol) == 1,
+        "a parent of 70000 is 65535, which no bone has: the root frame");
+    tip.parent = 1;
+    tip.id = 9223372036854775807;
+    var t4, e4 = shar_forward_kinematics(&wt, &s, &p, &zero, &id);
+    assert(is_ok(t4) == 1, "an id of i64's maximum computes");
+    assert(pos_of(&v, &wt, 65535) == 1 && at(&v, z, two, z, tol) == 1, "read as 65535");
+    assert_eq(pos_of(&v, &wt, 2), 0, "and no bone is 2");
+    tip.id = 2;
+    # A root position read from the transforms' own storage, while a larger skeleton makes them grow.
+    var big: SharSkeleton;
+    var tb, eb = shar_skeleton_new(&big, "big", 3);
+    var b: SharBone;
+    var up: SharVec3;
+    shar_vec3_new(&up, z, one, z);
+    var i = 0;
+    while (i < 40) {
+        var parent = i - 1;
+        if (i == 0) { parent = SHAR_BONE_NONE; }
+        shar_bone_new(&b, i, "b", 1, one, one, parent);
+        if (i > 0) { shar_bone_with_position(&b, &up); }
+        var ta, ea = shar_skeleton_add_bone(&big, &b);
+        i = i + 1;
+    }
+    var pb: SharPose;
+    var tq, eq = shar_pose_rest(&pb, 40);
+    var t5, e5 = shar_forward_kinematics(&wt, &s, &p, &up, &id);
+    var inside = _shar_mat4_w_axis_at(_shar_world_transforms_matrix_ref(&wt, 2));
+    var t6, e6 = shar_forward_kinematics(&wt, &big, &pb, inside, &id);
+    assert(is_ok(t6) == 1 && pos_of(&v, &wt, 0) == 1 && at(&v, z, f32_from(3.0), z, tol) == 1,
+        "a root read from inside the transforms, read before they grow");
+    shar_world_transforms_drop(&wt);
+    shar_skeleton_drop(&s);
+    shar_skeleton_drop(&big);
+    shar_pose_drop(&p);
+    shar_pose_drop(&pb);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
@@ -322,6 +396,7 @@ fn main() {
     center_of_mass();
     sparse_and_unordered();
     clone_and_text();
+    edited_ids();
     return assert_summary();
 }
 

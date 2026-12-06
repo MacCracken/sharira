@@ -149,18 +149,27 @@ fn shar64_world_transforms_is_empty(wt: *Shar64WorldTransforms): i64 {
 # Computes the world transforms of skeleton s in pose p, placed at root_position with root_rotation, into wt (set up
 # by shar64_world_transforms_init; whatever it held is replaced): each bone's world matrix is its parent's, or the root
 # matrix for a root or a parent stored after it, times its local matrix from `local_rotation * pose rotation` and
-# `local_position`. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must grow and can't, wt then unchanged. Allocates only
-# to grow. Mirrors `forward_kinematics` (which returns a new WorldTransforms).
+# `local_position`. A bone's stored id and parent are read as BoneIds: an id saturated into 0 … 65535, a negative
+# parent None (ADR 002 row 8), as shar64_skeleton_validate reads them, so a record edited in place to any value is safe.
+# The root inputs are read before wt changes, so they may lie in wt. Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY) when wt must
+# grow and can't, wt then unchanged. Allocates only to grow. Mirrors `forward_kinematics` (which returns a new
+# WorldTransforms).
 fn shar64_forward_kinematics(wt: *Shar64WorldTransforms, s: *Shar64Skeleton, p: *Shar64Pose, root_position: *Shar64Vec3,
   root_rotation: *Shar64Quat): Result {
     var bones: *SharArray = _shar64_skeleton_bones_at(s);
     var n = bones.len;
-    # The index ends as long as the bone count, or the largest id + 1 when that is more.
+    # The root is read first: root_position or root_rotation may lie in wt, which the growth below can move.
+    var root: Shar64Mat4;
+    shar64_mat4_from_rotation_translation(&root, root_rotation, root_position);
+    # The index ends as long as the bone count, or the largest id + 1 when that is more. A stored id or parent is read
+    # as a BoneId (saturated; a negative parent is None, ADR 002 row 8), so the index never passes 65536 slots.
     var ilen = n;
     var i = 0;
     while (i < n) {
         var b: *Shar64Bone = _shar64_bone_at(bones.data, i);
-        if (b.id + 1 > ilen) { ilen = b.id + 1; }
+        var bid = b.id;
+        if (bid > SHAR_BONE_ID_MAX) { bid = SHAR_BONE_ID_MAX; }
+        if (bid + 1 > ilen) { ilen = bid + 1; }
         i = i + 1;
     }
     var mats: *SharArray = _shar64_world_transforms_matrices_at(wt);
@@ -168,8 +177,6 @@ fn shar64_forward_kinematics(wt: *Shar64WorldTransforms, s: *Shar64Skeleton, p: 
     if (_shar_arr_reserve(mats, n) != SHAR_ERR_NONE || _shar_arr_reserve(idx, ilen) != SHAR_ERR_NONE) {
         return Err(SHAR_ERR_OUT_OF_MEMORY);
     }
-    var root: Shar64Mat4;
-    shar64_mat4_from_rotation_translation(&root, root_rotation, root_position);
     # A fresh index: bones.len() slots of NO_SLOT, grown as an id passes its end.
     var cur = n;
     i = 0;
@@ -184,15 +191,19 @@ fn shar64_forward_kinematics(wt: *Shar64WorldTransforms, s: *Shar64Skeleton, p: 
     while (i < n) {
         var bone: *Shar64Bone = _shar64_bone_at(bones.data, i);
         var parent: *Shar64Mat4 = &root;
+        # The saturations written out (no call: this loop is FK's hot path).
         var pid = bone.parent;
-        if (pid != SHAR_BONE_NONE && pid < cur) {
+        if (pid > SHAR_BONE_ID_MAX) { pid = SHAR_BONE_ID_MAX; }
+        if (pid >= 0 && pid < cur) {
             var pk = load64(idx.data + 8 * pid);
             if (pk != SHAR_KINEMATICS_NO_SLOT) { parent = _shar64_mat4_at(mats.data, pk); }
         }
-        shar64_pose_get_joint(&pr, p, bone.id);
+        var slot = bone.id;
+        if (slot < 0) { slot = 0; }
+        if (slot > SHAR_BONE_ID_MAX) { slot = SHAR_BONE_ID_MAX; }
+        shar64_pose_get_joint(&pr, p, slot);
         shar64_quat_mul(&comb, _shar64_bone_local_rotation_at(bone), &pr);
         shar64_mat4_from_rotation_translation(&local, &comb, _shar64_bone_local_position_at(bone));
-        var slot = bone.id;
         while (cur <= slot) {
             store64(idx.data + 8 * cur, SHAR_KINEMATICS_NO_SLOT);
             cur = cur + 1;
@@ -227,7 +238,7 @@ fn shar64_world_center_of_mass(out: *Shar64Vec3, s: *Shar64Skeleton, wt: *Shar64
             # `m.col(3).truncate()`: the w axis's xyz, read in place.
             shar64_vec4_truncate(&pos, _shar64_mat4_w_axis_at(_shar64_mat4_at(mats.data, i)));
         } else {
-            have = shar64_world_transforms_position(&pos, wt, b.id);
+            have = shar64_world_transforms_position(&pos, wt, _shar_bone_id_sat(b.id));
         }
         if (have == 1) {
             var mass: f64 = b.mass;

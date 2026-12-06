@@ -353,9 +353,9 @@ fn shar_gait_speed(g: *SharGait): i64 {  # f32
 
 # Rust's private `limb_cycle_position`: limb's position within its own step cycle at time_s (any sign: the cycle is
 # periodic), 0 at touchdown and duty_factor at lift-off: `(time_s / duration − offset).rem_euclid(1)`, a result that
-# rounds up to 1 read as 0. It lies in [0, 1), or is −0 or NaN (a time over the duration that overflows). None, for a
-# limb past the offsets (or negative), a duration that is not finite and > 0, or a time that is not finite, is −1,
-# which no position is. Returns the bits.
+# rounds up to 1 read as 0. It lies in [0, 1), or is −0 or NaN (a time over the duration that overflows, or an offset
+# that is not finite). None, for a limb past the offsets (or negative), a duration that is not finite and > 0, or a
+# time that is not finite, is −1, which no position is. Returns the bits.
 #must_use
 fn _shar_gait_limb_cycle_position(g: *SharGait, limb, time_s: f32): i64 {  # f32
     var none: f32 = f32_from(-1.0);
@@ -386,8 +386,8 @@ fn _shar_gait_phase_at(pos: f32, duty: f32): i64 {
 }
 
 # Limb's phase at time_s (seconds, any sign): SHAR_GAIT_PHASE_SWING once its cycle position reaches the duty factor,
-# else SHAR_GAIT_PHASE_STANCE; Stance too for a limb past the offsets or a duration that is not finite and > 0.
-# Mirrors `Gait::limb_phase`.
+# else SHAR_GAIT_PHASE_STANCE; Stance too for a limb past the offsets, a duration that is not finite and > 0, a time
+# that is not finite, or a NaN position. Mirrors `Gait::limb_phase`.
 #must_use
 fn shar_gait_limb_phase(g: *SharGait, limb, time_s: f32): i64 {
     var pos: f32 = _shar_gait_limb_cycle_position(g, limb, time_s);
@@ -521,7 +521,9 @@ fn _shar_gait_wrap_unit(x: f32): i64 {  # f32
 # Builds the blend of gaits a and b at t into out: t NaN reads 0, else t clamped to [0, 1]; every cycle parameter and
 # the speed range interpolate linearly (`(1 − t)·a + t·b`), each limb's offset moves along the shorter way round the
 # cycle (`wrap_unit(a + t·shortest_arc(a, b))`, a limb missing from one gait read as 0), the gait type is a's below
-# t = 0.5 and b's from it, and the name is `blend(<a>,<b>)`. t = 0 gives a's values and t = 1 b's. Ok(0);
+# t = 0.5 and b's from it, and the name is `blend(<a>,<b>)`. t = 0 gives a's parameters and t = 1 b's; an offset at
+# t = 1 can land an ulp from b's (the wrap rounds), at t = 0 one outside [0, 1) comes back wrapped, and a non-finite
+# one of a's gives NaN at t = 1 (0·∞), as in 1.2.0, whose doc makes the same claim. Ok(0);
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. a and b are read before out is written, but out receives new storage:
 # naming a or b as out leaks that gait's. Mirrors `Gait::blend`.
 fn shar_gait_blend(out: *SharGait, a: *SharGait, b: *SharGait, t: f32): Result {

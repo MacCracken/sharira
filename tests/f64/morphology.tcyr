@@ -385,10 +385,35 @@ fn text() {
     return 0;
 }
 
+# A stored parent edited to a negative value other than -1 is None (ADR 002 row 8): a root's offset takes no parent's
+# length scale, as Rust's `map_or(1.0, …)` gives. It once took the "parent's" scale, the tall build's height factor.
+fn edited_parent() {
+    test_group("morphology: a parent edited out of range");
+    var orig: Shar64Skeleton;
+    test_skeleton(&orig);
+    var root: *Shar64Bone = shar64_skeleton_bone_at(&orig, 0);
+    var one: f64 = 1.0;
+    var z: f64 = 0.0;
+    shar64_vec3_new(_shar64_bone_local_position_at(root), z, one, z);
+    root.parent = 0 - 3;
+    var m: Shar64Morphology;
+    var t, e = shar64_morphology_tall(&m);
+    var r: Shar64Skeleton;
+    assert(applied(&r, &orig, &m) == 1, "applying builds");
+    var b: *Shar64Bone = shar64_skeleton_bone_at(&r, 0);
+    var y: f64 = b.local_position.y;
+    assert(y == one && b.parent == SHAR_BONE_NONE, "a parent of -3 is None: the root's offset unscaled");
+    shar64_skeleton_drop(&r);
+    shar64_skeleton_drop(&orig);
+    shar64_morphology_drop(&m);
+    return 0;
+}
+
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
     identity_and_hierarchy();
+    edited_parent();
     builds();
     overrides();
     randoms();

@@ -112,8 +112,9 @@ fn _shar_ik_reverse_words(p, n) {
 }
 
 # Builds into out the chain from root down to effector (each saturated into 0 … 65535), walking the skeleton from the
-# effector up through its parents: one free ball joint per bone (named for it, its parent the bone's parent, or the bone
-# itself for a root; stiffness and damping 0). Ok(1); Ok(0), out untouched, when root is not an ancestor of the
+# effector up through its parents (each stored parent read as an Option<BoneId>: negative None, else saturated): one
+# free ball joint per bone (named for it, its parent the bone's parent, or the bone itself for a root; stiffness and
+# damping 0). Ok(1); Ok(0), out untouched, when root is not an ancestor of the
 # effector (or itself), a bone is missing, or the walk visits more bones than the skeleton has (a parent cycle);
 # Err(SHAR_ERR_OUT_OF_MEMORY), out untouched. Mirrors `IKChain::from_skeleton` (which returns an Option).
 fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effector): Result {
@@ -129,8 +130,9 @@ fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effect
         if (ids.len >= count) { break; }
         var b: *SharBone = shar_skeleton_get_bone(s, cur);
         if (b == 0) { break; }
+        var bp = _shar_bone_parent_sat(b.parent);
         var parent = cur;
-        if (b.parent != SHAR_BONE_NONE) { parent = b.parent; }
+        if (bp != SHAR_BONE_NONE) { parent = bp; }
         var j: SharJoint;
         j.name = b.name;
         j.name_len = b.name_len;
@@ -146,8 +148,8 @@ fn shar_ik_chain_from_skeleton(out: *SharIKChain, s: *SharSkeleton, root, effect
         if (cur == r) {
             found = 1;
         } else {
-            if (b.parent == SHAR_BONE_NONE) { break; }
-            cur = b.parent;
+            if (bp == SHAR_BONE_NONE) { break; }
+            cur = bp;
         }
     }
     if (e != SHAR_ERR_NONE) {
@@ -339,7 +341,7 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
         var pc = load64(ids.data + 8 * k);
         var child: *SharBone = shar_skeleton_get_bone(s, pc);
         if (child == 0) { return 0; }
-        if (child.parent != pp) {
+        if (_shar_bone_parent_sat(child.parent) != pp) {
             if (_shar_trace_on() == 1) {
                 var h[24];
                 var buf[_SHAR_EV_CAP];
@@ -363,9 +365,10 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
     memcpy(&prot, root_rotation, sizeof(SharQuat));
     memcpy(&ppos, root_position, sizeof(SharVec3));
     var t: SharVec3;
-    if (first.parent != SHAR_BONE_NONE) {
+    var fp = _shar_bone_parent_sat(first.parent);
+    if (fp != SHAR_BONE_NONE) {
         var anc = p + segbytes;
-        var m = shar_skeleton_chain_to_root(s, first.parent, anc, count + 2);
+        var m = shar_skeleton_chain_to_root(s, fp, anc, count + 2);
         var j = m - 1;
         while (j >= 0) {
             var a: *SharBone = shar_skeleton_get_bone(s, load64(anc + 8 * j));
@@ -392,7 +395,7 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
             var next: *SharBone = shar_skeleton_get_bone(s, load64(ids.data + 8 * (i + 1)));
             memcpy(&seg, _shar_bone_local_position_at(next), sizeof(SharVec3));
         } else {
-            if (shar_skeleton_bone_direction(s, bone.id, &dir) == 0) {
+            if (shar_skeleton_bone_direction(s, _shar_bone_id_sat(bone.id), &dir) == 0) {
                 _shar_scratch_give(p, slot);
                 return 0;
             }
@@ -402,7 +405,7 @@ fn _shar_ik_geometry_new(g: *SharIKGeometry, c: *SharIKChain, s: *SharSkeleton, 
         var rec: *SharIKSegment = _shar_ik_segment_at(p, i);
         var len: f32 = shar_vec3_length(&seg);
         if (shar_vec3_try_normalize(_shar_ik_segment_axis_at(rec), &seg) == 0) {
-            if (shar_skeleton_bone_direction(s, bone.id, _shar_ik_segment_axis_at(rec)) == 0) {
+            if (shar_skeleton_bone_direction(s, _shar_bone_id_sat(bone.id), _shar_ik_segment_axis_at(rec)) == 0) {
                 _shar_scratch_give(p, slot);
                 return 0;
             }
@@ -617,9 +620,10 @@ fn shar_solve_two_bone(out: *SharPose, c: *SharIKChain, target: *SharIKTarget, s
 # Reaching Inverse Kinematics), into out (a pose set up by shar_pose_rest, reused, as the two-bone solver's). From the
 # rest positions, each round moves the end to the goal and pulls each joint toward the one after it (the forward pass),
 # then puts the root back and pushes each joint out from the one before it (the backward pass), until the end is within
-# tolerance of the goal (a TRACE event) or max_iterations (read as a u32) rounds have run; the positions then become
-# rotations, each clamped by its joint. A finite target orientation (normalized) fixes the effector bone's world
-# rotation: the bones above it place its origin so that its tip lands on the target. The target's pole is not used.
+# tolerance of the goal (a TRACE event) or max_iterations rounds have run (saturated into 0 … 4294967295, the u32's
+# range); the positions then become rotations, each clamped by its joint. A finite target orientation (normalized)
+# fixes the effector bone's world rotation: the bones above it place its origin so that its tip lands on the target.
+# The target's pole is not used.
 # Ok(1); Ok(0), out untouched, when the target is not finite, the chain is empty, a bone is missing, consecutive bones
 # are not parent and child, or the goal lies beyond the chain's reach plus max(tolerance, 1e-6) (a TRACE event, as
 # 1.2.0's); Err(SHAR_ERR_OUT_OF_MEMORY) when scratch or out's growth can't be had. Allocates nothing once the pool and

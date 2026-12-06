@@ -371,9 +371,9 @@ fn shar_joint_to_json(sb, j: *SharJoint): i64 {
     w = w + _shar_jw_key(sb, "joint_type", 0);
     w = w + shar_joint_type_to_json(sb, j.joint_type);
     w = w + _shar_jw_key(sb, "parent_bone", 0);
-    w = w + _shar_jw_u64(sb, j.parent_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(j.parent_bone));
     w = w + _shar_jw_key(sb, "child_bone", 0);
-    w = w + _shar_jw_u64(sb, j.child_bone);
+    w = w + _shar_jw_u64(sb, _shar_bone_id_sat(j.child_bone));
     w = w + _shar_jw_key(sb, "limits", 0);
     w = w + shar_joint_limits_to_json(sb, _shar_joint_limits_at(j));
     w = w + _shar_jw_key(sb, "stiffness", 0);
