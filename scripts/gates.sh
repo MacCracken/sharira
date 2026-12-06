@@ -99,6 +99,9 @@ PAT='misrounded' TAILN=10 run python3 -I -B scripts/oracle/libm_model.py --repor
 # Class F (1), measured and never gated: every row of 1.2.0's in the corpus under glibc and glam's SSE2 order
 # (ADR 005); the check is that scripts/oracle/class_f.expected's record is reproduced.
 PAT='class_f|Traceback' run python3 -I -B scripts/oracle/class_f.py --check .
+# Class F (2) (M8, ADR 005): the f64 tier replays the f32 tier's rows of the corpus (the parity harness's dump mode over
+# a cross corpus, inputs widened exactly); the check is that scripts/oracle/class_f2.expected's record is reproduced.
+PAT='class_f2|Traceback' run python3 -I -B scripts/oracle/class_f2.py --check .
 # Class F: glam's SSE2 order (1.2.0 on x86_64) against the scalar path, P4's first 2·10⁴ inputs per operation
 # reproduce scripts/probes/p4_sse2.expected's counts (the full run: --check without --blocks, about 3 minutes).
 PAT='p4_sse2|differ|Traceback' run python3 -I -B scripts/probes/p4_sse2.py --check --blocks 2

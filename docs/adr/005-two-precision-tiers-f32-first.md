@@ -1,7 +1,7 @@
 # 005 — Two precision tiers, f32 first
 
 **Status**: Accepted; probe P6's measurements appended (M0 part 3b, 2026-12-02); the class F (1) report appended
-(M7 part 2, 2026-12-05)
+(M7 part 2, 2026-12-05); the class F (2) report appended (M8 part 2a, 2026-12-05)
 **Date**: 2026-12-02
 
 ## Context
@@ -68,9 +68,11 @@ rust for time being".
    *(As built, M1b part 3b: the SSE2 order is `glam_sse2.py`. Its first discrete flip is measured: on near-equal unit
    quaternions the SSE2 `dot` can land on the other side of `slerp`'s 1 − EPSILON test, so x86_64 1.2.0 takes the
    other branch; port-parity.md §16.)* *(As built, M7 part 2: `scripts/oracle/class_f.py` measures every row of the
-   corpus that 1.2.0 has, below.)*
+   corpus that 1.2.0 has, below.)* *(As built, M8 part 2a: `scripts/oracle/class_f2.py` replays every f32-tier row
+   of the corpus through the f64 tier, below.)*
 6. **Names and bundles**: enum members, error codes and integer constants are `SHAR_*`, shared. `[lib]` and
-   `[lib.bio]` are the f32 tier; `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` arrive with the f64 tier.
+   `[lib.bio]` are the f32 tier; `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` arrive with the f64 tier. *(As built, M8
+   part 1: `gen_f64.py` writes the three lists from `[lib]` and `[lib.bio]`.)*
 
 ## Consequences
 
@@ -173,3 +175,52 @@ accurate bits (correctly rounded, the same on every target) and 1.2.0 gave the h
 changes except at a decision edge, where an ulp moves a verdict: the identity threshold of `Pose::blend`, IK's reach
 test, and a skeleton at f32's overflow limit. A consumer that needs 1.x's exact x86_64 bits on those edges cannot get
 them from 2.0.0, and 1.x never gave them on aarch64 (NEON) either.
+
+## Class F (2): the f64 tier against the f32 tier (M8 part 2a, 2026-12-05)
+
+**Method.** The corpus gives each tier rows of its own, and the f64 tier's draw their inputs at binary64, so an f32
+row rarely has an f64 twin on the same inputs. `scripts/oracle/class_f2.py` makes one for every f32-tier row whose
+function has an f64 twin: the row under the twin's name (`Muscle64::force_at`, `DQuat::slerp`, `f64::exp`), its
+binary32 inputs widened exactly. The parity harness replays these through the f64 tier in a dump mode
+(`SHARIRA_PARITY_DUMP`): the library itself, as `[lib.dual]` lists it. Each row's f64 outputs are compared with the
+f32 tier's own, which the corpus holds and the f32 tier reproduces at 0 ulp on every target. An output is **equal** when
+the f32 tier's value is the f64 tier's rounded to binary32, and otherwise **off** by its distance from that value in
+binary32 ulps. JSON and Debug (formats, not computations), constants, errors and logging are left out, as are 137 rows
+of functions both tiers share. `scripts/oracle/class_f2.expected` records every function, every flip and its cause,
+and every gate run reproduces it.
+
+**The totals.** Of **112,466** rows, **87,840 (78.1 %) are equal**: there f32 lost nothing beyond the final
+rounding. 23,593 are off: 11,202 by 1 ulp, 2,789 by 2, 3,783 by 3–16 and 5,819 by more. **1,033 flip** a discrete
+result. The corpus concentrates on edges (signed zeros, subnormals, f32's overflow limit, values placed on thresholds),
+so these shares describe the corpus, not a typical simulation; P6 (above) measures typical use.
+
+| Module | Rows | Equal | Off ≤ 2 ulp | Off > 2 ulp | Flips | Reading |
+|---|---|---|---|---|---|---|
+| math | 8,815 | 98.2 % | 158 | 0 | 0 | `exp`, `atan2`, `powf` and `sqrt` always equal. 19 rows of `ln`, `sin`, `cos`, `sin_cos` and `acos` are 1 ulp apart where the f64 result rounded a second time misses the correctly rounded binary32 value: there the f32 tier is the accurate one. `powi` (up to 2 ulp) and the degree conversions round each step in f32 |
+| vecmath | 28,951 | 68.5 % | 6,918 | 2,043 | 150 | the products and normalizations. About three quarters of the rows off by more than 16 ulps have a value past f32's range or their worst component near zero; `to_euler` at the gimbal lock splits the angles differently (the same rotation). Every flip is range: `try_normalize` gives None where f32's squared length overflows or underflows |
+| skeleton, joint, pose | 23,712 | 85.0 % | 2,363 | 1,186 | 3 | `bone_direction`'s normalization (on offsets at f32's subnormal limit f32 falls back to +Y where f64 still finds a direction), joint clamping through Euler angles (at the gimbal lock the tiers split the angles differently and clamp to different rotations) and `Pose::blend`'s `slerp` (up to 2.4·10⁻⁷). The 3 flips are `Pose::blend`'s identity threshold, on rows placed at 10⁻⁶, where each tier reads its own `1e-6` |
+| allometry, morphology | 4,439 | 91.8 % | 341 | 21 | 0 | the power laws are an f64 island, equal in both tiers; what differs is the narrowing into f32 bones and the scales' f32 products |
+| kinematics, body | 1,081 | 26.6 % | 274 | 445 | 74 | FK composes a quaternion and a matrix product per bone, so few outputs survive a chain unchanged. Every flip is range: skeletons drawn at f32's overflow limit |
+| ik | 6,620 | 53.6 % | 498 | 2,406 | 168 | 74 flips are the reach test: goals the corpus places within ulps of the f32 tier's threshold, each within 32 binary32 ulps of the f64 tier's own; 94 are range (among them class F (1)'s skeleton at f32's limit) |
+| muscle | 1,645 | 76.8 % | 271 | 110 | 0 | forces within 12 ulp (`force_at`: 33,007,056 N in f32 against 33,007,074.3 in f64 at the largest) |
+| fatigue, bioenergetics | 5,229 | 77.4 % | 856 | 325 | 0 | each step's compartments; over a session MF drifts (0.85476 in f32 against 0.85456 in f64 after one at demand 1 and dt 0.01 s: 2.0·10⁻⁴). The endurance on the row placed at its asymptote, demand R / (F + R): 8,182 s in f32 against 9,337 s in f64 |
+| gait | 19,122 | 72.9 % | 1,950 | 2,706 | 519 | 378 flips are a phase: times the corpus places at a touchdown, a lift-off or a cycle's start ±1 ulp, each within one binary32 ulp of it exactly; 140 are range (times past 2⁶⁴, NaN or ±∞ durations); 1 is a transition ending a frame later in f32 (the controller's progress reaches 0.99999905 where f64's reaches 1). A cycle position at the wrap reads 0 in one tier and just under 1 in the other: off by 1 in value, not a flip |
+| biomechanics | 4,383 | 89.1 % | 196 | 184 | 98 | 94 flips are range (hulls and forces at f32's limit); 4 are the zero-moment point at \|g + a.y\| = 10⁻⁸, where each tier reads its own `1e-8` |
+| bridge | 7,597 | 100 % | 0 | 0 | 0 | an f64 island: both tiers compute the same binary64 values |
+| soorat | 872 | 58.4 % | 166 | 176 | 21 | as FK; every flip is range |
+
+**Every flip by cause** (`class_f2.expected` lists each with its golden file and line):
+- **range, 573:** an input or either tier's output whose square leaves binary32's normal range (|x| ≥ 2⁶⁴, or nonzero
+  below 2⁻⁶³) or that is not finite. f32 overflows to ±∞ or NaN, or underflows to 0, where f64 does not.
+- **phase, 378:** gait rows whose time is within one binary32 ulp of a limb's touchdown, lift-off or cycle boundary.
+- **reach, 74:** IK verdicts (a pose against None) on goals within 32 binary32 ulps of the f64 tier's reach threshold.
+- **threshold, 4:** the zero-moment point at its 10⁻⁸ denominator test.
+- **other, 4:** `Pose::blend`'s 10⁻⁶ identity threshold (3 rows) and the controller transition a frame late (1).
+
+**Reading.** On ordinary values the f32 tier rounds as f32 must: a single arithmetic operation is the f64 result
+rounded, and a chain (FK, IK, Euler angles, `slerp`) collects a few ulps per step. Every discrete difference is at an
+edge: f32's range, or a threshold the corpus places inputs on. None is a computation one tier gets wrong. The f64 tier
+runs the same code at binary64: its range reaches 10³⁰⁸ and its rounding is about 2²⁹ times finer, so the same
+thresholds remain but far fewer inputs come near them. A consumer whose values approach f32's range, whose clock runs
+past a day of simulated time (P6), or that needs a verdict stable to better than f32's ulp wants the f64 tier;
+`docs/guides/precision.md` says when.

@@ -66,6 +66,7 @@ python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives agai
 python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree
 bash scripts/example.sh                           # each docs/examples/*.cyr prints its .expected on ELF, aarch64, PE
 python3 -I -B scripts/oracle/class_f.py --check .  # class F (1): 1.2.0's x86_64 bits against the corpus (ADR 005)
+python3 -I -B scripts/oracle/class_f2.py --check . # class F (2): the f64 tier on the f32 tier's rows (ADR 005)
 ```
 
 Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr`, the golden corpus and
@@ -73,8 +74,9 @@ Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_dat
 `src/f64/layout_data.cyr`, `src/layout_bio_data.cyr`, `src/f64/layout_bio_data.cyr`, `tests/layout.tcyr` and
 `tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
 `src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); `scripts/oracle/class_f.expected`
-(`class_f.py --write`); everything else under `src/f64/` and `tests/f64/`, the transformed suites and benches, and
-`cyrius.cyml`'s `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` below its GENERATED line (`gen_f64.py`).
+(`class_f.py --write`); `scripts/oracle/class_f2.expected` (`class_f2.py --write`); everything else under `src/f64/`
+and `tests/f64/`, the transformed suites and benches, and `cyrius.cyml`'s `[lib.f64]`, `[lib.bio64]` and `[lib.dual]`
+below its GENERATED line (`gen_f64.py`).
 
 ## Development Process
 

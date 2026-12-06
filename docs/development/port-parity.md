@@ -2892,3 +2892,43 @@ name no f32 in its definition. A removed twin, or an f32 in a shared signature, 
 five bundles current, both examples identical to their expected text on ELF, aarch64 and PE, one parity line (321,910
 rows, both tiers) on all four runs with the static-data advisory five times on each, only from rasayan's suites;
 surface parity 0 missing; the fuzz ok; coverage 774 of 774. Part 2 is the class F (2) report and the precision guide.
+
+## 44. M8 part 2a: class F (2), the f64 tier on the f32 tier's rows (2026-12-05)
+
+The report is ADR 005's last section; this records how it is measured.
+
+**No twin rows on the same inputs.** gen.py draws each tier's inputs at its own width, so the corpus's f64 rows are
+not the f32 rows widened. To compare the tiers, `scripts/oracle/class_f2.py` writes a cross corpus under
+`build/class_f2/root/tests/golden/`. It holds every f32-tier row of a function with an f64 twin, renamed to the twin
+(`Muscle::force_at` to `Muscle64::force_at`, `Vec3::cross` to `DVec3::cross`, `f32::ln` to `f64::ln`), with each `g:`
+input widened exactly to its `f:` token (a NaN keeps its sign and payload, quieted). JSON and Debug, the constants,
+errors and logging are formats rather than computations, and stay out.
+
+**The library replays it.** The parity harness gains a dump mode: with `SHARIRA_PARITY_DUMP` set, each row also prints
+`D <TAB> handled <TAB> got tokens`, in golden order. class_f2 builds the harness as `cyrius test` would (with the test
+stdlib), runs it in the cross corpus's directory, and pairs each dump line with its f32 row. Run over the real corpus,
+the dump reproduces all 321,910 rows' outputs token for token, NaN payloads aside (which the harness compares as any
+NaN). Every one of the 112,466 cross rows is replayed: no f64 handler refuses a widened input.
+
+**Equal, off, flip.** An f32 output is equal when it is the f64 output rounded to binary32. Otherwise it is off by its
+distance from that rounding in binary32 ulps, an f64 island's output in binary64 ulps. Any other difference (a count,
+a flag, a phase, None for a pose, a different number of outputs) is a flip. Each flip gets a cause from checks the
+script runs itself:
+- `range`: a value whose square leaves binary32's normal range, or that is not finite;
+- `phase`: a gait time within one binary32 ulp of a limb's touchdown, lift-off or cycle boundary, exactly, in
+  fractions;
+- `reach`: an IK verdict on a goal within 32 binary32 ulps of the f64 tier's own threshold. gen.py's IK builder is
+  rerun with its solvers wrapped, which recovers each row's arguments (1,609 and 2,305 calls, one per row), and the
+  f64 geometry and threshold are computed from them;
+- `threshold`: the zero-moment point at |g + a.y| = 10⁻⁸.
+
+Four flips are none of these, and ADR 005 explains them: `Pose::blend`'s identity threshold on three rows placed at
+10⁻⁶, and a controller transition whose progress stops at 0.99999905 in f32 one frame before f64 reaches 1. Two checks
+were tightened on the way. 2⁶⁴ itself overflows when squared, so the range test is ≥ 2⁶⁴. A limb whose offset is not
+finite is skipped by the phase test, rather than the whole row (another limb of the same gait can be the one at its
+boundary). The run takes about 15 s.
+
+**The gates:** every step exits 0 in 1,223 s on the first run, class F (2)'s check the new 16 s: the corpus current,
+both class F records reproduced, both examples identical on three targets, one parity line (321,910 rows) on all four
+runs with the static-data advisory five times on each, only from rasayan's suites; surface parity 0 missing; the fuzz
+ok; coverage 774 of 774. Part 2b takes P6 again on the library in both tiers and writes the precision guide.

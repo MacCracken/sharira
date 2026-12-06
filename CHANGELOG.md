@@ -19,6 +19,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Surface parity** (M8 part 1): `scripts/surface_parity.py` also checks that every Rust public item reaches
   `[lib.f64]`: 269 through their generated twins, and 77 (the enums, error codes, logging, body plans) as names both
   tiers share, with no f32 in their definitions.
+- **Class F (2)** (M8 part 2a; ADR 005): `scripts/oracle/class_f2.py` replays the f32 tier's 112,466 rows of the
+  corpus (every function with an f64 twin; JSON, Debug, constants, errors and logging left out) through the f64 tier
+  on the same inputs, widened exactly. `scripts/oracle/class_f2.expected` records the comparison, and every gate run
+  reproduces it. 78.1 % of the rows have every f32 output equal to the f64 output rounded to binary32. All 1,033
+  discrete flips are at an edge: 573 at f32's range, 378 at a gait phase boundary, 74 at IK's reach test, and 8 at a
+  threshold literal or a transition's last frame. ADR 005 holds the report.
+- **Parity harness** (M8 part 2a): a dump mode (`SHARIRA_PARITY_DUMP`) prints each row's outputs in the golden token
+  format, which class F (2) reads. A gate run never sets it.
 
 ## [2.0.0] - 2026-12-05
 

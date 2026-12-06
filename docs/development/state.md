@@ -59,8 +59,20 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 | M7 part 2: the class F (1) report | done 2026-12-05 |
 | M7 part 3: the release docs, the benchmark record, 2.0.0 | done 2026-12-05: **M7 complete** |
 | M8 part 1: the f64 bundles (`[lib.f64]`, `[lib.bio64]`, `[lib.dual]`), both tiers in one program | done 2026-12-05 |
-| M8 part 2: the class F (2) report and the precision guide | — |
+| M8 part 2a: the class F (2) report (the f64 tier on the f32 tier's rows) | done 2026-12-05 |
+| M8 part 2b: P6 taken again on the library in both tiers; the precision guide | — |
 | M8 part 3: the release docs, 2.1.0 | — |
+
+**M8 part 2a, 2026-12-05** (ADR 005, `port-parity.md` §44):
+- **Class F (2):** `scripts/oracle/class_f2.py` replays the f32 tier's 112,466 rows of the corpus (every function with
+  an f64 twin; text formats left out) through the f64 tier on the same inputs, widened exactly, by the parity
+  harness's new dump mode. 87,840 (78.1 %) have every output equal to the f64 tier's rounded to binary32; 23,593
+  differ in float bits (11,202 by 1 ulp, 2,789 by 2). All 1,033 flips are at an edge: 573 at f32's range, 378 at a gait
+  phase boundary (within one binary32 ulp, exactly), 74 at IK's reach test, 4 at the ZMP's 1e-8 test, 4 others
+  explained in ADR 005. `scripts/oracle/class_f2.expected` is the record, which every gate run reproduces.
+- **Gates:** every step exits 0 in 1,223 s on the first run: both class F records reproduced, both examples identical
+  on three targets, one parity line (321,910 rows) on all four runs with the static-data advisory five times on each,
+  only from rasayan's suites; the fuzz ok; coverage 774 of 774.
 
 **M8 part 1, 2026-12-05** (`port-parity.md` §43):
 - **Bundles:** `[lib.f64]`, `[lib.bio64]` and `[lib.dual]` in `cyrius.cyml`, below a GENERATED line that
@@ -773,6 +785,6 @@ deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer y
 The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
 filed), uncommitted: committing them there is the maintainer's.
 
-M8 part 2: the class F (2) report (the f64 tier against the f32 tier over the corpus, every flip listed, with P6's
-table in both tiers) and `docs/guides/precision.md`. Then part 3, the 2.1.0 release: the README, the guides and the
-architecture overview for the f64 tier and its bundles, `VERSION` 2.1.0.
+M8 part 2b: probe P6's cases taken again on the library itself, both tiers in one program on `[lib.dual]`, against
+`p6_drift.py`'s models, for ADR 005's table; and `docs/guides/precision.md`. Then part 3, the 2.1.0 release: the
+README, the guides and the architecture overview for the f64 tier and its bundles, `VERSION` 2.1.0.

@@ -316,6 +316,54 @@ fn _par_in_f64s(k, buf): i64 {
     return n;
 }
 
+# ── the got-list dump (class F (2), M8 part 2a) ──────────────────────────────────────
+# With SHARIRA_PARITY_DUMP set, each row also prints `D <TAB> handled <TAB> got tokens` on stdout, in the golden token
+# format, in the golden file's order. scripts/oracle/class_f2.py replays the f32 tier's rows through the f64 tier this
+# way and compares what the f64 tier got with the f32 tier's outputs. A gate run never sets it.
+var _par_dump = 0;
+
+# Prints the low `digits` hex digits of v, lowercase.
+fn _par_print_hex(v, digits) {
+    var b[16];
+    var k = 0;
+    while (k < digits) {
+        var d = (v >> ((digits - 1 - k) * 4)) & 15;
+        if (d < 10) { store8(&b + k, 48 + d); } else { store8(&b + k, 87 + d); }
+        k = k + 1;
+    }
+    print(&b, digits);
+    return 0;
+}
+
+# Prints the current row's dump line: its handled value and, for a handled row, its got list as golden tokens.
+fn _par_dump_row(handled) {
+    print("D\t", 2);
+    fmt_int(handled);
+    print("\t", 1);
+    if (handled != 1 || _par_got_n == 0) {
+        println("-");
+        return 0;
+    }
+    var j = 0;
+    while (j < _par_got_n) {
+        var at = j * 8;
+        var kind = load64(_par_got_k + at);
+        var v = load64(_par_got_v + at);
+        if (j > 0) { print(" ", 1); }
+        var kb[8];
+        store8(&kb, kind);
+        print(&kb, 1);
+        print(":", 1);
+        if (kind == 102) { _par_print_hex(v, 16); }
+        elif (kind == 103) { _par_print_hex(v, 8); }
+        elif (kind == 105 || kind == 118) { fmt_int(v); }
+        elif (kind != 110) { print(v, load64(_par_got_l + at)); }
+        j = j + 1;
+    }
+    println("");
+    return 0;
+}
+
 # ── per-function statistics ─────────────────────────────────────────────────────────
 # One slot per distinct fn name in the current module: name, class, row counts and an ulp
 # histogram over the float outputs (0, 1, 2, 3–16, >16, NaN/inf mismatch, and a zero of the
@@ -821,6 +869,7 @@ fn _par_module(mp, ml): i64 {
                     row_ulp = _par_row_ulp;
                 }
             }
+            if (_par_dump == 1) { _par_dump_row(handled); }
             if (outcome == 1 && _par_force_map == 1) { outcome = 0; }   # an ADR-mapped value: accepted, not ok
             # A corrected row: is the port bit-identical to the corrected outputs, to the oracle's? And, when it fails
             # against the corrected outputs: does it match the oracle's misrounded outputs under the same class and
@@ -1051,6 +1100,7 @@ fn _par_alloc(): i64 {
 # summary. Returns the number of modules with a failure.
 fn _par_main(): i64 {
     if (_par_alloc() != 0) { return 1; }
+    if (getenv("SHARIRA_PARITY_DUMP") != 0) { _par_dump = 1; }
     var lenw[8];
     var idx = file_read_whole("tests/golden/modules.txt", &lenw);
     if (idx == 0) { println("parity: cannot read tests/golden/modules.txt"); return 1; }
