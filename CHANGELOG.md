@@ -6,6 +6,80 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-08
+
+A patch for bhava, whose Cyrius port takes sharira under its `physiology` feature and re-pins this release. sharira's
+read-only tables become `const` string literals, which the compiler's static-data count leaves out: kimiya 2.0.2's
+tables, re-vendored, and the Debug escape table in the same form. Kleiber's 3.5, which bhava's `metabolic_load`
+returns, is pinned by a test, and the docs name bhava as a Cyrius consumer. No public name, type, signature, JSON or
+Debug text changes. Every non-NaN result is 2.1.1's, bit for bit, except two signaling-NaN cases of `pow` (Fixed):
+an A/B of 2.1.1's and 2.1.2's primitives, about 5 million calls a target on x86_64 ELF, aarch64 and PE, agrees on
+every result once NaNs are read as one and those two cases are set aside, and the corpus is unchanged (321,910 rows).
+
+### Changed
+- **kimiya 2.0.2, re-vendored** (`scripts/vendor_crmath.py`, ledger L1; kimiya's CHANGELOG 2.0.2, "Migration
+  (vendors)", and its `docs/architecture/001-vendored-mathx.md`). kimiya's eight tables that sharira's primitives
+  read (`_SHAR_KM_CR_EXP_T`, `_EXP_ACC`, `_LN_T`, `_LN_ACC`, `_SC_T`, `_TWOPI`, `_ATAN_T`, `_ATAN_ACC`: 53,152 B) are
+  `const NAME = "\xHH…";   #skip-lint` lines now, the same little-endian words, read as `load64(NAME + 8·i)`; the 42
+  scalars stay `var`s. The script gathers kimiya's `const` items as well as its `var` items, and copies each line
+  byte for byte, renaming only the name: the compiler stores identical literals once, so sharira's tables and every
+  other vendor's renamed copy in one program share one stored copy. sharira's own code reads no kimiya table, so no
+  `&` read needed changing (Migration step 2), and it has no signaling-NaN wrapper to retire (step 3).
+- **The Debug escape table is a `const` string literal** (`src/str_debug_data.cyr`, `scripts/vendor_str_debug.py`).
+  `_SHAR_STR_DEBUG_ESC`, rustc's `<str as Debug>` escape set vendored from pravash 2.0.1 (910 ranges, 1,820 words,
+  14,560 B), is written in kimiya 2.0.2's form: one line, the same words little-endian, every byte `\xHH` in upper-case
+  hex, as kimiya's `mathx_tables.py` writes them. `_shar_debug_escapes` reads `load64(_SHAR_STR_DEBUG_ESC + 16 * mid)`.
+  mastishk's copy (`_MSK_STR_DEBUG_ESC`, the same ranges from the same tag) is written by the same rule, and the two
+  literals are byte-identical, so a program that links both stores the table once.
+- **Static data** (both changes). A program that includes only `dist/sharira.cyr` (with its stdlib leaves) and calls
+  `shar_body_mass_to_bmr` holds 22,376 B of static data on x86_64 ELF, against 90,120 B at 2.1.1 (aarch64: 22,152 B,
+  was 89,864). The tables now sit in `.rodata`, which the compiler's `large static data` advisory (past 131,072 B)
+  does not count. bhava's core plus sharira, 137,480 B at 2.1.1 (6,408 B over the line), falls by the 67,712 B of
+  tables to about 69,800 B. In sharira's own gates the bio suites, both layout tests and `[lib.bio]`'s benches no
+  longer print the advisory; the parity harness (both tiers, rasayan 2.0.1's `var` tables and its own data) still
+  does, at 176,568 B on ELF, from 244,328 (`port-parity.md` §52).
+- **Docs: bhava is a Cyrius consumer.** bhava's Cyrius port pins sharira (2.1.1, then this release) under its
+  `physiology` feature and calls `bridge::body_mass_to_bmr` and the 10 `GaitType` members. CLAUDE.md, `state.md`, the
+  roadmap, the README and the port plan said no Cyrius consumer existed, or that bhava used the Rust crate; they now
+  say so, and that impetus's condition for its deferred bridge (a Cyrius consumer) is met. The README says how bhava
+  uses sharira (its bridge reads the body into mood and metabolic load), not that it shapes gait.
+- **D14's framing** (port plan, ADR 001): bhava 2.x on crates.io keeps sharira 1.x for its Rust consumers
+  (secureyeoman stays on bhava 2.x), and bhava's Cyrius port uses 2.x. crates.io 1.2.x gets a deprecation notice and is
+  never yanked: bhava 2.x's `physiology` feature resolves `sharira = "1"` (roadmap, Packaging).
+- **Roadmap 2.2, allometry:** Kleiber's 3.5 stays in `bridge::body_mass_to_bmr` (both tiers) and in
+  `AllometricParams::mammalian`. A corrected coefficient (`research-2.1.md`: 3.39 W) is opt-in, a new function or
+  preset; if an ADR ever makes it the bridge's default, the CHANGELOG says so, so bhava can keep its pin.
+- **The reference model reads the literal** (`scripts/oracle/rustsrc.py`): the Python model of `<str as Debug>`
+  decodes `_SHAR_STR_DEBUG_ESC`'s bytes, eight to a little-endian word, where it parsed the array's hex words.
+- **The upstream ledger** (port plan §10): six requests the upstream resolved since 2.1.1 and moved to `archived/` are
+  named by those paths, as are the `UPSTREAM(L1)` and `UPSTREAM(L13)` notes that cite them, so `upstream_ledger.py
+  --check` finds them again: L1's (ganita 1.3.0's opt-in correctly rounded tier) and five bayan requests of L13 and
+  L15 (bayan 1.11.2). The rows stay open: the pinned cyrius 6.7.18 bundles bayan 1.11.1, and taking either fix waits
+  for the toolchain update.
+- **CLAUDE.md:** a vendored table is a `const` string literal in kimiya's form, never a `var` array; the advisory rule
+  is explained by rasayan's tables, which still count.
+- **Version:** `VERSION` is 2.1.2, and so are the five bundles. The install snippets in the README and the guides take
+  tag 2.1.2.
+
+### Fixed
+- **A signaling NaN given to a binary64 primitive gives a quiet NaN** (crmath, from kimiya 2.0.2's fix). Each NaN
+  branch returned the argument itself, so a signaling NaN came back signaling; now it is `x + x` (or `x + y`), as
+  IEEE 754-2019 §6.2 and glibc, which 1.2.0's `f64::powf` and its kin call on Linux, give. `pow(sNaN, ±0)` and
+  `pow(+1, sNaN)` are a quiet NaN, not 1. In sharira this reaches the f64 tier's `_shar64_cr_*` and the f64 islands
+  in both tiers. The only result that was not already a NaN: an `AllometricParams` predictor (an f64 island) with a
+  signaling-NaN exponent, at exactly 1 kg, gives NaN where it gave the coefficient. The f32 tier's `_shar_cr_*f`
+  never see a signaling NaN, since `f32_to` quiets it when widening. No golden row has a signaling NaN where it
+  matters (the corpus's `pow` NaN rows hold quiet NaNs), and class A and C rows match any NaN.
+
+### Added
+- **Kleiber's 3.5, pinned** (`tests/bridge.tcyr`, both tiers). bhava's `metabolic_load` returns
+  `body_mass_to_bmr`'s value, and bhava's golden rows and doc example (70 kg: about 84.7 W) depend on it. The suite
+  checks 70 kg → 84.70159223727555 W (`0x40552CE6E3208E76`) and 1 kg → 3.5, bit for bit. tests/golden/bridge.tsv holds
+  the same bits but follows the model, so a coefficient changed in both would move with it; this test would fail.
+  Checked by mutation: with the bridge's coefficient at 3.39, all three of the suite's Kleiber assertions fail.
+- **A signaling-NaN exponent** (`tests/allometry.tcyr`, both tiers): at 1 kg a quiet NaN exponent gives the
+  coefficient and a signaling one NaN (Fixed, above). Against 2.1.1's primitives the second assertion fails.
+
 ## [2.1.1] - 2026-12-06
 
 The P(-1) audit of 2.1.0 (`CLAUDE.md`'s process, in six parts): an internal review and its repairs, the tooling and

@@ -4,7 +4,8 @@
 # tests/golden/bridge.tsv pins all 15 conversions over their tests' inputs, their parameters' specials, the clamp's
 # edges and drawn values, in both tiers. This suite ports bridge.rs's 19 tests and adds what reads better as a test
 # than as a row: the limb count saturating, a NaN through each kind of guard, the sign of a zero torque, the clamp at
-# both ends and the three-slot writes. Comments here name no precision: every test holds in both tiers.
+# both ends, the three-slot writes, and Kleiber's 3.5 written out for bhava (2.1.2). Comments here name no precision:
+# every test holds in both tiers.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -62,6 +63,11 @@ fn near(a: f64, b: f64, tol: f64) {
 fn same(a: f64, b: f64) {
     if (a == b) { return 1; }
     return 0;
+}
+
+# The bits of x.
+fn bits_of(x: f64) {
+    return x;
 }
 
 # 1 when x is a NaN, else 0.
@@ -172,6 +178,22 @@ fn heat() {
     return 0;
 }
 
+# bhava's metabolic_load (bhava 2.1.0, and its Cyrius port's physiology bridge) is this function's value, and bhava's
+# golden rows and doc example (70 kg: about 84.7 W) depend on Kleiber's 3.5. tests/golden/bridge.tsv holds the same
+# bits, but it follows the model, so a coefficient changed in both would move with it: these are written out. A
+# corrected coefficient (roadmap 2.2, allometry) is opt-in, never this function's. Each expected value is the shortest
+# decimal of its bits, which Cyrius reads exactly (as src/constants.cyr's are): 70 kg gives 0x40552CE6E3208E76.
+fn kleiber_pin() {
+    test_group("bridge: Kleiber's 3.5 (bhava's metabolic_load)");
+    var bmr: f64 = shar_body_mass_to_bmr(f32_from(70.0));
+    var want: f64 = 84.70159223727555;
+    assert_eq(bits_of(bmr), bits_of(want), "70 kg: 3.5 × 70^0.75 = 84.70159223727555 W, bit for bit");
+    bmr = shar_body_mass_to_bmr(f32_from(1.0));
+    want = 3.5;
+    assert_eq(bits_of(bmr), bits_of(want), "1 kg: the coefficient itself, 3.5");
+    return 0;
+}
+
 # ── dravya ──
 
 # rust src/bridge.rs: bone_youngs_cortical, bone_yield_cortical, tendon_stress, tendon_stress_zero_area
@@ -250,6 +272,7 @@ fn main() {
     torques();
     inertias();
     heat();
+    kleiber_pin();
     materials();
     edges();
     return assert_summary();

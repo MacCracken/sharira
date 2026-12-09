@@ -5,6 +5,12 @@
 2.0.1's; `sharira/docs/development/port-parity.md` §33).
 **Severity:** Low. No value is wrong, but every program that takes two libraries which each vendor kimiya's correctly
 rounded tables prints the advisory, and a gate that reads warnings must special-case it.
+**Update, sharira 2.1.2 (2026-12-08):** kimiya 2.0.2 writes its tables as `const` string literals, which the advisory
+does not count and the compiler stores once, and sharira 2.1.2 vendors them so, with rustc's str escape set in the same
+form. A program on `dist/sharira.cyr` alone now holds 22,376 B of static data on x86_64 ELF (90,120 at 2.1.1); of the
+five suites on rasayan 2.0.1's bundle only the parity harness still crosses (176,568 B, from 244,328), through
+rasayan's `var` tables, both tiers and its own data. The numbers below are 2.1.1's. The request stands for tables a
+library cannot make a const (or has not yet), but sharira's own evidence for it is now the parity harness alone.
 
 ## Summary
 

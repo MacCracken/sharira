@@ -1,7 +1,7 @@
 # crf32.cyr — sharira's correctly rounded transcendentals for both tiers (ADR 003; port plan §8.1).
 #
 # The f64 tier's `_shar64_cr_exp`, `_log`, `_pow`, `_sin`, `_cos`, `_sincos`, `_acos` and `_atan2` are the vendored
-# binary64 functions of src/crmath.cyr (kimiya 2.0.1's), under the names the f64 tier calls. The f32 tier's f64
+# binary64 functions of src/crmath.cyr (kimiya 2.0.2's), under the names the f64 tier calls. The f32 tier's f64
 # islands (allometry's power laws, the bridges) call them by these same names: scripts/gen_f64.py's renaming never
 # touches a `_shar64_` name, so an island reads the same in both tiers.
 #
@@ -22,7 +22,7 @@
 # (probe P3), and each becomes a golden row; atan2f gets a dense MPFR sweep. Rust 1.2.0's glibc `expf` etc. are not
 # correctly rounded everywhere (soorat measured `cosf` misrounding about 1 argument in 75): class F, measured, not
 # gated.
-#   UPSTREAM(L1): ganita:docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md
+#   UPSTREAM(L1): ganita:docs/development/issues/archived/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md
 #     replace with ganita's correctly rounded tier at binary32 and binary64 once it ships; parity: every class C row
 #     at 0 ulp, the 34 midpoint rows (scripts/oracle/midpoints32.tsv) included
 

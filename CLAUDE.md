@@ -28,9 +28,10 @@ locomotion, and biomechanics
 
 ## Consumers
 
-kiran (game engine), soorat (renderer), jantu (creature AI), bhava (emotion/personality), impetus (physics). bhava
-and kiran use the Rust crate 1.x from crates.io; none consumes the Cyrius port yet. The current list is in
-`state.md`.
+kiran (game engine), soorat (renderer), jantu (creature AI), bhava (emotion/personality), impetus (physics). bhava's
+Cyrius port consumes the Cyrius library: it pins a sharira tag under its `physiology` feature and calls
+`bridge::body_mass_to_bmr` (its `metabolic_load`, which depends on Kleiber's 3.5) and the 10 `GaitType` members. kiran,
+and bhava 2.x on crates.io, use the Rust crate 1.x. The current list is in `state.md`.
 
 **Depends on**: the Cyrius stdlib; rasayan 2.0.1 (optional, `[lib.bio]`, D17). No hisab: sharira owns its vector
 layer until hisab ships an f32 value-type tier (D16).
@@ -125,9 +126,11 @@ time, with logs in `build/gates/`.
 - *assigning non-pointer to typed pointer* (often a byte offset about to be scaled; see the field-address rule)
 
 The one line the gates allow is the compiler's *large static data* advisory, at most once per suite or bench that
-includes rasayan's bundle (`[lib.bio]`'s suites and benches, the layout tests, the parity harness): sharira's and
-rasayan's vendored tables cross its 128 KiB together, by an amount that depends on the target, so whether a given
-suite prints it can differ between ELF, PE and aarch64 (port plan §10, "Also filed"). No other suite and `[lib]`'s own
+includes rasayan's bundle (`[lib.bio]`'s suites and benches, the layout tests, the parity harness): rasayan's vendored
+tables are `var`s and count toward its 128 KiB (sharira's are `const` string literals, which it does not count), so a
+compile that adds them can cross it, by an amount that depends on the target, and whether a given suite prints it can
+differ between ELF, PE and aarch64 (port plan §10, "Also filed"). Every vendored table sharira writes is a `const`
+string literal in kimiya's form, never a `var` array. No other suite and `[lib]`'s own
 build may ever print it. The benches compile warning-free too.
 
 ### Work Loop / Working Loop (continuous)

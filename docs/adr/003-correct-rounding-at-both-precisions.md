@@ -27,10 +27,11 @@ glibc. Under ADR 001 the golden values are correctly rounded at each precision, 
 ## Decision
 
 1. **Every transcendental sharira calls is correctly rounded and target-independent, in both tiers.**
-   - **binary64**: `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos` and `atan2`, vendored from kimiya 2.0.1 by
-     `scripts/vendor_crmath.py` (pramana's tool): the dependency closure of those roots, renamed `_km_` → `_shar_km_`,
-     in `src/crmath.cyr` and `src/crmath_data.cyr`. `--check` re-derives both from the tag. The f64 tier calls them
-     as `_shar64_cr_*`. The f64 `pow` of allometry and the bridges uses them in both tiers.
+   - **binary64**: `exp`, `ln`, `pow`, `sin`, `cos`, `sincos`, `acos` and `atan2`, vendored from kimiya 2.0.1 (2.0.2
+     since sharira 2.1.2, which writes its tables as `const` string literals) by `scripts/vendor_crmath.py` (pramana's
+     tool): the dependency closure of those roots, renamed `_km_` → `_shar_km_`, in `src/crmath.cyr` and
+     `src/crmath_data.cyr`. `--check` re-derives both from the tag. The f64 tier calls them as `_shar64_cr_*`. The
+     f64 `pow` of allometry and the bridges uses them in both tiers.
    - **binary32**: `_shar_cr_expf`, `_shar_cr_logf`, `_shar_cr_sinf`, `_shar_cr_cosf`, `_shar_cr_sincosf`,
      `_shar_cr_acosf`, `_shar_cr_atan2f` and `_shar_cr_powf` in `src/crf32.cyr`, by soorat's method. Evaluate the
      correctly rounded binary64 function on the widened argument and narrow it. The narrowing is the correctly rounded

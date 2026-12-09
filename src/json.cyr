@@ -44,7 +44,7 @@
 # escape in an unread member, nesting past 128 levels in one. Each is a filed bayan issue (port-parity.md §11); none
 # appears in a document serde_json writes.
 #
-# UPSTREAM(L13): bayan:docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md
+# UPSTREAM(L13): bayan:docs/development/issues/archived/2026-11-09-json-integer-above-i64-max-refuses-the-document.md
 #   (with -0, raw control bytes and numbers past binary64: bayan's 2026-11-11 and 2026-11-12 issues) the pre-pass goes
 #   once bayan's tree has a u64 node, a signed zero, strict strings and a range error; parity: tests/golden/json.tsv
 # UPSTREAM(L14): cyrius:docs/development/issues/2026-11-17-f64-parse-drops-exponent-digits-past-six.md

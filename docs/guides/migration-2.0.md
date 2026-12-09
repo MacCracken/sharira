@@ -19,7 +19,7 @@ stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.1"
+tag = "2.1.2"
 modules = ["dist/sharira.cyr"]
 ```
 

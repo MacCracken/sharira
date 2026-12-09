@@ -160,6 +160,31 @@ fn invalid_masses() {
     return 0;
 }
 
+# kimiya 2.0.2 (sharira 2.1.2): its pow quiets a signaling NaN, as glibc's (which 1.2.0's `f64::powf` calls on Linux)
+# does. 1^y is 1 for a quiet NaN y (IEEE 754-2019 §9.2.1), so at 1 kg a quiet NaN exponent gives the coefficient, and a
+# signaling one gives NaN: the one result of sharira's that the change reaches. The exponents are f64 in both tiers.
+fn snan_exponent() {
+    test_group("allometry: a signaling NaN exponent");
+    var p: Shar64AllometricParams;
+    shar64_allometric_params_mammalian(&p);
+    var one: f64 = 1.0;
+    var coeff: f64 = p.bone_length_coeff;
+    var q: f64 = 0.0;
+    store64(&q, 9221120237041090560);       # the default quiet NaN's bits, in decimal
+    p.bone_length_exp = q;
+    var r: f64 = shar64_allometric_params_bone_length(&p, one);
+    assert_eq(bits_of(r), bits_of(coeff), "a quiet NaN exponent at 1 kg: the coefficient");
+    var sn: f64 = 0.0;
+    store64(&sn, 9218868437227405313);     # a signaling NaN: exponent all ones, mantissa 1
+    p.bone_length_exp = sn;
+    r = shar64_allometric_params_bone_length(&p, one);
+    assert(r != r, "a signaling one: NaN");
+    var two: f64 = 2.0;
+    r = shar64_allometric_params_bone_length(&p, two);
+    assert(r != r, "and at 2 kg, as before");
+    return 0;
+}
+
 # A predictor reads its own two fields only: with every other field NaN, each gives its preset value.
 fn own_fields() {
     test_group("allometry: each predictor reads its own fields");
@@ -523,6 +548,7 @@ fn main() {
     rates();
     kleiber_and_birds();
     invalid_masses();
+    snan_exponent();
     own_fields();
     text();
     scaling();

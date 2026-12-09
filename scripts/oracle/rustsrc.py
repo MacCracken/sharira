@@ -457,12 +457,17 @@ _ESC = None
 def str_debug_escapes():
     """[(lo, hi)]: the code points rustc's `<str as Debug>` writes as `\\u{…}`, rustc 1.99.1's own set (Unicode
     17.0.0) as pravash recorded it, read from the vendored src/str_debug_data.cyr (scripts/vendor_str_debug.py;
-    mastishk's model)."""
+    mastishk's model). Since 2.1.2 the table is a `const` string literal (kimiya 2.0.2's form): its `\\xHH` bytes,
+    eight to a little-endian word."""
     global _ESC
     if _ESC is None:
         text = STR_DEBUG_DATA.read_text()
         n = int(re.search(r"const _SHAR_STR_DEBUG_RANGES = (\d+);", text).group(1))
-        words = [int(w, 16) for w in re.findall(r"0x([0-9A-F]+)", text.split("= {", 1)[1])]
+        lit = re.search(r'^const _SHAR_STR_DEBUG_ESC = "((?:\\x[0-9A-F]{2})*)";', text, re.M)
+        if lit is None:
+            raise SystemExit(f"rustsrc: {STR_DEBUG_DATA.name} has no `const _SHAR_STR_DEBUG_ESC` literal")
+        data = bytes(int(h, 16) for h in re.findall(r"\\x([0-9A-F]{2})", lit.group(1)))
+        words = [int.from_bytes(data[i:i + 8], "little") for i in range(0, len(data) - len(data) % 8, 8)]
         if len(words) != 2 * n:
             raise SystemExit(f"rustsrc: {STR_DEBUG_DATA.name} holds {len(words)} words for {n} ranges")
         _ESC = list(zip(words[0::2], words[1::2]))

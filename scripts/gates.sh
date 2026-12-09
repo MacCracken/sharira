@@ -30,13 +30,16 @@ cd "$ROOT" || exit 2
 
 # Diagnostics that come from vendored lib/ (none at the pin so far). Anything else is sharira's and fails the count.
 KNOWN='^warning:lib/'
-# The compiler's whole-program advisory past 131,072 bytes of static data. sharira's [lib] (88.7 KB, 68.4 KB of it
-# kimiya's and pravash's vendored tables) stays under it, and its build below must not print it; rasayan 2.0.1's bundle
-# carries its own copy of kimiya's exp and ln tables, so a compile that takes both can cross it: [lib.bio]'s suites and
-# benches, the layout tests and the parity harness. How far over depends on the target (at M4 part 3 the layout tests
-# were 132,168 bytes on ELF, 131,672 on aarch64 and under the line on PE), so the rule is by suite, not by count:
-# every advisory must come from a suite or bench on rasayan's bundle, at most one per suite, and the line is left out
-# of the cross-target diff (M4 part 3; port plan §10, "Also filed").
+# The compiler's whole-program advisory past 131,072 bytes of static data. sharira's [lib] stays under it, and its build
+# below must not print it. Since 2.1.2 its vendored tables (kimiya's and pravash's, 67.7 KB) are const string literals,
+# which the advisory does not count, so [lib] holds about 22 KB (88.7 KB before). rasayan 2.0.1's bundle still
+# carries its own copy of kimiya's exp and ln tables as vars (61.5 KB in all), so a compile that takes both can cross
+# it: [lib.bio]'s suites and benches, the layout tests and the parity harness. Before 2.1.2 all five of rasayan's
+# suites did, by an amount that depended on the target (at M4 part 3 the layout tests were 132,168 bytes on ELF,
+# 131,672 on aarch64 and under the line on PE); at 2.1.2 only the parity harness does, with both tiers, rasayan and
+# its own data (176,568 bytes on ELF, from 244,328). So the rule is by suite, not by count: every advisory must come
+# from a suite or bench on rasayan's bundle, at most one per suite, and the line is left out of the cross-target diff
+# (M4 part 3; port plan §10, "Also filed").
 ADVISORY='^warning: large static data \('
 # The suites and benches on rasayan's bundle, by name (a tier's pair shares one).
 RY_SUITES=$(grep -l 'include "lib/rasayan.cyr"' tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/f64/*.bcyr \

@@ -86,7 +86,9 @@ The plan of record is [`docs/development/sharira-port-plan.md`](../development/s
     and `current_gait` without a clone. The model changes wait for 2.2.
   - **D12:** `SHARIRA_LOG` on sakshi, keeping 1.2.0's 11 events.
   - **D13:** `Debug` and `PartialEq` carried.
-  - **D14:** bhava stays on crates.io sharira 1.2.x until it ports.
+  - **D14:** bhava 2.x on crates.io keeps sharira 1.x for its Rust consumers; bhava's Cyrius port uses 2.x. 1.2.x
+    gets a deprecation notice and is never yanked (bhava 2.x's `physiology` feature resolves `sharira = "1"`). Corrected
+    in 2.1.2: it had said bhava stays on 1.2.x until it ports.
   - **D15:** glam's portable scalar path is the spec for every vector, quaternion and matrix operation. Class F
     models the SSE2 order. `slerp` keeps glam's `acos_approx` in the f32 tier and uses the correctly rounded `acos` in
     the f64 tier.
@@ -128,7 +130,7 @@ The plan of record is [`docs/development/sharira-port-plan.md`](../development/s
     These last until hisab, ganita and Cyrius close L1, L5, L7 and L8.
   - Correctly rounded functions are slower than glibc's, notably in joint clamping and IK. This is measured, not gated.
 - **Neutral**
-  - bhava and kiran stay on crates.io sharira 1.2.x until they port.
+  - bhava 2.x (on crates.io) and kiran stay on crates.io sharira 1.x; bhava's Cyrius port takes the Cyrius 2.x.
   - impetus takes up its deferred sharira bridge against 2.x.
   - The roadmap's v1.3–v1.7 milestones move behind the f64 tier and the 1.2.0 model backlog (2.3 onward).
   - ADRs 002–006 are written at M0 step 2.

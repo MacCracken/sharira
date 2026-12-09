@@ -4,7 +4,7 @@
 
 ## Where it stands
 
-**2.1.1** (2026-12-06) is current. The Cyrius port of the Rust crate 1.2.0 is complete, in two precision tiers:
+**2.1.2** (2026-12-08) is current. The Cyrius port of the Rust crate 1.2.0 is complete, in two precision tiers:
 - the **f32 tier** (`shar_*`, since 2.0.0) keeps 1.2.0's types and JSON;
 - the **f64 tier** (`shar64_*`, since 2.1.0) runs the same functions in binary64.
 
@@ -41,10 +41,15 @@ Every result is correctly rounded and the same bits on every target. Rust 1.2.0 
   each is filed upstream: scalar float codegen at about 11 instructions an operation, `#inline`'s limits, and the
   byte-at-a-time `memcpy`. Work here keeps every bit; the upstream fixes do the rest.
 - [ ] **Packaging** (the maintainer): the zugot recipe (`marketplace/sharira.cyml`, still at 1.1.0) to the Cyrius
-  bundles; a deprecation notice for crates.io 1.2.x.
+  bundles; a deprecation notice for crates.io 1.2.x, which is never yanked: bhava 2.x on crates.io (secureyeoman stays
+  on it) resolves `sharira = "1"` behind its optional `physiology` feature, and a yank would break its fresh resolves.
 - [ ] **Upstream** (the maintainer): file the drafted large-static-data advisory issue
   (`docs/development/issues/2026-12-03-large-static-data-advisory-counts-read-only-tables.md`) in cyrius, and commit
-  the 13 filed requests sitting in the sibling repos' working trees.
+  the 13 filed requests sitting in the sibling repos' working trees. Since 2.1.2 sharira's own tables are `const`
+  string literals (kimiya 2.0.2's form), which the advisory does not count: `[lib]` holds about 22 KB, and of the
+  five suites on rasayan 2.0.1's bundle only the parity harness still crosses (both tiers, rasayan's `var` tables
+  and its own data: 176,568 B on ELF, from 244,328). The draft says so, and stands for the `var` tables other
+  libraries still carry.
 
 ## 2.2 — joints, IK, mass and muscle
 
@@ -86,7 +91,12 @@ repairs.
 - [ ] **Allometry:**
   - make the stride coefficients consistent with the gait presets (Heglund & Taylor 1988);
   - correct the bone-length citation, and add an elastic-similarity preset;
-  - verify the bird heart rate (Calder 1968), Kleiber's coefficient and the bird skeletal mass;
+  - verify the bird heart rate (Calder 1968), Kleiber's coefficient and the bird skeletal mass. Kleiber's 3.5 stays in
+    `bridge::body_mass_to_bmr` (both tiers) and in `AllometricParams::mammalian`: bhava's `metabolic_load` (bhava 2.1.0,
+    and its Cyrius port's `physiology` bridge) returns the bridge's value, and bhava's golden rows and doc example
+    (70 kg: about 84.7 W) depend on it. `tests/bridge.tcyr` pins its bits (2.1.2). A corrected coefficient
+    (`research-2.1.md`: 3.39 W) is opt-in, a new function or preset; if an ADR ever makes it the bridge's default, the
+    CHANGELOG says so, so bhava can keep its pin or record the change;
   - bone strength from one source (Carter & Hayes).
 
 ## 2.3 — locomotion and balance
@@ -235,8 +245,9 @@ are sketches in D4's form, settled in each milestone's ADR.
     limits that depend on swing;
   - the muscle: history dependence, temperature, age and fiber-type presets (Thelen's older-adult set);
   - animal segment data, a translational degree of freedom for gliding joints.
-- **Consumers**: integration guides for kiran and impetus, when each takes the Cyrius library. impetus 2.0.0 deferred
-  its sharira bridge until a Cyrius consumer exists; bhava and kiran use crates.io 1.x.
+- **Consumers**: integration guides for kiran and impetus, when each takes the Cyrius library. bhava's Cyrius port is
+  the first Cyrius consumer (it pins sharira 2.1.1 under `physiology`, and re-pins 2.1.2), so the condition impetus
+  2.0.0 set for its deferred sharira bridge, a Cyrius consumer, is met. kiran, and bhava 2.x on crates.io, use 1.x.
 
 ---
 
@@ -258,6 +269,10 @@ are sketches in D4's form, settled in each milestone's ADR.
   review's other repairs, the gates and CI widened, the models checked against their literature
   ([`research-2.1.md`](research-2.1.md)), bit-identical speedups proven by A/B, and every out-of-memory promise tested
   through an allocation hook (`port-parity.md` §47–§50)
+- **2.1.2** (2026-12-08) — for bhava's re-pin: kimiya 2.0.2 re-vendored and the Debug escape table written in its form,
+  so sharira's read-only tables are `const` string literals and leave the static-data count (90 KB → 22 KB for a
+  program on `[lib]`); a signaling NaN is quieted by the binary64 primitives; Kleiber's 3.5 pinned for bhava; bhava's
+  Cyrius port listed as a consumer (`port-parity.md` §52)
 
 ---
 

@@ -15,7 +15,7 @@ difference; 2 on a build or run failure.
 mastishk's scripts/oracle/cr_verify.py (rasayan 2.0.1's, ushma's and kimiya's before it), adapted to sharira's two
 tiers (port plan §8.1, D1):
 - binary64: `_shar_km_cr_exp`, `_ln`, `_pow`, `_sin`, `_cos`, `_sincos`, `_acos` and `_atan2`, which
-  scripts/vendor_crmath.py vendors from kimiya 2.0.1 into src/crmath.cyr, each with its `_fast` and `_acc` paths;
+  scripts/vendor_crmath.py vendors from kimiya 2.0.2 into src/crmath.cyr, each with its `_fast` and `_acc` paths;
 - binary32: src/crf32.cyr's `_shar_cr_expf`, `_logf`, `_sinf`, `_cosf`, `_sincosf`, `_acosf`, `_atan2f` and `_powf`,
   which
   narrow those results and settle a binary32 midpoint with the accurate path (pow is binary64 only: the f64 islands').

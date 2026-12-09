@@ -13,7 +13,7 @@ python3 -I -B scripts/oracle/gen.py --check .        # regenerate in memory: gol
 python3 -I -B scripts/oracle/gen.py --digests .      # rewrite digests.txt, after a reviewed change only
 python3 -I -B scripts/oracle/mpfr_ref.py             # the MPFR binding's self-checks
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against MPFR, at its precision
-python3 -I -B scripts/vendor_crmath.py . --check     # src/crmath*.cyr against kimiya's 2.0.1 tag
+python3 -I -B scripts/vendor_crmath.py . --check     # src/crmath*.cyr against kimiya's 2.0.2 tag
 python3 -I -B scripts/gen_f64.py . --check           # src/f64/ and tests/f64/ are the transform of the f32 tier
 python3 -I -B scripts/gen_f64.py . --self-test       # the transform on its sample module, and the shared names
 python3 -I -B scripts/gen_f64.py . --build           # the f64 tier compiles, warning-free

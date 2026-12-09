@@ -21,7 +21,7 @@ does, how it moves, and how it looks.
 soorat  → renders the body (mesh + skinned skeleton)
 sharira → defines the body (bones, joints, muscles, gaits)  ← this library
 jantu   → decides what the body does (instinct, survival)
-bhava   → shapes how it moves (personality, emotion)
+bhava   → reads the body into mood and metabolic load (personality, emotion)
 impetus → physics (forces, collision, gravity)
 ```
 
@@ -57,7 +57,7 @@ stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.1"
+tag = "2.1.2"
 modules = ["dist/sharira.cyr"]
 ```
 
@@ -118,7 +118,7 @@ are vendored from kimiya (ADR 003).
 | **kiran** | Character/creature body definitions |
 | **soorat** | Skeletal mesh rendering, muscle debug overlay |
 | **jantu** | Body plan drives creature behavior capabilities |
-| **bhava** | Personality/emotion influences gait and posture |
+| **bhava** | Its Cyrius port's `physiology` bridge: Kleiber's BMR as metabolic load (`body_mass_to_bmr`), the `GaitType` members |
 | **impetus** | Body mass/inertia for physics simulation |
 
 ## Documentation

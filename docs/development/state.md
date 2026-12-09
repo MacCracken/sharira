@@ -5,9 +5,34 @@
 
 ## Version
 
-**2.1.1** in `VERSION` (P(-1) part 4c, 2026-12-06): the P(-1) audit of 2.1.0, which completed the port with the f64
-tier (M8 part 3, 2026-12-05) beside the f32 tier (since 2.0.0). The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec
-for the port.
+**2.1.2** in `VERSION` (2026-12-08): a patch for bhava's re-pin, on 2.1.1 (the P(-1) audit of 2.1.0, which completed
+the port with the f64 tier beside the f32 tier). The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust
+release, and the functional spec for the port.
+
+## 2.1.2: the tables as literals, for bhava (2026-12-08)
+
+`port-parity.md` §52. bhava's Cyrius port pins sharira under `physiology`, and its core plus sharira 2.1.1 crossed the
+compiler's static-data advisory (137,480 B against 131,072).
+- **kimiya 2.0.2, re-vendored:** its eight tables are `const` string literals (53,152 B), copied byte for byte with
+  only the name renamed, so every vendor's copy in a program shares one stored copy. A signaling NaN now gives a quiet
+  NaN in the binary64 primitives; `pow(sNaN, ±0)` and `pow(+1, sNaN)` are NaN, not 1.
+- **The Debug escape table** (`_SHAR_STR_DEBUG_ESC`, 14,560 B) is a `const` string literal in kimiya's form,
+  byte-identical to mastishk's `_MSK_STR_DEBUG_ESC`.
+- **Static data** of a program on `dist/sharira.cyr` alone: 90,120 → 22,376 B on x86_64 ELF (aarch64 89,864 →
+  22,152). bhava's core plus sharira falls to about 69,800 B.
+- **Kleiber's 3.5** (bhava's `metabolic_load`) is pinned in `tests/bridge.tcyr`; the roadmap's 2.2 allometry item
+  keeps the bridge at 3.5 and makes a correction opt-in.
+- **Docs:** bhava's Cyrius port is a consumer; D14 says bhava 2.x on crates.io keeps 1.x and 1.2.x is never yanked.
+- **Ledger:** six upstream requests resolved since 2.1.1 (ganita 1.3.0's opt-in tier for L1; bayan 1.11.2 for L13
+  and L15) moved to `archived/` upstream; the ledger names those paths, and the rows stay open until the toolchain
+  update.
+- **A/B:** 2.1.1's and 2.1.2's primitives agree NaN-blind on all 32 entry points on ELF, aarch64 and PE, once the
+  two changed `pow` cases are set aside.
+- **Gates:** every step exits 0, in 1,444 s (under load from two sibling gate runs): `gen.py --check` 321,910 rows with
+  0 differences; one parity line (321,910 rows ok) on ELF, `--bounds`, PE and aarch64; `cr_verify.py` all correctly
+  rounded and identical on every target; both class F records reproduced; the examples and probes identical on three
+  targets; 0 warning lines; the static-data advisory once a target, from the parity harness (five before); the fuzz ok;
+  coverage 774 of 774; the upstream ledger 0 failures.
 
 ## After the port: the P(-1) pass on 2.1.0
 
@@ -935,8 +960,13 @@ of 244 (242 unit and integration, 2 doc): every test of 1.2.0 is ported.
 
 ## Consumers
 
-bhava 2.0.0 (Rust, optional `physiology` feature) and kiran use crates.io sharira 1.x. impetus 2.0.0 (Cyrius) has
-deferred its sharira bridge until a Cyrius consumer exists. No Cyrius consumer yet.
+- **bhava's Cyrius port** (in progress) is the first Cyrius consumer. It pins sharira 2.1.1 under its optional
+  `physiology` feature (`dist/sharira.cyr`) and re-pins 2.1.2. Its bridge calls `shar_body_mass_to_bmr` /
+  `shar64_body_mass_to_bmr` (its `metabolic_load`: Kleiber's 3.5, pinned in `tests/bridge.tcyr`) and the 10
+  `SHAR_GAIT_TYPE_*` members.
+- **bhava 2.x on crates.io** (Rust; secureyeoman stays on it) keeps crates.io sharira 1.x behind the same feature, and
+  **kiran** uses crates.io 1.x. 1.2.x gets a deprecation notice and is never yanked.
+- **impetus 2.0.0** (Cyrius) deferred its sharira bridge until a Cyrius consumer exists; one now does.
 
 ## Next
 

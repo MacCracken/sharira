@@ -3353,3 +3353,76 @@ and the gates ran without touching /tmp.
 - The advisory prints five times on each target, all from rasayan's suites.
 - The hook step finds its three calls; the fuzz is ok; coverage is 774 of 774; vet reports 43 deps, 0 untrusted;
   surface parity has 0 missing.
+
+## 52. 2.1.2: the tables as `const` literals, for bhava (2026-12-08)
+
+**Why.** bhava's Cyrius port takes sharira under its `physiology` feature, and its core plus sharira 2.1.1 held
+137,480 B of static data on x86_64 ELF, 6,408 B over the compiler's 131,072 B advisory (bhava's survey of its
+siblings). 67,712 B of that were sharira's read-only tables: kimiya's eight (53,152 B) and rustc's `<str as Debug>`
+escape set (14,560 B), each a writable `var T: i64[N] = {…}`, which the advisory counts and dead-code elimination
+keeps. kimiya 2.0.2 writes its tables as `const` string literals, which the compiler counts as no static data and
+stores once however many renamed copies a program holds.
+
+**What changed.**
+- `scripts/vendor_crmath.py` vendors kimiya 2.0.2 and gathers its `const` items with its `var` items: 8 tables and 42
+  scalars, 72 functions. Each `const` line is kimiya's byte for byte after the name (checked line by line). sharira's
+  own code reads no kimiya table, so no `&` read changed outside the vendored functions.
+- `scripts/vendor_str_debug.py` writes pravash 2.0.1's 1,820 words as one `const _SHAR_STR_DEBUG_ESC = "\xHH…";
+  #skip-lint` line, little-endian, upper-case hex (kimiya's `mathx_tables.py` rule). The bytes decode to the same
+  words. `_shar_debug_escapes` reads `load64(_SHAR_STR_DEBUG_ESC + 16 * mid)`. mastishk's `_MSK_STR_DEBUG_ESC`
+  (pravash 2.0.1 too) holds the same words; its working-tree literal, compared on 2026-12-08, is byte-identical to
+  sharira's, trailer included.
+- `scripts/oracle/rustsrc.py` decodes the literal for the reference model.
+
+**Static data**, a program that includes only `dist/sharira.cyr` (the manifest's stdlib) and calls
+`shar_body_mass_to_bmr(70)`, read as `.bss`:
+
+| Target | 2.1.1 | 2.1.2 |
+|---|---|---|
+| x86_64 ELF | 90,120 | 22,376 |
+| aarch64 | 89,864 | 22,152 |
+
+`.rodata` grows by the same bytes (ELF 368,497 → 436,218). Both print `0x40552ce6e3208e76`.
+
+**Signaling NaNs.** kimiya 2.0.2's NaN branches return `x + x` (or `x + y`), so a signaling NaN comes back quiet, and
+`pow(sNaN, ±0)` and `pow(+1, sNaN)` are NaN, not 1. On ELF, against 2.1.1's primitives: `_shar64_cr_pow(sNaN, 0)`
+and `_shar64_cr_pow(1, sNaN)` were `0x3ff0000000000000`, now `0x7ff8000000000001`. `f32_to` quiets a binary32
+signaling NaN when it widens (`0x7F800001` → `0x7ff8000020000000`), so the f32 tier's `_shar_cr_*f` never see one.
+The one sharira result the change reaches is an `AllometricParams` predictor with a signaling-NaN exponent at exactly
+1 kg (the exponents are f64 in both tiers): the coefficient before, NaN now. `tests/allometry.tcyr` pins both sides;
+its signaling assertion fails against 2.1.1's primitives. The corpus has no such row: its `pow` NaN rows hold quiet
+NaNs, and no other row with a signaling-NaN input had a non-NaN output that `pow` decides.
+
+**Bit-identical, by A/B.** A probe draws seeded 64-bit and 32-bit patterns (raw words of every class, moderate
+magnitudes, magnitudes near 1, and specials: ±0, ±∞, quiet and signaling NaNs, ±1, 2, ½, subnormals) and hashes every
+result of the 24 binary64 entry points (`_shar_km_cr_exp`, `_ln`, `_pow`, `_sin`, `_cos`, `_sincos`, `_acos` and
+`_atan2`, each with its `_fast` and `_acc` path; 200,000 draws each, 20,000 for an `_acc`) and the 8 binary32 shims
+(`_shar_cr_*f`, 200,000 each): about 5 million calls a target. It is compiled twice, on tag 2.1.1's `src/` (`git
+archive`) and on 2.1.2's, and run on x86_64 ELF, aarch64 (qemu) and PE (wine). Each entry point gets an FNV-1a hash
+with every NaN read as the default quiet NaN, a hash of the raw bits and a NaN count.
+- `pow` first differed NaN-blind, with 538, 585 and 50 more NaNs (`pow`, `_fast`, `_acc`): the draws that hit
+  `pow(sNaN, ±0)` or `pow(+1, sNaN)`. With exactly those two cases set aside, the NaN-blind hashes and the NaN counts of
+  all 32 entry points are 2.1.1's on all three targets.
+- The raw-bit hashes differ where a NaN is involved, as kimiya 2.0.2 intends: a signaling argument comes back quiet,
+  and where both operands of `pow` or `atan2` are NaN, `x + y` keeps the operand the target's rule picks. So 2.1.2's
+  raw bits for those six entry points differ between targets; its NaN-blind hashes are the same on all three.
+
+**The corpus.** `gen.py --check`: 35 files, 321,910 golden rows, 0 differences, so no golden value moved. The parity
+harness passes all 321,910 rows on 2.1.2, and also when compiled on 2.1.1's `src/`.
+
+**The advisory.** The bio suites, both layout tests and `[lib.bio]`'s benches no longer print it. The parity harness,
+which takes both tiers, rasayan 2.0.1's bundle (its kimiya tables still `var`s) and its own data, still does: 176,568 B
+on ELF (176,040 aarch64, 175,048 PE), from 244,328 at 2.1.1. So the gates count one advisory a target, where they
+counted five.
+
+**Two gate fixes on the way.** The first run failed `gen.py`, `class_f.py` and their dependents: the reference model
+(`rustsrc.py`) parsed the escape table's `= {` array, and now decodes the literal. Then `upstream_ledger.py` failed
+on six requests in sibling repos that the upstream had resolved and moved to `archived/` since 2.1.1 (ganita's L1
+request, resolved in ganita 1.3.0 as an opt-in tier, and five bayan requests of L13 and L15, resolved in bayan
+1.11.2). The ledger names their `archived/` paths; the rows stay open, since the pinned toolchain predates the fixes.
+
+**The gates** (with `TMPDIR` on disk): every step exits 0, in 1,444 s (under load from two sibling gate runs):
+`gen.py --check` 321,910 rows with 0 differences; one parity line (321,910 rows ok) on ELF, `--bounds`, PE and aarch64;
+`cr_verify.py` all correctly rounded and identical on every target; both class F records reproduced; the examples and
+probes identical on three targets; 0 warning lines; the static-data advisory once a target, from the parity harness
+(five before); the fuzz ok; coverage 774 of 774; the upstream ledger 0 failures.
