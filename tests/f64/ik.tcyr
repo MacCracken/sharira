@@ -12,13 +12,10 @@
 # both tiers.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -488,7 +485,8 @@ fn two_bone_leg_and_limits() {
     var e: Shar64Vec3;
     shar64_quat_to_euler_xyz(&e, &qb);
     var x: f64 = e.x;
-    var lim: f64 = _shar64_to_radians(90.0) + 0.01;
+    var lim: f64 = _shar64_to_radians(90.0);
+    lim = lim + 0.01;
     assert(r == 1 && x <= lim, "a clamped solution, the elbow within 90°");
     shar64_ik_chain_drop(&lc);
     shar64_skeleton_drop(&s);
@@ -764,7 +762,8 @@ fn fabrik_edges() {
     var lim: Shar64IKChain;
     var tl, el = shar64_ik_chain_new(&lim, &ids, 3, &js, 3);
     var r2 = fabrik(&pose, &lim, &s3, one, 2.0, z, 0, 50, 0.01);
-    var max: f64 = _shar64_to_radians(45.0) + 0.01;
+    var max: f64 = _shar64_to_radians(45.0);
+    max = max + 0.01;
     var within = 1;
     k = 0;
     while (k < 3) {

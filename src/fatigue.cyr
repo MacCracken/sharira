@@ -91,61 +91,33 @@ fn shar_fatigue_state_update(s: *SharFatigueState, activation_demand: f32, dt: f
     var ma: f32 = s.active;
     var mf: f32 = s.fatigued;
     # Regime 1.
-    var dl: f32 = dt * l;
-    var dlt: f32 = dl * target;
-    var num: f32 = ma + dlt;
-    var lf: f32 = l + f;
-    var dlf: f32 = dt * lf;
-    var den: f32 = one + dlf;
+    var num: f32 = ma + dt * l * target;
+    var den: f32 = one + dt * (l + f);
     var ma_new: f32 = num / den;
-    var df: f32 = dt * f;
-    var dfm: f32 = df * ma_new;
-    num = mf + dfm;
-    var dr: f32 = dt * r;
-    den = one + dr;
+    num = mf + dt * f * ma_new;
+    den = one + dt * r;
     var mf_new: f32 = num / den;
-    var rest: f32 = one - ma_new;
-    var mr_new: f32 = rest - mf_new;
+    var mr_new: f32 = one - ma_new - mf_new;
     if (mr_new < zero) {
         # Regime 2: a = dt·F, rr = dt·R, ll = dt·L.
         var a: f32 = dt * f;
         var rr: f32 = dt * r;
         var ll: f32 = dt * l;
-        var one_a: f32 = one + a;
-        var llrr: f32 = ll * rr;
-        var llrra: f32 = llrr * a;
         var one_rr: f32 = one + rr;
         var one_ll: f32 = one + ll;
-        var prod: f32 = one_rr * one_ll;
-        var q: f32 = llrra / prod;
-        var denom: f32 = one_a - q;
-        var rrmf: f32 = rr * mf;
-        var back: f32 = rrmf / one_rr;
-        var pool: f32 = mr + back;
-        var recruit: f32 = ll * pool;
-        var inflow: f32 = recruit / one_ll;
-        var top: f32 = ma + inflow;
-        ma_new = top / denom;
-        var ama: f32 = a * ma_new;
-        var mf_top: f32 = mf + ama;
-        mf_new = mf_top / one_rr;
-        var rrmf2: f32 = rr * mf_new;
-        var mr_top: f32 = mr + rrmf2;
-        mr_new = mr_top / one_ll;
+        ma_new = (ma + ll * (mr + rr * mf / one_rr) / one_ll) / (one + a - ll * rr * a / (one_rr * one_ll));
+        mf_new = (mf + a * ma_new) / one_rr;
+        mr_new = (mr + rr * mf_new) / one_ll;
     }
     var mr_c: f32 = _shar_fatigue_nn(mr_new);
     var ma_c: f32 = _shar_fatigue_nn(ma_new);
     var mf_c: f32 = _shar_fatigue_nn(mf_new);
-    var part: f32 = mr_c + ma_c;
-    var sum: f32 = part + mf_c;
+    var sum: f32 = mr_c + ma_c + mf_c;
     var eps: f32 = f32_from(0.000000001);
     if (sum > eps && _shar_is_finite(sum) == 1) {
-        var nr: f32 = mr_c / sum;
-        var na: f32 = ma_c / sum;
-        var nf: f32 = mf_c / sum;
-        s.resting = nr;
-        s.active = na;
-        s.fatigued = nf;
+        s.resting = mr_c / sum;
+        s.active = ma_c / sum;
+        s.fatigued = mf_c / sum;
     } else {
         shar_fatigue_state_reset(s);
     }
@@ -208,15 +180,12 @@ fn shar_fatigue_state_time_to_exhaustion(s: *SharFatigueState, activation_demand
     if (mf0 >= mf_fail) { return zero; }
     var ft: f32 = f * target;
     if (r <= zero) {
-        var gap: f32 = mf_fail - mf0;
-        var t: f32 = gap / ft;
+        var t: f32 = (mf_fail - mf0) / ft;
         return t;
     }
     var mf_inf: f32 = ft / r;
     if (mf_inf <= mf_fail) { return inf; }
-    var above0: f32 = mf_inf - mf0;
-    var above_fail: f32 = mf_inf - mf_fail;
-    var ratio: f32 = above0 / above_fail;
+    var ratio: f32 = (mf_inf - mf0) / (mf_inf - mf_fail);
     var ln: f32 = _shar_cr_logf(ratio);
     var tte: f32 = ln / r;
     return tte;

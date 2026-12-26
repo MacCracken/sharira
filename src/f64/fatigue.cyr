@@ -93,61 +93,33 @@ fn shar64_fatigue_state_update(s: *Shar64FatigueState, activation_demand: f64, d
     var ma: f64 = s.active;
     var mf: f64 = s.fatigued;
     # Regime 1.
-    var dl: f64 = dt * l;
-    var dlt: f64 = dl * target;
-    var num: f64 = ma + dlt;
-    var lf: f64 = l + f;
-    var dlf: f64 = dt * lf;
-    var den: f64 = one + dlf;
+    var num: f64 = ma + dt * l * target;
+    var den: f64 = one + dt * (l + f);
     var ma_new: f64 = num / den;
-    var df: f64 = dt * f;
-    var dfm: f64 = df * ma_new;
-    num = mf + dfm;
-    var dr: f64 = dt * r;
-    den = one + dr;
+    num = mf + dt * f * ma_new;
+    den = one + dt * r;
     var mf_new: f64 = num / den;
-    var rest: f64 = one - ma_new;
-    var mr_new: f64 = rest - mf_new;
+    var mr_new: f64 = one - ma_new - mf_new;
     if (mr_new < zero) {
         # Regime 2: a = dt·F, rr = dt·R, ll = dt·L.
         var a: f64 = dt * f;
         var rr: f64 = dt * r;
         var ll: f64 = dt * l;
-        var one_a: f64 = one + a;
-        var llrr: f64 = ll * rr;
-        var llrra: f64 = llrr * a;
         var one_rr: f64 = one + rr;
         var one_ll: f64 = one + ll;
-        var prod: f64 = one_rr * one_ll;
-        var q: f64 = llrra / prod;
-        var denom: f64 = one_a - q;
-        var rrmf: f64 = rr * mf;
-        var back: f64 = rrmf / one_rr;
-        var pool: f64 = mr + back;
-        var recruit: f64 = ll * pool;
-        var inflow: f64 = recruit / one_ll;
-        var top: f64 = ma + inflow;
-        ma_new = top / denom;
-        var ama: f64 = a * ma_new;
-        var mf_top: f64 = mf + ama;
-        mf_new = mf_top / one_rr;
-        var rrmf2: f64 = rr * mf_new;
-        var mr_top: f64 = mr + rrmf2;
-        mr_new = mr_top / one_ll;
+        ma_new = (ma + ll * (mr + rr * mf / one_rr) / one_ll) / (one + a - ll * rr * a / (one_rr * one_ll));
+        mf_new = (mf + a * ma_new) / one_rr;
+        mr_new = (mr + rr * mf_new) / one_ll;
     }
     var mr_c: f64 = _shar64_fatigue_nn(mr_new);
     var ma_c: f64 = _shar64_fatigue_nn(ma_new);
     var mf_c: f64 = _shar64_fatigue_nn(mf_new);
-    var part: f64 = mr_c + ma_c;
-    var sum: f64 = part + mf_c;
+    var sum: f64 = mr_c + ma_c + mf_c;
     var eps: f64 = 0.000000001;
     if (sum > eps && _shar64_is_finite(sum) == 1) {
-        var nr: f64 = mr_c / sum;
-        var na: f64 = ma_c / sum;
-        var nf: f64 = mf_c / sum;
-        s.resting = nr;
-        s.active = na;
-        s.fatigued = nf;
+        s.resting = mr_c / sum;
+        s.active = ma_c / sum;
+        s.fatigued = mf_c / sum;
     } else {
         shar64_fatigue_state_reset(s);
     }
@@ -210,15 +182,12 @@ fn shar64_fatigue_state_time_to_exhaustion(s: *Shar64FatigueState, activation_de
     if (mf0 >= mf_fail) { return zero; }
     var ft: f64 = f * target;
     if (r <= zero) {
-        var gap: f64 = mf_fail - mf0;
-        var t: f64 = gap / ft;
+        var t: f64 = (mf_fail - mf0) / ft;
         return t;
     }
     var mf_inf: f64 = ft / r;
     if (mf_inf <= mf_fail) { return inf; }
-    var above0: f64 = mf_inf - mf0;
-    var above_fail: f64 = mf_inf - mf_fail;
-    var ratio: f64 = above0 / above_fail;
+    var ratio: f64 = (mf_inf - mf0) / (mf_inf - mf_fail);
     var ln: f64 = _shar64_cr_log(ratio);
     var tte: f64 = ln / r;
     return tte;

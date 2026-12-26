@@ -85,6 +85,66 @@ The three new benches:
 | fk_chain_100_posed | 20,422 | 21,287 |
 | soorat_skeleton_viz_100 | 37,905 | 39,371 |
 
+**The move to cyrius 6.7.24 (2.2.0, 2026-12-24;** `port-parity.md` **§53).** Tag 2.1.2 built by cyrius 6.7.18 against
+2.2.0 built by 6.7.24, every bench, run in turn on one host, 12 rounds, the minimum of each. The host was busy (load
+average 20 to 30), so these figures are higher than the 2.1.1 record's, which the tables below still hold; read the
+ratio. Over the 124 benches that are not a loop's own floor, 2.2.0 takes 0.60 of the time (geometric mean), and none is
+slower. Part of that is the compiler's and the stdlib's: floats kept in registers within an expression, `memcpy` by
+words, and inlined small functions. The rest is what 2.2.0 changed to use them: formulas written as single expressions,
+and the stdlib's functions in place of the vendored ones.
+
+| Bench | f32 tier (ns) | | f64 tier (ns) | |
+|---|---|---|---|---|
+| skeleton_total_mass_100 | 996 → 662 | 0.67 | 1,051 → 717 | 0.68 |
+| skeleton_find_bone_100 | 1,763 → 952 | 0.54 | 1,870 → 953 | 0.51 |
+| skeleton_chain_to_root_100 | 3,487 → 2,393 | 0.69 | 3,540 → 2,433 | 0.69 |
+| skeleton_children_100 | 1,054 → 692 | 0.66 | 1,133 → 736 | 0.65 |
+| skeleton_get_bone_100 | 25 → 16 | 0.64 | 26 → 17 | 0.65 |
+| skeleton_validate_100 | 12,560 → 7,378 | 0.59 | 14,555 → 8,148 | 0.56 |
+| skeleton_bone_direction_100 | 1,192 → 822 | 0.69 | 1,167 → 807 | 0.69 |
+| muscle_current_force | 196 → 125 | 0.64 | 177 → 124 | 0.70 |
+| muscle_force_at_with_velocity | 184 → 122 | 0.66 | 170 → 120 | 0.71 |
+| muscle_activation_update | 47 → 30 | 0.64 | 49 → 32 | 0.65 |
+| center_of_mass_100 | 2,145 → 1,434 | 0.67 | 1,640 → 1,436 | 0.88 |
+| ground_reaction_force | 22 → 11 | 0.50 | 24 → 15 | 0.62 |
+| support_polygon_4 | 1,166 → 523 | 0.45 | 1,242 → 587 | 0.47 |
+| zero_moment_point | 25 → 14 | 0.56 | 25 → 13 | 0.52 |
+| stability_margin | 491 → 290 | 0.59 | 384 → 251 | 0.65 |
+| balance_margin_1d | 18 → 9 | 0.50 | 12 → 7 | 0.58 |
+| gait_limb_phase | 92 → 61 | 0.66 | 55 → 30 | 0.55 |
+| gait_speed | 18 → 13 | 0.72 | 12 → 8 | 0.67 |
+| gait_blend | 966 → 435 | 0.45 | 578 → 326 | 0.56 |
+| gait_controller_update | 16 → 10 | 0.62 | 9 → 9 | 1.00 |
+| foot_placements_4_limbs | 1,096 → 726 | 0.66 | 770 → 593 | 0.77 |
+| fk_biped_20 | 9,610 → 5,210 | 0.54 | 5,318 → 2,916 | 0.55 |
+| fk_chain_100 | 46,708 → 24,624 | 0.53 | 27,357 → 14,182 | 0.52 |
+| pose_blend_20 | 15,625 → 11,391 | 0.73 | 21,099 → 13,023 | 0.62 |
+| body_update_20 | 11,543 → 6,103 | 0.53 | 7,165 → 4,113 | 0.57 |
+| world_center_of_mass_100 | 5,434 → 4,148 | 0.76 | 3,635 → 2,583 | 0.71 |
+| ik_two_bone | 9,637 → 5,504 | 0.57 | 5,938 → 3,405 | 0.57 |
+| ik_fabrik_5_bone | 18,104 → 10,492 | 0.58 | 11,389 → 6,649 | 0.58 |
+| ik_fabrik_5_bone_oriented | 22,311 → 13,170 | 0.59 | 14,778 → 9,235 | 0.62 |
+| fatigue_update | 256 → 125 | 0.49 | 198 → 98 | 0.49 |
+| fatigue_time_to_exhaustion | 215 → 136 | 0.63 | 145 → 104 | 0.72 |
+| allometric_skeleton_biped_70kg | 19,565 → 7,289 | 0.37 | 23,899 → 7,080 | 0.30 |
+| apply_morphology_20 | 22,929 → 6,792 | 0.30 | 21,810 → 5,075 | 0.23 |
+| soorat_skeleton_viz_20 | 13,844 → 7,223 | 0.52 | 15,397 → 7,496 | 0.49 |
+| soorat_muscle_overlay_19 | 11,114 → 5,179 | 0.47 | 13,071 → 5,297 | 0.41 |
+| muscle_force_at_stretched | 301 → 194 | 0.65 | 263 → 186 | 0.71 |
+| fk_chain_100_posed | 48,199 → 26,014 | 0.54 | 29,693 → 15,255 | 0.51 |
+| soorat_skeleton_viz_100 | 84,782 → 35,243 | 0.42 | 88,421 → 36,455 | 0.41 |
+| allometry_predict_8 | 2,285 → 1,312 | 0.57 | 2,246 → 1,327 | 0.59 |
+| metabolic_coupling_tick | 421 → 265 | 0.63 | 421 → 260 | 0.62 |
+| metabolic_coupling_tick_fatigue | 709 → 392 | 0.55 | 695 → 411 | 0.59 |
+| bridge_body_surface_area | 538 → 320 | 0.59 | 372 → 272 | 0.73 |
+| `Quat::mul` | 98 → 54 | 0.55 | 96 → 56 | 0.58 |
+| `Quat::rotate` | 102 → 57 | 0.56 | 113 → 61 | 0.54 |
+| `Quat::slerp` | 732 → 456 | 0.62 | 909 → 552 | 0.61 |
+| `Quat::from_euler` | 895 → 560 | 0.63 | 748 → 521 | 0.70 |
+| `Quat::to_euler` | 793 → 504 | 0.64 | 741 → 497 | 0.67 |
+| `Mat3::from_quat` | 87 → 54 | 0.62 | 91 → 60 | 0.66 |
+| `Mat4::mul` | 270 → 130 | 0.48 | 266 → 136 | 0.51 |
+
 ## The 35 Rust benches
 
 | Benchmark | Rust 1.2.0 (ns) | Cyrius f32 tier | Cyrius f64 tier | Module (milestone) |
@@ -198,7 +258,7 @@ claimed.
 0.75 s, the walk's speed, the walk blended with the run at 0.5 (a new gait each call, dropped after, as Rust's is), and
 the trot's four placements at 0.5 s from the origin heading +X, into the caller's array where Rust collects a Vec
 (minimum of three runs, quiet: `fk_biped_20` alongside at 4.36 µs, 2.6% above its quiet figure). The phase is 11×
-Rust's 4 ns, close to FK's 13×: the cycle position's exact `rem_euclid` (UPSTREAM(L2)) is near half of it. `speed` is
+Rust's 4 ns, close to FK's 13×: the cycle position's exact `rem_euclid` (port plan §10, L2) is near half of it. `speed` is
 one division; Rust's inlines to nothing measurable. The blend's 6.5× is mostly its two allocations and frees from
 the freelist (the arena's 1,024-byte chunk for `blend(walk,run)` and the offsets), where Rust's allocator serves a
 String and a Vec. The placements, 12×, compute each limb's position once where 1.2.0 computes it twice (the same pure
@@ -315,8 +375,9 @@ four calls, with the same bits (every `vecmath` row unchanged): `normalize` 38 �
 `Mat4 * Mat4`'s columns through the layout helpers instead of two-level field paths (`a.x_axis.x`), was slower (167
 against 118 ns in the A/B) and was not kept.
 
-**What the numbers are.** Each Cyrius float operation costs about 11 instructions, every operand moved between a
-general register and XMM (P9's disassembly, port plan §3.4), and every function call about 3 ns. glam's operations are
+**What the numbers are.** At cyrius 6.7.18 each float operation cost about 11 instructions, every operand moved between
+a general register and XMM (P9's disassembly, port plan §3.4); since 6.7.23 that is so only at a statement's edges.
+Every function call costs about 3 ns. glam's operations are
 a handful of instructions each once inlined.
 
 **`Mat4 * Mat4` on `f32v4` lanes (M1b part 4, not kept).** glam's column-major product sums each lane as the scalar
@@ -331,5 +392,6 @@ in eight alternating windows of 10⁶ products each (`taskset -c 3`, 2026-12-03)
 | `f32v_mul` + `f32v_fmadd` (mulps then addps) | 273–276 |
 | 16-lane `f32v_mul` + `f32v_add`, all columns at once | 714 |
 
-Building the packed operands (four stores per splat, every builtin through memory) costs more than the packed
-arithmetic saves. The numbers are in the open cyrius issue on lane costs (port-parity.md §17).
+Building the packed operands (four stores per splat, every builtin through memory) cost more than the packed
+arithmetic saved. The numbers went to cyrius's issue on lane costs (port-parity.md §17), which 6.7.23 answered on x86: a
+fifth form, on typed `f32v4` locals, takes 3 to 33 % less than the scalar one there (§53). It is still not taken.

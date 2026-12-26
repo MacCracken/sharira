@@ -10,7 +10,7 @@
 #
 # **Order.** Each result is Rust's expression evaluated left to right with one binary64 rounding per operation: the
 # unary minus before the products in the torques, `powi` in `__powidf2`'s order (x·x, x·(x·x), (x·x)·(x·x)), and
-# `powf` correctly rounded (kimiya's, ADR 003). A guard such as `mass_kg <= 0.0` lets a NaN through, so a NaN input
+# `powf` correctly rounded (ganita's, ADR 003). A guard such as `mass_kg <= 0.0` lets a NaN through, so a NaN input
 # gives a NaN result wherever 1.2.0's does.
 #
 # **Returns.** A scalar comes back as an f64. Rust's `[f64; 3]` (the two inertia diagonals and the force vector) is
@@ -259,10 +259,13 @@ fn shar_bone_density_to_youngs_modulus(density_kg_m3: f32): f64 {
     return r;
 }
 
-# The yield strength (Pa) of bone at a density (kg/m³), cited to Keller (1994): 137 × 10⁶ × ρ^1.88 with ρ in g/cm³;
-# 0 for a density of 0 or less (a NaN gives NaN). The P(-1) review found no source for this fit, and with the modulus
-# above it implies yield strains well above the 0.7–0.85 % measured (docs/development/research-2.1.md). Mirrors
-# `bridge::bone_density_to_yield_strength`.
+# The strength (Pa) of bone at an apparent density (kg/m³), Carter & Hayes (1977), Eq. 3: 68 × 10⁶ × ρ² with ρ in g/cm³
+# (density_kg_m3 / 1000), their strain-rate factor ε̇^0.06 taken at 1/s, as the modulus above takes it; 0 for a density
+# of 0 or less (a NaN gives NaN). It is an ultimate compressive strength, which models of bone use as the yield
+# strength; over the modulus it gives a strain of 0.0179 / ρ, 1.0 % for cortical bone.
+# `bridge::bone_density_to_yield_strength`'s place, but not its formula: 1.2.0 put the apparent density into 137
+# ρ^1.88, a fit for the ash density of light bone, which is 2.3 times this at 300 kg/m³ and 1.9 times at 1800 (ADR 002
+# row 24).
 #must_use
 fn shar_bone_density_to_yield_strength(density_kg_m3: f32): f64 {
     var zero: f32 = f32_from(0.0);
@@ -271,12 +274,11 @@ fn shar_bone_density_to_yield_strength(density_kg_m3: f32): f64 {
         return z;
     }
     var thousand: f64 = 1000.0;
-    var k: f64 = 137000000.0;
-    var e: f64 = 1.88;
+    var k: f64 = 68000000.0;
     var dn: f64 = _shar_widen(density_kg_m3);
     var rho: f64 = dn / thousand;
-    var p: f64 = _shar64_cr_pow(rho, e);
-    var r: f64 = k * p;
+    var s: f64 = rho * rho;
+    var r: f64 = k * s;
     return r;
 }
 

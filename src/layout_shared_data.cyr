@@ -5,9 +5,8 @@
 #
 # Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (CLAUDE.md, "Field
 # addresses"), so these are the only way to a nested field's or an array record's address. Each helper's
-# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.
-#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
-#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+# parameter is untyped, so its arithmetic is in bytes; the compiler gives the numbers (`offsetof`, `sizeof`).
+# tests/layout.tcyr checks every one against layout.py's own count.
 
 # SharError: 24 bytes.
 
@@ -15,7 +14,7 @@
 #must_use
 #pure
 fn _shar_error_at(base, i): *SharError {
-    return base + i * 24;
+    return base + i * sizeof(SharError);
 }
 
 # SharArray: 32 bytes.
@@ -24,7 +23,7 @@ fn _shar_error_at(base, i): *SharError {
 #must_use
 #pure
 fn _shar_array_at(base, i): *SharArray {
-    return base + i * 32;
+    return base + i * sizeof(SharArray);
 }
 
 # SharArena: 24 bytes.
@@ -33,5 +32,5 @@ fn _shar_array_at(base, i): *SharArray {
 #must_use
 #pure
 fn _shar_arena_at(base, i): *SharArena {
-    return base + i * 24;
+    return base + i * sizeof(SharArena);
 }

@@ -6,7 +6,7 @@ with `set_exertion`, `tick`, `energy_available` and `is_anaerobic`, and the free
 `integrate` helpers. This file is those functions, written from rasayan's frozen Rust text
 (`rasayan/rust-old/src/{energy,guard,integrate}.rs`, read as text; rasayan's tag 2.0.1 freezes it) in its operation
 order, every operation rounded to binary64 (Python's float arithmetic is IEEE binary64, round to nearest even, with
-no contraction) and `exp_m1` correctly rounded (MPFR, through mpfr_ref.py). rasayan 2.0.1, the Cyrius port sharira
+no contraction) and `exp_m1` correctly rounded (MPFR, through mpfr_ref.py). rasayan's Cyrius port, which sharira
 links (`lib/rasayan.cyr`), gates the same functions at 0 ulp against the same accuracy reference, so the two agree by
 construction; tests/golden/bioenergetics.tsv checks that they do, through the coupling.
 

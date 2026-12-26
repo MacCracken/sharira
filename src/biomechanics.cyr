@@ -13,14 +13,13 @@
 #
 # **The hull.** A contact point with a NaN or ±∞ x or z is dropped first (D11, ADR 002 row 11, from 1.2.0's own
 # backlog). 1.2.0's `sort_unstable_by(partial_cmp…)` has no order for a NaN and may panic on it; a ±∞ sorts, but the
-# differences and cross products around it turn infinite or NaN, so the hull it gives is degenerate. The rest are sorted
-# on x, then y, by a stable merge sort (a local stand-in, UPSTREAM(L11): the stdlib's one sort is an unstable introsort
-# over a vec). On finite points the comparison is a total order, so the hull is 1.2.0's, and points equal but for a
-# zero's sign keep their input order, where 1.2.0's unstable sort leaves unspecified which one a vertex carries. hisab
-# 3.5.0's `convex_hull_2d` decides each turn exactly, on f64 handles, which near collinear points is another hull than
-# 1.2.0's rounded cross products, so the monotone chain is hisab 1.4's, transcribed. Its scratch (the sorted points, the
-# merge's buffer and the chain) comes from the work-table pool (D8), so after the first call at a size it allocates
-# nothing.
+# differences and cross products around it turn infinite or NaN, so the hull it gives is degenerate. The rest are
+# sorted on x, then y, by lib/sort.cyr's stable merge sort. On finite points the comparison is a total order, so the
+# hull is 1.2.0's, and points equal but for a zero's sign keep their input order, where 1.2.0's unstable sort leaves
+# unspecified which one a vertex carries. hisab 3.5.0's `convex_hull_2d` decides each turn exactly, on f64 handles,
+# which near collinear points is another hull than 1.2.0's rounded cross products, so the monotone chain is hisab
+# 1.4's, transcribed. Its scratch (the sorted points, the merge's buffer and the chain) comes from the work-table pool
+# (D8), so after the first call at a size it allocates nothing.
 #
 # **Order.** Every operation is 1.2.0's, in its order: glam's Vec2 and Vec3 arithmetic through src/vecmath.cyr (D15),
 # Rust's `min`, `clamp` and `abs` through `_shar_min`, `_shar_clamp` and `_shar_abs` (NaN semantics), `f32: Sum` as a
@@ -62,20 +61,14 @@ fn shar_center_of_mass(out: *SharVec3, masses: *f32, n_masses, positions, n_posi
         var px: f32 = p.x;
         var py: f32 = p.y;
         var pz: f32 = p.z;
-        var wx: f32 = px * mw;
-        var wy: f32 = py * mw;
-        var wz: f32 = pz * mw;
-        cx = cx + wx;
-        cy = cy + wy;
-        cz = cz + wz;
+        cx = cx + px * mw;
+        cy = cy + py * mw;
+        cz = cz + pz * mw;
         i = i + 1;
     }
-    var rx: f32 = cx / total;
-    var ry: f32 = cy / total;
-    var rz: f32 = cz / total;
-    out.x = rx;
-    out.y = ry;
-    out.z = rz;
+    out.x = cx / total;
+    out.y = cy / total;
+    out.z = cz / total;
     return 0;
 }
 
@@ -99,9 +92,7 @@ fn shar_ground_reaction_force_per_limb(mass_kg: f32, gravity: f32, duty_factor: 
     if (n > 255) { n = 255; }
     if (_shar_is_nan(duty_factor) == 1 || duty_factor <= zero || n == 0) { return zero; }
     var nf: f32 = _shar_of_int(n);
-    var w: f32 = mass_kg * gravity;
-    var d: f32 = nf * duty_factor;
-    var f: f32 = w / d;
+    var f: f32 = mass_kg * gravity / (nf * duty_factor);
     return f;
 }
 
@@ -111,8 +102,7 @@ fn shar_ground_reaction_force_per_limb(mass_kg: f32, gravity: f32, duty_factor: 
 fn shar_cost_of_transport(energy_j: f32, mass_kg: f32, distance_m: f32): i64 {  # f32
     var zero: f32 = f32_from(0.0);
     if (mass_kg <= zero || distance_m <= zero) { return zero; }
-    var md: f32 = mass_kg * distance_m;
-    var c: f32 = energy_j / md;
+    var c: f32 = energy_j / (mass_kg * distance_m);
     return c;
 }
 
@@ -129,81 +119,19 @@ fn shar_balance_margin(com_x: f32, support_min_x: f32, support_max_x: f32): i64 
 
 # ── the support polygon: hisab 1.4's convex_hull_2d (geo/collision.rs:22), transcribed ──
 
-# 1 when a sorts strictly before b in the hull's order: x, then y (1.2.0's `partial_cmp` chain, a total order on the
-# finite points the hull keeps); else 0.
+# −1, 0 or 1 as a sorts before, with or after b in the hull's order: x, then y (1.2.0's `partial_cmp` chain, a total
+# order on the finite points the hull keeps). lib/sort.cyr's comparator, its context unused.
 #must_use
-fn _shar_hull_less(a: *SharVec2, b: *SharVec2): i64 {
+fn _shar_hull_cmp(ctx, a: *SharVec2, b: *SharVec2): i64 {
     var ax: f32 = a.x;
     var bx: f32 = b.x;
-    if (ax < bx) { return 1; }
-    if (bx < ax) { return 0; }
+    if (ax < bx) { return 0 - 1; }
+    if (bx < ax) { return 1; }
     var ay: f32 = a.y;
     var by: f32 = b.y;
-    if (ay < by) { return 1; }
+    if (ay < by) { return 0 - 1; }
+    if (by < ay) { return 1; }
     return 0;
-}
-
-# Sorts the n points at p (SharVec2 records) into the hull's order, stably, with tmp (room for n points) as the merge's
-# buffer: insertion-sorted runs of 16 points, then bottom-up merges that take the right run's point only when it
-# sorts strictly first, so equal points keep their order. Returns where the sorted points are, p or tmp. UPSTREAM(L11):
-# the stdlib has no stable sort.
-fn _shar_hull_sort(p, tmp, n): i64 {
-    var run = 16;
-    var key: SharVec2;
-    var lo = 0;
-    while (lo < n) {
-        var hi = lo + run;
-        if (hi > n) { hi = n; }
-        var i = lo + 1;
-        while (i < hi) {
-            memcpy(&key, _shar_vec2_at(p, i), sizeof(SharVec2));
-            var j = i;
-            while (j > lo) {
-                if (_shar_hull_less(&key, _shar_vec2_at(p, j - 1)) == 0) { break; }
-                memcpy(_shar_vec2_at(p, j), _shar_vec2_at(p, j - 1), sizeof(SharVec2));
-                j = j - 1;
-            }
-            memcpy(_shar_vec2_at(p, j), &key, sizeof(SharVec2));
-            i = i + 1;
-        }
-        lo = hi;
-    }
-    var src = p;
-    var dst = tmp;
-    var width = run;
-    while (width < n) {
-        lo = 0;
-        while (lo < n) {
-            var mid = lo + width;
-            if (mid > n) { mid = n; }
-            var end = mid + width;
-            if (end > n) { end = n; }
-            var a = lo;
-            var b = mid;
-            var k = lo;
-            while (k < end) {
-                var right = 0;
-                if (a >= mid) { right = 1; }
-                if (right == 0 && b < end) {
-                    right = _shar_hull_less(_shar_vec2_at(src, b), _shar_vec2_at(src, a));
-                }
-                if (right == 1) {
-                    memcpy(_shar_vec2_at(dst, k), _shar_vec2_at(src, b), sizeof(SharVec2));
-                    b = b + 1;
-                } else {
-                    memcpy(_shar_vec2_at(dst, k), _shar_vec2_at(src, a), sizeof(SharVec2));
-                    a = a + 1;
-                }
-                k = k + 1;
-            }
-            lo = end;
-        }
-        var swap = src;
-        src = dst;
-        dst = swap;
-        width = 2 * width;
-    }
-    return src;
 }
 
 # The hull's turn test, hisab 1.4's `cross` closure: (a.x − o.x)·(b.y − o.y) − (a.y − o.y)·(b.x − o.x). Returns the
@@ -216,13 +144,7 @@ fn _shar_hull_cross(o: *SharVec2, a: *SharVec2, b: *SharVec2): i64 {  # f32
     var ay: f32 = a.y;
     var bx: f32 = b.x;
     var by: f32 = b.y;
-    var dax: f32 = ax - ox;
-    var dby: f32 = by - oy;
-    var day: f32 = ay - oy;
-    var dbx: f32 = bx - ox;
-    var l: f32 = dax * dby;
-    var r: f32 = day * dbx;
-    var c: f32 = l - r;
+    var c: f32 = (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
     return c;
 }
 
@@ -271,18 +193,18 @@ fn shar_support_polygon(contacts, n, out, cap): Result {
     var hull = buf;
     var h = m;
     if (m >= 2) {
-        var pts = _shar_hull_sort(buf, buf + n * sizeof(SharVec2), m);
+        sort_stable_sized(buf, m, sizeof(SharVec2), buf + n * sizeof(SharVec2), &_shar_hull_cmp, 0);
         hull = buf + 2 * n * sizeof(SharVec2);
         h = 0;
         var k = 0;
         while (k < m) {
-            h = _shar_hull_push(hull, h, 2, _shar_vec2_at(pts, k));
+            h = _shar_hull_push(hull, h, 2, _shar_vec2_at(buf, k));
             k = k + 1;
         }
         var lower_len = h + 1;
         k = m - 1;
         while (k >= 0) {
-            h = _shar_hull_push(hull, h, lower_len, _shar_vec2_at(pts, k));
+            h = _shar_hull_push(hull, h, lower_len, _shar_vec2_at(buf, k));
             k = k - 1;
         }
         h = h - 1;
@@ -314,12 +236,8 @@ fn shar_zero_moment_point(out: *SharVec2, com: *SharVec3, com_acceleration: *Sha
     var cz: f32 = com.z;
     var ax: f32 = com_acceleration.x;
     var az: f32 = com_acceleration.z;
-    var px: f32 = cy * ax;
-    var qx: f32 = px / denom;
-    var zx: f32 = cx - qx;
-    var pz: f32 = cy * az;
-    var qz: f32 = pz / denom;
-    var zz: f32 = cz - qz;
+    var zx: f32 = cx - cy * ax / denom;
+    var zz: f32 = cz - cy * az / denom;
     shar_vec2_new(out, zx, zz);
     return 1;
 }
@@ -341,10 +259,7 @@ fn _shar_polygon_signed_area(polygon, n): i64 {  # f32
         var ay: f32 = a.y;
         var bx: f32 = b.x;
         var by: f32 = b.y;
-        var l: f32 = ax * by;
-        var r: f32 = bx * ay;
-        var t: f32 = l - r;
-        area = area + t;
+        area = area + (ax * by - bx * ay);
         i = i + 1;
     }
     var s: f32 = area * half;

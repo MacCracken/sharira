@@ -22,9 +22,9 @@ work follows the [roadmap](docs/development/roadmap.md), one milestone part at a
   installer
 - Python 3 and MPFR (`libmpfr.so.6`) for the reference tooling in `scripts/oracle/`
 - For the three-target gates: `wine` (x86_64 PE) and `qemu-aarch64`
-- The sibling checkouts the gates' cross-checks read, beside this one: `../kimiya`, `../pravash`, `../selah` and
-  `../rasayan`. Without one, its check reports "unverified" and the gates fail; CI, which has none of them, leaves those
-  checks to the gates
+- The sibling checkouts the gates' cross-checks read, beside this one: `../pravash`, `../selah` and `../rasayan`.
+  Without one, its check reports "unverified" and the gates fail; CI, which has none of them, leaves those checks to
+  the gates
 
 ## Cleanliness check
 
@@ -73,4 +73,5 @@ cyrius coverage --exec      # target ≥ 80 % of functions
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under GPL-3.0.
+By contributing, you agree that your contributions will be licensed under GPL-3.0-only
+(version 3 of the License only).

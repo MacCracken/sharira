@@ -13,7 +13,7 @@ python3 -I -B scripts/oracle/gen.py --check .        # regenerate in memory: gol
 python3 -I -B scripts/oracle/gen.py --digests .      # rewrite digests.txt, after a reviewed change only
 python3 -I -B scripts/oracle/mpfr_ref.py             # the MPFR binding's self-checks
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against MPFR, at its precision
-python3 -I -B scripts/vendor_crmath.py . --check     # src/crmath*.cyr against kimiya's 2.0.2 tag
+python3 -I -B scripts/vendor_str_debug.py . --check  # src/str_debug_data.cyr against pravash's 2.0.1 tag
 python3 -I -B scripts/gen_f64.py . --check           # src/f64/ and tests/f64/ are the transform of the f32 tier
 python3 -I -B scripts/gen_f64.py . --self-test       # the transform on its sample module, and the shared names
 python3 -I -B scripts/gen_f64.py . --build           # the f64 tier compiles, warning-free
@@ -22,7 +22,7 @@ python3 -I -B scripts/oracle/glam_sse2.py            # glam's SSE2 path (1.2.0 o
 python3 -I -B scripts/oracle/layout.py --check .     # the three layout files and both layout tests are current
 python3 -I -B scripts/oracle/layout.py --self-test . # the layout model against the compiler, on a sample
 python3 -I -B scripts/oracle/libm_model.py --report .   # class F: where Rust 1.2.0's glibc bits differ (measured)
-python3 -I -B scripts/oracle/cr_verify.py --quick    # the vendored primitives against MPFR, ELF + aarch64
+python3 -I -B scripts/oracle/cr_verify.py --quick    # the primitives sharira calls against MPFR, ELF + aarch64
 ```
 
 | File | What it is |
@@ -32,7 +32,7 @@ python3 -I -B scripts/oracle/cr_verify.py --quick    # the vendored primitives a
 | `rustsrc.py` | The spec's readers, from jantu's: `const` items evaluated at their own type's precision per tier (D9: rustc's literal rounding, through `mpfr_set_str`; an `f64` const stays binary64 in the f32 tier), names resolved within a fn or impl, `Type::NAME` paths and `u32::MAX`; the module paths (including `integration/`); every float literal for D9's double-rounding check. From M1a part 1, mastishk's model of a String's text: `from_utf8_lossy`, and `debug_str` (Rust's `{:?}` of a str) on rustc's own escape set, read from the vendored `src/str_debug_data.cyr` |
 | `gen.py` | The generator: each module's input vectors, accurate outputs in both tiers, and generated files |
 | `debug_xcheck.py` | The Debug models against rustc's own text: pravash's recordings (`{:?}` of 2,565 f32s and 6,871 f64s, 49 structs in both forms) and selah's Display of 12,030 floats; 0 differences. Reads no Rust; "unverified" without the siblings |
-| `json_xcheck.py` | The JSON models against serde_json itself, through what selah 1.0.1 (12,030 float texts), rasayan 2.0.1 (19,922 rows both ways) and pravash (20 unit variants) recorded when they ran Rust; 0 differences, 5 rows mapped to bayan's known refusals. Reads no Rust; "unverified" for a sibling not checked out |
+| `json_xcheck.py` | The JSON models against serde_json itself, through what selah 1.0.1 (12,030 float texts), rasayan 2.0.1 (19,922 rows both ways) and pravash (20 unit variants) recorded when they ran Rust; 0 differences; 2 rows mapped, a lone surrogate escape and a text that is not UTF-8 in a member serde skips, which sharira refuses (ADR 004). Reads no Rust; "unverified" for a sibling not checked out |
 | `logging_xcheck.py` | `SHARIRA_LOG`'s forms against Rust's own filter, through rasayan 2.0.1's committed rows (its generator compiled the same `EnvFilter` statement): a form the grammar reads must give Rust's level; a refused one is counted as falling back with Rust or as a divergence ADR 002 row 14 accepts. Reads no Rust and runs none; "unverified" without `../rasayan` |
 | `digests.txt` | One sha256 per golden file (D2): `--check` requires the corpus to match it, on any host |
 | `midpoints32.tsv` | Probe P3's list (input, committed): every binary32 argument of `exp`, `ln`, `sin`, `cos` and `acos` whose correctly rounded binary64 value is exactly a binary32 midpoint, found by walking all 2³² patterns (`scripts/probes/p3_midpoints.cyr`). `gen.py` checks each binary64 against MPFR, and each function's count, and makes every argument a class-C row (sin and cos arguments also a `sin_cos` row), so `crf32`'s tie-break is gated on every target |
@@ -40,7 +40,7 @@ python3 -I -B scripts/oracle/cr_verify.py --quick    # the vendored primitives a
 | `layout.py` | The struct layouts (packed, the guide's sizes): `src/layout_data.cyr` (`_shar_<type>_<field>_at`, `_shar_<type>_at`) for the f32 tier's structs, `src/f64/layout_data.cyr` for their twins once src/f64/ exists, `src/layout_shared_data.cyr` for the shared files' structs, and `tests/layout.tcyr` and `tests/f64/layout.tcyr`; `--self-test` proves the model against the compiler on a sample (probe 0's bone record, a mixed-width struct, their f64 twins) |
 | `glam_sse2.py` | glam 0.29.3's SSE2 path (M1b part 3b), which sharira 1.2.0 runs on x86_64 for `Quat`, `Vec4` and `Mat4`: the lanes of `src/sse2.rs` and `src/f32/sse2/{vec4,vec3a,quat,mat4}.rs` transcribed for every function 1.2.0's calls reach (`dot4`, Vec4 `normalize`, rtm's `mul_quat`, `mul_vec3a`, `slerp` with `m128_sin`, the Mat4 products), with `REPLACES` naming the glam.py functions it stands in for. Class F's model of the operation order, never a reference; `scripts/probes/p4_sse2.py` measures each operation's disagreement rate over P4's inputs |
 | `libm_model.py` | Rust 1.2.0's x86_64 bits: glibc's `expf` / `logf` / `sinf` / `cosf` / `acosf` / `atan2f` and `pow` through ctypes, as callables and as glam.py hooks; `--report` measures where they differ from the reference on the corpus (class F, never gated) |
-| `cr_verify.py` | The dense MPFR sweep of the vendored primitives, binary64 and the binary32 narrowing, on x86_64 ELF, aarch64 (qemu) and PE (wine); `--quick` for routine runs |
+| `cr_verify.py` | The dense MPFR sweep of the primitives sharira calls (`crf32`'s, the stdlib's ganita under them), binary64 and the binary32 narrowing, on x86_64 ELF, aarch64 (qemu) and PE (wine); `--quick` for routine runs |
 
 ## Format 1
 

@@ -30,17 +30,15 @@ cd "$ROOT" || exit 2
 
 # Diagnostics that come from vendored lib/ (none at the pin so far). Anything else is sharira's and fails the count.
 KNOWN='^warning:lib/'
-# The compiler's whole-program advisory past 131,072 bytes of static data. sharira's [lib] stays under it, and its build
-# below must not print it. Since 2.1.2 its vendored tables (kimiya's and pravash's, 67.7 KB) are const string literals,
-# which the advisory does not count, so [lib] holds about 22 KB (88.7 KB before). rasayan 2.0.1's bundle still
-# carries its own copy of kimiya's exp and ln tables as vars (61.5 KB in all), so a compile that takes both can cross
-# it: [lib.bio]'s suites and benches, the layout tests and the parity harness. Before 2.1.2 all five of rasayan's
-# suites did, by an amount that depended on the target (at M4 part 3 the layout tests were 132,168 bytes on ELF,
-# 131,672 on aarch64 and under the line on PE); at 2.1.2 only the parity harness does, with both tiers, rasayan and
-# its own data (176,568 bytes on ELF, from 244,328). So the rule is by suite, not by count: every advisory must come
-# from a suite or bench on rasayan's bundle, at most one per suite, and the line is left out of the cross-target diff
-# (M4 part 3; port plan §10, "Also filed").
+# The compiler's whole-program advisory past 131,072 bytes of static data. sharira's own build below must not print it,
+# and a program on [lib] stays well under it: docs/examples/basic.cyr's code reaches 69,512 bytes on ELF, most of them
+# ganita's tables (every table of the correctly rounded functions is there once, since 2.2.0). The parity harness does
+# print it, at 196,120 bytes on ELF: both tiers, rasayan's bundle and its own scratch. The rule is by suite, not by
+# count: every advisory must come from a suite or bench on rasayan's bundle, at most one per suite, and the line is left
+# out of the cross-target diff (M4 part 3; port plan §10, "Also filed"), with the hint the compiler prints under it
+# (cyrius 6.7.21 on): how many of those bytes no code uses, which differs between targets too.
 ADVISORY='^warning: large static data \('
+ADVISORY_HINT='^  hint: [0-9]+ bytes in [0-9]+ global\(s\) no reachable code uses'
 # The suites and benches on rasayan's bundle, by name (a tier's pair shares one).
 RY_SUITES=$(grep -l 'include "lib/rasayan.cyr"' tests/*.tcyr tests/f64/*.tcyr tests/*.bcyr tests/f64/*.bcyr \
     2>/dev/null | sed -E 's#^tests/(f64/)?##; s#\.[tb]cyr$##' | sort -u)
@@ -75,7 +73,7 @@ run() { # PAT=<grep -E> [TAILN=n] run <cmd...>
     [ "$rc" -eq 0 ] || FAILED+=("$* (exit $rc)")
 }
 skip() { echo "=== SKIP: $*"; }
-# A cross-check against a sibling checkout (kimiya, pravash, selah, rasayan): run, and fail on "unverified" too, which
+# A cross-check against a sibling checkout (pravash, selah, rasayan): run, and fail on "unverified" too, which
 # the checks print with exit 0 when the sibling is missing (they stay usable alone; the gates verify, P(-1) part 2b).
 xrun() {
     run "$@"
@@ -90,9 +88,7 @@ PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/mpfr_ref.py
 PAT='differ|not current|gen --check|Traceback' run python3 -I -B scripts/oracle/gen.py --check .
 PAT='wrote|Traceback' run python3 -I -B scripts/oracle/gen.py --write .
 PAT='FAILED|mpfr_ref --check|Traceback' run python3 -I -B scripts/oracle/mpfr_ref.py --check .
-PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_crmath.py . --check
 PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_str_debug.py . --check
-PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_fmtf.py . --check
 PAT='MISMATCH|DIFFER|cr_verify:|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets elf,aarch64,pe
 PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/glam.py
@@ -108,8 +104,8 @@ PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --check
 PAT='gen_f64|warn|error' run python3 -I -B scripts/gen_f64.py . --build
 # Class F, measured and never gated: where Rust 1.2.0's glibc bits differ from the reference.
 PAT='misrounded' TAILN=10 run python3 -I -B scripts/oracle/libm_model.py --report .
-# Class F (1), measured and never gated: every row of 1.2.0's in the corpus under glibc and glam's SSE2 order
-# (ADR 005); the check is that scripts/oracle/class_f.expected's record is reproduced.
+# Class F (1), measured and never gated: every row of 1.2.0's in the corpus under glibc, glam's SSE2 order and
+# serde_json's rounding (ADR 005); the check is that scripts/oracle/class_f.expected's record is reproduced.
 PAT='class_f|Traceback' run python3 -I -B scripts/oracle/class_f.py --check .
 # Class F (2) (M8, ADR 005): the f64 tier replays the f32 tier's rows of the corpus (the parity harness's dump mode over
 # a cross corpus, inputs widened exactly); the check is that scripts/oracle/class_f2.expected's record is reproduced.
@@ -135,10 +131,12 @@ for t in '' --bounds --win --aarch64; do
     s=$(now)
     cyrius test $t > "$log" 2>&1
     rc=$?
-    # The --win runner sometimes drops the tail of one test's output while the test exits 0 and is counted passed
-    # (cyrius:docs/development/issues/2026-12-03-test-win-drops-the-tail-of-a-test-output.md; port-parity.md §19):
-    # rerun the PE step once, and say so, when every test exited 0 but the log lacks its summary. A second loss
-    # fails below; a real failure fails both runs.
+    # The --win runner has dropped the tail of one test's output while the test exited 0 and was counted passed
+    # (cyrius:docs/development/issues/archived/2026-12-03-test-win-drops-the-tail-of-a-test-output.md; port-parity.md
+    # §19). cyrius never reproduced it, and since 6.7.21 reads a test's output through a pipe. It is not gone: on
+    # 6.7.24, under load, one full PE run of six lost the parity harness's output after its json module. The rerun
+    # stays: once, and saying so, when every test exited 0 but the log lacks its summary. A second loss fails below; a
+    # real failure fails both runs.
     if [ "$t" = "--win" ] && [ "$rc" -eq 0 ] && ! grep -qE 'parity summary: .* 0 failing' "$log"; then
         echo "--- the PE output was cut short (exit 0): rerunning the PE step once (cyrius issue 2026-12-03)"
         mv "$log" "$OUT/test--win.cut.log"
@@ -172,7 +170,9 @@ echo "=== three targets: parity summaries and per-function lines"
 sums=$(for t in _elf --bounds --win --aarch64; do grep -E 'parity summary' "$OUT/test$t.log"; done | sort -u | wc -l)
 echo "distinct parity summary lines across ELF, --bounds, PE, aarch64: $sums"
 [ "$sums" -eq 1 ] || FAILED+=("parity summaries differ across targets ($sums distinct)")
-gated() { grep -vE "^note:|^ +note: CYRIUS_TARGET_WIN|^warning:lib/|~ f64_(exp|ln|sin|cos) builtin|$ADVISORY" "$1"; }
+gated() {
+    grep -vE "^note:|^ +note: CYRIUS_TARGET_WIN|^warning:lib/|~ f64_(exp|ln|sin|cos) builtin|$ADVISORY|$ADVISORY_HINT" "$1"
+}
 for t in --bounds --win --aarch64; do
     if ! diff <(gated "$OUT/test_elf.log") <(gated "$OUT/test$t.log") > "$OUT/diff$t.out"; then
         echo "test $t differs from ELF beyond the builtin shadow lines:"
@@ -232,7 +232,7 @@ alloc_hook() {
 PAT='.' run alloc_hook
 PAT='.' run cyrius vet src/main.cyr
 PAT='.' TAILN=2 run cyrius deps --locked
-# [lib.bio]'s optional rasayan 2.0.1 (D17): resolved at its locked commit; probe P12 builds against it.
+# [lib.bio]'s optional rasayan 2.1.0 (D17): resolved at its locked commit; probe P12 builds against it.
 PAT='.' TAILN=2 run cyrius deps --locked --features bioenergetics
 # Read by its own exit status: never piped (a pipe would report the last command's status).
 PAT='ok:|FAIL|error|passed|failed' TAILN=8 run cyrius audit

@@ -5,9 +5,8 @@
 #
 # Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (CLAUDE.md, "Field
 # addresses"), so these are the only way to a nested field's or an array record's address. Each helper's
-# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.
-#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
-#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+# parameter is untyped, so its arithmetic is in bytes; the compiler gives the numbers (`offsetof`, `sizeof`).
+# tests/layout.tcyr checks every one against layout.py's own count.
 
 # SharVec2: 8 bytes.
 
@@ -15,7 +14,7 @@
 #must_use
 #pure
 fn _shar_vec2_at(base, i): *SharVec2 {
-    return base + i * 8;
+    return base + i * sizeof(SharVec2);
 }
 
 # SharVec3: 12 bytes.
@@ -24,7 +23,7 @@ fn _shar_vec2_at(base, i): *SharVec2 {
 #must_use
 #pure
 fn _shar_vec3_at(base, i): *SharVec3 {
-    return base + i * 12;
+    return base + i * sizeof(SharVec3);
 }
 
 # SharVec4: 16 bytes.
@@ -33,7 +32,7 @@ fn _shar_vec3_at(base, i): *SharVec3 {
 #must_use
 #pure
 fn _shar_vec4_at(base, i): *SharVec4 {
-    return base + i * 16;
+    return base + i * sizeof(SharVec4);
 }
 
 # SharQuat: 16 bytes.
@@ -42,7 +41,7 @@ fn _shar_vec4_at(base, i): *SharVec4 {
 #must_use
 #pure
 fn _shar_quat_at(base, i): *SharQuat {
-    return base + i * 16;
+    return base + i * sizeof(SharQuat);
 }
 
 # SharMat3: 36 bytes.
@@ -51,28 +50,28 @@ fn _shar_quat_at(base, i): *SharQuat {
 #must_use
 #pure
 fn _shar_mat3_at(base, i): *SharMat3 {
-    return base + i * 36;
+    return base + i * sizeof(SharMat3);
 }
 
 # The address of `x_axis` (SharVec3) in the SharMat3 at p: p + 0.
 #must_use
 #pure
 fn _shar_mat3_x_axis_at(p): *SharVec3 {
-    return p + 0;
+    return p + offsetof(SharMat3, x_axis);
 }
 
 # The address of `y_axis` (SharVec3) in the SharMat3 at p: p + 12.
 #must_use
 #pure
 fn _shar_mat3_y_axis_at(p): *SharVec3 {
-    return p + 12;
+    return p + offsetof(SharMat3, y_axis);
 }
 
 # The address of `z_axis` (SharVec3) in the SharMat3 at p: p + 24.
 #must_use
 #pure
 fn _shar_mat3_z_axis_at(p): *SharVec3 {
-    return p + 24;
+    return p + offsetof(SharMat3, z_axis);
 }
 
 # SharMat4: 64 bytes.
@@ -81,35 +80,35 @@ fn _shar_mat3_z_axis_at(p): *SharVec3 {
 #must_use
 #pure
 fn _shar_mat4_at(base, i): *SharMat4 {
-    return base + i * 64;
+    return base + i * sizeof(SharMat4);
 }
 
 # The address of `x_axis` (SharVec4) in the SharMat4 at p: p + 0.
 #must_use
 #pure
 fn _shar_mat4_x_axis_at(p): *SharVec4 {
-    return p + 0;
+    return p + offsetof(SharMat4, x_axis);
 }
 
 # The address of `y_axis` (SharVec4) in the SharMat4 at p: p + 16.
 #must_use
 #pure
 fn _shar_mat4_y_axis_at(p): *SharVec4 {
-    return p + 16;
+    return p + offsetof(SharMat4, y_axis);
 }
 
 # The address of `z_axis` (SharVec4) in the SharMat4 at p: p + 32.
 #must_use
 #pure
 fn _shar_mat4_z_axis_at(p): *SharVec4 {
-    return p + 32;
+    return p + offsetof(SharMat4, z_axis);
 }
 
 # The address of `w_axis` (SharVec4) in the SharMat4 at p: p + 48.
 #must_use
 #pure
 fn _shar_mat4_w_axis_at(p): *SharVec4 {
-    return p + 48;
+    return p + offsetof(SharMat4, w_axis);
 }
 
 # SharBone: 68 bytes.
@@ -118,21 +117,21 @@ fn _shar_mat4_w_axis_at(p): *SharVec4 {
 #must_use
 #pure
 fn _shar_bone_at(base, i): *SharBone {
-    return base + i * 68;
+    return base + i * sizeof(SharBone);
 }
 
 # The address of `local_position` (SharVec3) in the SharBone at p: p + 40.
 #must_use
 #pure
 fn _shar_bone_local_position_at(p): *SharVec3 {
-    return p + 40;
+    return p + offsetof(SharBone, local_position);
 }
 
 # The address of `local_rotation` (SharQuat) in the SharBone at p: p + 52.
 #must_use
 #pure
 fn _shar_bone_local_rotation_at(p): *SharQuat {
-    return p + 52;
+    return p + offsetof(SharBone, local_rotation);
 }
 
 # SharSkeleton: 72 bytes.
@@ -141,21 +140,21 @@ fn _shar_bone_local_rotation_at(p): *SharQuat {
 #must_use
 #pure
 fn _shar_skeleton_at(base, i): *SharSkeleton {
-    return base + i * 72;
+    return base + i * sizeof(SharSkeleton);
 }
 
 # The address of `bones` (SharArray) in the SharSkeleton at p: p + 16.
 #must_use
 #pure
 fn _shar_skeleton_bones_at(p): *SharArray {
-    return p + 16;
+    return p + offsetof(SharSkeleton, bones);
 }
 
 # The address of `names` (SharArena) in the SharSkeleton at p: p + 48.
 #must_use
 #pure
 fn _shar_skeleton_names_at(p): *SharArena {
-    return p + 48;
+    return p + offsetof(SharSkeleton, names);
 }
 
 # SharAxisLimit: 8 bytes.
@@ -164,7 +163,7 @@ fn _shar_skeleton_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_axis_limit_at(base, i): *SharAxisLimit {
-    return base + i * 8;
+    return base + i * sizeof(SharAxisLimit);
 }
 
 # SharJointLimits: 48 bytes.
@@ -173,28 +172,28 @@ fn _shar_axis_limit_at(base, i): *SharAxisLimit {
 #must_use
 #pure
 fn _shar_joint_limits_item_at(base, i): *SharJointLimits {
-    return base + i * 48;
+    return base + i * sizeof(SharJointLimits);
 }
 
 # The address of `x` (SharAxisLimit) in the SharJointLimits at p: p + 8.
 #must_use
 #pure
 fn _shar_joint_limits_x_at(p): *SharAxisLimit {
-    return p + 8;
+    return p + offsetof(SharJointLimits, x);
 }
 
 # The address of `y` (SharAxisLimit) in the SharJointLimits at p: p + 24.
 #must_use
 #pure
 fn _shar_joint_limits_y_at(p): *SharAxisLimit {
-    return p + 24;
+    return p + offsetof(SharJointLimits, y);
 }
 
 # The address of `z` (SharAxisLimit) in the SharJointLimits at p: p + 40.
 #must_use
 #pure
 fn _shar_joint_limits_z_at(p): *SharAxisLimit {
-    return p + 40;
+    return p + offsetof(SharJointLimits, z);
 }
 
 # SharJoint: 96 bytes.
@@ -203,14 +202,14 @@ fn _shar_joint_limits_z_at(p): *SharAxisLimit {
 #must_use
 #pure
 fn _shar_joint_at(base, i): *SharJoint {
-    return base + i * 96;
+    return base + i * sizeof(SharJoint);
 }
 
 # The address of `limits` (SharJointLimits) in the SharJoint at p: p + 40.
 #must_use
 #pure
 fn _shar_joint_limits_at(p): *SharJointLimits {
-    return p + 40;
+    return p + offsetof(SharJoint, limits);
 }
 
 # SharPoseSlot: 24 bytes.
@@ -219,14 +218,14 @@ fn _shar_joint_limits_at(p): *SharJointLimits {
 #must_use
 #pure
 fn _shar_pose_slot_at(base, i): *SharPoseSlot {
-    return base + i * 24;
+    return base + i * sizeof(SharPoseSlot);
 }
 
 # The address of `rotation` (SharQuat) in the SharPoseSlot at p: p + 8.
 #must_use
 #pure
 fn _shar_pose_slot_rotation_at(p): *SharQuat {
-    return p + 8;
+    return p + offsetof(SharPoseSlot, rotation);
 }
 
 # SharPose: 32 bytes.
@@ -235,14 +234,14 @@ fn _shar_pose_slot_rotation_at(p): *SharQuat {
 #must_use
 #pure
 fn _shar_pose_at(base, i): *SharPose {
-    return base + i * 32;
+    return base + i * sizeof(SharPose);
 }
 
 # The address of `slots` (SharArray) in the SharPose at p: p + 0.
 #must_use
 #pure
 fn _shar_pose_slots_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(SharPose, slots);
 }
 
 # SharAllometricParams: 128 bytes.
@@ -251,7 +250,7 @@ fn _shar_pose_slots_at(p): *SharArray {
 #must_use
 #pure
 fn _shar_allometric_params_at(base, i): *SharAllometricParams {
-    return base + i * 128;
+    return base + i * sizeof(SharAllometricParams);
 }
 
 # SharBoneScale: 20 bytes.
@@ -260,7 +259,7 @@ fn _shar_allometric_params_at(base, i): *SharAllometricParams {
 #must_use
 #pure
 fn _shar_bone_scale_at(base, i): *SharBoneScale {
-    return base + i * 20;
+    return base + i * sizeof(SharBoneScale);
 }
 
 # SharMorphology: 80 bytes.
@@ -269,21 +268,21 @@ fn _shar_bone_scale_at(base, i): *SharBoneScale {
 #must_use
 #pure
 fn _shar_morphology_at(base, i): *SharMorphology {
-    return base + i * 80;
+    return base + i * sizeof(SharMorphology);
 }
 
 # The address of `bone_scales` (SharArray) in the SharMorphology at p: p + 16.
 #must_use
 #pure
 fn _shar_morphology_bone_scales_at(p): *SharArray {
-    return p + 16;
+    return p + offsetof(SharMorphology, bone_scales);
 }
 
 # The address of `names` (SharArena) in the SharMorphology at p: p + 48.
 #must_use
 #pure
 fn _shar_morphology_names_at(p): *SharArena {
-    return p + 48;
+    return p + offsetof(SharMorphology, names);
 }
 
 # SharWorldTransforms: 64 bytes.
@@ -292,21 +291,21 @@ fn _shar_morphology_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_world_transforms_at(base, i): *SharWorldTransforms {
-    return base + i * 64;
+    return base + i * sizeof(SharWorldTransforms);
 }
 
 # The address of `matrices` (SharArray) in the SharWorldTransforms at p: p + 0.
 #must_use
 #pure
 fn _shar_world_transforms_matrices_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(SharWorldTransforms, matrices);
 }
 
 # The address of `index` (SharArray) in the SharWorldTransforms at p: p + 32.
 #must_use
 #pure
 fn _shar_world_transforms_index_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(SharWorldTransforms, index);
 }
 
 # SharMuscle: 108 bytes.
@@ -315,21 +314,21 @@ fn _shar_world_transforms_index_at(p): *SharArray {
 #must_use
 #pure
 fn _shar_muscle_at(base, i): *SharMuscle {
-    return base + i * 108;
+    return base + i * sizeof(SharMuscle);
 }
 
 # The address of `origin_offset` (SharVec3) in the SharMuscle at p: p + 64.
 #must_use
 #pure
 fn _shar_muscle_origin_offset_at(p): *SharVec3 {
-    return p + 64;
+    return p + offsetof(SharMuscle, origin_offset);
 }
 
 # The address of `insertion_offset` (SharVec3) in the SharMuscle at p: p + 76.
 #must_use
 #pure
 fn _shar_muscle_insertion_offset_at(p): *SharVec3 {
-    return p + 76;
+    return p + offsetof(SharMuscle, insertion_offset);
 }
 
 # SharFatigueState: 20 bytes.
@@ -338,7 +337,7 @@ fn _shar_muscle_insertion_offset_at(p): *SharVec3 {
 #must_use
 #pure
 fn _shar_fatigue_state_at(base, i): *SharFatigueState {
-    return base + i * 20;
+    return base + i * sizeof(SharFatigueState);
 }
 
 # SharBody: 284 bytes.
@@ -347,56 +346,56 @@ fn _shar_fatigue_state_at(base, i): *SharFatigueState {
 #must_use
 #pure
 fn _shar_body_at(base, i): *SharBody {
-    return base + i * 284;
+    return base + i * sizeof(SharBody);
 }
 
 # The address of `skeleton` (SharSkeleton) in the SharBody at p: p + 0.
 #must_use
 #pure
 fn _shar_body_skeleton_at(p): *SharSkeleton {
-    return p + 0;
+    return p + offsetof(SharBody, skeleton);
 }
 
 # The address of `pose` (SharPose) in the SharBody at p: p + 72.
 #must_use
 #pure
 fn _shar_body_pose_at(p): *SharPose {
-    return p + 72;
+    return p + offsetof(SharBody, pose);
 }
 
 # The address of `joints` (SharArray) in the SharBody at p: p + 104.
 #must_use
 #pure
 fn _shar_body_joints_at(p): *SharArray {
-    return p + 104;
+    return p + offsetof(SharBody, joints);
 }
 
 # The address of `muscles` (SharArray) in the SharBody at p: p + 136.
 #must_use
 #pure
 fn _shar_body_muscles_at(p): *SharArray {
-    return p + 136;
+    return p + offsetof(SharBody, muscles);
 }
 
 # The address of `names` (SharArena) in the SharBody at p: p + 168.
 #must_use
 #pure
 fn _shar_body_names_at(p): *SharArena {
-    return p + 168;
+    return p + offsetof(SharBody, names);
 }
 
 # The address of `transforms` (SharWorldTransforms) in the SharBody at p: p + 200.
 #must_use
 #pure
 fn _shar_body_transforms_at(p): *SharWorldTransforms {
-    return p + 200;
+    return p + offsetof(SharBody, transforms);
 }
 
 # The address of `center_of_mass` (SharVec3) in the SharBody at p: p + 272.
 #must_use
 #pure
 fn _shar_body_center_of_mass_at(p): *SharVec3 {
-    return p + 272;
+    return p + offsetof(SharBody, center_of_mass);
 }
 
 # SharIKChain: 88 bytes.
@@ -405,28 +404,28 @@ fn _shar_body_center_of_mass_at(p): *SharVec3 {
 #must_use
 #pure
 fn _shar_ik_chain_at(base, i): *SharIKChain {
-    return base + i * 88;
+    return base + i * sizeof(SharIKChain);
 }
 
 # The address of `bone_ids` (SharArray) in the SharIKChain at p: p + 0.
 #must_use
 #pure
 fn _shar_ik_chain_bone_ids_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(SharIKChain, bone_ids);
 }
 
 # The address of `joints` (SharArray) in the SharIKChain at p: p + 32.
 #must_use
 #pure
 fn _shar_ik_chain_joints_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(SharIKChain, joints);
 }
 
 # The address of `names` (SharArena) in the SharIKChain at p: p + 64.
 #must_use
 #pure
 fn _shar_ik_chain_names_at(p): *SharArena {
-    return p + 64;
+    return p + offsetof(SharIKChain, names);
 }
 
 # SharIKTarget: 56 bytes.
@@ -435,28 +434,28 @@ fn _shar_ik_chain_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_ik_target_at(base, i): *SharIKTarget {
-    return base + i * 56;
+    return base + i * sizeof(SharIKTarget);
 }
 
 # The address of `position` (SharVec3) in the SharIKTarget at p: p + 0.
 #must_use
 #pure
 fn _shar_ik_target_position_at(p): *SharVec3 {
-    return p + 0;
+    return p + offsetof(SharIKTarget, position);
 }
 
 # The address of `orientation` (SharQuat) in the SharIKTarget at p: p + 20.
 #must_use
 #pure
 fn _shar_ik_target_orientation_at(p): *SharQuat {
-    return p + 20;
+    return p + offsetof(SharIKTarget, orientation);
 }
 
 # The address of `pole_vector` (SharVec3) in the SharIKTarget at p: p + 44.
 #must_use
 #pure
 fn _shar_ik_target_pole_vector_at(p): *SharVec3 {
-    return p + 44;
+    return p + offsetof(SharIKTarget, pole_vector);
 }
 
 # SharIKSegment: 28 bytes.
@@ -465,21 +464,21 @@ fn _shar_ik_target_pole_vector_at(p): *SharVec3 {
 #must_use
 #pure
 fn _shar_ik_segment_at(base, i): *SharIKSegment {
-    return base + i * 28;
+    return base + i * sizeof(SharIKSegment);
 }
 
 # The address of `position` (SharVec3) in the SharIKSegment at p: p + 0.
 #must_use
 #pure
 fn _shar_ik_segment_position_at(p): *SharVec3 {
-    return p + 0;
+    return p + offsetof(SharIKSegment, position);
 }
 
 # The address of `axis` (SharVec3) in the SharIKSegment at p: p + 16.
 #must_use
 #pure
 fn _shar_ik_segment_axis_at(p): *SharVec3 {
-    return p + 16;
+    return p + offsetof(SharIKSegment, axis);
 }
 
 # SharIKGeometry: 40 bytes.
@@ -488,14 +487,14 @@ fn _shar_ik_segment_axis_at(p): *SharVec3 {
 #must_use
 #pure
 fn _shar_ik_geometry_at(base, i): *SharIKGeometry {
-    return base + i * 40;
+    return base + i * sizeof(SharIKGeometry);
 }
 
 # The address of `parent_rotation` (SharQuat) in the SharIKGeometry at p: p + 24.
 #must_use
 #pure
 fn _shar_ik_geometry_parent_rotation_at(p): *SharQuat {
-    return p + 24;
+    return p + offsetof(SharIKGeometry, parent_rotation);
 }
 
 # SharPhaseOffset: 4 bytes.
@@ -504,7 +503,7 @@ fn _shar_ik_geometry_parent_rotation_at(p): *SharQuat {
 #must_use
 #pure
 fn _shar_phase_offset_at(base, i): *SharPhaseOffset {
-    return base + i * 4;
+    return base + i * sizeof(SharPhaseOffset);
 }
 
 # SharGaitCycle: 52 bytes.
@@ -513,14 +512,14 @@ fn _shar_phase_offset_at(base, i): *SharPhaseOffset {
 #must_use
 #pure
 fn _shar_gait_cycle_item_at(base, i): *SharGaitCycle {
-    return base + i * 52;
+    return base + i * sizeof(SharGaitCycle);
 }
 
 # The address of `limb_phase_offsets` (SharArray) in the SharGaitCycle at p: p + 20.
 #must_use
 #pure
 fn _shar_gait_cycle_limb_phase_offsets_at(p): *SharArray {
-    return p + 20;
+    return p + offsetof(SharGaitCycle, limb_phase_offsets);
 }
 
 # SharGait: 108 bytes.
@@ -529,21 +528,21 @@ fn _shar_gait_cycle_limb_phase_offsets_at(p): *SharArray {
 #must_use
 #pure
 fn _shar_gait_at(base, i): *SharGait {
-    return base + i * 108;
+    return base + i * sizeof(SharGait);
 }
 
 # The address of `cycle` (SharGaitCycle) in the SharGait at p: p + 32.
 #must_use
 #pure
 fn _shar_gait_cycle_at(p): *SharGaitCycle {
-    return p + 32;
+    return p + offsetof(SharGait, cycle);
 }
 
 # The address of `names` (SharArena) in the SharGait at p: p + 84.
 #must_use
 #pure
 fn _shar_gait_names_at(p): *SharArena {
-    return p + 84;
+    return p + offsetof(SharGait, names);
 }
 
 # SharFootPlacement: 40 bytes.
@@ -552,21 +551,21 @@ fn _shar_gait_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_foot_placement_at(base, i): *SharFootPlacement {
-    return base + i * 40;
+    return base + i * sizeof(SharFootPlacement);
 }
 
 # The address of `ground_position` (SharVec3) in the SharFootPlacement at p: p + 8.
 #must_use
 #pure
 fn _shar_foot_placement_ground_position_at(p): *SharVec3 {
-    return p + 8;
+    return p + offsetof(SharFootPlacement, ground_position);
 }
 
 # The address of `contact_normal` (SharVec3) in the SharFootPlacement at p: p + 20.
 #must_use
 #pure
 fn _shar_foot_placement_contact_normal_at(p): *SharVec3 {
-    return p + 20;
+    return p + offsetof(SharFootPlacement, contact_normal);
 }
 
 # SharGaitEntry: 112 bytes.
@@ -575,14 +574,14 @@ fn _shar_foot_placement_contact_normal_at(p): *SharVec3 {
 #must_use
 #pure
 fn _shar_gait_entry_at(base, i): *SharGaitEntry {
-    return base + i * 112;
+    return base + i * sizeof(SharGaitEntry);
 }
 
 # The address of `gait` (SharGait) in the SharGaitEntry at p: p + 4.
 #must_use
 #pure
 fn _shar_gait_entry_gait_at(p): *SharGait {
-    return p + 4;
+    return p + offsetof(SharGaitEntry, gait);
 }
 
 # SharGaitController: 60 bytes.
@@ -591,14 +590,14 @@ fn _shar_gait_entry_gait_at(p): *SharGait {
 #must_use
 #pure
 fn _shar_gait_controller_at(base, i): *SharGaitController {
-    return base + i * 60;
+    return base + i * sizeof(SharGaitController);
 }
 
 # The address of `gaits` (SharArray) in the SharGaitController at p: p + 0.
 #must_use
 #pure
 fn _shar_gait_controller_gaits_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(SharGaitController, gaits);
 }
 
 # SharBoneSegment: 44 bytes.
@@ -607,7 +606,7 @@ fn _shar_gait_controller_gaits_at(p): *SharArray {
 #must_use
 #pure
 fn _shar_bone_segment_at(base, i): *SharBoneSegment {
-    return base + i * 44;
+    return base + i * sizeof(SharBoneSegment);
 }
 
 # SharJointViz: 36 bytes.
@@ -616,7 +615,7 @@ fn _shar_bone_segment_at(base, i): *SharBoneSegment {
 #must_use
 #pure
 fn _shar_joint_viz_at(base, i): *SharJointViz {
-    return base + i * 36;
+    return base + i * sizeof(SharJointViz);
 }
 
 # SharSkeletonVisualization: 88 bytes.
@@ -625,28 +624,28 @@ fn _shar_joint_viz_at(base, i): *SharJointViz {
 #must_use
 #pure
 fn _shar_skeleton_visualization_at(base, i): *SharSkeletonVisualization {
-    return base + i * 88;
+    return base + i * sizeof(SharSkeletonVisualization);
 }
 
 # The address of `bones` (SharArray) in the SharSkeletonVisualization at p: p + 0.
 #must_use
 #pure
 fn _shar_skeleton_visualization_bones_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(SharSkeletonVisualization, bones);
 }
 
 # The address of `joints` (SharArray) in the SharSkeletonVisualization at p: p + 32.
 #must_use
 #pure
 fn _shar_skeleton_visualization_joints_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(SharSkeletonVisualization, joints);
 }
 
 # The address of `names` (SharArena) in the SharSkeletonVisualization at p: p + 64.
 #must_use
 #pure
 fn _shar_skeleton_visualization_names_at(p): *SharArena {
-    return p + 64;
+    return p + offsetof(SharSkeletonVisualization, names);
 }
 
 # SharMuscleViz: 48 bytes.
@@ -655,7 +654,7 @@ fn _shar_skeleton_visualization_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_muscle_viz_at(base, i): *SharMuscleViz {
-    return base + i * 48;
+    return base + i * sizeof(SharMuscleViz);
 }
 
 # SharMuscleOverlay: 56 bytes.
@@ -664,21 +663,21 @@ fn _shar_muscle_viz_at(base, i): *SharMuscleViz {
 #must_use
 #pure
 fn _shar_muscle_overlay_at(base, i): *SharMuscleOverlay {
-    return base + i * 56;
+    return base + i * sizeof(SharMuscleOverlay);
 }
 
 # The address of `muscles` (SharArray) in the SharMuscleOverlay at p: p + 0.
 #must_use
 #pure
 fn _shar_muscle_overlay_muscles_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(SharMuscleOverlay, muscles);
 }
 
 # The address of `names` (SharArena) in the SharMuscleOverlay at p: p + 32.
 #must_use
 #pure
 fn _shar_muscle_overlay_names_at(p): *SharArena {
-    return p + 32;
+    return p + offsetof(SharMuscleOverlay, names);
 }
 
 # SharGaitCycleVisualization: 84 bytes.
@@ -687,21 +686,21 @@ fn _shar_muscle_overlay_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_gait_cycle_visualization_at(base, i): *SharGaitCycleVisualization {
-    return base + i * 84;
+    return base + i * sizeof(SharGaitCycleVisualization);
 }
 
 # The address of `limb_tracks` (SharArray) in the SharGaitCycleVisualization at p: p + 28.
 #must_use
 #pure
 fn _shar_gait_cycle_visualization_limb_tracks_at(p): *SharArray {
-    return p + 28;
+    return p + offsetof(SharGaitCycleVisualization, limb_tracks);
 }
 
 # The address of `names` (SharArena) in the SharGaitCycleVisualization at p: p + 60.
 #must_use
 #pure
 fn _shar_gait_cycle_visualization_names_at(p): *SharArena {
-    return p + 60;
+    return p + offsetof(SharGaitCycleVisualization, names);
 }
 
 # SharLimbTrack: 16 bytes.
@@ -710,7 +709,7 @@ fn _shar_gait_cycle_visualization_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar_limb_track_at(base, i): *SharLimbTrack {
-    return base + i * 16;
+    return base + i * sizeof(SharLimbTrack);
 }
 
 # SharBodyPlanVisualization: 72 bytes.
@@ -719,12 +718,12 @@ fn _shar_limb_track_at(base, i): *SharLimbTrack {
 #must_use
 #pure
 fn _shar_body_plan_visualization_at(base, i): *SharBodyPlanVisualization {
-    return base + i * 72;
+    return base + i * sizeof(SharBodyPlanVisualization);
 }
 
 # The address of `names` (SharArena) in the SharBodyPlanVisualization at p: p + 48.
 #must_use
 #pure
 fn _shar_body_plan_visualization_names_at(p): *SharArena {
-    return p + 48;
+    return p + offsetof(SharBodyPlanVisualization, names);
 }

@@ -12,13 +12,10 @@
 # edited in place. Comments here name no precision: every test holds in both tiers.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -1012,16 +1009,16 @@ fn out_of_memory() {
     oom_keep(3, sb);
     sb = oom_sb();
     shar64_bone_segment_to_json(sb, shar64_skeleton_visualization_bone_at(_oom_v, 1));
-    oom_keep(4, sb);
+    oom_keep(4, oom_pad(sb));
     sb = oom_sb();
     shar64_joint_viz_to_json(sb, shar64_skeleton_visualization_joint_at(_oom_v, 0));
-    oom_keep(5, sb);
+    oom_keep(5, oom_pad(sb));
     sb = oom_sb();
     shar64_muscle_viz_to_json(sb, shar64_muscle_overlay_muscle_at(_oom_o, 0));
-    oom_keep(6, sb);
+    oom_keep(6, oom_pad(sb));
     sb = oom_sb();
     shar64_limb_track_to_json(sb, shar64_gait_cycle_visualization_track_at(_oom_g, 3));
-    oom_keep(7, sb);
+    oom_keep(7, oom_pad(sb));
     var v: Shar64SkeletonVisualization;
     var o: Shar64MuscleOverlay;
     var g: Shar64GaitCycleVisualization;

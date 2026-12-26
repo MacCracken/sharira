@@ -1,6 +1,14 @@
-# The freelist has no allocation-failure hook and no live-block count, so a freelist owner cannot test its out-of-memory paths — open
+# The freelist has no allocation-failure hook and no live-block count, so a freelist owner cannot test its out-of-memory paths — closed
 
-**Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux), 2026-12-05.
+**Status:** ✅ **CLOSED 2026-12-24**, in sharira 2.2.0 (cyrius 6.7.24). This draft was never filed: cyrius 6.7.21 has all
+three things it asks for, `fl_fail_after(n)`, `fl_live_count()` and `fl_allocator()`. With `fl_fail_after(1)` the
+reproduction's second `fl_alloc` returns 0, and in the freelist's poison mode `fl_live_count()` counts the block it left
+behind. Was: open, measured on cyrius 6.7.18 (x86_64 Linux), 2026-12-05.
+
+sharira keeps its own hook (`_shar_alloc` / `_shar_free`, `src/owned.cyr`), which the sweeps run on. The freelist's
+differs from it in two ways the sweeps need: once `fl_fail_after` refuses an allocation it refuses every later one, so
+it never reaches a path that recovers from a single failure (the scratch pool's second try), and its live count runs
+only in poison mode. The text below is as it was drafted.
 **Discovered:** 2026-12-05, by sharira's P(-1) audit of 2.1.0, part 4b (`sharira/docs/development/port-parity.md` §50).
 **Severity:** Low. Nothing is wrong at run time, but a library that owns its memory through `lib/freelist.cyr` can
 document what its out-of-memory paths promise and never test it.

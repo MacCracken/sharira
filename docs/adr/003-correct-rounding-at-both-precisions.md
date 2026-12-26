@@ -42,15 +42,23 @@ glibc. Under ADR 001 the golden values are correctly rounded at each precision, 
      - Probe P3 enumerates every such argument over all 2³² inputs for the one-argument functions, and each becomes a
        golden row.
      - `atan2f` and `powf` get dense MPFR sweeps (two arguments: no exhaustive run).
+   - *(Amended 2026-12-24, sharira 2.2.0 on cyrius 6.7.24: both sets are the stdlib's now. ganita's correctly rounded
+     tier has the eight functions at both precisions; it took the binary64 ones from kimiya and the binary32 narrowing
+     from sharira 2.1.1. `src/crf32.cyr` keeps sharira's names and calls ganita's functions; the vendored files and
+     `scripts/vendor_crmath.py` are gone. No golden row moved. `scripts/oracle/cr_verify.py` checks what sharira calls
+     against MPFR on x86_64, aarch64 and Windows: 0 misrounded of its 11.9 million arguments, and the same bits on the
+     three. One result changed that no row held: `powf` with a signaling NaN, at an exponent of ±0 or a base of 1, is a
+     quiet NaN, as `pow` gives since 2.1.2; it was 1.)*
    - `sqrt`, `floor` and `ceil` go through f64 (`f32_from(f64_sqrt(f32_to(x)))`), which is correctly rounded in
      binary32 too, since 53 ≥ 2·24 + 2.
-   - `UPSTREAM(L1)` until ganita's correctly rounded tier lands, with a binary32 tier.
+   - `UPSTREAM(L1)` until ganita's correctly rounded tier lands, with a binary32 tier. *(It has: closed 2026-12-24.)*
 2. **Rust's semantics where they are load-bearing**, in sharira's own `src/mathx.cyr`, at both precisions:
    - `_shar_min`, `_shar_max` and `_shar_clamp` follow Rust's NaN rules;
    - `_shar_is_finite` and `_shar_is_nan` are bit tests;
-   - `_shar_rem_euclid` is exact (`UPSTREAM(L2)`, after mastishk's stand-in);
+   - `_shar_rem_euclid` is exact (`UPSTREAM(L2)`, after mastishk's stand-in; since 2.2.0 `lib/math.cyr`'s exact
+     `f32_rem_euclid` and `f64_rem_euclid`, closed);
    - `_shar_powi` follows `__powisf2` / `__powidf2`'s multiplication order;
-   - the float → integer casts saturate as Rust's do, with NaN → 0;
+   - the float → integer casts saturate as Rust's do, with NaN → 0 (`as u16` through `lib/math.cyr` since 2.2.0);
    - `to_radians` / `to_degrees` use core's constants.
 3. **Class C compares at 0 ulp against the MPFR-evaluated reference at the operand's precision.** There is no
    "accepted where glibc misrounds" category. A port value that matches glibc's misrounding on a row is a failure.
@@ -67,7 +75,9 @@ glibc. Under ADR 001 the golden values are correctly rounded at each precision, 
 - **Negative**
   - sharira carries another private copy of the primitives, plus a binary32 narrowing layer, about the size of
     sharira itself, until ganita's correctly rounded tier lands. It joins that issue as a consumer and adds `acos`,
-    `atan2` and `sincos` to the set the tier must cover.
+    `atan2` and `sincos` to the set the tier must cover. *(Gone in 2.2.0. ganita's tables are module variables, so a
+    program that calls one of the functions holds 37,256 bytes of static data on x86_64 where 2.1.2's literals gave
+    22,376; two libraries that call them share one copy.)*
   - A correctly rounded primitive costs several times glibc's. Joint clamping (three `atan2f` and three `sincosf` per
     call) and IK (`acosf` and `sincosf` per joint) pay the most. This is measured (probe P9), not gated.
 - **Neutral**

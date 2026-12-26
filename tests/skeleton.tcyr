@@ -9,13 +9,10 @@
 # value written into a text prints the same at either precision).
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -869,6 +866,7 @@ fn out_of_memory() {
     memcpy(_oom_text, load64(sb), _oom_text_n);
     sb = sbuf();
     shar_bone_to_json(sb, shar_skeleton_bone_at(_oom_src, 0));
+    oom_pad(sb);
     _oom_bone_n = load64(sb + 8);
     _oom_bone = alloc(_oom_bone_n);
     memcpy(_oom_bone, load64(sb), _oom_bone_n);
@@ -890,8 +888,10 @@ fn out_of_memory() {
     sb = oom_sb();
     shar_bone_id_to_json(sb, 65535);
     oom_keep(0, sb);
-    # BoneId from_json: nothing kept
-    oom_sweep(7, &bout, 0, OOM_NOTHING_KEPT);
+    oom_none(7, &bout);
+    oom_keep(0, oom_long());
+    # BoneId from_json, a text it refuses: nothing kept
+    oom_sweep(7, &bout, 0, OOM_NOTHING_KEPT | OOM_REFUSES);
     shar_skeleton_drop(_oom_sk);
     shar_skeleton_drop(_oom_src);
     return 0;

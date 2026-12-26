@@ -15,7 +15,7 @@
 # row 7), allocating nothing. `blend` builds a new gait into caller storage (its name `blend(a,b)` and its offsets are
 # its own).
 #
-# **Order.** Every operation is 1.2.0's, in its order: `rem_euclid` through the exact `_shar_rem_euclid` (UPSTREAM(L2)),
+# **Order.** Every operation is 1.2.0's, in its order: `rem_euclid` through the exact `_shar_rem_euclid`,
 # `floor` and `ceil` exact, glam's `try_normalize`, scale and add for the placements (D15). The presets' literals come
 # from src/gait_data.cyr, generated from gait.rs's text.
 #
@@ -23,8 +23,8 @@
 # of `SharGaitEntry` records (Rust's `(f64, Gait)` tuple: the bracket's max speed and the gait, moved in), the current
 # speed, the transition's progress and duration, and the previous and current gait indices. Rust's `new` takes the
 # Vec and sorts it; here `shar64_gait_controller_new` makes the empty controller and `shar64_gait_controller_add` moves
-# each pair in, in the Vec's order, at its place in a stable insertion sort on `total_cmp`'s order, which ends in the
-# same order as 1.2.0's `sort_by` (a local stand-in, UPSTREAM(L11): the stdlib has no stable sort; ADR 002 row 20).
+# each pair in, in the Vec's order, at its place in `total_cmp`'s order and after its equals, which ends in the same
+# order as 1.2.0's stable `sort_by` (ADR 002 row 20).
 # `current_gait` gives the controller's own gait or builds into the caller's scratch gait (ADR 002 row 12).
 #
 # The f64 tier (`shar64_gait_*`, `Shar64Gait`) is generated from this file by scripts/gen_f64.py.
@@ -370,8 +370,7 @@ fn _shar64_gait_limb_cycle_position(g: *Shar64Gait, limb, time_s: f64): f64 {
     var zero: f64 = 0.0;
     if (_shar64_is_finite(duration) == 0 || duration <= zero || _shar64_is_finite(time_s) == 0) { return none; }
     var one: f64 = 1.0;
-    var cycle_pos: f64 = time_s / duration;
-    var diff: f64 = cycle_pos - offset;
+    var diff: f64 = time_s / duration - offset;
     var pos: f64 = _shar64_rem_euclid(diff, one);
     if (pos >= one) { return zero; }
     return pos;
@@ -461,13 +460,10 @@ fn shar64_gait_foot_placements(g: *Shar64Gait, time_s: f64, stride_origin: *Shar
             var forward_t: f64 = zero;
             var st: f64 = zero;
             if (pos < duty) {
-                var q: f64 = pos / duty;
-                var m: f64 = q - half;
+                var m: f64 = pos / duty - half;
                 forward_t = -m;
             } else {
-                var num: f64 = pos - duty;
-                var den: f64 = one - duty;
-                st = num / den;
+                st = (pos - duty) / (one - duty);
                 forward_t = st - half;
             }
             var fs: f64 = forward_t * half_stride;
@@ -484,9 +480,7 @@ fn shar64_gait_foot_placements(g: *Shar64Gait, time_s: f64, stride_origin: *Shar
                 # 0.05 · 4 is exactly 0.2 at either width (P(-1) part 4).
                 var sw: f64 = st;
                 var k: f64 = 0.2;
-                var h1: f64 = k * sw;
-                var rest: f64 = one - sw;
-                height = h1 * rest;
+                height = k * sw * (one - sw);
             }
             var up: Shar64Vec3;
             shar64_vec3_new(&up, zero, height, zero);
@@ -573,27 +567,17 @@ fn shar64_gait_blend(out: *Shar64Gait, a: *Shar64Gait, b: *Shar64Gait, t: f64): 
     var b0: f64 = b.speed_range_min;
     var a1: f64 = a.speed_range_max;
     var b1: f64 = b.speed_range_max;
-    var x0: f64 = inv * a0;
-    var y0: f64 = tt * b0;
-    var x1: f64 = inv * a1;
-    var y1: f64 = tt * b1;
-    var lo: f64 = x0 + y0;
-    var hi: f64 = x1 + y1;
+    var lo: f64 = inv * a0 + tt * b0;
+    var hi: f64 = inv * a1 + tt * b1;
     var da: f64 = ca.cycle_duration_s;
     var db: f64 = cb.cycle_duration_s;
     var ua: f64 = ca.duty_factor;
     var ub: f64 = cb.duty_factor;
     var sa: f64 = ca.stride_length_m;
     var sb2: f64 = cb.stride_length_m;
-    var xd: f64 = inv * da;
-    var yd: f64 = tt * db;
-    var xu: f64 = inv * ua;
-    var yu: f64 = tt * ub;
-    var xs: f64 = inv * sa;
-    var ys: f64 = tt * sb2;
-    var dur: f64 = xd + yd;
-    var duty: f64 = xu + yu;
-    var stride: f64 = xs + ys;
+    var dur: f64 = inv * da + tt * db;
+    var duty: f64 = inv * ua + tt * ub;
+    var stride: f64 = inv * sa + tt * sb2;
     var into: *Shar64GaitCycle = _shar64_gait_cycle_at(&c);
     shar64_gait_cycle_new(into, gait_type, dur, duty, stride);
     var arr: *SharArray = _shar64_gait_cycle_limb_phase_offsets_at(into);
@@ -614,8 +598,7 @@ fn shar64_gait_blend(out: *Shar64Gait, a: *Shar64Gait, b: *Shar64Gait, t: f64): 
             bv = rb.offset;
         }
         var arc: f64 = _shar64_gait_shortest_arc(av, bv);
-        var step: f64 = tt * arc;
-        var sum: f64 = av + step;
+        var sum: f64 = av + tt * arc;
         var w: f64 = _shar64_gait_wrap_unit(sum);
         var rec: *Shar64PhaseOffset = _shar64_phase_offset_at(arr.data, i);
         rec.offset = w;
@@ -666,19 +649,17 @@ fn shar64_gait_controller_new(out: *Shar64GaitController, transition_duration: f
 # Moves gait (not one of the controller's) into the controller as the bracket up to max_speed (m/s), keeping the gaits
 # sorted by speed: it goes after every gait whose max speed is ≤ its own in `total_cmp`'s order (−NaN first, +NaN
 # last, −0 before +0), so adding a Vec's pairs in their order gives the stable sort 1.2.0's `new` does (`sort_by(|a,
-# b| a.0.total_cmp(&b.0))`): an insertion sort, UPSTREAM(L11). The caller's gait is left nameless with no limbs, so
-# dropping it again is harmless (ADR 002 row 19). Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the controller and the gait
-# unchanged. Add every gait before the first set_speed: the indices count in the sorted list. Every gait pointer
-# taken from the controller before is stale.
+# b| a.0.total_cmp(&b.0))`). The caller's gait is left nameless with no limbs, so dropping it again is harmless (ADR 002
+# row 19). Ok(0); Err(SHAR_ERR_OUT_OF_MEMORY), the controller and the gait unchanged. Add every gait before the first
+# set_speed: the indices count in the sorted list. Every gait pointer taken from the controller before is stale.
 fn shar64_gait_controller_add(c: *Shar64GaitController, max_speed: f64, gait: *Shar64Gait): Result {
     var a: *SharArray = _shar64_gait_controller_gaits_at(c);
     if (_shar_arr_reserve(a, a.len + 1) != SHAR_ERR_NONE) { return Err(SHAR_ERR_OUT_OF_MEMORY); }
-    var key = _shar64_total_key(max_speed);
     var at = a.len;
     while (at > 0) {
         var prev: *Shar64GaitEntry = _shar64_gait_entry_at(a.data, at - 1);
         var ps: f64 = prev.max_speed;
-        if (_shar64_total_key(ps) <= key) { break; }
+        if (_shar64_total_cmp(ps, max_speed) <= 0) { break; }
         at = at - 1;
     }
     var k = a.len;
@@ -879,8 +860,7 @@ fn shar64_gait_controller_update(c: *Shar64GaitController, dt: f64) {
     if (_shar64_is_nan(dt) == 1 || dt <= zero || p >= one) { return 0; }
     var d: f64 = c.transition_duration;
     if (d > zero) {
-        var step: f64 = dt / d;
-        var s: f64 = p + step;
+        var s: f64 = p + dt / d;
         var m: f64 = _shar64_min(s, one);
         c.transition_progress = m;
     } else {

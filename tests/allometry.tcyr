@@ -10,13 +10,10 @@
 # the same in every tier.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -469,6 +466,15 @@ fn fixed_text() {
     sb = sbuf();
     assert_eq(_shar_text_fixed(sb, f32_from(1234.5), 3), 8, "the length: 1234.500");
     assert(holds_at(sb, 0, "1234.500") == 1, "padded with zeros");
+    sb = sbuf();
+    _shar_text_fixed(sb, f32_from(2.5), 0 - 3);
+    assert(holds_at(sb, 0, "2") == 1 && load64(sb + 8) == 1, "a negative number of decimals is none");
+    sb = sbuf();
+    assert_eq(_shar_text_fixed(sb, f32_from(0.5), 31), 32, "31 decimals: 30 are written");
+    sb = sbuf();
+    var low: f32 = f32_from(-340282346638528859811704183484516925440.0);
+    assert_eq(_shar_text_fixed(sb, low, 1000), 71, "the longest text of a binary32");
+    assert(holds_at(sb, 0, "-340282346638528859811704183484516925440.0000") == 1, "every digit of it");
     return 0;
 }
 
@@ -521,6 +527,7 @@ fn out_of_memory() {
     shar_allometric_params_mammalian(_oom_p);
     var sb = sbuf();
     shar_allometric_params_to_json(sb, _oom_p);
+    oom_pad(sb);
     _oom_text_n = load64(sb + 8);
     _oom_text = alloc(_oom_text_n);
     memcpy(_oom_text, load64(sb), _oom_text_n);

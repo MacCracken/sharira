@@ -15,22 +15,24 @@ This guide covers what changes in your code. The full list of differences, with 
 
 ```toml
 [deps]
-stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan", "freelist", "atomic"]
+stdlib = ["log", "sakshi", "bayan", "result", "ganita", "math", "string", "atomic", "io", "str", "float_text", "fmt",
+    "freelist", "sort"]
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.2"
+tag = "2.2.0"
 modules = ["dist/sharira.cyr"]
 ```
 
-The stdlib leaves are the bundle's (`dist/sharira.deps`). 1.2.0's Cargo features become bundles:
+The stdlib leaves are the bundle's (`dist/sharira.deps`), and they need cyrius 6.7.23 or later. 1.2.0's Cargo features
+become bundles:
 
 | Rust feature | Cyrius |
 |---|---|
 | *(default)* | `dist/sharira.cyr`, the `[lib]` bundle |
 | `soorat-compat` | in `dist/sharira.cyr`: with `dce = true` in your manifest, a program that never calls the soorat builders carries none of their code (checked: the binary is byte-identical without them) |
 | `logging` | in every bundle: `shar_log_init()` reads `SHARIRA_LOG` |
-| `bioenergetics` | `dist/sharira-bio.cyr`, on rasayan 2.0.1: declare `[deps.rasayan]` (tag 2.0.1, `dist/rasayan.cyr`) before sharira |
+| `bioenergetics` | `dist/sharira-bio.cyr`, on rasayan 2.1.0: declare `[deps.rasayan]` (tag 2.1.0, `dist/rasayan.cyr`) before sharira |
 
 The f64 tier, which 1.2.0 never had, has the same two bundles, `dist/sharira-f64.cyr` and `dist/sharira-bio64.cyr`.
 `dist/sharira-dual.cyr` carries both tiers.
@@ -40,8 +42,9 @@ There is no `pub use hisab`: sharira carries its own vector layer (`SharVec3`, `
 
 ## The rules that change every call
 
-**An f32 comes back as its bits in an i64.** Cyrius refuses `f32` as a return type, so every function that returns an
-f32 returns its bits. Bind the result to a typed local, always:
+**An f32 comes back as its bits in an i64.** Cyrius took no `f32` return type when the API was written (it does since
+6.7.23, and 3.0 will use it), so every function that returns an f32 returns its bits. Bind the result to a typed local,
+always:
 
 ```cyrius
 var mass: f32 = shar_skeleton_total_mass(&skeleton);    # right
@@ -50,8 +53,8 @@ var worse: f64 = shar_skeleton_total_mass(&skeleton);   # wrong: the bits read a
 ```
 
 Literals into f32 parameters go through `f32_from(…)` or a typed local: `f32_from(0.8)`. The f64 islands keep
-1.2.0's f64 parameters, so they take an f64 literal as it is: `shar_allometric_skeleton(&out, 70.0, …)`. Given
-`f32_from(70.0)` there, the f64 reads an f32's bits, silently.
+1.2.0's f64 parameters, so they take an f64 literal as it is: `shar_allometric_skeleton(&out, 70.0, …)`. An f32
+given there widens, and `f32_from(70.1)` is not 70.1.
 
 **Names carry the library's prefix** (D4):
 
@@ -114,6 +117,7 @@ shar_skeleton_debug(sb, &skeleton, 1, 0);                # {:#?}
 | `SHARIRA_LOG`'s `EnvFilter` directives | level words and `sharira=<level>`; anything else is refused with one warning and `warn` applies |
 | `[f32; 3]` fields (soorat) | three fields, `start_x`, `start_y`, `start_z`; the JSON is still an array |
 | `[f64; 3]` returns (the bridges) | written into your three f64 slots |
+| `bone_density_to_yield_strength`: 137 ρ^1.88 MPa | since 2.2.0, 68 ρ² MPa (Carter & Hayes), about half: 1.2.0 gave the apparent density to a fit for the ash density (ADR 002 row 24) |
 | `derive(Debug)`, `derive(PartialEq)` | `shar_<type>_debug(sb, &x, alternate, 0)`, `shar_<type>_eq(&a, &b)` |
 
 ## The numbers
@@ -121,10 +125,12 @@ shar_skeleton_debug(sb, &skeleton, 1, 0);                # {:#?}
 Every float operation rounds as 1.2.0's f32 code rounds it, and every transcendental (`exp`, `ln`, `sin`, `cos`,
 `acos`, `atan2`, `pow`) is correctly rounded, so a result is the same on x86_64, aarch64 and Windows. 1.2.0 called the
 host's libm, and on x86_64 glam computed `Quat` and `Mat4` products in SSE2 order. Measured over the whole test corpus
-(ADR 005), 98.45 % of 1.2.0's results are 2.0.0's bit for bit; the rest differ by the last bits of a float, from a
-glibc misrounding or the SSE2 order. A verdict changes only at a decision edge (IK's reach test, the pose blend's
-identity threshold) or on a skeleton at f32's overflow limit. JSON written by 1.x reads in 2.0.0, and 2.0.0 writes the
-same text for the same values.
+(ADR 005), 97.28 % of 1.2.0's results are 2.0.0's bit for bit; the rest differ by the last bits of a float, from a
+glibc misrounding, the SSE2 order or serde_json's rounding of a number it reads. (2.2.0 adds the bone strength,
+above.) A verdict changes only at a decision edge (IK's reach test, the pose blend's identity threshold), on a
+skeleton at f32's overflow limit or on a JSON number at f64's. JSON written by 1.x reads in 2.0.0, and 2.0.0 writes
+the same text for the same values. Three things in a member the type does not have, which 1.2.0 skips, make 2.2.0
+refuse the document: a text that is not UTF-8, a lone surrogate escape, and more than 512 levels of nesting (ADR 004).
 
 The f64 tier has no 1.x counterpart. It runs the same formulas in binary64 (`Shar64Skeleton`, `shar64_*`, plain f64
 arguments and results) and writes serde_json's f64 text, so its JSON is not 1.x's. A 1.x document reads into it as the

@@ -75,12 +75,11 @@ fn shar64_muscle_new(out: *Shar64Muscle, name, name_len, origin_bone, insertion_
     var up: f64 = SHAR64_MUSCLE_NEW_TAU_ACTIVATION;
     var down: f64 = SHAR64_MUSCLE_NEW_TAU_DEACTIVATION;
     var half: f64 = 0.5;
-    var slack: f64 = rest_length * half;
     var k: f64 = SHAR64_MUSCLE_NEW_TENDON_STIFFNESS;
     out.excitation = exc;
     out.tau_activation = up;
     out.tau_deactivation = down;
-    out.tendon_slack_length = slack;
+    out.tendon_slack_length = rest_length * half;
     out.tendon_stiffness = k;
     return 0;
 }
@@ -134,13 +133,10 @@ fn _shar64_muscle_passive_fl(x: f64, strain: f64): f64 {
     var one: f64 = 1.0;
     if (x <= one || strain <= zero) { return zero; }
     var k: f64 = 4.0;
-    var d: f64 = x - one;
-    var n: f64 = d / strain;
-    var kn: f64 = k * n;
+    var kn: f64 = k * ((x - one) / strain);
     var e: f64 = _shar64_cr_exp(kn);
-    var num: f64 = e - one;
     var den: f64 = SHAR64_MUSCLE_PASSIVE_DENOM;
-    var r: f64 = num / den;
+    var r: f64 = (e - one) / den;
     return r;
 }
 
@@ -158,20 +154,13 @@ fn _shar64_muscle_force_velocity(v: f64, vmax: f64): f64 {
     if (vn != vn) { return one; }
     if (vn <= zero) {
         var k: f64 = SHAR64_MUSCLE_FORCE_VELOCITY_K;
-        var a: f64 = one + vn;
-        var q: f64 = vn / k;
-        var b: f64 = one - q;
-        var c: f64 = a / b;
+        var c: f64 = (one + vn) / (one - vn / k);
         var r: f64 = _shar64_max(c, zero);
         return r;
     }
     var flen: f64 = SHAR64_MUSCLE_FORCE_VELOCITY_F_LEN;
     var cecc: f64 = SHAR64_MUSCLE_FORCE_VELOCITY_C_ECC;
-    var s: f64 = flen - one;
-    var p: f64 = s * vn;
-    var den: f64 = vn + cecc;
-    var f: f64 = p / den;
-    var r2: f64 = one + f;
+    var r2: f64 = one + (flen - one) * vn / (vn + cecc);
     return r2;
 }
 
@@ -195,12 +184,8 @@ fn shar64_muscle_force_at(m: *Shar64Muscle, current_length: f64, velocity: f64):
     var z: f64 = 0.0;
     if (pen != z) { pc = _shar64_cr_cos(pen); }
     var act: f64 = m.activation;
-    var a: f64 = act * fla;
-    var b: f64 = a * fv;
-    var c: f64 = b + flp;
     var mf: f64 = m.max_force_n;
-    var d: f64 = mf * c;
-    var r: f64 = d * pc;
+    var r: f64 = mf * (act * fla * fv + flp) * pc;
     return r;
 }
 
@@ -256,10 +241,7 @@ fn shar64_muscle_update_activation(m: *Shar64Muscle, dt: f64) {
     }
     var one: f64 = 1.0;
     var ratio: f64 = dt / tau;
-    var re: f64 = ratio * exc;
-    var num: f64 = act + re;
-    var den: f64 = one + ratio;
-    var q: f64 = num / den;
+    var q: f64 = (act + ratio * exc) / (one + ratio);
     var r: f64 = _shar64_muscle_unit_clamp(q);
     m.activation = r;
     return 0;
@@ -288,8 +270,7 @@ fn shar64_muscle_tendon_force(m: *Shar64Muscle, tendon_length: f64): f64 {
     }
     var eps0: f64 = SHAR64_MUSCLE_TENDON_FORCE_EPS0;
     var one: f64 = 1.0;
-    var d: f64 = tendon_length - slack;
-    var strain: f64 = d / slack;
+    var strain: f64 = (tendon_length - slack) / slack;
     var k: f64 = m.tendon_stiffness;
     var ke: f64 = k * eps0;
     var eke: f64 = _shar64_cr_exp(ke);
@@ -299,17 +280,10 @@ fn shar64_muscle_tendon_force(m: *Shar64Muscle, tendon_length: f64): f64 {
     if (strain <= eps0) {
         var ks: f64 = k * strain;
         var es: f64 = _shar64_cr_exp(ks);
-        var t: f64 = es - one;
-        var p: f64 = mf * t;
-        var r: f64 = p / norm;
+        var r: f64 = mf * (es - one) / norm;
         return r;
     }
-    var kk: f64 = k * eke;
-    var slope: f64 = kk / norm;
-    var over: f64 = strain - eps0;
-    var lin: f64 = slope * over;
-    var f: f64 = one + lin;
-    var r2: f64 = mf * f;
+    var r2: f64 = mf * (one + k * eke / norm * (strain - eps0));
     return r2;
 }
 

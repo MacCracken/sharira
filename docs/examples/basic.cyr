@@ -6,8 +6,8 @@
 #
 # It takes the [lib] bundle as a consumer does: `dist/sharira.cyr`, with the stdlib from cyrius.cyml. An f32 comes back
 # as its bits in an i64, so each is bound to a typed local (`var x: f32 = shar_…(…)`); text goes into a caller's
-# buffer through `shar_sb_on`. Rust's `{:.N}` is the library's exact printer, `_shar_text_fixed`: the stdlib's
-# `fmt_float_buf` rounds the last digit differently (port plan §10, ledger L17).
+# buffer through `shar_sb_on`. Rust's `{:.N}` is the library's `_shar_text_fixed`, which writes at most the builder's
+# room.
 #
 #     cyrius build docs/examples/basic.cyr build/basic && ./build/basic
 

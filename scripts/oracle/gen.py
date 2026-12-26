@@ -374,7 +374,7 @@ def constants_data():
            f"# Regenerate: {REGENERATE}", "#",
            "# Every scalar const of the spec's library code. An f32 const has one value per precision tier (D1, D9): the",
            "# f32 tier's `SHAR_<MODULE>_<SCOPE>_<NAME>` is the nearest binary32 of its decimal text (a typed f32 global,",
-           "# since Cyrius refuses `const K: f32`), and the f64 tier's `SHAR64_…` the nearest binary64 of the same text.",
+           "# not a `const`: ADR 002 row 1), and the f64 tier's `SHAR64_…` the nearest binary64 of the same text.",
            "# An f64 const belongs to an f64 island (the bridges) and is `SHAR64_…` alone, which both tiers read. An",
            "# integer const is precision-free: one `const SHAR_…`. Each float is written as the shortest decimal that",
            "# initializes it exactly (Cyrius has no exponent literals). tests/golden/constants.tsv pins every bit, and",
@@ -1336,9 +1336,12 @@ class JNum:
         self.text = text
 
 
-# The documents bayan refuses where serde_json reads them, each in a member serde's derive skips unread (a filed bayan
-# issue each, port-parity.md §4.4): json_value refuses them as bayan does, and json_xcheck.py counts them as mapped.
-BAYAN_GAPS = ("repeated key", "too deep", "lone surrogate escape")
+# The documents sharira refuses where serde_json reads them, each in a member serde's derive skips unread (ADR 004):
+# json_value refuses them as sharira does, and json_xcheck.py counts them as mapped.
+SKIPPED_GAPS = ("too deep", "lone surrogate escape", "not UTF-8")
+
+# src/json.cyr's `_SHAR_JSON_DEPTH`: the most nested containers of a document, the root counted.
+JSON_DEPTH = 512
 
 
 def lone_surrogate_escape(doc):
@@ -1381,47 +1384,52 @@ def lone_surrogate_escape(doc):
     return 0
 
 
-def is_utf8_text(s):
-    """1 when a decoded JSON string came from UTF-8 bytes: json_value decodes raw bytes that are not UTF-8 to lone
-    surrogates (surrogateescape), and has refused every lone surrogate escape, so any surrogate left is such a byte."""
-    return not any(0xD800 <= ord(ch) <= 0xDFFF for ch in s)
+def json_depth(text):
+    """The most containers of a JSON text open at once (a scalar alone is 0)."""
+    depth = most = i = 0
+    inside = False
+    while i < len(text):
+        c = text[i]
+        if inside:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                inside = False
+        elif c == '"':
+            inside = True
+        elif c in "[{":
+            depth += 1
+            most = max(most, depth)
+        elif c in "]}":
+            depth -= 1
+        i += 1
+    return most
 
 
 def json_value(doc):
-    """A whole document as bayan's tree holds it, every object as ("obj", its (key, value) pairs) and every number as a
-    JNum; raises JsonRefused(reason) where bayan or serde_json refuses the text: not one RFC 8259 value (NaN and
-    Infinity included, bytes that are not UTF-8 outside a string), a raw control character in a string, or one of
-    BAYAN_GAPS anywhere: a repeated key, more than 128 nested containers (the root counts; a scalar does not), a lone
-    surrogate escape. A string's bytes are not judged here: serde_json checks the UTF-8 of a string it reads (is_utf8_text)
-    and skips one it ignores."""
+    """A whole document as src/json.cyr's tree holds it, every object as ("obj", its (key, value) pairs), a repeated key
+    kept, and every number as a JNum; raises JsonRefused(reason) where sharira refuses the text: not one RFC 8259 value
+    (NaN and Infinity included), a raw control character in a string, or one of SKIPPED_GAPS anywhere: more than
+    JSON_DEPTH nested containers (the root counts; a scalar does not), a lone surrogate escape, bytes that are not
+    UTF-8."""
     import json
     if lone_surrogate_escape(doc):
         raise JsonRefused("lone surrogate escape")
-    text = doc.decode("utf-8", "surrogateescape")
+    try:
+        text = doc.decode("utf-8")
+    except UnicodeDecodeError:
+        raise JsonRefused("not UTF-8")
+    if json_depth(text) > JSON_DEPTH:
+        raise JsonRefused("too deep")
 
     def constant(name):
         raise JsonRefused(name)
 
-    def pairs(ps):
-        keys = [k for k, _ in ps]
-        if len(set(keys)) != len(keys):
-            raise JsonRefused("repeated key")
-        return ("obj", ps)
-
     try:
-        v = json.loads(text, parse_constant=constant, object_pairs_hook=pairs, parse_int=JNum, parse_float=JNum)
-    except (ValueError, RecursionError):
+        return json.loads(text, parse_constant=constant, object_pairs_hook=lambda ps: ("obj", ps), parse_int=JNum,
+                          parse_float=JNum)
+    except ValueError:
         raise JsonRefused("not JSON")
-
-    def depth(x):
-        if isinstance(x, list):
-            return 1 + max((depth(e) for e in x), default=0)
-        if isinstance(x, tuple):
-            return 1 + max((depth(e) for _, e in x[1]), default=0)
-        return 0
-    if depth(v) > 128:
-        raise JsonRefused("too deep")
-    return v
 
 
 def json_node_float(node, width):
@@ -1432,17 +1440,9 @@ def json_node_float(node, width):
 
 
 def serde_struct(v, names):
-    """The nodes of a struct's fields, by serde derive's rules (src/json.cyr's `_jnt_jr_struct`), or None: an object by
-    field name, every key UTF-8, unknown members skipped and every field present once (json_value has refused a
-    repeated key), or an array of exactly the fields, in order."""
-    if isinstance(v, list):
-        return v if len(v) == len(names) else None
-    if not isinstance(v, tuple) or not all(is_utf8_text(k) for k, _ in v[1]):
-        return None
-    got = dict(v[1])
-    if any(n not in got for n in names):
-        return None
-    return [got[n] for n in names]
+    """The nodes of a struct's fields, by serde derive's rules (src/json.cyr's `_shar_jr_struct`), or None: an object by
+    field name, unknown members skipped and every field present once, or an array of exactly the fields, in order."""
+    return serde_struct_opt(v, names, ())
 
 
 # A field a document leaves out (distinct from JSON null, which json_value gives as None).
@@ -1454,12 +1454,12 @@ def serde_struct_opt(v, names, optional):
     derive reads a missing Option field as None. It is MISSING in the list. The sequence form still needs every field."""
     if isinstance(v, list):
         return v if len(v) == len(names) else None
-    if not isinstance(v, tuple) or not all(is_utf8_text(k) for k, _ in v[1]):
+    if not isinstance(v, tuple):
         return None
-    got = dict(v[1])
-    if any(n not in got and n not in optional for n in names):
+    got = {n: [x for k, x in v[1] if k == n] for n in names}
+    if any(len(xs) > 1 or (not xs and n not in optional) for n, xs in got.items()):
         return None
-    return [got.get(n, MISSING) for n in names]
+    return [got[n][0] if got[n] else MISSING for n in names]
 
 
 def json_node_uint(node, maxv):
@@ -1495,7 +1495,7 @@ def json_read_string(doc):
         v = json_value(doc)
     except JsonRefused:
         return None
-    return v.encode("utf-8") if isinstance(v, str) and is_utf8_text(v) else None
+    return v.encode("utf-8") if isinstance(v, str) else None
 
 
 def json_layouts(x, width):
@@ -1646,6 +1646,7 @@ def json_rows():
     gait_json_rows(m, Rng(0x67616A73))  # "gajs"
     gait_controller_json_rows(m, Rng(0x67636A73))  # "gcjs"
     soorat_json_rows(m, Rng(0x736F6A73))  # "sojs"
+    skipped_json_rows(m)
     return m
 
 
@@ -1734,8 +1735,8 @@ def json_str(text):
 # ── debug (M1a part 4): Rust's `{:?}` of every float, and the derived layout of the shapes sharira's types hold ──
 
 def debug_rows():
-    """Rust's `{:?}` of every float the JSON rows write, at each precision (fmtf's f32 Debug form and src/debug.cyr's
-    f64 one), and the derived layout of the shapes sharira 1.2.0's types are made of, each row giving `{:?}` then
+    """Rust's `{:?}` of every float the JSON rows write, at each precision, and the derived layout of the shapes sharira
+    1.2.0's types are made of, each row giving `{:?}` then
     `{:#?}`: glam's `Vec3` and `Quat` (tuple structs, glam's own Debug), the `BoneId` newtype over an integer,
     `[f32; 3]`, `Vec<f32>` and `Vec<Vec3>` (lists nested two deep), `Bone` itself (a newtype, a String, an
     `Option<BoneId>`, two f32s, a Vec3 and a Quat), and the f64 tier's `DVec3` and `Vec<f64>`. jantu's rows and model
@@ -2461,7 +2462,7 @@ def json_node_bone(v, width):
     if f is None:
         return None
     bid = json_node_uint(f[0], 65535)
-    name = f[1].encode("utf-8") if isinstance(f[1], str) and is_utf8_text(f[1]) else None
+    name = f[1].encode("utf-8") if isinstance(f[1], str) else None
     if f[2] is MISSING or f[2] is None:
         parent, ok = None, True
     else:
@@ -2491,7 +2492,7 @@ def json_read_skeleton(doc, width):
     except JsonRefused:
         return None
     f = serde_struct(v, ["name", "bones"])
-    if f is None or not isinstance(f[0], str) or not is_utf8_text(f[0]) or not isinstance(f[1], list):
+    if f is None or not isinstance(f[0], str) or not isinstance(f[1], list):
         return None
     bones = [json_node_bone(b, width) for b in f[1]]
     if any(b is None for b in bones):
@@ -2859,7 +2860,7 @@ def json_node_joint(v, width):
     f = serde_struct(v, JOINT_FIELDS)
     if f is None:
         return None
-    name = f[0].encode("utf-8") if isinstance(f[0], str) and is_utf8_text(f[0]) else None
+    name = f[0].encode("utf-8") if isinstance(f[0], str) else None
     kind = serde_unit(f[1], jt_names())
     parent, child = json_node_uint(f[2], 65535), json_node_uint(f[3], 65535)
     lims = json_node_limits(f[4], width)
@@ -2962,6 +2963,34 @@ def joint_json_rows(m, rng):
                 r = json_read_node(doc.encode(), json_node_joint, w)
                 m.row(f"json::Joint{d}::from_json", "A", [g.sb(doc.encode())],
                       [g.err("Deserialize")] if r is None else jt_joint_out(T, r))
+
+
+# What a member the type does not have may hold (ADR 004). serde_json skips it unread, so it reads each document but the
+# malformed ones; sharira refuses three of the kinds it reads (SKIPPED_GAPS).
+SKIPPED_MEMBERS = [
+    b'{"a":1,"a":2}', b'1,"x":2', b'[{"min_rad":1,"min_rad":2}]', b'{"x":{"":0,"":0}}',            # repeated keys
+    b"1e400", b"[-1e400,1e1000000,-1e-1000000]", b"18446744073709551616", b"-9223372036854775809",  # past every type
+    b"[" * 127 + b"]" * 127, b"[" * 128 + b"]" * 128, b"[" * 511 + b"]" * 511, b"[" * 512 + b"]" * 512,
+    b'{"":' * 511 + b"0" + b"}" * 511, b'{"":' * 512 + b"0" + b"}" * 512,                            # nesting
+    b'"\\ud83d\\ude00"', b'"\\ud83d"', b'"\\ude00"', b'{"\\ud800":0}',                           # surrogates
+    b'"\xe2\x82\xac"', b'"\xff"', b'{"\xc0\xaf":0}', b'["a","\xed\xa0\x80"]', b'0,"\xff":0',        # UTF-8 or not
+    b'"\x7f"', b'"\x01"', b'"\\u0001"', b"01", b"[1,]", b"nul", b'"\\x"', b"",                      # malformed, or not
+]
+
+
+def skipped_json_rows(m):
+    """SKIPPED_MEMBERS as an unknown member of an AxisLimit, after its fields and between them, in both tiers; then a
+    field named again, which refuses whatever the member holds. Class A."""
+    for T in TIERS:
+        d = "" if T.width == 32 else "64"
+        docs = [b'{"min_rad":-0.5,"max_rad":1.25,"x":' + x + b"}" for x in SKIPPED_MEMBERS]
+        docs += [b'{"min_rad":-0.5,"x":' + x + b',"max_rad":1.25}' for x in SKIPPED_MEMBERS]
+        docs += [b'{"min_rad":-0.5,"max_rad":1.25,"x":{"a":1,"a":2},"min_rad":-0.5}',
+                 b'{"max_rad":1.25,"max_rad":1.25,"min_rad":-0.5}']
+        for doc in docs:
+            r = json_read_node(doc, json_node_axis, T.width)
+            m.row(f"json::AxisLimit{d}::from_json", "A", [g.sb(doc)],
+                  [g.err("Deserialize")] if r is None else [T.tok(r[0]), T.tok(r[1])], "an unread member")
 
 
 def jt_axis_value(lim, width):
@@ -3254,7 +3283,7 @@ def bp_json_rows(m):
 
 # ── allometry (M2b part 1): rust-old/src/allometry.rs, transcribed ──
 # AllometricParams is an f64 island in both tiers: every predictor is `coeff × mass^exp` in binary64, pow correctly
-# rounded (kimiya's, `_shar64_cr_pow`), and the f64 tier's rows (`AllometricParams64::…`) give the same values.
+# rounded (ganita's, `_shar64_cr_pow`), and the f64 tier's rows (`AllometricParams64::…`) give the same values.
 
 def al_src():
     return rs.module_src("allometry")
@@ -3735,7 +3764,7 @@ def json_node_scale(v, width):
 def json_node_morph(v, width):
     """A Morphology from a node, or None: a UTF-8 name, a list of bone scales, two floats."""
     f = serde_struct(v, MO_FIELDS)
-    if f is None or not isinstance(f[0], str) or not is_utf8_text(f[0]) or not isinstance(f[1], list):
+    if f is None or not isinstance(f[0], str) or not isinstance(f[1], list):
         return None
     scales = [json_node_scale(x, width) for x in f[1]]
     h, ms = json_node_float(f[2], width), json_node_float(f[3], width)
@@ -5186,7 +5215,7 @@ def json_node_muscle(v, width):
     nodes = serde_struct(v, MU_FIELDS)
     if nodes is None:
         return None
-    name = nodes[0].encode("utf-8") if isinstance(nodes[0], str) and is_utf8_text(nodes[0]) else None
+    name = nodes[0].encode("utf-8") if isinstance(nodes[0], str) else None
     grp = serde_unit(nodes[1], mu_group_names())
     o, i = json_node_uint(nodes[2], 65535), json_node_uint(nodes[3], 65535)
     floats = [json_node_float(nodes[k], width) for k in (4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16)]
@@ -6095,7 +6124,7 @@ def json_node_ga_cycle(v, width):
 def json_node_ga(v, width):
     """A Gait from a node, or None: a UTF-8 name, a unit variant, `speed_range` exactly two numbers, a GaitCycle."""
     f = serde_struct(v, GA_FIELDS)
-    if f is None or not isinstance(f[0], str) or not is_utf8_text(f[0]):
+    if f is None or not isinstance(f[0], str):
         return None
     kind = serde_unit(f[1], gait_enum_names("GaitType"))
     rng_ = json_node_floats(f[2], 2, width)
@@ -7025,10 +7054,12 @@ def br_youngs(dn):
 
 
 def br_yield(dn):
-    """`bone_density_to_yield_strength` (bridge.rs:183): 0 for ρ <= 0, else 137e6 × (ρ/1000)^1.88."""
+    """`bone_density_to_yield_strength`'s port, which departs from bridge.rs:183 (ADR 002 row 24): 0 for ρ <= 0, else
+    Carter & Hayes's 68e6 × (ρ/1000)², in place of 137e6 × (ρ/1000)^1.88, a fit for the ash density."""
     if dn <= 0.0:
         return 0.0
-    return br_lit("137.0e6") * mpfr_ref.pow(dn / br_lit("1000.0"), br_lit("1.88"))
+    rho = dn / br_lit("1000.0")
+    return 68.0e6 * (rho * rho)
 
 
 def br_tendon(f, a):
@@ -7421,7 +7452,7 @@ def so_json(ty, v, w):
 
 
 def so_rd_str(node):
-    return node.encode("utf-8") if isinstance(node, str) and is_utf8_text(node) else None
+    return node.encode("utf-8") if isinstance(node, str) else None
 
 
 def so_rd_list(node, ty, w):

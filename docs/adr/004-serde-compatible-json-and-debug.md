@@ -36,12 +36,22 @@ shortest printer.
      allocator, and its reader parses a whole document, where sharira writes into a caller's fixed buffer and reads
      `energy` as a node of the coupling's tree. The text is the same derive's either way, and the golden rows hold
      every byte against the model of serde_json.)*
+   - *(Amended 2026-12-24, sharira 2.2.0 on cyrius 6.7.24: the vendored `fmtf.cyr` is gone. `lib/float_text.cyr`
+     prints serde_json's and Rust's text at both precisions, and bayan's tree now judges the document itself, so the
+     pre-pass that repaired it is gone too. Two things a document may hold in a member sharira does not have, which
+     serde_json skips, are read as serde_json reads them, where 2.1.2 refused the document: a repeated key, and nesting
+     from 129 to 512 levels. A number past binary64's range is read there too, as in 2.1.2. Three things are refused
+     there where serde_json reads them: a string or key that is not UTF-8, which 2.1.2 read, and, as in 2.1.2, a lone
+     surrogate escape and nesting past 512 levels (128 in 2.1.2). RFC 8259 requires UTF-8, and serde_json writes none of
+     the three. 106 of the corpus's reader rows, all texts that are not UTF-8 in such a member, moved from read to
+     refused; 128 rows on what such a member may hold were added.)*
 2. **The f32 tier writes serde_json's f32 text**, the shortest digits that round-trip a binary32 (`0.1`, `1.0`), and
    is **byte-identical to 1.2.0 in both directions**. The f64 tier writes serde_json's f64 text. The f64 islands
    (`AllometricParams`, `MetabolicCoupling`'s scalars) write f64 text in both tiers, as 1.2.0 does.
 3. **Readers take any number text**, as the nearest binary32 (f32 fields) or binary64 (f64 fields).
    - The f32 path parses to f64 and narrows. That double rounding differs from the nearest binary32 only when the f64
      is an exact f32 midpoint, so every value serde_json writes reads back exactly (I/2026-11-12-no-f32-decimal-parse).
+     *(As built, M1a part 3b, a midpoint was settled from the text; since 2.2.0 `f32_parse_n` rounds the text once.)*
    - A 1.x document read by the f64 tier takes the nearest f64 of its decimal text (ADR 002 row 13).
 4. **No validation on read beyond 1.2.0's**: 1.2.0's derives accept any value, and so do the readers. Validation
    stays where 1.2.0 puts it: `Skeleton::validate`, the clamping setters and the guards.
@@ -72,7 +82,7 @@ shortest printer.
   - sharira owns 30 hand-written codec pairs and 35 Debug writers.
 - **Neutral**
   - If Cyrius's derive gains exact f32 text and fixes for its open bugs, the codecs can move to it, with these golden
-    rows as the check.
+    rows as the check. *(2026-12-24: not taken in 2.2.0, and not examined; the roadmap lists it.)*
 
 ## Alternatives considered
 

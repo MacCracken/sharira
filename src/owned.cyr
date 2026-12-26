@@ -11,10 +11,11 @@
 #
 # Every block sharira takes from the freelist goes through _shar_alloc, and back through _shar_free, so that a suite
 # can fail an allocation on demand and count the blocks still held: the out-of-memory paths' promises (out untouched,
-# nothing kept, the target unchanged) are tested, not only read. The stdlib's failing allocator
-# (`fail_after_n_allocs`) drives the Allocator interface over the global heap, which never frees, so it cannot reach
-# a freelist block; UPSTREAM(L18) asks for the freelist's own. Until a suite turns it on, the hook costs a call, a load
-# and a branch per allocation and per free; on, it also keeps the count (an atomic add each).
+# nothing kept, the target unchanged) are tested, not only read. The freelist has a hook and a count of its own since
+# cyrius 6.7.21 (`fl_fail_after`, `fl_live_count`), which do less: once `fl_fail_after` refuses, it refuses every later
+# call, so it never reaches a path that recovers (the scratch pool's second try), and `fl_live_count` counts only while
+# the freelist's poison mode is on. Until a suite turns it on, this hook costs a call, a load and a branch per
+# allocation and per free; on, it also keeps the count (an atomic add each).
 
 # 1 while a suite drives the hook: the live count is kept, and an armed countdown runs.
 var _shar_alloc_hooked = 0;
@@ -135,18 +136,6 @@ fn _shar_arr_push(a: *SharArray, rec): i64 {
 #must_use
 fn _shar_arr_at(a: *SharArray, i): i64 {
     return a.data + i * a.stride;
-}
-
-# Copies the n bytes at src to dst (n a multiple of 8) a word at a time: the stdlib's memcpy moves a byte at a time
-# (cyrius's open issue), which a hot path's 16- or 32-byte record copy notices (P(-1) part 4: a posed FK). The same
-# bytes either way.
-fn _shar_copy_words(dst, src, n) {
-    var k = 0;
-    while (k < n) {
-        store64(dst + k, load64(src + k));
-        k = k + 8;
-    }
-    return 0;
 }
 
 # Frees the records and leaves *a empty, its stride kept: it can be grown or dropped again.

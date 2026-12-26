@@ -1,10 +1,10 @@
 ## min / max / clamp
 f64_max(NaN, 1) = 0x3ff0000000000000
-f64_max(1, NaN) = 0x7ff8000000000000
+f64_max(1, NaN) = 0x3ff0000000000000
 f64_min(NaN, 1) = 0x3ff0000000000000
-f64_min(1, NaN) = 0x7ff8000000000000
+f64_min(1, NaN) = 0x3ff0000000000000
 f64_max(NaN, NaN) = 0x7ff8000000000000
-f64_max(-inf, NaN) = 0x7ff8000000000000
+f64_max(-inf, NaN) = 0xfff0000000000000
 f64_max(+0, -0) = 0x8000000000000000
 f64_max(-0, +0) = 0x0
 f64_min(+0, -0) = 0x8000000000000000
@@ -119,7 +119,7 @@ f64_floor(2^52 - 0.5) = 0x432ffffffffffffe
 ## to_radians / to_degrees: core's folded binary32 constants
 30f * RADS_PER_DEG (Rust 30f32.to_radians(): 0x3f060a92) = 0x3f060a92
 0.7f * PIS_IN_180 (Rust 0.7f32.to_degrees(): 0x42206d9d) = 0x42206d9d
-## `%` on two f64 values: the integer remainder of the bits, silently (the fmod proposal)
+## `%` on two f64 values: the integer remainder of the bits (f64_fmod is the float one)
 7.5 % 2.0 (as an integer) = 8444249301319680
 ## f32: the f32 tier's binary32 behaviour
 f32 0/0 = 0x7fc00000
@@ -131,13 +131,13 @@ f32 NaN != NaN = 1
 f32 +0 == -0 = 1
 var x: f32 = 0.1 (rustc: 0x3dcccccd) = 0x3dcccccd
 var x: f32 = 0.15 (rustc: 0x3e19999a) = 0x3e19999a
-var x: f32 = 1.0000000596046448 (a binary32 midpoint's shortest f64 text; nearest f32 0x3f800001) = 0x3f800000
+var x: f32 = 1.0000000596046448 (a binary32 midpoint's shortest f64 text; nearest f32 0x3f800001) = 0x3f800001
 1.5f * 0.1f (binary32: 0x3e19999a) = 0x3e19999a
 1f + (-0f) = 0x3f800000
 (-0f) + (-0f) = 0x80000000
 (+0f) - (+0f) = 0x0
 f32_to(0.1f) (exact widening: 0x3fb99999a0000000) = 0x3fb99999a0000000
-var y: f64 = 0.1f (copies the f32 bits) = 0x3dcccccd
+var y: f64 = 0.1f (widened exactly) = 0x3fb99999a0000000
 f32_from(f64_from(u32::MAX)) (Rust `as f32`: 0x4f800000) = 0x4f800000
 f32_from(f64_from(2^24 + 1)) (ties to even: 0x4b800000) = 0x4b800000
 7.5f % 2.0f (as an integer) = 15728640

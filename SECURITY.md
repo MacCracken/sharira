@@ -32,8 +32,8 @@ respective upstream projects (and flagged here if they affect sharira users).
 
 | Version | Supported |
 |---------|-----------|
-| 2.1.x (Cyrius) | Yes — the current release; fixes land here |
-| 2.0.x (Cyrius) | Upgrade to 2.1.x: it adds the f64 tier and changes nothing 2.0 had |
+| 2.2.x (Cyrius) | Yes — the current release; fixes land here |
+| 2.0.x, 2.1.x (Cyrius) | Upgrade to 2.2.x: the same API (2.1 added the f64 tier), on cyrius 6.7.23 or later |
 | 1.2.x (Rust, crates.io) | Frozen: the functional spec of the port, never re-released |
 | < 1.2 | No |
 
@@ -45,9 +45,8 @@ respective upstream projects (and flagged here if they affect sharira users).
   text writers fill a caller's buffer and never write past it; the JSON reader's tree is capped at 128 times its text
 - **No I/O** — pure computation; the only input outside the arguments is the `SHARIRA_LOG` variable, and the only
   output is log events (to stderr, at the level it sets)
-- **Minimal dependencies** — the Cyrius stdlib, and optionally rasayan 2.0.1 (`[lib.bio]`, `[lib.bio64]`); vendored code (the
-  correctly rounded primitives, the float printer, the string escape table) is checked against its source tag in
-  every gate run
+- **Minimal dependencies** — the Cyrius stdlib, and optionally rasayan 2.1.0 (`[lib.bio]`,
+  `[lib.bio64]`); the one vendored piece, the string escape table, is checked against its source tag in every gate run
 - **Supply chain** — `cyrius deps --locked` and `cyrius audit` in every gate run and in CI
 
 ## Untrusted Input
@@ -57,7 +56,7 @@ mitigations:
 
 | Area | Hazard | Mitigation |
 |------|--------|------------|
-| JSON readers | Malformed, deep or huge documents; strings that are not UTF-8; integers out of range | serde's rules, refused with `SHAR_ERR_DESERIALIZE`; nesting past 128 levels refused; the tree capped at 128 times the text; every reader fuzzed (`tests/sharira.fcyr`, 50,000 inputs a run) |
+| JSON readers | Malformed, deep or huge documents; strings that are not UTF-8; integers out of range | serde's rules, refused with `SHAR_ERR_DESERIALIZE`; nesting past 512 levels refused; the tree capped at 128 times the text; every reader fuzzed (`tests/sharira.fcyr`, 50,000 inputs a run) |
 | `skeleton` | Parent cycles, missing / duplicate / out-of-order bones, NaN or negative lengths and masses | `shar_skeleton_validate` refuses them; `chain_to_root` and `shar_ik_chain_from_skeleton` stop after visiting every bone, so a cycle cannot loop forever; skeleton building from arbitrary bone tables is fuzzed |
 | `joint` | Inverted (`min > max`) or NaN axis limits | `AxisLimit`'s clamp orders the bounds and treats a NaN bound as unbounded |
 | `ik` | Chains that are not parent → child, malformed or cyclic chains, non-finite targets | `Ok(0)`, no pose; the solvers give their scratch back on every path |

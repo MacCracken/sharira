@@ -11,13 +11,12 @@ is the functional spec; the Rust-era overview is `rust-old/docs/architecture/ove
 ```
 the shared layer (both precision tiers, never transformed)
 ├── constants            generated: every scalar const of 1.2.0's source, per tier (gen.py)
-├── crmath_data, crmath  vendored: kimiya's correctly rounded binary64 exp, ln, pow, sin, cos, sincos, acos, atan2
-├── crf32                the binary32 primitives, each the binary64 one narrowed with its midpoints settled
+├── crf32                the correctly rounded primitives at both precisions, under sharira's names: ganita's
 ├── mathx                Rust's NaN semantics (min, max, clamp), powi in compiler-rt's order, exact casts and remainder
 ├── error                SharError and the SHAR_ERR_* codes, Display and Debug text, shar_sb_on
-├── fmtf                 vendored: the shortest f32 and f64 decimal text (selah's)
 ├── logging              SHARIRA_LOG, shar_log_init / try_init, the event helpers (sakshi + lib/log)
-├── json, debug          serde_json's text both ways (bayan's tree), and Rust's {:?} layout
+├── str_debug_data       vendored: the code points Rust's {:?} of a str escapes (pravash's)
+├── json, debug          serde_json's text both ways (bayan's tree, float_text's digits), and Rust's {:?} layout
 └── owned                SharArray (record arrays), SharArena (names), the IK scratch pool
 the f32 tier (written by hand; src/f64/ holds the generated f64 tier, the same modules, since 2.1.0)
 ├── vecmath              glam 0.29.3's scalar path: SharVec2/3/4, SharQuat, SharMat3/4, by pointer, out pointers
@@ -39,9 +38,9 @@ beside them: <module>_shared (hand-written: the enums and field names both tiers
 | Bundle | File | What it holds |
 |---|---|---|
 | `[lib]` | `dist/sharira.cyr` | the shared layer and the f32 tier, soorat and logging included |
-| `[lib.bio]` | `dist/sharira-bio.cyr` | `[lib]` plus bioenergetics, on rasayan 2.0.1 |
+| `[lib.bio]` | `dist/sharira-bio.cyr` | `[lib]` plus bioenergetics, on rasayan 2.1.0 |
 | `[lib.f64]` | `dist/sharira-f64.cyr` | the shared layer and the f64 tier, as `[lib]` |
-| `[lib.bio64]` | `dist/sharira-bio64.cyr` | `[lib.f64]` plus bioenergetics, on rasayan 2.0.1 |
+| `[lib.bio64]` | `dist/sharira-bio64.cyr` | `[lib.f64]` plus bioenergetics, on rasayan 2.1.0 |
 | `[lib.dual]` | `dist/sharira-dual.cyr` | both tiers, the shared layer once |
 
 With `dce = true` a consumer carries only what it calls; a program on `[lib.dual]` that calls one tier carries none of
@@ -104,7 +103,7 @@ tiers once. `docs/guides/precision.md` says which tier a consumer wants.
 
 - **The reference** is Python and MPFR (`scripts/oracle/`): each module's formulas transcribed from 1.2.0's text and
   evaluated with every operation and transcendental correctly rounded. No Rust is ever run (ADR 001).
-- **The golden corpus** (321,910 rows, both tiers) is replayed by `tests/parity.tcyr` on x86_64 ELF, under bounds
+- **The golden corpus** (322,038 rows, both tiers) is replayed by `tests/parity.tcyr` on x86_64 ELF, under bounds
   checking, on Windows PE and on aarch64, at 0 ulp; its digests are committed and `gen.py --check` keeps it current.
 - **The suites** port all 244 of 1.2.0's tests, and `surface_parity.py` checks every Rust public item has its Cyrius
   name; the fuzz harness covers every reader of untrusted input and skeleton building from arbitrary bone tables.

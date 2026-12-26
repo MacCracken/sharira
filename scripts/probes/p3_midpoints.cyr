@@ -1,17 +1,16 @@
 # Probe 3 (port plan §5 step 9; P3): every binary32 argument of a one-argument function whose correctly rounded
-# binary64 value is exactly a binary32 midpoint — the only arguments where src/crf32.cyr's narrowing needs its
-# accurate-path tie-break (ADR 003). One function per build, chosen with -D: P3_EXP, P3_LOG, P3_SIN, P3_COS, P3_ACOS
-# (sincosf narrows the same sin and cos values). It walks all 2^32 bit patterns, skipping NaN and ±inf, and prints
-# `0x<argument bits> 0x<binary64 bits>` per midpoint, then the count. Each listed argument becomes a golden row
-# (scripts/oracle/midpoints32.tsv, read by gen.py), so the parity harness gates the tie-break on every target.
+# binary64 value is exactly a binary32 midpoint — the only arguments where narrowing that value does not give the
+# correctly rounded binary32 (ADR 003: ganita's tie-break, which was src/crf32.cyr's through 2.1.2). One function per
+# build, chosen with -D: P3_EXP, P3_LOG, P3_SIN, P3_COS, P3_ACOS (sincosf narrows the same sin and cos values). It
+# walks all 2^32 bit patterns, skipping NaN and ±inf, and prints `0x<argument bits> 0x<binary64 bits>` per midpoint,
+# then the count. Each listed argument becomes a golden row (scripts/oracle/midpoints32.tsv, read by gen.py), so the
+# parity harness gates the tie-break on every target.
 #
 #   cyrius build -D P3_SIN scripts/probes/p3_midpoints.cyr build/probes/p3-sin && ./build/probes/p3-sin
 #
 # On x86_64 the exp, ln and acos scans take 3–5 minutes each and sin and cos 26 (their large arguments take the
 # Payne–Hanek reduction). scripts/probes/run.sh does not run it: the list is pinned (port-parity.md §6 has the run).
 
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 
 # The binary64 value the narrowing rounds, for one binary32 argument widened to xd.
@@ -19,21 +18,35 @@ include "src/crf32.cyr"
 fn p3_value(xd: f64): f64 {
     var y: f64 = 0.0;
     #ifdef P3_EXP
-    y = _shar_km_cr_exp(xd);
+    y = _shar64_cr_exp(xd);
     #endif
     #ifdef P3_LOG
-    y = _shar_km_cr_ln(xd);
+    y = _shar64_cr_log(xd);
     #endif
     #ifdef P3_SIN
-    y = _shar_km_cr_sin(xd);
+    y = _shar64_cr_sin(xd);
     #endif
     #ifdef P3_COS
-    y = _shar_km_cr_cos(xd);
+    y = _shar64_cr_cos(xd);
     #endif
     #ifdef P3_ACOS
-    y = _shar_km_cr_acos(xd);
+    y = _shar64_cr_acos(xd);
     #endif
     return y;
+}
+
+# 1 if y is halfway between two adjacent binary32 values (subnormal ones and f32::MAX / 2^128 included), else 0.
+#must_use
+fn p3_is_mid(y: f64): i64 {
+    var b = load64(&y);
+    var eb = (b >> 52) & 0x7FF;
+    var e = eb - 1023;
+    if (eb == 0 || eb == 0x7FF || e >= 128 || e < -150) { return 0; }
+    var m = (b & 0xFFFFFFFFFFFFF) | 0x10000000000000;
+    var s = 28;                                 # the midpoint grid is 2^(e−24), or 2^-150 below 2^-126
+    if (e < -126) { s = 0 - e - 98; }
+    if ((m & ((2 << s) - 1)) == (1 << s)) { return 1; }
+    return 0;
 }
 
 # Scans every finite binary32 pattern; prints each midpoint and the count.
@@ -45,7 +58,7 @@ fn main() {
         if ((b & 0x7F800000) != 0x7F800000) {
             var xd: f64 = f32_to(b);
             var y: f64 = p3_value(xd);
-            if (_shar_f32_is_mid(y) == 1) {
+            if (p3_is_mid(y) == 1) {
                 fmt_hex0x(b);
                 print(" ", 1);
                 fmt_hex0x(load64(&y));

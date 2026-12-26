@@ -9,13 +9,10 @@
 # every test holds in both tiers.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -454,6 +451,8 @@ fn out_of_memory() {
     var sb = oom_sb();
     shar_fatigue_state_to_json(sb, &s);
     oom_keep(0, sb);
+    oom_none(1, &s);
+    oom_keep(0, oom_pad(sb));
     # from_json: out untouched, nothing kept
     oom_sweep(1, &s, sizeof(SharFatigueState), OOM_UNTOUCHED | OOM_NOTHING_KEPT);
     return 0;

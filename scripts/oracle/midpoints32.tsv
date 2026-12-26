@@ -1,7 +1,7 @@
 # Probe 3's binary32 midpoints (port plan §5 step 9; port-parity.md §6). scripts/probes/p3_midpoints.cyr walked all
 # 2^32 binary32 bit patterns for exp, ln, sin, cos and acos on x86_64 ELF (Cyrius 6.7.18, 2026-12-02) and listed every
-# finite argument whose correctly rounded binary64 value (kimiya's, src/crmath.cyr) is exactly a binary32 midpoint: the
-# only arguments where src/crf32.cyr's narrowing takes its accurate tie-break (ADR 003). gen.py reads this file, checks
+# finite argument whose correctly rounded binary64 value (kimiya's functions, ganita's now) is exactly a binary32
+# midpoint: the only arguments where narrowing that value needs a tie-break (ADR 003). gen.py reads this file, checks
 # each binary64 against MPFR and that it is a midpoint, and makes each argument a class-C golden row (sin and cos
 # arguments a sin_cos row too). One `count` line per function gives the scan's total; gen.py checks it.
 # Scan times (five in parallel): exp 161 s, ln 274 s, sin 1563 s, cos 1563 s, acos 245 s.

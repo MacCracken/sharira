@@ -29,12 +29,12 @@ fn put(sb, s) {
 
 # Appends an f32 as Rust's `{:?}` writes it.
 fn put32(sb, x: f32) {
-    return _shar_fmt_f32_debug(sb, x);
+    return _shar_dbg_num(sb, x);
 }
 
 # Appends an f64 as Rust's `{:?}` writes it.
 fn put64(sb, x: f64) {
-    return _shar_fmt_f64_debug(sb, x);
+    return _shar64_dbg_num(sb, x);
 }
 
 # Appends an f32-tier vector as `[x, y, z]`.

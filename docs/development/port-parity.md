@@ -2814,7 +2814,8 @@ The report itself is ADR 005's last section; this records how it is measured.
 correctly rounded functions for glibc's (the tier's `exp` … `atan2`, mpfr_ref's binary32 and binary64 ones, `pow`) and
 glam.py's scalar path for `glam_sse2.py`'s SSE2 forms (by `REPLACES`, routed by precision), then reruns every row
 builder. 1.2.0's value of a row is thus the reference model's own formula, in its own order, with only those two
-differences. The rows 1.2.0 has are the f32 tier's and its f64 islands'; the f64 tier's (a `…64` name, glam's `D`
+differences. *(2.2.0 adds three: 1.2.0's bone strength, the unknown members serde_json skips unread, and serde_json's
+rounding of a number, which 2.0.0's figures had left out; ADR 005 has the corrected ones.)* The rows 1.2.0 has are the f32 tier's and its f64 islands'; the f64 tier's (a `…64` name, glam's `D`
 types, the f64-only primitives) are left out.
 
 **Inputs stay the reference's.** A builder that draws an input through a function under comparison (a unit
@@ -3426,3 +3427,77 @@ request, resolved in ganita 1.3.0 as an opt-in tier, and five bayan requests of 
 `cr_verify.py` all correctly rounded and identical on every target; both class F records reproduced; the examples and
 probes identical on three targets; 0 warning lines; the static-data advisory once a target, from the parity harness
 (five before); the fuzz ok; coverage 774 of 774; the upstream ledger 0 failures.
+
+## 53. 2.2.0: the move to cyrius 6.7.24 (2026-12-24)
+
+**What went, and what answers in its place** (port plan §10 has each request):
+
+| Was sharira's | Is now | Since |
+|---|---|---|
+| `src/crmath.cyr`, `src/crmath_data.cyr` (kimiya's binary64 functions) and the narrowing in `src/crf32.cyr` | ganita's correctly rounded tier, both precisions | 6.7.19 |
+| `src/fmtf.cyr` (selah's shortest text), the exact `{:.N}` in `src/logging.cyr` | `lib/float_text.cyr` | 6.7.23 |
+| `src/json.cyr`'s pre-pass, its exponent rewrite, its comparison at a midpoint, its document-size guard | bayan's tree and `f32_parse_n` | 6.7.19, 6.7.23 |
+| the exact remainders and `as u16` in `src/mathx.cyr` | `lib/math.cyr` | 6.7.21 |
+| the gait controller's `total_cmp` key, the hull's stable merge sort | `f32_total_cmp`, `sort_stable_sized` | 6.7.21 |
+| measured field offsets in `layout.py` | `offsetof` | 6.7.21 |
+
+**The corpus.** 322,038 rows, from 321,910: 128 JSON rows are new. Two files' digests moved, and every other row is
+2.1.2's:
+- `json.tsv`: 106 reader rows went from read to refused. Each holds a string or a key that is not UTF-8 inside a member
+  the type does not have. bayan 1.11.2, in cyrius 6.7.19, judges a document's strings where the pre-pass had let these
+  through; RFC 8259 §8.1 requires UTF-8, and Rust's `from_str` cannot be given such a text;
+- `bridge.tsv`: the bone strength's rows (ADR 002 row 24), a repair of sharira's own.
+
+**The functions.** `cr_verify.py` in full, on what sharira calls: 11.9 million arguments a target, 0 misrounded, the
+same bits on x86_64 ELF, aarch64 and PE.
+
+**What is read, and what is not.** A document with a repeated key or 129 to 512 levels of nesting inside a member the
+type does not have is read, as serde_json reads it, where 2.1.2 refused it. A number past binary64's range is read
+there as well, as in 2.1.2. So `json_xcheck.py` maps two of rasayan's rows, a lone surrogate escape and a text that is
+not UTF-8, where §11 had five. A text over 2 GiB answers out of memory. A tree of up to about 4 KiB is built on the
+caller's stack, so most reads allocate nothing.
+
+**Static data.** The program of §52, on `dist/sharira.cyr`, calling `shar_body_mass_to_bmr(70)`:
+
+| Target | 2.1.2 | 2.2.0 |
+|---|---|---|
+| x86_64 ELF | 22,376 | 37,256 |
+| aarch64 | 22,152 | 37,136 |
+| x86_64 PE | not taken | 35,888 |
+
+ganita's tables are initialized `var`s where kimiya's copy was string literals; a program that calls another library on
+ganita holds them once. The parity harness holds 196,120 B on ELF (176,568 at 2.1.2) and is still the only program
+here that prints the advisory. Since 6.7.21 the compiler prints a hint under it, how many of the bytes no code uses,
+which differs between targets, so `gates.sh` leaves the hint out of its comparison of the targets as it does the
+advisory.
+
+**Formulas as expressions.** Since cyrius 6.7.23 a float stays in a register within an expression and goes through
+memory at each `var`. The port had written one operation a statement. In `vecmath`, `muscle`, `fatigue`, `gait` and
+`biomechanics` a local that was used once is now part of the expression that used it, 423 of them, with the grouping
+the statements gave; loads, call results and values used twice are still locals. The corpus holds every row at 0 ulp.
+Alone, in alternating runs of the same compiler (minimum of 5): `Mat4 * Mat4` 210 → 134 ns, `Quat * Vec3` 84 → 58,
+`Quat * Quat` 74 → 55, `fk_chain_100` 34.8 → 24.4 µs, `fatigue_update` 177 → 126 ns.
+
+**`#inline`, tried and not kept.** On the address helpers and the small vector functions, over the skeleton, pose,
+kinematics, body, IK, vector, biomechanics and soorat benches (before the change above): the instructions fell by at
+most 5.6 % (`vecmath`) and rose by 0.4 % (`pose`). The times, over 25 alternating runs, gave a geometric mean of 0.99:
+FK 2 to 7 % faster, IK and the body update 5 to 9 % slower.
+
+**`Mat4 * Mat4` on `f32v4`, again.** `p9_f32v4.bcyr` has a fifth form, typed `f32v4` locals that cyrius 6.7.23 keeps in
+registers on x86. All five agree on 1,052,672 products. In ns a product, the range of the runs' minima:
+
+| Form | At 6.7.18 (§17) | At 6.7.24 |
+|---|---|---|
+| scalar (`shar_mat4_mul`) | 105–108 | 92–116 |
+| `f32v_mul` + `f32v_add` | 302–306 | 271–331 |
+| `f32v_mul` + `f32v_fmadd` | 273–276 | 238–283 |
+| 16 lanes | 714 | 292–521 |
+| typed `f32v4` locals | — | 66–112 |
+
+The host was busy, so the columns are not comparable with each other; within a run the typed form took 3 to 33 % less
+than the scalar one. It was not taken (roadmap, Unscheduled).
+
+**Speed, 2.1.2 against 2.2.0.** Every bench built twice, tag 2.1.2's tree by cyrius 6.7.18 and this one by 6.7.24, and
+run in turn on one busy host, 12 rounds; the minimum of each. Over the 124 benches that are not a loop's own floor, 2.2.0
+takes 0.60 of the time (geometric mean; f32 tier 0.60, f64 tier 0.61), and over the 35 that twin 1.2.0's, 0.57 in the
+f32 tier and 0.59 in the f64 tier. None is slower. The rows are in `docs/benchmarks-rust-v-cyrius.md`.

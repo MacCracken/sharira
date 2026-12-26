@@ -4,18 +4,16 @@
 # tests/golden/json.tsv pins each scalar writer and reader against the model of serde_json (gen.py; json_xcheck.py
 # compares the model with serde_json's recorded text). This suite covers what the rows can't: the writers on a buffer
 # too small (each returns the whole length and writes nothing past the room), the struct and variant readers on the
-# document shapes a 1.x reader meets (port-parity.md §11's), the pre-pass's rewrites, a number found by its place in a
-# document full of strings, the document-size guard, a tree too big for the inline arena, and a soak that shows a read
-# keeps nothing: the global heap does not move.
+# document shapes a 1.x reader meets (port-parity.md §11's), the numbers a double or a signed word can't hold, what a
+# member the type does not have may hold, numbers read at their places in a document full of strings, a tree too big
+# for the inline arena or for a vec, the freelist blocks a read takes, and a soak that shows a read keeps nothing: the
+# global heap does not move.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/json.cyr"
 include "src/owned.cyr"
 
@@ -155,42 +153,6 @@ fn writers_cut() {
     return 0;
 }
 
-# ── the pre-pass ──
-
-var _t_lift[256];
-
-# The pre-pass of the C string s, as a C string in _t_lift (or "<refused>" / "<room>").
-fn lift(s) {
-    var n = _shar_json_lift(s, strlen(s), &_t_lift, 255);
-    if (n == 0 - 1) { return "<refused>"; }
-    if (n == 0 - 2) { return "<room>"; }
-    store8(&_t_lift + n, 0);
-    return &_t_lift;
-}
-
-# The pre-pass's rewrites (integers as bayan can't hold them, long exponents) and its refusals.
-fn prepass() {
-    test_group("json: the pre-pass");
-    assert_eq(streq(lift("[-0,-5,0,7]"), "[-0.0,-5.0,0,7]"), 1, "negative integers become floats");
-    assert_eq(streq(lift("[9223372036854775807,9223372036854775808]"), "[9223372036854775807,-9223372036854775808]"),
-      1, "2^63 becomes the negative word with its bits");
-    assert_eq(streq(lift("18446744073709551615"), "-1"), 1, "u64::MAX is -1");
-    assert_eq(streq(lift("18446744073709551616"), "18446744073709551616.0"), 1, "past u64 a float");
-    assert_eq(streq(lift("[1.5,-2e3,01,-]"), "[1.5,-2e3,01,-]"), 1, "floats and malformed numbers are copied");
-    assert_eq(streq(lift("{\"-1\":\"a\\\"-2\"}"), "{\"-1\":\"a\\\"-2\"}"), 1, "strings are copied, escapes too");
-    assert_eq(streq(lift("[\"a\x01\"]"), "<refused>"), 1, "a raw control byte in a string");
-    assert_eq(streq(lift("[\"\\\x0a\"]"), "<refused>"), 1, "a raw control byte after a backslash");
-    assert_eq(streq(lift("[1]\x0a"), "[1]\x0a"), 1, "a control byte outside a string is bayan's to judge");
-    assert_eq(streq(lift("1e1000000"), "1e400"), 1, "an exponent past six digits, too big: 1e400");
-    assert_eq(streq(lift("-1e-1000000"), "-0.0"), 1, "too small: a signed zero");
-    assert_eq(streq(lift("-0.000e9999999"), "-0.0"), 1, "an all-zero mantissa: a signed zero");
-    assert_eq(streq(lift("120.5e-0000100001"), "120.5e-0000100001"), 1,
-      "leading zeros don't count: six digits, copied");
-    var big[512];
-    assert_eq(_shar_json_lift("[1]", 3, &big, 37), 0 - 2, "less room than 2n + 32 refuses the call");
-    return 0;
-}
-
 # ── readers ──
 
 var _t_doc[_SHAR_JSON_DOC];
@@ -200,6 +162,93 @@ fn open(s) {
     _shar_json_close(&_t_doc);
     if (_shar_json_open(&_t_doc, s, strlen(s)) != SHAR_ERR_NONE) { return 0; }
     return _shar_json_root(&_t_doc);
+}
+
+# The binary32 bits the f32 reader gives the document s, or -1 when it refuses (the open or the value).
+fn f32_of(s) {
+    var v = open(s);
+    var x: f32 = f32_from(0.0);
+    if (v == 0 || _shar_jr_num(&_t_doc, v, &x) == 0) { return 0 - 1; }
+    return b32(x);
+}
+
+# The binary64 bits the f64 reader gives the document s, or -1 (a NaN no reader gives) when it refuses.
+fn f64_of(s) {
+    var v = open(s);
+    var x: f64 = 0.0;
+    if (v == 0 || _shar64_jr_num(&_t_doc, v, &x) == 0) { return 0 - 1; }
+    return load64(&x);
+}
+
+# The numbers a double or a signed word can't hold, long exponents, and the forms JSON has no such number for.
+fn numbers() {
+    test_group("json: numbers at the edges");
+    assert_eq(f32_of("-0"), 0x80000000, "-0 is a float to serde_json: -0.0");
+    assert_eq(f64_of("-0"), 0x8000000000000000, "and in binary64");
+    assert_eq(f32_of("-5"), 0xC0A00000, "a negative integer");
+    assert_eq(f64_of("-5"), 0xC014000000000000, "and in binary64");
+    assert_eq(f32_of("7"), 0x40E00000, "a positive one");
+    assert_eq(f64_of("9223372036854775807"), 0x43E0000000000000, "i64::MAX as an f64 is 2^63");
+    assert_eq(f64_of("9223372036854775808"), 0x43E0000000000000, "2^63, past a signed word, is positive");
+    assert_eq(f32_of("9223372036854775808"), 0x5F000000, "and in binary32");
+    assert_eq(f32_of("18446744073709551615"), 0x5F800000, "u64::MAX as an f32 is 2^64");
+    assert_eq(f32_of("18446744073709551616"), 0x5F800000, "2^64, past u64, is a float");
+    assert_eq(f64_of("18446744073709551616"), 0x43F0000000000000, "and in binary64");
+    assert_eq(f64_of("-9223372036854775808"), 0xC3E0000000000000, "i64::MIN");
+    assert_eq(f64_of("-9223372036854775809"), 0xC3E0000000000000, "and one below it");
+    assert_eq(f64_of("-1e-1000000"), 0x8000000000000000, "an exponent of seven digits, too small: a signed zero");
+    assert_eq(f32_of("-0.000e9999999"), 0x80000000, "an all-zero mantissa: a signed zero at any exponent");
+    assert_eq(f64_of("120.5e-0000100001"), 0, "an exponent with leading zeros");
+    assert_eq(f64_of("1.5e+00000000000000000000002"), 0x4062C00000000000, "twenty of them: 150");
+    assert_eq(f64_of("1e1000000"), 0 - 1, "an exponent too big: out of range, refused");
+    assert_eq(f32_of("1e400"), 0 - 1, "past binary64's range refuses in the f32 tier too");
+    assert_eq(f32_of("-1.7976931348623157e308"), 0xFF800000, "-f64::MAX is -inf in the f32 tier");
+    assert_eq(f64_of("-1.7976931348623157e308"), 0xFFEFFFFFFFFFFFFF, "and itself in the f64 tier");
+    var bad: i64[10];
+    bad[0] = "01";
+    bad[1] = "-";
+    bad[2] = "+1";
+    bad[3] = ".5";
+    bad[4] = "1.";
+    bad[5] = "1e";
+    bad[6] = "1e+";
+    bad[7] = "-01";
+    bad[8] = "NaN";
+    bad[9] = "0x10";
+    var refused = 0;
+    var i = 0;
+    while (i < 10) {
+        if (f64_of(bad[i]) == 0 - 1) { refused = refused + 1; }
+        i = i + 1;
+    }
+    assert_eq(refused, 10, "01, -, +1, .5, 1., 1e, 1e+, -01, NaN and 0x10 are no JSON numbers");
+    return 0;
+}
+
+# What a document may hold outside the numbers: control bytes, an open past its bounds.
+fn refusals() {
+    test_group("json: control bytes and lengths");
+    assert_eq(open("[\"a\x01\"]"), 0, "a raw control byte in a string");
+    assert_eq(open("[\"\\\x0a\"]"), 0, "a raw control byte after a backslash");
+    assert_eq(open("{\"a\x1f\":1}"), 0, "a raw control byte in a key");
+    assert(open("[1]\x0a") != 0, "a line feed outside a string is white space");
+    assert_eq(open("[1]\x01"), 0, "any other control byte outside one is not");
+    assert(open("[\"\x7f\"]") != 0, "DEL is no control byte to JSON");
+    assert_eq(open("[1] 2"), 0, "a second value");
+    assert_eq(open(""), 0, "no value");
+    assert_eq(open("  "), 0, "white space alone");
+    var doc[_SHAR_JSON_DOC];
+    assert_eq(_shar_json_open(&doc, 0, 0), SHAR_ERR_DESERIALIZE, "a null text of no bytes");
+    _shar_json_close(&doc);
+    assert_eq(_shar_json_open(&doc, 0, 5), SHAR_ERR_DESERIALIZE, "a null text of five");
+    _shar_json_close(&doc);
+    assert_eq(_shar_json_open(&doc, "1", 0 - 1), SHAR_ERR_DESERIALIZE, "a negative length");
+    _shar_json_close(&doc);
+    assert_eq(_shar_json_open(&doc, "1", 0x80000000), SHAR_ERR_OUT_OF_MEMORY, "2 GiB: refused before it is read");
+    _shar_json_close(&doc);
+    _shar_json_close(&doc);
+    assert_eq(_shar_json_root(&doc), 0, "a close after a close");
+    return 0;
 }
 
 var _T_FIELDS = "joint_type\0stiffness\0damping\0";
@@ -253,11 +302,6 @@ fn struct_reader() {
     assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5}", &k, &d, &p), 0, "a missing field");
     assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"stiffness\":0.5,\"damping\":0}", &k, &d, &p), 0,
       "a repeated field");
-    assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0,\"\xff\":1}", &k, &d, &p), 0,
-      "an unknown key that is not UTF-8");
-    var doc5 = cat2("{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0,", "\"x\":\"\xff\",\"y\":{\"\xc0\":1}}");
-    assert_eq(joint_doc(doc5, &k, &d, &p), 1,
-      "bytes that are not UTF-8 in a member skipped unread: serde_json skips them too");
     assert_eq(joint_doc("{\"joint_type\":\"ball\",\"stiffness\":0.5,\"damping\":0}", &k, &d, &p), 0,
       "a variant's case");
     assert_eq(joint_doc("{\"joint_type\":\"Ball\",\"stiffness\":\"0.5\",\"damping\":0}", &k, &d, &p), 0,
@@ -267,6 +311,49 @@ fn struct_reader() {
       "past binary64's range");
     assert_eq(joint_doc("\"Ball\"", &k, &d, &p), 0, "a string is no struct");
     assert_eq(joint_doc("{}", &k, &d, &p), 0, "an empty object");
+    return 0;
+}
+
+# n opening brackets c, `1`, and n closing ones, in fresh memory.
+fn nested(n, c, close) {
+    var out = alloc(2 * n + 2);
+    memset(out, c, n);
+    store8(out + n, 49);
+    memset(out + n + 1, close, n);
+    store8(out + 2 * n + 1, 0);
+    return out;
+}
+
+# What a member the type does not have may hold: serde_json reads past it without building it. So a repeated key, a
+# number no float holds and deep nesting are read there. The three things that refuse the document here and not in
+# serde_json (ADR 004) are pinned as they are: a string or key that is not UTF-8, a lone surrogate escape, and nesting
+# past _SHAR_JSON_DEPTH.
+fn skipped() {
+    test_group("json: what a skipped member holds");
+    var k[8];
+    var d[8];
+    var p[8];
+    var head = "{\"joint_type\":\"Ball\",\"stiffness\":0.5,\"damping\":0,\"x\":";
+    assert_eq(joint_doc(cat2(head, "{\"a\":1,\"a\":2}}"), &k, &d, &p), 1, "a repeated key");
+    assert_eq(load64(&d), 0x3F000000, "and the fields before it as they are");
+    assert_eq(joint_doc(cat2(head, "1,\"x\":2}"), &k, &d, &p), 1, "an unknown field twice");
+    assert_eq(joint_doc(cat2(head, "[{\"damping\":1,\"damping\":2}]}"), &k, &d, &p), 1,
+      "a field's name twice, deeper");
+    assert_eq(joint_doc(cat2(head, "1,\"damping\":2}"), &k, &d, &p), 0, "a field of the type twice still refuses");
+    assert_eq(joint_doc(cat2(head, "[1e400,-1e1000000]}"), &k, &d, &p), 1, "numbers past binary64's range");
+    assert_eq(joint_doc(cat2(head, "18446744073709551616}"), &k, &d, &p), 1, "an integer past u64");
+    assert_eq(joint_doc(cat2(head, "[01]}"), &k, &d, &p), 0, "a malformed number");
+    assert_eq(joint_doc(cat2(head, "\"\x01\"}"), &k, &d, &p), 0, "a raw control byte in a string");
+    assert_eq(joint_doc(cat2(head, "\"\\ud800\"}"), &k, &d, &p), 0, "a lone surrogate escape");
+    assert_eq(joint_doc(cat2(head, "\"\\ud83d\\ude00\"}"), &k, &d, &p), 1, "a pair of them is a character");
+    assert_eq(joint_doc(cat2(head, "\"\xff\"}"), &k, &d, &p), 0, "a string that is not UTF-8");
+    assert_eq(joint_doc(cat2(head, "{\"\xc0\":1}}"), &k, &d, &p), 0, "a key that is not UTF-8, deeper");
+    assert_eq(joint_doc(cat2(head, "0,\"\xff\":1}"), &k, &d, &p), 0, "an unknown field's name that is not UTF-8");
+    assert_eq(joint_doc(cat2(head, "\"\xe2\x82\xac\"}"), &k, &d, &p), 1, "one that is");
+    # The object is a level, so the member may nest one less than the depth.
+    var most = _SHAR_JSON_DEPTH - 1;
+    assert_eq(joint_doc(cat2(head, cat2(nested(most, 91, 93), "}")), &k, &d, &p), 1, "511 arrays in it");
+    assert_eq(joint_doc(cat2(head, cat2(nested(most + 1, 91, 93), "}")), &k, &d, &p), 0, "and 512");
     return 0;
 }
 
@@ -298,6 +385,7 @@ fn scalars() {
     var w[8];
     assert_eq(_shar_jr_uint(open("4294967295"), 4294967295, &w), 1, "u32::MAX");
     assert_eq(_shar_jr_uint(open("4294967296"), 4294967295, &w), 0, "past u32");
+    assert_eq(_shar_jr_uint(open("18446744073709551615"), 4294967295, &w), 0, "far past it");
     assert_eq(_shar_jr_uint(open("18446744073709551615"), 0 - 1, &w), 1, "u64::MAX");
     assert_eq(load64(&w), 0 - 1, "as its word");
     assert_eq(_shar_jr_uint(open("-1"), 0 - 1, &w), 0, "a negative");
@@ -331,10 +419,10 @@ fn scalars() {
     return 0;
 }
 
-# A binary32 midpoint deep in a document whose strings hold digits, minus signs and escaped quotes: its text is found
-# by its place among the numbers, and its side decides.
+# A binary32 midpoint deep in a document whose strings hold digits, minus signs and escaped quotes: its own text
+# decides its side.
 fn midpoint_place() {
-    test_group("json: a midpoint's text found by its place");
+    test_group("json: a midpoint read from its own text");
     var v = open(cat2("{\"a\":\"-1\\\"2\",\"b\":[1,\"x\\\\\",-3e-2],\"c\":{\"d\":[[1.0000000596046448]]},",
         "\"e\":1.00000005960464477539062500}"));
     var c = bayan_json_v_obj_get_by_cstr(v, "c");
@@ -357,7 +445,7 @@ fn midpoint_place() {
     return 0;
 }
 
-# An exponent of seven digits on a mantissa of a million (UPSTREAM(L9)): exactly 1e299.
+# An exponent of seven digits on a mantissa of a million: exactly 1e299.
 fn long_exponent() {
     test_group("json: a mantissa of a million digits");
     var n = 999702 + 9;                  # "0.", 999,700 zeros, "1e1000000"
@@ -381,7 +469,7 @@ fn long_exponent() {
     return 0;
 }
 
-# The size guard (UPSTREAM(L11)), a tree past the inline arena, and a soak: reads keep nothing.
+# An array past the stdlib's bound on a vec, trees past the inline arena, and a soak: reads keep nothing.
 fn memory() {
     test_group("json: the document's memory");
     var saved = VEC_CAP_MAX;
@@ -391,22 +479,36 @@ fn memory() {
     memset(t200, 32, 200);
     store8(t200, 91);
     store8(t200 + 199, 93);
-    assert_eq(_shar_json_open(&doc, t200, 200), SHAR_ERR_OUT_OF_MEMORY, "a document a vec can't hold: refused");
+    assert_eq(_shar_json_open(&doc, t200, 200), SHAR_ERR_NONE, "a long document of few values opens");
     _shar_json_close(&doc);
-    var a50 = alloc(101);
-    store8(a50, 91);
+    var ones = alloc(203);
+    store8(ones, 91);
     var k = 0;
-    while (k < 49) {
-        store8(a50 + 1 + 2 * k, 49);
-        store8(a50 + 2 + 2 * k, 44);
+    while (k < 101) {
+        store8(ones + 1 + 2 * k, 49);
+        store8(ones + 2 + 2 * k, 44);
         k = k + 1;
     }
-    store8(a50 + 99, 49);
-    store8(a50 + 100, 93);
-    assert_eq(_shar_json_open(&doc, a50, 101), SHAR_ERR_NONE, "50 elements fit a vec of 64");
-    assert_eq(_shar_jr_len(_shar_json_root(&doc)), 50, "all of them");
+    store8(ones + 202, 93);
+    assert_eq(_shar_json_open(&doc, ones, 203), SHAR_ERR_OUT_OF_MEMORY, "101 elements, where a vec holds 100");
+    _shar_json_close(&doc);
+    store8(ones + 200, 93);
+    assert_eq(_shar_json_open(&doc, ones, 201), SHAR_ERR_NONE, "100 elements fit");
+    assert_eq(_shar_jr_len(_shar_json_root(&doc)), 100, "all of them");
     _shar_json_close(&doc);
     VEC_CAP_MAX = saved;
+    # 5,000 arrays in arrays, the costliest text: 39 times its length, so the first freelist block is too small.
+    var nest = alloc(5000 * 5 + 1);
+    k = 0;
+    while (k < 5000) {
+        memcpy(nest + 5 * k, ",[[]]", 5);
+        k = k + 1;
+    }
+    store8(nest, 91);
+    store8(nest + 25000, 93);
+    assert_eq(_shar_json_open(&doc, nest, 25001), SHAR_ERR_NONE, "a tree larger than 24 times its text");
+    assert_eq(_shar_jr_len(_shar_json_root(&doc)), 5000, "all of it");
+    _shar_json_close(&doc);
     # 2,000 numbers: past the inline arena, into a freelist block.
     var n = 2000 * 4 + 1;
     var big = alloc(n + 1);
@@ -439,18 +541,94 @@ fn memory() {
     return 0;
 }
 
+# The freelist block a read takes for a tree past the inline arena: one while the document is open, none once it is
+# closed, after a refusal too; and the answer when the freelist refuses it. tests/oom_sweep.cyr does the same for each
+# type's reader.
+fn blocks() {
+    test_group("json: the freelist blocks a read takes");
+    var doc[_SHAR_JSON_DOC];
+    var n = 5000 * 5 + 1;
+    var nest = alloc(n);
+    var k = 0;
+    while (k < 5000) {
+        memcpy(nest + 5 * k, ",[[]]", 5);
+        k = k + 1;
+    }
+    store8(nest, 91);
+    store8(nest + n - 1, 93);
+    _shar_alloc_track(1);
+    var live = _shar_alloc_live;
+    assert_eq(_shar_json_open(&doc, nest, n), SHAR_ERR_NONE, "a big tree");
+    assert_eq(_shar_alloc_live - live, 1, "holds one block, the first try's given back");
+    _shar_json_close(&doc);
+    assert_eq(_shar_alloc_live, live, "and the close gives it back");
+    _shar_json_close(&doc);
+    assert_eq(_shar_alloc_live, live, "once: a second close gives back nothing");
+    store8(nest + n - 1, 125);
+    assert_eq(_shar_json_open(&doc, nest, n), SHAR_ERR_DESERIALIZE, "refused at its last byte");
+    assert_eq(_shar_alloc_live, live, "it keeps nothing, closed or not");
+    _shar_json_close(&doc);
+    store8(nest + n - 1, 93);
+    _shar_alloc_fail_at(1, 1);
+    assert_eq(_shar_json_open(&doc, nest, n), SHAR_ERR_OUT_OF_MEMORY, "no block for the tree");
+    _shar_json_close(&doc);
+    assert_eq(_shar_json_open(&doc, "[1]", 3), SHAR_ERR_NONE, "a small document needs none");
+    _shar_json_close(&doc);
+    _shar_alloc_fail_at(2, 0);
+    assert_eq(_shar_json_open(&doc, nest, n), SHAR_ERR_OUT_OF_MEMORY, "none for the second, larger try");
+    _shar_json_close(&doc);
+    _shar_alloc_disarm();
+    assert_eq(_shar_alloc_live, live, "and nothing is left of any of them");
+    _shar_alloc_track(0);
+    return 0;
+}
+
+# The bump allocator the tree is built on, called directly: what bayan asks of it, and what it never does.
+fn bump() {
+    test_group("json: the arena's allocator");
+    var room[64];
+    var a[40];
+    var st[32];
+    memset(&room, 170, 64);
+    _shar_bump_on(&a, &st, &room, 56);
+    var p = _shar_bump_alloc(&st, 5);
+    assert_eq(p - &room, 0, "the first block is at the base");
+    var q = _shar_bump_alloc(&st, 16);
+    assert_eq(q - &room, 8, "5 bytes take 8: every block starts on a word");
+    assert_eq(_shar_bump_alloc(&st, 0 - 8), 0, "a negative size is refused");
+    assert_eq(_shar_bump_alloc(&st, 33), 0, "more than what is left is refused");
+    assert_eq(load64(&st + 24), 1, "and counted, which tells a full arena from a malformed text");
+    memcpy(q, "0123456789abcdef", 16);
+    var r = _shar_bump_realloc(&st, q, 16, 8);
+    assert_eq(r - &room, 24, "a refusal takes nothing; a realloc is a new block");
+    assert_eq(memeq(r, "01234567", 8), 1, "with the old one's bytes");
+    assert_eq(load8(r + 8), 170, "and none past its own end");
+    var g = _shar_bump_realloc(&st, r, 8, 24);
+    assert_eq(g - &room, 32, "a larger one, up to the arena's last byte");
+    assert_eq(memeq(g, "01234567", 8), 1, "takes the old bytes");
+    assert_eq(load8(g + 8), 170, "and only them");
+    assert_eq(_shar_bump_alloc(&st, 1), 0, "then the arena is full");
+    _shar_bump_reset(&st);
+    assert_eq(_shar_bump_alloc(&st, 56) - &room, 0, "a reset gives it all back");
+    return 0;
+}
+
 # Runs every group; returns the number of failed assertions.
 fn main() {
     alloc_init();
     writers();
     writers_cut();
-    prepass();
+    numbers();
+    refusals();
     struct_reader();
+    skipped();
     variants();
     scalars();
     midpoint_place();
     long_exponent();
     memory();
+    bump();
+    blocks();
     _shar_json_close(&_t_doc);
     return assert_summary();
 }

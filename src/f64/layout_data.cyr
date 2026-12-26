@@ -5,9 +5,8 @@
 #
 # Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (CLAUDE.md, "Field
 # addresses"), so these are the only way to a nested field's or an array record's address. Each helper's
-# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.
-#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
-#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+# parameter is untyped, so its arithmetic is in bytes; the compiler gives the numbers (`offsetof`, `sizeof`).
+# tests/layout.tcyr checks every one against layout.py's own count.
 
 # Shar64Vec2: 16 bytes.
 
@@ -15,7 +14,7 @@
 #must_use
 #pure
 fn _shar64_vec2_at(base, i): *Shar64Vec2 {
-    return base + i * 16;
+    return base + i * sizeof(Shar64Vec2);
 }
 
 # Shar64Vec3: 24 bytes.
@@ -24,7 +23,7 @@ fn _shar64_vec2_at(base, i): *Shar64Vec2 {
 #must_use
 #pure
 fn _shar64_vec3_at(base, i): *Shar64Vec3 {
-    return base + i * 24;
+    return base + i * sizeof(Shar64Vec3);
 }
 
 # Shar64Vec4: 32 bytes.
@@ -33,7 +32,7 @@ fn _shar64_vec3_at(base, i): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_vec4_at(base, i): *Shar64Vec4 {
-    return base + i * 32;
+    return base + i * sizeof(Shar64Vec4);
 }
 
 # Shar64Quat: 32 bytes.
@@ -42,7 +41,7 @@ fn _shar64_vec4_at(base, i): *Shar64Vec4 {
 #must_use
 #pure
 fn _shar64_quat_at(base, i): *Shar64Quat {
-    return base + i * 32;
+    return base + i * sizeof(Shar64Quat);
 }
 
 # Shar64Mat3: 72 bytes.
@@ -51,28 +50,28 @@ fn _shar64_quat_at(base, i): *Shar64Quat {
 #must_use
 #pure
 fn _shar64_mat3_at(base, i): *Shar64Mat3 {
-    return base + i * 72;
+    return base + i * sizeof(Shar64Mat3);
 }
 
 # The address of `x_axis` (Shar64Vec3) in the Shar64Mat3 at p: p + 0.
 #must_use
 #pure
 fn _shar64_mat3_x_axis_at(p): *Shar64Vec3 {
-    return p + 0;
+    return p + offsetof(Shar64Mat3, x_axis);
 }
 
 # The address of `y_axis` (Shar64Vec3) in the Shar64Mat3 at p: p + 24.
 #must_use
 #pure
 fn _shar64_mat3_y_axis_at(p): *Shar64Vec3 {
-    return p + 24;
+    return p + offsetof(Shar64Mat3, y_axis);
 }
 
 # The address of `z_axis` (Shar64Vec3) in the Shar64Mat3 at p: p + 48.
 #must_use
 #pure
 fn _shar64_mat3_z_axis_at(p): *Shar64Vec3 {
-    return p + 48;
+    return p + offsetof(Shar64Mat3, z_axis);
 }
 
 # Shar64Mat4: 128 bytes.
@@ -81,35 +80,35 @@ fn _shar64_mat3_z_axis_at(p): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_mat4_at(base, i): *Shar64Mat4 {
-    return base + i * 128;
+    return base + i * sizeof(Shar64Mat4);
 }
 
 # The address of `x_axis` (Shar64Vec4) in the Shar64Mat4 at p: p + 0.
 #must_use
 #pure
 fn _shar64_mat4_x_axis_at(p): *Shar64Vec4 {
-    return p + 0;
+    return p + offsetof(Shar64Mat4, x_axis);
 }
 
 # The address of `y_axis` (Shar64Vec4) in the Shar64Mat4 at p: p + 32.
 #must_use
 #pure
 fn _shar64_mat4_y_axis_at(p): *Shar64Vec4 {
-    return p + 32;
+    return p + offsetof(Shar64Mat4, y_axis);
 }
 
 # The address of `z_axis` (Shar64Vec4) in the Shar64Mat4 at p: p + 64.
 #must_use
 #pure
 fn _shar64_mat4_z_axis_at(p): *Shar64Vec4 {
-    return p + 64;
+    return p + offsetof(Shar64Mat4, z_axis);
 }
 
 # The address of `w_axis` (Shar64Vec4) in the Shar64Mat4 at p: p + 96.
 #must_use
 #pure
 fn _shar64_mat4_w_axis_at(p): *Shar64Vec4 {
-    return p + 96;
+    return p + offsetof(Shar64Mat4, w_axis);
 }
 
 # Shar64Bone: 104 bytes.
@@ -118,21 +117,21 @@ fn _shar64_mat4_w_axis_at(p): *Shar64Vec4 {
 #must_use
 #pure
 fn _shar64_bone_at(base, i): *Shar64Bone {
-    return base + i * 104;
+    return base + i * sizeof(Shar64Bone);
 }
 
 # The address of `local_position` (Shar64Vec3) in the Shar64Bone at p: p + 48.
 #must_use
 #pure
 fn _shar64_bone_local_position_at(p): *Shar64Vec3 {
-    return p + 48;
+    return p + offsetof(Shar64Bone, local_position);
 }
 
 # The address of `local_rotation` (Shar64Quat) in the Shar64Bone at p: p + 72.
 #must_use
 #pure
 fn _shar64_bone_local_rotation_at(p): *Shar64Quat {
-    return p + 72;
+    return p + offsetof(Shar64Bone, local_rotation);
 }
 
 # Shar64Skeleton: 72 bytes.
@@ -141,21 +140,21 @@ fn _shar64_bone_local_rotation_at(p): *Shar64Quat {
 #must_use
 #pure
 fn _shar64_skeleton_at(base, i): *Shar64Skeleton {
-    return base + i * 72;
+    return base + i * sizeof(Shar64Skeleton);
 }
 
 # The address of `bones` (SharArray) in the Shar64Skeleton at p: p + 16.
 #must_use
 #pure
 fn _shar64_skeleton_bones_at(p): *SharArray {
-    return p + 16;
+    return p + offsetof(Shar64Skeleton, bones);
 }
 
 # The address of `names` (SharArena) in the Shar64Skeleton at p: p + 48.
 #must_use
 #pure
 fn _shar64_skeleton_names_at(p): *SharArena {
-    return p + 48;
+    return p + offsetof(Shar64Skeleton, names);
 }
 
 # Shar64AxisLimit: 16 bytes.
@@ -164,7 +163,7 @@ fn _shar64_skeleton_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_axis_limit_at(base, i): *Shar64AxisLimit {
-    return base + i * 16;
+    return base + i * sizeof(Shar64AxisLimit);
 }
 
 # Shar64JointLimits: 72 bytes.
@@ -173,28 +172,28 @@ fn _shar64_axis_limit_at(base, i): *Shar64AxisLimit {
 #must_use
 #pure
 fn _shar64_joint_limits_item_at(base, i): *Shar64JointLimits {
-    return base + i * 72;
+    return base + i * sizeof(Shar64JointLimits);
 }
 
 # The address of `x` (Shar64AxisLimit) in the Shar64JointLimits at p: p + 8.
 #must_use
 #pure
 fn _shar64_joint_limits_x_at(p): *Shar64AxisLimit {
-    return p + 8;
+    return p + offsetof(Shar64JointLimits, x);
 }
 
 # The address of `y` (Shar64AxisLimit) in the Shar64JointLimits at p: p + 32.
 #must_use
 #pure
 fn _shar64_joint_limits_y_at(p): *Shar64AxisLimit {
-    return p + 32;
+    return p + offsetof(Shar64JointLimits, y);
 }
 
 # The address of `z` (Shar64AxisLimit) in the Shar64JointLimits at p: p + 56.
 #must_use
 #pure
 fn _shar64_joint_limits_z_at(p): *Shar64AxisLimit {
-    return p + 56;
+    return p + offsetof(Shar64JointLimits, z);
 }
 
 # Shar64Joint: 128 bytes.
@@ -203,14 +202,14 @@ fn _shar64_joint_limits_z_at(p): *Shar64AxisLimit {
 #must_use
 #pure
 fn _shar64_joint_at(base, i): *Shar64Joint {
-    return base + i * 128;
+    return base + i * sizeof(Shar64Joint);
 }
 
 # The address of `limits` (Shar64JointLimits) in the Shar64Joint at p: p + 40.
 #must_use
 #pure
 fn _shar64_joint_limits_at(p): *Shar64JointLimits {
-    return p + 40;
+    return p + offsetof(Shar64Joint, limits);
 }
 
 # Shar64PoseSlot: 40 bytes.
@@ -219,14 +218,14 @@ fn _shar64_joint_limits_at(p): *Shar64JointLimits {
 #must_use
 #pure
 fn _shar64_pose_slot_at(base, i): *Shar64PoseSlot {
-    return base + i * 40;
+    return base + i * sizeof(Shar64PoseSlot);
 }
 
 # The address of `rotation` (Shar64Quat) in the Shar64PoseSlot at p: p + 8.
 #must_use
 #pure
 fn _shar64_pose_slot_rotation_at(p): *Shar64Quat {
-    return p + 8;
+    return p + offsetof(Shar64PoseSlot, rotation);
 }
 
 # Shar64Pose: 32 bytes.
@@ -235,14 +234,14 @@ fn _shar64_pose_slot_rotation_at(p): *Shar64Quat {
 #must_use
 #pure
 fn _shar64_pose_at(base, i): *Shar64Pose {
-    return base + i * 32;
+    return base + i * sizeof(Shar64Pose);
 }
 
 # The address of `slots` (SharArray) in the Shar64Pose at p: p + 0.
 #must_use
 #pure
 fn _shar64_pose_slots_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(Shar64Pose, slots);
 }
 
 # Shar64AllometricParams: 128 bytes.
@@ -251,7 +250,7 @@ fn _shar64_pose_slots_at(p): *SharArray {
 #must_use
 #pure
 fn _shar64_allometric_params_at(base, i): *Shar64AllometricParams {
-    return base + i * 128;
+    return base + i * sizeof(Shar64AllometricParams);
 }
 
 # Shar64BoneScale: 32 bytes.
@@ -260,7 +259,7 @@ fn _shar64_allometric_params_at(base, i): *Shar64AllometricParams {
 #must_use
 #pure
 fn _shar64_bone_scale_at(base, i): *Shar64BoneScale {
-    return base + i * 32;
+    return base + i * sizeof(Shar64BoneScale);
 }
 
 # Shar64Morphology: 88 bytes.
@@ -269,21 +268,21 @@ fn _shar64_bone_scale_at(base, i): *Shar64BoneScale {
 #must_use
 #pure
 fn _shar64_morphology_at(base, i): *Shar64Morphology {
-    return base + i * 88;
+    return base + i * sizeof(Shar64Morphology);
 }
 
 # The address of `bone_scales` (SharArray) in the Shar64Morphology at p: p + 16.
 #must_use
 #pure
 fn _shar64_morphology_bone_scales_at(p): *SharArray {
-    return p + 16;
+    return p + offsetof(Shar64Morphology, bone_scales);
 }
 
 # The address of `names` (SharArena) in the Shar64Morphology at p: p + 48.
 #must_use
 #pure
 fn _shar64_morphology_names_at(p): *SharArena {
-    return p + 48;
+    return p + offsetof(Shar64Morphology, names);
 }
 
 # Shar64WorldTransforms: 64 bytes.
@@ -292,21 +291,21 @@ fn _shar64_morphology_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_world_transforms_at(base, i): *Shar64WorldTransforms {
-    return base + i * 64;
+    return base + i * sizeof(Shar64WorldTransforms);
 }
 
 # The address of `matrices` (SharArray) in the Shar64WorldTransforms at p: p + 0.
 #must_use
 #pure
 fn _shar64_world_transforms_matrices_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(Shar64WorldTransforms, matrices);
 }
 
 # The address of `index` (SharArray) in the Shar64WorldTransforms at p: p + 32.
 #must_use
 #pure
 fn _shar64_world_transforms_index_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(Shar64WorldTransforms, index);
 }
 
 # Shar64Muscle: 176 bytes.
@@ -315,21 +314,21 @@ fn _shar64_world_transforms_index_at(p): *SharArray {
 #must_use
 #pure
 fn _shar64_muscle_at(base, i): *Shar64Muscle {
-    return base + i * 176;
+    return base + i * sizeof(Shar64Muscle);
 }
 
 # The address of `origin_offset` (Shar64Vec3) in the Shar64Muscle at p: p + 88.
 #must_use
 #pure
 fn _shar64_muscle_origin_offset_at(p): *Shar64Vec3 {
-    return p + 88;
+    return p + offsetof(Shar64Muscle, origin_offset);
 }
 
 # The address of `insertion_offset` (Shar64Vec3) in the Shar64Muscle at p: p + 112.
 #must_use
 #pure
 fn _shar64_muscle_insertion_offset_at(p): *Shar64Vec3 {
-    return p + 112;
+    return p + offsetof(Shar64Muscle, insertion_offset);
 }
 
 # Shar64FatigueState: 40 bytes.
@@ -338,7 +337,7 @@ fn _shar64_muscle_insertion_offset_at(p): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_fatigue_state_at(base, i): *Shar64FatigueState {
-    return base + i * 40;
+    return base + i * sizeof(Shar64FatigueState);
 }
 
 # Shar64Body: 296 bytes.
@@ -347,56 +346,56 @@ fn _shar64_fatigue_state_at(base, i): *Shar64FatigueState {
 #must_use
 #pure
 fn _shar64_body_at(base, i): *Shar64Body {
-    return base + i * 296;
+    return base + i * sizeof(Shar64Body);
 }
 
 # The address of `skeleton` (Shar64Skeleton) in the Shar64Body at p: p + 0.
 #must_use
 #pure
 fn _shar64_body_skeleton_at(p): *Shar64Skeleton {
-    return p + 0;
+    return p + offsetof(Shar64Body, skeleton);
 }
 
 # The address of `pose` (Shar64Pose) in the Shar64Body at p: p + 72.
 #must_use
 #pure
 fn _shar64_body_pose_at(p): *Shar64Pose {
-    return p + 72;
+    return p + offsetof(Shar64Body, pose);
 }
 
 # The address of `joints` (SharArray) in the Shar64Body at p: p + 104.
 #must_use
 #pure
 fn _shar64_body_joints_at(p): *SharArray {
-    return p + 104;
+    return p + offsetof(Shar64Body, joints);
 }
 
 # The address of `muscles` (SharArray) in the Shar64Body at p: p + 136.
 #must_use
 #pure
 fn _shar64_body_muscles_at(p): *SharArray {
-    return p + 136;
+    return p + offsetof(Shar64Body, muscles);
 }
 
 # The address of `names` (SharArena) in the Shar64Body at p: p + 168.
 #must_use
 #pure
 fn _shar64_body_names_at(p): *SharArena {
-    return p + 168;
+    return p + offsetof(Shar64Body, names);
 }
 
 # The address of `transforms` (Shar64WorldTransforms) in the Shar64Body at p: p + 200.
 #must_use
 #pure
 fn _shar64_body_transforms_at(p): *Shar64WorldTransforms {
-    return p + 200;
+    return p + offsetof(Shar64Body, transforms);
 }
 
 # The address of `center_of_mass` (Shar64Vec3) in the Shar64Body at p: p + 272.
 #must_use
 #pure
 fn _shar64_body_center_of_mass_at(p): *Shar64Vec3 {
-    return p + 272;
+    return p + offsetof(Shar64Body, center_of_mass);
 }
 
 # Shar64IKChain: 88 bytes.
@@ -405,28 +404,28 @@ fn _shar64_body_center_of_mass_at(p): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_ik_chain_at(base, i): *Shar64IKChain {
-    return base + i * 88;
+    return base + i * sizeof(Shar64IKChain);
 }
 
 # The address of `bone_ids` (SharArray) in the Shar64IKChain at p: p + 0.
 #must_use
 #pure
 fn _shar64_ik_chain_bone_ids_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(Shar64IKChain, bone_ids);
 }
 
 # The address of `joints` (SharArray) in the Shar64IKChain at p: p + 32.
 #must_use
 #pure
 fn _shar64_ik_chain_joints_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(Shar64IKChain, joints);
 }
 
 # The address of `names` (SharArena) in the Shar64IKChain at p: p + 64.
 #must_use
 #pure
 fn _shar64_ik_chain_names_at(p): *SharArena {
-    return p + 64;
+    return p + offsetof(Shar64IKChain, names);
 }
 
 # Shar64IKTarget: 96 bytes.
@@ -435,28 +434,28 @@ fn _shar64_ik_chain_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_ik_target_at(base, i): *Shar64IKTarget {
-    return base + i * 96;
+    return base + i * sizeof(Shar64IKTarget);
 }
 
 # The address of `position` (Shar64Vec3) in the Shar64IKTarget at p: p + 0.
 #must_use
 #pure
 fn _shar64_ik_target_position_at(p): *Shar64Vec3 {
-    return p + 0;
+    return p + offsetof(Shar64IKTarget, position);
 }
 
 # The address of `orientation` (Shar64Quat) in the Shar64IKTarget at p: p + 32.
 #must_use
 #pure
 fn _shar64_ik_target_orientation_at(p): *Shar64Quat {
-    return p + 32;
+    return p + offsetof(Shar64IKTarget, orientation);
 }
 
 # The address of `pole_vector` (Shar64Vec3) in the Shar64IKTarget at p: p + 72.
 #must_use
 #pure
 fn _shar64_ik_target_pole_vector_at(p): *Shar64Vec3 {
-    return p + 72;
+    return p + offsetof(Shar64IKTarget, pole_vector);
 }
 
 # Shar64IKSegment: 56 bytes.
@@ -465,21 +464,21 @@ fn _shar64_ik_target_pole_vector_at(p): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_ik_segment_at(base, i): *Shar64IKSegment {
-    return base + i * 56;
+    return base + i * sizeof(Shar64IKSegment);
 }
 
 # The address of `position` (Shar64Vec3) in the Shar64IKSegment at p: p + 0.
 #must_use
 #pure
 fn _shar64_ik_segment_position_at(p): *Shar64Vec3 {
-    return p + 0;
+    return p + offsetof(Shar64IKSegment, position);
 }
 
 # The address of `axis` (Shar64Vec3) in the Shar64IKSegment at p: p + 32.
 #must_use
 #pure
 fn _shar64_ik_segment_axis_at(p): *Shar64Vec3 {
-    return p + 32;
+    return p + offsetof(Shar64IKSegment, axis);
 }
 
 # Shar64IKGeometry: 56 bytes.
@@ -488,14 +487,14 @@ fn _shar64_ik_segment_axis_at(p): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_ik_geometry_at(base, i): *Shar64IKGeometry {
-    return base + i * 56;
+    return base + i * sizeof(Shar64IKGeometry);
 }
 
 # The address of `parent_rotation` (Shar64Quat) in the Shar64IKGeometry at p: p + 24.
 #must_use
 #pure
 fn _shar64_ik_geometry_parent_rotation_at(p): *Shar64Quat {
-    return p + 24;
+    return p + offsetof(Shar64IKGeometry, parent_rotation);
 }
 
 # Shar64PhaseOffset: 8 bytes.
@@ -504,7 +503,7 @@ fn _shar64_ik_geometry_parent_rotation_at(p): *Shar64Quat {
 #must_use
 #pure
 fn _shar64_phase_offset_at(base, i): *Shar64PhaseOffset {
-    return base + i * 8;
+    return base + i * sizeof(Shar64PhaseOffset);
 }
 
 # Shar64GaitCycle: 64 bytes.
@@ -513,14 +512,14 @@ fn _shar64_phase_offset_at(base, i): *Shar64PhaseOffset {
 #must_use
 #pure
 fn _shar64_gait_cycle_item_at(base, i): *Shar64GaitCycle {
-    return base + i * 64;
+    return base + i * sizeof(Shar64GaitCycle);
 }
 
 # The address of `limb_phase_offsets` (SharArray) in the Shar64GaitCycle at p: p + 32.
 #must_use
 #pure
 fn _shar64_gait_cycle_limb_phase_offsets_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(Shar64GaitCycle, limb_phase_offsets);
 }
 
 # Shar64Gait: 128 bytes.
@@ -529,21 +528,21 @@ fn _shar64_gait_cycle_limb_phase_offsets_at(p): *SharArray {
 #must_use
 #pure
 fn _shar64_gait_at(base, i): *Shar64Gait {
-    return base + i * 128;
+    return base + i * sizeof(Shar64Gait);
 }
 
 # The address of `cycle` (Shar64GaitCycle) in the Shar64Gait at p: p + 40.
 #must_use
 #pure
 fn _shar64_gait_cycle_at(p): *Shar64GaitCycle {
-    return p + 40;
+    return p + offsetof(Shar64Gait, cycle);
 }
 
 # The address of `names` (SharArena) in the Shar64Gait at p: p + 104.
 #must_use
 #pure
 fn _shar64_gait_names_at(p): *SharArena {
-    return p + 104;
+    return p + offsetof(Shar64Gait, names);
 }
 
 # Shar64FootPlacement: 64 bytes.
@@ -552,21 +551,21 @@ fn _shar64_gait_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_foot_placement_at(base, i): *Shar64FootPlacement {
-    return base + i * 64;
+    return base + i * sizeof(Shar64FootPlacement);
 }
 
 # The address of `ground_position` (Shar64Vec3) in the Shar64FootPlacement at p: p + 8.
 #must_use
 #pure
 fn _shar64_foot_placement_ground_position_at(p): *Shar64Vec3 {
-    return p + 8;
+    return p + offsetof(Shar64FootPlacement, ground_position);
 }
 
 # The address of `contact_normal` (Shar64Vec3) in the Shar64FootPlacement at p: p + 32.
 #must_use
 #pure
 fn _shar64_foot_placement_contact_normal_at(p): *Shar64Vec3 {
-    return p + 32;
+    return p + offsetof(Shar64FootPlacement, contact_normal);
 }
 
 # Shar64GaitEntry: 136 bytes.
@@ -575,14 +574,14 @@ fn _shar64_foot_placement_contact_normal_at(p): *Shar64Vec3 {
 #must_use
 #pure
 fn _shar64_gait_entry_at(base, i): *Shar64GaitEntry {
-    return base + i * 136;
+    return base + i * sizeof(Shar64GaitEntry);
 }
 
 # The address of `gait` (Shar64Gait) in the Shar64GaitEntry at p: p + 8.
 #must_use
 #pure
 fn _shar64_gait_entry_gait_at(p): *Shar64Gait {
-    return p + 8;
+    return p + offsetof(Shar64GaitEntry, gait);
 }
 
 # Shar64GaitController: 72 bytes.
@@ -591,14 +590,14 @@ fn _shar64_gait_entry_gait_at(p): *Shar64Gait {
 #must_use
 #pure
 fn _shar64_gait_controller_at(base, i): *Shar64GaitController {
-    return base + i * 72;
+    return base + i * sizeof(Shar64GaitController);
 }
 
 # The address of `gaits` (SharArray) in the Shar64GaitController at p: p + 0.
 #must_use
 #pure
 fn _shar64_gait_controller_gaits_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(Shar64GaitController, gaits);
 }
 
 # Shar64BoneSegment: 72 bytes.
@@ -607,7 +606,7 @@ fn _shar64_gait_controller_gaits_at(p): *SharArray {
 #must_use
 #pure
 fn _shar64_bone_segment_at(base, i): *Shar64BoneSegment {
-    return base + i * 72;
+    return base + i * sizeof(Shar64BoneSegment);
 }
 
 # Shar64JointViz: 48 bytes.
@@ -616,7 +615,7 @@ fn _shar64_bone_segment_at(base, i): *Shar64BoneSegment {
 #must_use
 #pure
 fn _shar64_joint_viz_at(base, i): *Shar64JointViz {
-    return base + i * 48;
+    return base + i * sizeof(Shar64JointViz);
 }
 
 # Shar64SkeletonVisualization: 88 bytes.
@@ -625,28 +624,28 @@ fn _shar64_joint_viz_at(base, i): *Shar64JointViz {
 #must_use
 #pure
 fn _shar64_skeleton_visualization_at(base, i): *Shar64SkeletonVisualization {
-    return base + i * 88;
+    return base + i * sizeof(Shar64SkeletonVisualization);
 }
 
 # The address of `bones` (SharArray) in the Shar64SkeletonVisualization at p: p + 0.
 #must_use
 #pure
 fn _shar64_skeleton_visualization_bones_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(Shar64SkeletonVisualization, bones);
 }
 
 # The address of `joints` (SharArray) in the Shar64SkeletonVisualization at p: p + 32.
 #must_use
 #pure
 fn _shar64_skeleton_visualization_joints_at(p): *SharArray {
-    return p + 32;
+    return p + offsetof(Shar64SkeletonVisualization, joints);
 }
 
 # The address of `names` (SharArena) in the Shar64SkeletonVisualization at p: p + 64.
 #must_use
 #pure
 fn _shar64_skeleton_visualization_names_at(p): *SharArena {
-    return p + 64;
+    return p + offsetof(Shar64SkeletonVisualization, names);
 }
 
 # Shar64MuscleViz: 80 bytes.
@@ -655,7 +654,7 @@ fn _shar64_skeleton_visualization_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_muscle_viz_at(base, i): *Shar64MuscleViz {
-    return base + i * 80;
+    return base + i * sizeof(Shar64MuscleViz);
 }
 
 # Shar64MuscleOverlay: 56 bytes.
@@ -664,21 +663,21 @@ fn _shar64_muscle_viz_at(base, i): *Shar64MuscleViz {
 #must_use
 #pure
 fn _shar64_muscle_overlay_at(base, i): *Shar64MuscleOverlay {
-    return base + i * 56;
+    return base + i * sizeof(Shar64MuscleOverlay);
 }
 
 # The address of `muscles` (SharArray) in the Shar64MuscleOverlay at p: p + 0.
 #must_use
 #pure
 fn _shar64_muscle_overlay_muscles_at(p): *SharArray {
-    return p + 0;
+    return p + offsetof(Shar64MuscleOverlay, muscles);
 }
 
 # The address of `names` (SharArena) in the Shar64MuscleOverlay at p: p + 32.
 #must_use
 #pure
 fn _shar64_muscle_overlay_names_at(p): *SharArena {
-    return p + 32;
+    return p + offsetof(Shar64MuscleOverlay, names);
 }
 
 # Shar64GaitCycleVisualization: 96 bytes.
@@ -687,21 +686,21 @@ fn _shar64_muscle_overlay_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_gait_cycle_visualization_at(base, i): *Shar64GaitCycleVisualization {
-    return base + i * 96;
+    return base + i * sizeof(Shar64GaitCycleVisualization);
 }
 
 # The address of `limb_tracks` (SharArray) in the Shar64GaitCycleVisualization at p: p + 40.
 #must_use
 #pure
 fn _shar64_gait_cycle_visualization_limb_tracks_at(p): *SharArray {
-    return p + 40;
+    return p + offsetof(Shar64GaitCycleVisualization, limb_tracks);
 }
 
 # The address of `names` (SharArena) in the Shar64GaitCycleVisualization at p: p + 72.
 #must_use
 #pure
 fn _shar64_gait_cycle_visualization_names_at(p): *SharArena {
-    return p + 72;
+    return p + offsetof(Shar64GaitCycleVisualization, names);
 }
 
 # Shar64LimbTrack: 24 bytes.
@@ -710,7 +709,7 @@ fn _shar64_gait_cycle_visualization_names_at(p): *SharArena {
 #must_use
 #pure
 fn _shar64_limb_track_at(base, i): *Shar64LimbTrack {
-    return base + i * 24;
+    return base + i * sizeof(Shar64LimbTrack);
 }
 
 # Shar64BodyPlanVisualization: 72 bytes.
@@ -719,12 +718,12 @@ fn _shar64_limb_track_at(base, i): *Shar64LimbTrack {
 #must_use
 #pure
 fn _shar64_body_plan_visualization_at(base, i): *Shar64BodyPlanVisualization {
-    return base + i * 72;
+    return base + i * sizeof(Shar64BodyPlanVisualization);
 }
 
 # The address of `names` (SharArena) in the Shar64BodyPlanVisualization at p: p + 48.
 #must_use
 #pure
 fn _shar64_body_plan_visualization_names_at(p): *SharArena {
-    return p + 48;
+    return p + offsetof(Shar64BodyPlanVisualization, names);
 }

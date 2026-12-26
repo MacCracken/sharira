@@ -24,17 +24,19 @@ jobs:
         # the pin and hand it to the canonical upstream installer, which
         # fetches + lays out $HOME/.cyrius/{bin,lib}. Do NOT hand-roll
         # curl+tar+cp — scripts/install.sh is the supported entry point
-        # (matches patra / sigil).
+        # (matches patra / sigil). Downloaded, then run: piped into sh, a
+        # failed download would pass this step and fail the next one.
         run: |
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Resolve dependencies
-        # The second line checks [lib.bio]'s optional rasayan 2.0.1 against its commit pin in cyrius.lock (D17).
+        # The second line checks [lib.bio]'s optional rasayan 2.1.0 against its commit pin in cyrius.lock (D17).
         run: |
           cyrius deps --locked
           cyrius deps --locked --features bioenergetics
@@ -42,8 +44,8 @@ jobs:
       - name: Reference corpus
         # The golden corpus is generated, never committed (port plan D2): regenerate it, prove it matches the
         # committed digests, re-verify its class-C rows against MPFR at both precisions, and check the vendored
-        # primitives, the generated f64 tier and the bundle. Python 3 (stdlib) and MPFR (libmpfr.so.6) only; no Rust
-        # anywhere (ADR 001). Without ../kimiya, vendor_crmath.py reports "unverified".
+        # Debug table, the generated f64 tier and the bundle. Python 3 (stdlib) and MPFR (libmpfr.so.6) only; no Rust
+        # anywhere (ADR 001). Without ../pravash, vendor_str_debug.py reports "unverified".
         run: |
           set -e
           sudo apt-get install -y --no-install-recommends libmpfr6 >/dev/null
@@ -51,9 +53,7 @@ jobs:
           python3 -I -B scripts/oracle/gen.py --check .
           python3 -I -B scripts/oracle/gen.py --write .
           python3 -I -B scripts/oracle/mpfr_ref.py --check .
-          python3 -I -B scripts/vendor_crmath.py . --check
           python3 -I -B scripts/vendor_str_debug.py . --check
-          python3 -I -B scripts/vendor_fmtf.py . --check
           python3 -I -B scripts/gen_f64.py . --self-test
           python3 -I -B scripts/gen_f64.py . --check
           python3 -I -B scripts/oracle/glam.py
@@ -105,7 +105,7 @@ jobs:
         # cyrius audit (fmt, lint, docs, tests); the fuzz under poison and bounds; class F (2)'s record, which needs no
         # sibling checkout and is the same on every host; surface parity and the Rust-test ledger. Not here, for want
         # of qemu and wine on the runner and of the sibling checkouts: the aarch64 and PE runs, the examples, the
-        # probes and the cross-checks that need ../kimiya, ../pravash, ../selah or ../rasayan (scripts/gates.sh runs
+        # probes and the cross-checks that need ../pravash, ../selah or ../rasayan (scripts/gates.sh runs
         # them all).
         run: |
           set -e

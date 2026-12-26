@@ -4,7 +4,7 @@
 # **An f64 island.** 1.2.0 computes its power laws in f64, so `SharAllometricParams` holds 16 f64 fields in both tiers,
 # a coefficient and an exponent for each of eight predictors (`Y = coeff × mass^exp`), and the predictors return f64.
 # The island calls the f64 tier's own names (`_shar64_cr_pow`, `_shar64_is_finite`, the `SHAR64_*` data), which
-# scripts/gen_f64.py never renames, so it reads the same in both tiers. pow is correctly rounded (kimiya's), so a
+# scripts/gen_f64.py never renames, so it reads the same in both tiers. pow is correctly rounded (ganita's), so a
 # predictor's value is the accurate `coeff × mass^exp` rounded twice, as Rust's text computes it: the power, then the
 # product. A mass that is not positive and finite gives 0.
 #

@@ -73,12 +73,11 @@ fn shar_muscle_new(out: *SharMuscle, name, name_len, origin_bone, insertion_bone
     var up: f32 = SHAR_MUSCLE_NEW_TAU_ACTIVATION;
     var down: f32 = SHAR_MUSCLE_NEW_TAU_DEACTIVATION;
     var half: f32 = f32_from(0.5);
-    var slack: f32 = rest_length * half;
     var k: f32 = SHAR_MUSCLE_NEW_TENDON_STIFFNESS;
     out.excitation = exc;
     out.tau_activation = up;
     out.tau_deactivation = down;
-    out.tendon_slack_length = slack;
+    out.tendon_slack_length = rest_length * half;
     out.tendon_stiffness = k;
     return 0;
 }
@@ -132,13 +131,10 @@ fn _shar_muscle_passive_fl(x: f32, strain: f32): i64 {  # f32
     var one: f32 = f32_from(1.0);
     if (x <= one || strain <= zero) { return zero; }
     var k: f32 = f32_from(4.0);
-    var d: f32 = x - one;
-    var n: f32 = d / strain;
-    var kn: f32 = k * n;
+    var kn: f32 = k * ((x - one) / strain);
     var e: f32 = _shar_cr_expf(kn);
-    var num: f32 = e - one;
     var den: f32 = SHAR_MUSCLE_PASSIVE_DENOM;
-    var r: f32 = num / den;
+    var r: f32 = (e - one) / den;
     return r;
 }
 
@@ -156,20 +152,13 @@ fn _shar_muscle_force_velocity(v: f32, vmax: f32): i64 {  # f32
     if (vn != vn) { return one; }
     if (vn <= zero) {
         var k: f32 = SHAR_MUSCLE_FORCE_VELOCITY_K;
-        var a: f32 = one + vn;
-        var q: f32 = vn / k;
-        var b: f32 = one - q;
-        var c: f32 = a / b;
+        var c: f32 = (one + vn) / (one - vn / k);
         var r: f32 = _shar_max(c, zero);
         return r;
     }
     var flen: f32 = SHAR_MUSCLE_FORCE_VELOCITY_F_LEN;
     var cecc: f32 = SHAR_MUSCLE_FORCE_VELOCITY_C_ECC;
-    var s: f32 = flen - one;
-    var p: f32 = s * vn;
-    var den: f32 = vn + cecc;
-    var f: f32 = p / den;
-    var r2: f32 = one + f;
+    var r2: f32 = one + (flen - one) * vn / (vn + cecc);
     return r2;
 }
 
@@ -193,12 +182,8 @@ fn shar_muscle_force_at(m: *SharMuscle, current_length: f32, velocity: f32): i64
     var z: f32 = f32_from(0.0);
     if (pen != z) { pc = _shar_cr_cosf(pen); }
     var act: f32 = m.activation;
-    var a: f32 = act * fla;
-    var b: f32 = a * fv;
-    var c: f32 = b + flp;
     var mf: f32 = m.max_force_n;
-    var d: f32 = mf * c;
-    var r: f32 = d * pc;
+    var r: f32 = mf * (act * fla * fv + flp) * pc;
     return r;
 }
 
@@ -254,10 +239,7 @@ fn shar_muscle_update_activation(m: *SharMuscle, dt: f32) {
     }
     var one: f32 = f32_from(1.0);
     var ratio: f32 = dt / tau;
-    var re: f32 = ratio * exc;
-    var num: f32 = act + re;
-    var den: f32 = one + ratio;
-    var q: f32 = num / den;
+    var q: f32 = (act + ratio * exc) / (one + ratio);
     var r: f32 = _shar_muscle_unit_clamp(q);
     m.activation = r;
     return 0;
@@ -286,8 +268,7 @@ fn shar_muscle_tendon_force(m: *SharMuscle, tendon_length: f32): i64 {  # f32
     }
     var eps0: f32 = SHAR_MUSCLE_TENDON_FORCE_EPS0;
     var one: f32 = f32_from(1.0);
-    var d: f32 = tendon_length - slack;
-    var strain: f32 = d / slack;
+    var strain: f32 = (tendon_length - slack) / slack;
     var k: f32 = m.tendon_stiffness;
     var ke: f32 = k * eps0;
     var eke: f32 = _shar_cr_expf(ke);
@@ -297,17 +278,10 @@ fn shar_muscle_tendon_force(m: *SharMuscle, tendon_length: f32): i64 {  # f32
     if (strain <= eps0) {
         var ks: f32 = k * strain;
         var es: f32 = _shar_cr_expf(ks);
-        var t: f32 = es - one;
-        var p: f32 = mf * t;
-        var r: f32 = p / norm;
+        var r: f32 = mf * (es - one) / norm;
         return r;
     }
-    var kk: f32 = k * eke;
-    var slope: f32 = kk / norm;
-    var over: f32 = strain - eps0;
-    var lin: f32 = slope * over;
-    var f: f32 = one + lin;
-    var r2: f32 = mf * f;
+    var r2: f32 = mf * (one + k * eke / norm * (strain - eps0));
     return r2;
 }
 

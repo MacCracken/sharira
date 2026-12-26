@@ -301,7 +301,7 @@ fn p6_gait() {
             var jfw: f64 = f64_from(j);
             var stepw: f64 = jfw * 0.0137;
             var tw: f64 = base + stepw;
-            var w: f64 = _shar64_fmod(tw, durw);
+            var w: f64 = f64_fmod(tw, durw);
             var tws: f32 = _shar_narrow(w);
             var posw: f32 = _shar_gait_limb_cycle_position(&g32, 0, tws);
             p6_mix32(posw);

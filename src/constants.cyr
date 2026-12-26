@@ -5,7 +5,7 @@
 #
 # Every scalar const of the spec's library code. An f32 const has one value per precision tier (D1, D9): the
 # f32 tier's `SHAR_<MODULE>_<SCOPE>_<NAME>` is the nearest binary32 of its decimal text (a typed f32 global,
-# since Cyrius refuses `const K: f32`), and the f64 tier's `SHAR64_…` the nearest binary64 of the same text.
+# not a `const`: ADR 002 row 1), and the f64 tier's `SHAR64_…` the nearest binary64 of the same text.
 # An f64 const belongs to an f64 island (the bridges) and is `SHAR64_…` alone, which both tiers read. An
 # integer const is precision-free: one `const SHAR_…`. Each float is written as the shortest decimal that
 # initializes it exactly (Cyrius has no exponent literals). tests/golden/constants.tsv pins every bit, and

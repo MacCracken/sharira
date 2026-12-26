@@ -9,8 +9,6 @@
 #
 #   cyrius bench scripts/probes/p9_cost.bcyr
 
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 
@@ -302,9 +300,9 @@ fn p9_b32_10(n) {
     return 0;
 }
 
-# exp (crmath f64)
+# exp (ganita f64)
 fn p9_b64_0(n) {
-    var b = bench_new("exp (crmath f64)");
+    var b = bench_new("exp (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -346,9 +344,9 @@ fn p9_b64_1(n) {
     return 0;
 }
 
-# log (crmath f64)
+# log (ganita f64)
 fn p9_b64_2(n) {
-    var b = bench_new("log (crmath f64)");
+    var b = bench_new("log (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -390,9 +388,9 @@ fn p9_b64_3(n) {
     return 0;
 }
 
-# sin (crmath f64)
+# sin (ganita f64)
 fn p9_b64_4(n) {
-    var b = bench_new("sin (crmath f64)");
+    var b = bench_new("sin (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -434,9 +432,9 @@ fn p9_b64_5(n) {
     return 0;
 }
 
-# cos (crmath f64)
+# cos (ganita f64)
 fn p9_b64_6(n) {
-    var b = bench_new("cos (crmath f64)");
+    var b = bench_new("cos (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -478,9 +476,9 @@ fn p9_b64_7(n) {
     return 0;
 }
 
-# sincos (crmath f64, both)
+# sincos (ganita f64, both)
 fn p9_b64_8(n) {
-    var b = bench_new("sincos (crmath f64, both)");
+    var b = bench_new("sincos (ganita f64, both)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -501,9 +499,9 @@ fn p9_b64_8(n) {
     return 0;
 }
 
-# acos (crmath f64)
+# acos (ganita f64)
 fn p9_b64_9(n) {
-    var b = bench_new("acos (crmath f64)");
+    var b = bench_new("acos (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -523,9 +521,9 @@ fn p9_b64_9(n) {
     return 0;
 }
 
-# atan2 (crmath f64)
+# atan2 (ganita f64)
 fn p9_b64_10(n) {
-    var b = bench_new("atan2 (crmath f64)");
+    var b = bench_new("atan2 (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
@@ -545,9 +543,9 @@ fn p9_b64_10(n) {
     return 0;
 }
 
-# pow (crmath f64)
+# pow (ganita f64)
 fn p9_b64_11(n) {
-    var b = bench_new("pow (crmath f64)");
+    var b = bench_new("pow (ganita f64)");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {

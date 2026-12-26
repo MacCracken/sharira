@@ -4,7 +4,13 @@ sharira's issues folder, as every project in the ecosystem keeps one. What shari
 filed **in that repository** (its `docs/development/issues/` or `proposals/`), where its maintainers read it; this
 folder records where each request went. A draft waits here only until it is filed, and
 `python3 -I -B scripts/upstream_ledger.py --check` fails while a draft here is named by no ledger row (port plan §10).
-sharira's own issues are added here in the target repository's format.
+sharira's own issues are added here in the target repository's format. A closed one moves to `archived/`, with what
+closed it.
+
+**Every request in the tables below has been answered** (checked 2026-12-24 at cyrius 6.7.24, hisab 3.6.0 and ganita
+1.5.1): each file named is in its repository's `archived/` folder now, and the port plan's §10 names the release that
+answered it and what sharira did. The tables are kept as they were filed. One draft is still to be filed, the
+static-data advisory's.
 
 ## Filed at M0 part 3c (2026-12-02)
 
@@ -51,17 +57,18 @@ a fixed-precision printer; the shortest-digits issue (L12's) only names `fmt_flo
 |---|---|---|---|
 | new issue: the large-static-data advisory counts initialized read-only tables | cyrius `docs/development/issues/`, from this folder's `2026-12-03-large-static-data-advisory-counts-read-only-tables.md` | sharira's `[lib]` (88,672 B, 68,410 of it vendored tables) and rasayan 2.0.1's bundle (with its own copy of kimiya's exp and ln tables) cross 131,072 B together; asks to count `.bss` only or report tables apart | "Also filed" |
 
-## Drafted at P(-1) part 4b (2026-12-05), waiting to be filed
+## sharira's own, open
 
-Checked first against cyrius's open and archived issues and proposals, and every sibling's drafts: none asks for a
-failure hook or a live count on the freelist; `fail_after_n_allocs` and the binary-heap proposal's
-`test_allocator_fail_after` use are both on the `Allocator` interface.
+None. An issue sharira repairs itself is listed here while it is open.
 
-| Request | To file in | What it shows | Ledger |
-|---|---|---|---|
-| new issue: the freelist has no allocation-failure hook and no live-block count | cyrius `docs/development/issues/`, from this folder's `2026-12-05-freelist-has-no-allocation-failure-hook.md` | `fail_after_n_allocs` cannot reach freelist blocks; sharira's stand-in swept 92 functions and found `forward_kinematics` keeping grown room its doc said it didn't; asks for `fl_fail_after` / `fl_live`, or a freelist `Allocator` | L18 |
+## Closed, in `archived/`
 
-## Still pending elsewhere, on the same files (not sharira's to file)
+| Issue | Closed | By |
+|---|---|---|
+| [`2026-12-05-freelist-has-no-allocation-failure-hook.md`](archived/2026-12-05-freelist-has-no-allocation-failure-hook.md) (drafted at P(-1) part 4b, never filed) | 2026-12-24, sharira 2.2.0 | cyrius 6.7.21's `fl_fail_after`, `fl_live_count` and `fl_allocator`; sharira's hook stays, since a sweep needs a failure that happens once |
+| [`2026-12-23-bone-yield-strength-puts-apparent-density-into-an-ash-density-fit.md`](archived/2026-12-23-bone-yield-strength-puts-apparent-density-into-an-ash-density-fit.md) (found by dravya 2.1.0) | 2026-12-24, sharira 2.2.0 | Carter & Hayes's strength, 68 ρ² MPa, in both tiers (ADR 002 row 24) |
+
+## Pending elsewhere on 2026-12-02, on the same files (not sharira's to file)
 
 Other ports drafted sections for these files on 2026-12-02 and have not filed them. sharira's sections went in without
 them. Where one of theirs now repeats an ask sharira's section makes, it can say "as above" when it is filed:

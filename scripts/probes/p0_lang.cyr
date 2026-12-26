@@ -1,14 +1,13 @@
-# Probe 0 (port plan §5 step 9; P0): the Cyrius 6.7.18 language facts sharira's port is built on (port plan §0.3,
+# Probe 0 (port plan §5 step 9; P0): the Cyrius 6.7.24 language facts sharira's port is built on (port plan §0.3,
 # §1.2), kept as regression probes so that a toolchain change which affects one shows. Each line states a fact and
 # what this toolchain does; scripts/probes/run.sh pins the output (scripts/probes/p0_lang.expected) and requires the
 # same lines on x86_64 ELF, aarch64 and PE. The facts the port's correctness rests on (layouts, the scaling of typed
 # pointers) are also checked here, and the probe exits 1 if one fails.
 #
-# Compile-time facts, checked by run.sh with -D (each must stay refused, or stay a warning):
-# - P0_FIELD_ADDR: `&b.rot` is refused ("the address of a field is not taken"; CLAUDE.md "Field addresses");
-# - P0_F32_RET: `fn f(): f32` is refused (f32 results travel as bits in an i64);
-# - P0_F32_CONST: `const K: f32` is refused (typed globals instead);
-# - P0_F32_TRAP: an f64 literal right of an f32 compiles with exactly one warning (it reads the literal's low bits).
+# Through 6.7.18 the compiler refused `fn f(): f32`, `const K: f32` and `f<f32>`, read the low 32 bits of an f64 literal
+# beside an f32 (with a warning), and stored the call's argument, not its result, for `l.u = f(l.v)`. Each works now,
+# and the last sections hold it to that. One compile-time fact is left, which run.sh checks with -D: P0_FIELD_ADDR,
+# `&b.rot`, is refused ("the address of a field is not taken"; CLAUDE.md "Field addresses").
 #
 #   cyrius build scripts/probes/p0_lang.cyr build/probes/p0_lang && ./build/probes/p0_lang
 
@@ -66,15 +65,20 @@ fn p0_half(q: P0Vec3): P0Vec3 {
     return r;
 }
 
-#ifdef P0_F32_RET
-fn p0_bad_ret(x: f32): f32 {
+# An f32 result, returned as an f32.
+#must_use
+fn p0_same(x: f32): f32 {
     return x;
 }
-#endif
 
-#ifdef P0_F32_CONST
-const P0_KF: f32 = 0.5;
-#endif
+const P0_KF: f32 = 0.99;
+
+# x + x at x's own type.
+#must_use
+fn p0_twice<T>(x: T): T {
+    var r: T = x + x;
+    return r;
+}
 
 # Runs the probe; returns the number of failed claims.
 fn main() {
@@ -97,6 +101,8 @@ fn main() {
     #ifdef P0_FIELD_ADDR
     var q = &b.rot;
     #endif
+    p0_dec("offsetof(P0Bone, rot)", offsetof(P0Bone, rot));
+    p0_claim("claim: offsetof is the field's byte offset", offsetof(P0Bone, rot) == 36);
 
     println("## a typed pointer plus an integer steps by the pointee's size");
     var t2 = b + 2;
@@ -110,16 +116,25 @@ fn main() {
     l.v.z = f32_from(0.0);
     l.u = p0_half(l.v);
     p0_hex("l.u = p0_half(l.v): l.u.x (2.0 is 0x40000000; 4.0, the argument, is 0x40800000)", load32(&l + 12));
+    p0_claim("claim: the field holds the result", load32(&l + 12) == f32_from(2.0));
     var t: P0Vec3 = p0_half(l.v);
     l.u = t;
     p0_hex("var t = p0_half(l.v); l.u = t: l.u.x", load32(&l + 12));
-    p0_claim("claim: binding the call to a local first stores the result (CLAUDE.md's rule)",
-      load32(&l + 12) == f32_from(2.0));
+    p0_claim("claim: so does the field bound through a local", load32(&l + 12) == f32_from(2.0));
 
-    #ifdef P0_F32_TRAP
+    println("## f32 as a return type, a const's type and a type argument, and beside an f64 literal");
     var tr: f32 = f32_from(3.0);
+    var ts: f32 = p0_same(tr);
+    p0_hex("p0_same(3.0)", load32(&ts));
+    var tk: f32 = P0_KF;
+    p0_hex("const P0_KF: f32 = 0.99", load32(&tk));
+    var tt: f32 = p0_twice<f32>(tk);
+    p0_hex("p0_twice<f32>(0.99)", load32(&tt));
     var tw: f32 = tr * 0.5;
-    #endif
+    p0_hex("3.0 * 0.5, the literal beside the f32", load32(&tw));
+    p0_claim("claim: each is its binary32 value (3.0, 0.99, 1.98, 1.5)",
+      load32(&ts) == 0x40400000 && load32(&tk) == 0x3F7D70A4 && load32(&tt) == 0x3FFD70A4 &&
+      load32(&tw) == 0x3FC00000);
 
     p0_dec("failed claims", p0_failed);
     return p0_failed;

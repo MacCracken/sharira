@@ -1,4 +1,4 @@
-"""Class F (1): sharira 2.0.0's f32 tier against Rust 1.2.0's own bits on x86_64 Linux, measured, never gated (port
+"""Class F (1): sharira's f32 tier against Rust 1.2.0's own bits on x86_64 Linux, measured, never gated (port
 plan §3.1, §6.1; ADR 005).
 
     python3 -I -B scripts/oracle/class_f.py --report .   # print the comparison
@@ -7,16 +7,23 @@ plan §3.1, §6.1; ADR 005).
                                                          # with another glibc it is not compared)
 
 The golden corpus is the reference: every row is the spec's formula with every operation and transcendental
-correctly rounded (ADR 001). Rust 1.2.0 computed the same formulas with two differences on x86_64 Linux, both modelled
+correctly rounded (ADR 001). Rust 1.2.0 computed the same formulas with these differences on x86_64 Linux, all modelled
 without Rust:
 - its transcendentals are glibc's (`expf`, `logf`, `sinf`, `cosf`, `acosf`, `atan2f`, `powf`, and in its f64 islands
   and rasayan 1.2's energy model `pow`, `exp`, `log`, `expm1`, …), through `libm_model.py`;
-- glam's `Quat`, `Vec4` and `Mat4` take its SSE2 path, through `glam_sse2.py`'s `REPLACES`.
+- glam's `Quat`, `Vec4` and `Mat4` take its SSE2 path, through `glam_sse2.py`'s `REPLACES`;
+- its JSON is read by serde_json 1.0.154 without `float_roundtrip` (1.2.0's Cargo.lock and its default features), which
+  rounds a number more than once (`_read_float_1_2_0`), and which skips a member the type does not have unread
+  (`_json_value_1_2_0`). There it passes three things sharira refuses (gen.py's SKIPPED_GAPS, ADR 004): a string or key
+  that is not UTF-8, a lone surrogate escape, and a document nested past 512 levels. The reader modelled is
+  `from_slice`; `from_str` cannot be given a text that is not UTF-8, and is the same reader for the rest.
+One formula differs too: the bone strength, which sharira 2.2.0 took from another source (ADR 002 row 24).
 
-This runs gen.py's own row builders a second time with exactly those two substitutions, so 1.2.0's value of a row is
-the reference model's formula in the reference model's order, with glibc's functions and glam's SSE2 operations in
-place of the correctly rounded ones and the scalar path. It compares each row 1.2.0 has (the f32 tier and its f64
-islands; not the f64 tier, which 1.2.0 never had) with the corpus, by its function and inputs:
+This runs gen.py's own row builders a second time with exactly those substitutions, so 1.2.0's value of a row is
+the reference model's formula in the reference model's order, with glibc's functions, glam's SSE2 operations and
+serde_json's reader in place of the correctly rounded ones, the scalar path and sharira's reader. It compares each row
+1.2.0 has (the f32 tier and its f64 islands; not the f64 tier, which 1.2.0 never had) with the corpus, by its function
+and inputs:
 - equal: the f32 tier gives 1.2.0's bits on that row;
 - a float output different: by how many ulps at most;
 - a text output different (Debug of a value computed from floats): listed, with the row;
@@ -43,7 +50,8 @@ import mpfr_ref  # noqa: E402
 EXPECTED = _here / "class_f.expected"
 
 # The rows 1.2.0 has no counterpart of: the f64 tier's (a type or module named with 64, glam's D types and f64 path,
-# the f64 constants) and its primitives that 1.2.0 never calls in f64 (only `powf` is an f64 island's).
+# the f64 constants) and its primitives that 1.2.0 never calls in f64 (only `powf` is an f64 island's). The JSON rows of
+# glam's D types stay in: 1.2.0 re-exports those types through hisab, and serde_json reads them.
 F64_TIER = re.compile(r"^D[A-Z]|[A-Za-z]{2,}64(::|>)|^glam::f64::|^const64$|^f64::(exp|ln|sin|cos|sin_cos|acos|atan2)$")
 
 
@@ -81,10 +89,99 @@ def _dual(ref, alt):
     return lambda *a: ref(*a) if _drawing() else alt(*a)
 
 
+def _yield_1_2_0(dn):
+    """`bone_density_to_yield_strength` as bridge.rs:183 has it: 0 for ρ <= 0, else 137e6 × (ρ/1000)^1.88."""
+    if dn <= 0.0:
+        return 0.0
+    return gen.br_lit("137.0e6") * mpfr_ref.pow(dn / gen.br_lit("1000.0"), gen.br_lit("1.88"))
+
+
+# A string or key that serde_json skips but cannot read. It is no str, so every reader of gen.py's refuses it.
+UNREADABLE = object()
+SURROGATE = re.compile("[\ud800-\udfff]")
+NUMBER_PARTS = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?")
+
+
+def _json_value_1_2_0(doc):
+    """gen.json_value as serde_json 1.0.154 reads a document from bytes (`Deserializer::ignore_value`, `ignore_str` and
+    `ignore_escape`): a member the type does not have must be well-formed JSON, but its strings are not decoded and its
+    nesting has no limit. A string or key that would not decode is UNREADABLE in the tree: refused where a type reads it
+    and passed where one skips it. A byte that is not UTF-8 decodes to a lone surrogate here, as a lone surrogate escape
+    does; outside a string it is not JSON."""
+    import json
+
+    def constant(name):
+        raise gen.JsonRefused(name)
+
+    try:
+        v = json.loads(doc.decode("utf-8", "surrogateescape"), parse_constant=constant, parse_int=gen.JNum,
+                       parse_float=gen.JNum, object_pairs_hook=lambda ps: ("obj", [list(p) for p in ps]))
+    except ValueError:
+        raise gen.JsonRefused("not JSON")
+    root = [v]
+    boxes = [root]                      # the tree's lists: an array, or a member's key and value
+    while boxes:
+        box = boxes.pop()
+        for k, x in enumerate(box):
+            if isinstance(x, str) and SURROGATE.search(x):
+                box[k] = UNREADABLE
+            elif isinstance(x, list):
+                boxes.append(x)
+            elif isinstance(x, tuple):
+                boxes.extend(x[1])
+    return root[0]
+
+
+def _read_float_1_2_0(doc, width):
+    """gen.json_read_float as serde_json 1.0.154 reads a number without its `float_roundtrip` feature, 1.2.0's own build
+    (`Deserializer::parse_integer` to `f64_from_parts`): the digits that fit a u64, as a binary64, times or over a power
+    of ten that is one too, each step rounded; then narrowed for an f32. An integer that fits is its exact value,
+    rounded once. None where serde_json refuses the text."""
+    t = gen.json_number_text(doc)
+    if t is None:
+        return None
+    sign, whole, frac, exp = NUMBER_PARTS.fullmatch(t).groups()
+    n = int(whole)
+    if frac is None and exp is None and n < 1 << 64 and not (sign and (n == 0 or n > 1 << 63)):
+        return gen.rs.decimal_to(t, width)
+    sig = scale = 0
+    for k, c in enumerate(whole):
+        if sig * 10 + int(c) >= 1 << 64:
+            scale = len(whole) - k
+            break
+        sig = sig * 10 + int(c)
+    for c in frac or "":
+        if sig * 10 + int(c) >= 1 << 64:
+            break
+        sig, scale = sig * 10 + int(c), scale - 1
+    scale, f = scale + int(exp or 0), float(sig)
+    while f and scale < -308:
+        f, scale = f / 1e308, scale + 308
+    if f and scale > 308:
+        return None
+    if f:
+        f = f * float(f"1e{scale}") if scale >= 0 else f / float(f"1e{-scale}")
+    if f == float("inf"):
+        return None
+    f = -f if sign else f
+    return f if width == 64 else mpfr_ref.f32(f)
+
+
+def _struct_1_2_0(ref):
+    """ref (gen.serde_struct_opt), refusing an object with an UNREADABLE key: serde's derive reads each key of a struct
+    to tell a field from an unknown member."""
+    return lambda v, names, optional: (None if isinstance(v, tuple) and any(k is UNREADABLE for k, _ in v[1])
+                                       else ref(v, names, optional))
+
+
 def as_1_2_0():
-    """Swaps the reference's correctly rounded functions for glibc's and glam's scalar path for its SSE2 order, in
-    place, for every computation but the drawing of inputs: every model built after this computes 1.2.0's x86_64
-    bits."""
+    """Swaps the reference's correctly rounded functions for glibc's, glam's scalar path for its SSE2 order, and the
+    bone strength and the JSON reader for 1.2.0's, in place, for every computation but the drawing of inputs: every model
+    built after this computes 1.2.0's x86_64 bits."""
+    gen.br_yield = _yield_1_2_0
+    gen.json_value = _json_value_1_2_0
+    gen.json_read_float = _read_float_1_2_0
+    gen.serde_struct_opt = _struct_1_2_0(gen.serde_struct_opt)
     G = libm_model.glibc
     T = gen.T32
     for attr, name in (("exp", "expf"), ("log", "logf"), ("sin", "sinf"), ("cos", "cosf"), ("acos", "acosf"),
@@ -211,7 +308,7 @@ def measure(root):
 
 def render(stats):
     """The recorded comparison: a line per function with any row that differs, then the totals."""
-    lines = ["# class F (1): sharira 2.0.0's f32 tier against Rust 1.2.0's x86_64 bits (glibc "
+    lines = ["# class F (1): sharira's f32 tier against Rust 1.2.0's x86_64 bits (glibc "
              f"{libm_model.GLIBC}, glam's SSE2 order), each row of 1.2.0's in the golden corpus.",
              "# Regenerate: python3 -I -B scripts/oracle/class_f.py --write .",
              "# fn\trows\tequal\toff_by_ulps\tmax_ulps\tmax_abs\ttexts\tflips\tinputs_changed"]

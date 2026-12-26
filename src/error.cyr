@@ -24,9 +24,8 @@
 #
 # The golden corpus names an error by its Rust variant (`E:BoneNotFound`): shar_error_name gives that name, and the
 # parity is on the code.
-#   UPSTREAM(L10): cyrius:docs/development/proposals/2026-12-02-data-carrying-enum-variants.md
-#     replace SharError and the per-code writers with `enum ShariraError: union` (a tag and a Str payload) once the
-#     proposal's stage 1 ships; parity: every error row and tests/error.tcyr unchanged
+# An `enum ShariraError: union` with a text in each variant, which cyrius takes since 6.7.23, would replace the public
+# record and its functions, so it waits for the next major version (docs/development/roadmap.md).
 
 enum SharErrorCode {
     SHAR_ERR_NONE = 0;

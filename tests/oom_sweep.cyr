@@ -20,12 +20,16 @@
 # A reader's input is written through `oom_sb()` and kept with `oom_keep(k, sb)`; `oom_text(k)` and `oom_text_len(k)`
 # give it back.
 #
-# Static data. The vendored math tables put every suite near the compiler's 128 KiB advisory, which the gates allow
-# only where rasayan's bundle is in, so this file keeps its state on the heap and its strings few: a case is named by
-# its id (each suite's comments say which call it is), and a broken promise prints a numbered note:
-#   1 a scratch slot still claimed; 2 an error with no allocation failed; 3 a success with every allocation failing;
-#   4 an error other than out of memory; 5 out written; 6 a block kept; 7 the target changed; 8 no run succeeded;
-#   9 the sweep ends holding more blocks than it began.
+# **Small documents.** A document whose tree fits the reader's inline arena takes no allocation at all (src/json.cyr),
+# so a small type's reader is swept on a larger text: a struct's with a member the reader skips (`oom_pad`), and a
+# fixed array's or an enum's, which can hold no such thing, with a long array (`oom_long`) that is refused once it is
+# parsed (OOM_REFUSES). `oom_none` asserts that the small text itself allocates nothing.
+#
+# Static data. Every suite links ganita's tables, so this file keeps its state on the heap and its strings few: a case
+# is named by its id (each suite's comments say which call it is), and a broken promise prints a numbered note:
+#   1 a scratch slot still claimed; 2 the wrong answer with no allocation failed; 3 a success with every allocation
+#   failing; 4 an error other than out of memory; 5 out written; 6 a block kept; 7 the target changed; 8 no run
+#   succeeded; 9 the sweep ends holding more blocks than it began.
 # It holds no float, so the f64 tier's suites include it unchanged.
 
 # out's bytes must be as they were: the sweep fills them with OOM_FILL before each run.
@@ -41,6 +45,9 @@ const OOM_WARM = 8;
 # succeeds past it, so the first pass is the one that meets the pool's growth: by default the failure once, which the
 # pool's retry at the size asked recovers from.
 const OOM_STICKY_FIRST = 16;
+# The call refuses its text (SHAR_ERR_DESERIALIZE) when no allocation fails: what the sweep then ends on, in place of a
+# success.
+const OOM_REFUSES = 32;
 
 const OOM_FILL = 165;
 const OOM_SNAP_CAP = 65536;
@@ -93,6 +100,34 @@ fn oom_text(k): i64 {
 # Text k's length in bytes.
 fn oom_text_len(k): i64 {
     return load64(_oom_state() + 72 + 8 * OOM_TEXTS + 8 * k);
+}
+
+# Gives builder sb's object text one more member, an array of 300 zeros, which a struct's reader skips unread: a tree
+# past the reader's inline arena. Returns sb.
+fn oom_pad(sb): i64 {
+    store64(sb + 8, load64(sb + 8) - 1);
+    _shar_sb_cstr(sb, ",\"_\":[0");
+    var i = 1;
+    while (i < 300) {
+        _shar_sb_cstr(sb, ",0");
+        i = i + 1;
+    }
+    _shar_sb_cstr(sb, "]}");
+    return sb;
+}
+
+# A builder holding an array of 300 zeros: well formed, and refused by the reader of an enum or of a shorter fixed
+# array.
+fn oom_long(): i64 {
+    var sb = oom_sb();
+    _shar_sb_cstr(sb, "[0");
+    var i = 1;
+    while (i < 300) {
+        _shar_sb_cstr(sb, ",0");
+        i = i + 1;
+    }
+    _shar_sb_cstr(sb, "]");
+    return sb;
 }
 
 # SHAR_ERR_NONE for an Ok result, else its error code: what an oom_run returns.
@@ -153,11 +188,13 @@ fn _oom_pass(id, out, size, flags, sticky): i64 {
         var bad = 0;
         if (_oom_slots_free() == 0) { bad = 1; }
         if (bad == 0 && fired == 0) {
-            if (e != SHAR_ERR_NONE) {
+            var want = SHAR_ERR_NONE;
+            if ((flags & OOM_REFUSES) != 0) { want = SHAR_ERR_DESERIALIZE; }
+            if (e != want) {
                 _oom_note(id, sticky, k, 2);
                 return 0 - 1;
             }
-            oom_drop(id, out);
+            if (e == SHAR_ERR_NONE) { oom_drop(id, out); }
             return k - 1;
         }
         if (bad == 0 && e == SHAR_ERR_NONE) {
@@ -183,6 +220,17 @@ fn _oom_pass(id, out, size, flags, sticky): i64 {
     }
     _oom_note(id, sticky, k, 8);
     return 0 - 1;
+}
+
+# Asserts that case id's call succeeds and takes no block from the freelist: every allocation it could make would fail.
+fn oom_none(id, out): i64 {
+    _oom_state();
+    _shar_alloc_fail_at(1, 1);
+    var e = oom_run(id, out);
+    var fired = _shar_alloc_disarm();
+    _shar_alloc_track(0);
+    assert(e == SHAR_ERR_NONE && fired == 0, "a small document takes no allocation");
+    return 0;
 }
 
 # Sweeps case id in both passes, out its size bytes, and asserts the promises the flags name: every failed run keeps

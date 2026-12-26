@@ -13,8 +13,6 @@
 # Not run by scripts/probes/run.sh: its output is recorded in port-parity.md §15.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 
@@ -42,12 +40,20 @@ fn pa_bucket(d): i64 {
     return 8;
 }
 
+# The place of the binary32 with bits b in value order (−0 and +0 both at 0), so a difference counts ulps.
+#must_use
+#pure
+fn pa_ord(b): i64 {
+    if ((b & 0x80000000) != 0) { return 0 - (b & 0x7FFFFFFF); }
+    return b & 0x7FFFFFFF;
+}
+
 # Compares the two functions at the binary32 pattern b.
 fn pa_one(b) {
     var x: f32 = b;
     var ab = _shar_acos_approx(x);
     var cb = _shar_cr_acosf(x);
-    var d = _shar_f32_ord(ab) - _shar_f32_ord(cb);
+    var d = pa_ord(ab) - pa_ord(cb);
     if (d < 0) { d = 0 - d; }
     var av: f64 = f32_to(ab);
     var cv: f64 = f32_to(cb);

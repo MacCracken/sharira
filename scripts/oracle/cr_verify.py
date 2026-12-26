@@ -1,64 +1,52 @@
-"""Verify sharira's vendored correctly rounded primitives against MPFR (ADR 003), bit for bit, on every target.
+"""Verify sharira's correctly rounded functions against MPFR (ADR 003), bit for bit, on every target.
 
     python3 -I -B scripts/oracle/cr_verify.py --quick                # routine: a fixed 1/10 sample, ELF + aarch64
     python3 -I -B scripts/oracle/cr_verify.py                        # the full run, for the record: ELF, aarch64, PE
-    python3 -I -B scripts/oracle/cr_verify.py --only ln,atan2f       # a subset of the fifteen functions
+    python3 -I -B scripts/oracle/cr_verify.py --only ln,atan2f       # a subset of the sixteen functions
     python3 -I -B scripts/oracle/cr_verify.py --targets elf          # of elf, aarch64 (qemu), pe (wine)
     python3 -I -B scripts/oracle/cr_verify.py --work DIR             # driver source, binaries and job files in DIR
                                                                      # (default build/cr-verify, gitignored)
     python3 -I -B scripts/oracle/cr_verify.py --quick --tamper ln    # self-test: must report mismatches and exit 1
 
-The functions: exp, ln, pow, sin, cos, sincos, acos, atan2 (binary64); expf, logf, sinf, cosf, sincosf, acosf, atan2f
-(binary32). Exit status 1 on any mismatch, fast/full disagreement, midpoint-test disagreement or cross-target
-difference; 2 on a build or run failure.
+The functions: exp, ln, pow, sin, cos, sincos, acos, atan2 (binary64); expf, logf, sinf, cosf, sincosf, acosf, atan2f,
+powf (binary32). Exit status 1 on any mismatch or cross-target difference; 2 on a build or run failure.
 
-mastishk's scripts/oracle/cr_verify.py (rasayan 2.0.1's, ushma's and kimiya's before it), adapted to sharira's two
-tiers (port plan §8.1, D1):
-- binary64: `_shar_km_cr_exp`, `_ln`, `_pow`, `_sin`, `_cos`, `_sincos`, `_acos` and `_atan2`, which
-  scripts/vendor_crmath.py vendors from kimiya 2.0.2 into src/crmath.cyr, each with its `_fast` and `_acc` paths;
-- binary32: src/crf32.cyr's `_shar_cr_expf`, `_logf`, `_sinf`, `_cosf`, `_sincosf`, `_acosf`, `_atan2f` and `_powf`,
-  which
-  narrow those results and settle a binary32 midpoint with the accurate path (pow is binary64 only: the f64 islands').
-Changes from mastishk's:
-- sin, sincos, acos and atan2 join exp, ln, pow and cos, with kimiya 2.0.1's argument families (its
-  scripts/oracle/cr_verify.py): `args_sc` for sin (seed 1007) and cos (1008), `args_acos` (1010) and `args_atan2`
-  (1009, kimiya's bond and dihedral angles included), unchanged but for π, which comes from Machin's formula as in
-  mastishk's cos. sincos is compared with MPFR's sin and cos on sin's arguments, as kimiya checks it, and its fast
-  pair with its full pair;
-- sharira's own families replace mastishk's (seeds 7001 … 7010; rust-old/src/*.rs read as text): muscle.rs's
+They are src/crf32.cyr's `_shar64_cr_*` and `_shar_cr_*f`, the stdlib's `ganita_f64_*_cr` and `ganita_f32_*_cr` since
+2.2.0, so this holds the pinned toolchain's ganita to MPFR on the arguments sharira calls it with. Through 2.1.2 the
+binary64 functions were vendored, and this also forced their accurate paths, checked their fast paths' flags and
+compared the narrowing's midpoint test; those are ganita's own now, and its suites test them. The method is mastishk's
+scripts/oracle/cr_verify.py (rasayan 2.0.1's, ushma's and kimiya's before it), with these arguments:
+- kimiya 2.0.1's families (its scripts/oracle/cr_verify.py): `args_exp`, `args_log`, `args_pow`, `args_sc` for sin
+  (seed 1007) and cos (1008), `args_acos` (1010) and `args_atan2` (1009, kimiya's bond and dihedral angles included),
+  with π from Machin's formula. sincos is compared with MPFR's sin and cos on sin's arguments;
+- sharira's own families (seeds 7001 … 7010; rust-old/src/*.rs read as text): muscle.rs's
   force-length exp(−(r − 1)²/0.45), passive exp(4·(r − 1)/ε_pe) and tendon exp(k·ε); fatigue.rs's endurance
   ln((MF∞ − MF0)/(MF∞ − MF_fail)), with ratios near 1 and over decades; allometry.rs's coeff·mass^exp and
   bridge.rs's Kleiber, Du Bois and Keller powers; glam's quaternion half-angles θ/2 and the pennation cos; the IK's
   and joint violation's acos of dot products and |w|; glam's Euler extraction atan2 over rotation-matrix entries,
   with signed zeros and quotients below 2^-59;
-- the binary32 functions are new. Each gets about 200,000 binary32 arguments (seeds 7101 … 7110): binade-uniform over
-  its domain, the regions where the binary64 code changes path (kimiya's families scaled to binary32, atan2's
-  subnormal and exact quotients with the midpoints (2K + 1)·2^-150 among them), the call-site families above in
-  binary32 arithmetic, about 2,000 arguments whose binary64 result lies within 2^16 binary64 ulps of a binary32
-  midpoint (one-argument functions; screened from a seeded pool of 8·10^6 with the host libm, a heuristic for
-  nearness, not an enumeration; --quick shrinks the pool tenfold instead of sampling the section), and the arguments
-  known to land exactly on a midpoint (jantu's P3 over all 2^32 inputs, for the same correctly rounded sin and cos).
-  Each result is compared with MPFR at 24 bits, the binary64 result it narrows with MPFR at 53, and the driver's
-  midpoint test (`_shar_f32_is_mid`) with this script's. They have no fast or accurate entry points;
-- the exp overflow and underflow thresholds of both formats are found here, with mpfr_ref.py;
-- the driver includes src/crmath_data.cyr, src/crmath.cyr and src/crf32.cyr, and its records hold every output (two
-  for sincos and sincosf).
+- about 200,000 binary32 arguments for each binary32 function (seeds 7101 … 7110): binade-uniform over its domain, the
+  regions where the code changes path (kimiya's families scaled to binary32, atan2's subnormal and exact quotients with
+  the midpoints (2K + 1)·2^-150 among them), the call-site families above in binary32 arithmetic, about 2,000 arguments
+  whose binary64 result lies within 2^16 binary64 ulps of a binary32 midpoint (one-argument functions; screened from a
+  seeded pool of 8·10^6 with the host libm, a heuristic for nearness, not an enumeration; --quick shrinks the pool
+  tenfold instead of sampling the section), and the arguments known to land exactly on a midpoint (jantu's P3 over all
+  2^32 inputs, for the same correctly rounded sin and cos). How many of a run's results are midpoints, which only the
+  tie-break gets right, is counted here from MPFR's binary64 value;
+- the exp overflow and underflow thresholds of both formats, found here with mpfr_ref.py.
 
-Everything else is mastishk's method, unchanged. For each primitive it generates seeded arguments (deterministic:
-random.Random with fixed seeds), runs a Cyrius driver that calls the function on every argument on each target, and
-compares every result bit for bit with the correctly rounded MPFR value (scripts/oracle/mpfr_ref.py: MPFR at 53 or 24
-bits with the format's exponent range, subnormalized). Each binary64 primitive gets:
-- about 10^6 arguments: binade-uniform over the domain plus the dense regions where the code changes path or the
-  rounding is delicate, every special and exact case, and the known hard-to-round arguments;
-- the accurate path forced (the `_acc` entry point) on 100,000 of them plus the special/hard and corpus sections;
-- the fast path (`_fast`) checked against the full result wherever its rounding test passes;
-- the same bits, and the same fast-path flags, on every target.
-Every function also gets the golden corpus's class-C rows (tests/golden/math.tsv: write it first with gen.py).
+For each function it generates seeded arguments (deterministic: random.Random with fixed seeds), runs a Cyrius driver
+that calls the function on every argument on each target, and compares every result bit for bit with the correctly
+rounded MPFR value (scripts/oracle/mpfr_ref.py: MPFR at 53 or 24 bits with the format's exponent range,
+subnormalized). Each binary64 function gets about 10^6 arguments: binade-uniform over the domain plus the dense regions
+where the code changes path or the rounding is delicate, every special and exact case, and the known hard-to-round
+arguments, which only an accurate path gets right. Every function also gets the golden corpus's class-C rows
+(tests/golden/math.tsv: write it first with gen.py).
 
 The driver is built into --work (build/cr-verify) with the project's cyrius.cyml, and any compiler warning fails the
 build. Job and result files are written there too, never to /tmp, and deleted after each run. Targets run one at a
 time, and a run counts only if its result file has exactly the expected size (one retry, reported). Every target
-must give the same bits and the same flags as the first. No Rust anywhere (ADR 001).
+must give the same bits as the first. No Rust anywhere (ADR 001).
 """
 import array
 import importlib.util
@@ -85,36 +73,34 @@ def _load(name):
 mpfr_ref = _load("mpfr_ref")
 M = mpfr_ref
 
-# (id, name, full entry, accurate entry (None: binary32), MPFR references (one per output), glibc names, golden fn).
+# (id, name, entry, MPFR references (one per output), glibc names, golden fn).
 # Ids are kimiya's for binary64 (10: its probe-only sincos id), 20 + kimiya's for binary32.
 FUNCS = [
-    (0, "exp", "_shar_km_cr_exp", "_shar_km_cr_exp_acc", (M.exp,), ("exp",), "f64::exp"),
-    (3, "ln", "_shar_km_cr_ln", "_shar_km_cr_ln_acc", (M.log,), ("log",), "f64::ln"),
-    (5, "pow", "_shar_km_cr_pow", "_shar_km_cr_pow_acc", (M.pow,), ("pow",), "f64::powf"),
-    (6, "sin", "_shar_km_cr_sin", "_shar_km_cr_sin_acc", (M.sin,), ("sin",), "f64::sin"),
-    (7, "cos", "_shar_km_cr_cos", "_shar_km_cr_cos_acc", (M.cos,), ("cos",), "f64::cos"),
-    (10, "sincos", "_shar_km_cr_sincos", "_shar_km_cr_sincos_acc", (M.sin, M.cos), ("sin", "cos"), "f64::sin_cos"),
-    (9, "acos", "_shar_km_cr_acos", "_shar_km_cr_acos_acc", (M.acos,), ("acos",), "f64::acos"),
-    (8, "atan2", "_shar_km_cr_atan2", "_shar_km_cr_atan2_acc", (M.atan2,), ("atan2",), "f64::atan2"),
-    (20, "expf", "_shar_cr_expf", None, (M.expf,), ("expf",), "f32::exp"),
-    (23, "logf", "_shar_cr_logf", None, (M.logf,), ("logf",), "f32::ln"),
-    (26, "sinf", "_shar_cr_sinf", None, (M.sinf,), ("sinf",), "f32::sin"),
-    (27, "cosf", "_shar_cr_cosf", None, (M.cosf,), ("cosf",), "f32::cos"),
-    (30, "sincosf", "_shar_cr_sincosf", None, (M.sinf, M.cosf), ("sinf", "cosf"), "f32::sin_cos"),
-    (29, "acosf", "_shar_cr_acosf", None, (M.acosf,), ("acosf",), "f32::acos"),
-    (28, "atan2f", "_shar_cr_atan2f", None, (M.atan2f,), ("atan2f",), "f32::atan2"),
-    (25, "powf", "_shar_cr_powf", None, (M.powf,), ("powf",), "f32::powf"),
+    (0, "exp", "_shar64_cr_exp", (M.exp,), ("exp",), "f64::exp"),
+    (3, "ln", "_shar64_cr_log", (M.log,), ("log",), "f64::ln"),
+    (5, "pow", "_shar64_cr_pow", (M.pow,), ("pow",), "f64::powf"),
+    (6, "sin", "_shar64_cr_sin", (M.sin,), ("sin",), "f64::sin"),
+    (7, "cos", "_shar64_cr_cos", (M.cos,), ("cos",), "f64::cos"),
+    (10, "sincos", "_shar64_cr_sincos", (M.sin, M.cos), ("sin", "cos"), "f64::sin_cos"),
+    (9, "acos", "_shar64_cr_acos", (M.acos,), ("acos",), "f64::acos"),
+    (8, "atan2", "_shar64_cr_atan2", (M.atan2,), ("atan2",), "f64::atan2"),
+    (20, "expf", "_shar_cr_expf", (M.expf,), ("expf",), "f32::exp"),
+    (23, "logf", "_shar_cr_logf", (M.logf,), ("logf",), "f32::ln"),
+    (26, "sinf", "_shar_cr_sinf", (M.sinf,), ("sinf",), "f32::sin"),
+    (27, "cosf", "_shar_cr_cosf", (M.cosf,), ("cosf",), "f32::cos"),
+    (30, "sincosf", "_shar_cr_sincosf", (M.sinf, M.cosf), ("sinf", "cosf"), "f32::sin_cos"),
+    (29, "acosf", "_shar_cr_acosf", (M.acosf,), ("acosf",), "f32::acos"),
+    (28, "atan2f", "_shar_cr_atan2f", (M.atan2f,), ("atan2f",), "f32::atan2"),
+    (25, "powf", "_shar_cr_powf", (M.powf,), ("powf",), "f32::powf"),
 ]
 REF64 = {20: (M.exp,), 23: (M.log,), 26: (M.sin,), 27: (M.cos,), 30: (M.sin, M.cos), 29: (M.acos,),
          28: (M.atan2,), 25: (M.pow,)}   # the binary64 result each binary32 function narrows
 ARITY = {5: 2, 8: 2, 25: 2, 28: 2}   # argument words; 1 elsewhere
 NOUT = {10: 2, 30: 2}         # outputs per argument (sin, cos); 1 elsewhere
 N_UNIFORM = 700_000
-N_ACC = 100_000
 QUICK_DIV = 10          # --quick keeps 1 argument in QUICK_DIV of every sampled section
-QUICK_ACC = 10_000
-FORCED = ("special+hard", "golden corpus (class C)")   # sections run whole in --quick, and all forced accurate
-NEAR_MID = "near binary32 midpoints (screened)"        # run whole: --quick shrinks its pool instead
+WHOLE = ("special+hard", "golden corpus (class C)")   # sections run whole in --quick
+NEAR_MID = "near binary32 midpoints (screened)"       # run whole: --quick shrinks its pool instead
 POOL = 8_000_000        # the screen's pool of binary32 arguments (--quick: POOL / QUICK_DIV)
 MID_W = 1 << 16         # the screen's window, in binary64 ulps either side of a binary32 midpoint
 RUN_TIMEOUT = 1800      # seconds for one driver run on any target: a backstop for a hung runner, not a speed gate
@@ -843,7 +829,7 @@ def binade_uniform32(rng, n, emin, emax, signs=(1, -1)):
 
 def f32_mid(b):
     """1 if the binary64 bits b are a binary32 midpoint (halfway between adjacent binary32 values, subnormal ones and
-    f32::MAX / 2^128 included), as src/crf32.cyr's `_shar_f32_is_mid` decides; else 0."""
+    f32::MAX / 2^128 included); else 0."""
     eb = (b >> 52) & 0x7FF
     e = eb - 1023
     if eb == 0 or eb == 0x7FF or e >= 128 or e < -150:
@@ -1091,8 +1077,8 @@ ARGS32 = {"expf": (args_expf, shar_exp), "logf": (args_logf, shar_ln), "sinf": (
 
 
 def gen_args(root, f, lim, quick):
-    """(arguments, accurate-forced arguments, [(section, start, end)]) for one function."""
-    fid, name, gfn = f[0], f[1], f[6]
+    """(arguments, [(section, start, end)]) for one function."""
+    fid, name, gfn = f[0], f[1], f[5]
     if fid < 20:
         sections = ARGS64[name](random.Random(SEEDS[name]), lim)
         sections += SHAR64[name](random.Random(SHAR_SEEDS[name]))
@@ -1104,9 +1090,9 @@ def gen_args(root, f, lim, quick):
             fns, e0, e1, signed = SCREEN32[name]
             sections.append((NEAR_MID, near_mid32(random.Random(SEEDS32[name] + 100), fns, e0, e1, signed, quick)))
     sections.append(("golden corpus (class C)", golden_args(root, gfn, ARITY.get(fid, 1), fid >= 20)))
-    if quick:   # a fixed sample of each section, in order; the forced sections whole
+    if quick:   # a fixed sample of each section, in order; those named in WHOLE unsampled
         qr = random.Random(7)
-        sections = [(tag, sec if tag in FORCED or tag == NEAR_MID else
+        sections = [(tag, sec if tag in WHOLE or tag == NEAR_MID else
                      [sec[i] for i in sorted(qr.sample(range(len(sec)), len(sec) // QUICK_DIV))])
                     for tag, sec in sections]
     xs = []
@@ -1114,25 +1100,16 @@ def gen_args(root, f, lim, quick):
     for tag, sec in sections:
         spans.append((tag, len(xs), len(xs) + len(sec)))
         xs += sec
-    if fid >= 20:
-        return xs, [], spans
-    head = [a for tag, sec in sections if tag in FORCED for a in sec]
-    k = QUICK_ACC if quick else N_ACC
-    acc = head + [xs[i] for i in random.Random(77).sample(range(len(xs)), min(k, len(xs)))]
-    return xs, acc, spans
+    return xs, spans
 
 
 # The driver. Its own names carry `crv_`: the stdlib leaves share one namespace with it.
 PROBE = r'''# GENERATED by scripts/oracle/cr_verify.py; do not edit (the script rewrites it on every run).
 #
-# Reads job.bin (u64 words: function id, mode, n, then n arguments, two words each for pow, atan2 and atan2f; a
-# binary32 argument is its bits) and writes res.bin: k·n result words, k·n second words, then n flag bytes, with k = 2
-# for sincos and sincosf (sin, cos) and 1 elsewhere. binary64, mode 0: the function's result, the fast path's result,
-# and 1 if the fast path's rounding test passed. Mode 1: the accurate path's result (twice) and 0. binary32 (ids 20
-# and up, mode 0 only): the crf32 result's bits, the binary64 result it narrows, and 1 if that is a binary32 midpoint
-# (sincosf: 1 for sin, 2 for cos). Exit status 0, or 2 to 5 on a bad job, a failed allocation or a failed write.
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
+# Reads job.bin (u64 words: function id, n, then n arguments, two words each for pow, atan2 and their binary32 forms; a
+# binary32 argument is its bits) and writes res.bin: k·n result words, with k = 2 for sincos and sincosf (sin, cos) and
+# 1 elsewhere; a binary32 result is its bits. Exit status 0, or 2 to 5 on a bad job, a failed allocation or a failed
+# write.
 include "src/crf32.cyr"
 
 # --tamper's self-test: the id of a function whose result the driver corrupts at one argument, or -1.
@@ -1154,147 +1131,91 @@ fn crv_nout(fid): i64 {
     return 1;
 }
 
-# A one-result binary64 function at (a, b) (pow's (x, y), atan2's (y, x)): (full result, fast result, fast flag) in
-# mode 0, (accurate result, accurate result, 0) in mode 1.
-#must_use
-fn crv_run(fid, mode, a: f64, b: f64): (f64, f64, i64) {
-    if (mode == 1) {
-        if (fid == 0) { var ea: f64 = _shar_km_cr_exp_acc(a); return (ea, ea, 0); }
-        if (fid == 3) { var la: f64 = _shar_km_cr_ln_acc(a); return (la, la, 0); }
-        if (fid == 6) { var sa: f64 = _shar_km_cr_sin_acc(a); return (sa, sa, 0); }
-        if (fid == 7) { var ca: f64 = _shar_km_cr_cos_acc(a); return (ca, ca, 0); }
-        if (fid == 8) { var ta: f64 = _shar_km_cr_atan2_acc(a, b); return (ta, ta, 0); }
-        if (fid == 9) { var qa: f64 = _shar_km_cr_acos_acc(a); return (qa, qa, 0); }
-        var pa: f64 = _shar_km_cr_pow_acc(a, b);
-        return (pa, pa, 0);
-    }
-    if (fid == 0) { var e0: f64 = _shar_km_cr_exp(a); var e1, e2 = _shar_km_cr_exp_fast(a); return (e0, e1, e2); }
-    if (fid == 3) { var l0: f64 = _shar_km_cr_ln(a); var l1, l2 = _shar_km_cr_ln_fast(a); return (l0, l1, l2); }
-    if (fid == 6) { var s0: f64 = _shar_km_cr_sin(a); var s1, s2 = _shar_km_cr_sin_fast(a); return (s0, s1, s2); }
-    if (fid == 7) { var c0: f64 = _shar_km_cr_cos(a); var c1, c2 = _shar_km_cr_cos_fast(a); return (c0, c1, c2); }
-    if (fid == 8) {
-        var t0: f64 = _shar_km_cr_atan2(a, b);
-        var t1, t2 = _shar_km_cr_atan2_fast(a, b);
-        return (t0, t1, t2);
-    }
-    if (fid == 9) { var q0: f64 = _shar_km_cr_acos(a); var q1, q2 = _shar_km_cr_acos_fast(a); return (q0, q1, q2); }
-    var p0: f64 = _shar_km_cr_pow(a, b);
-    var p1, p2 = _shar_km_cr_pow_fast(a, b);
-    return (p0, p1, p2);
-}
-
-# sincos at a: stores (sin, cos) at r and the fast pair (mode 0) or the accurate pair again (mode 1) at w; returns
-# the fast flag (0 in mode 1).
-#must_use
-fn crv_sincos(mode, a: f64, r, w): i64 {
-    if (mode == 1) {
-        var sa, ca = _shar_km_cr_sincos_acc(a);
-        store64(r, sa);
-        store64(r + 8, ca);
-        store64(w, sa);
-        store64(w + 8, ca);
+# Stores a binary64 function's result at r (sin's, then cos's for sincos), at the bits a (and b: pow's y, atan2's x).
+fn crv_f64(fid, a, b, r): i64 {
+    var x: f64 = a;
+    var y: f64 = b;
+    if (fid == 10) {
+        var s, c = _shar64_cr_sincos(x);
+        store64(r, s);
+        store64(r + 8, c);
         return 0;
     }
-    var s, c = _shar_km_cr_sincos(a);
-    var fs, fc, fo = _shar_km_cr_sincos_fast(a);
-    store64(r, s);
-    store64(r + 8, c);
-    store64(w, fs);
-    store64(w + 8, fc);
-    return fo;
+    var v: f64 = 0.0;
+    if (fid == 0) {
+        v = _shar64_cr_exp(x);
+    } elif (fid == 3) {
+        v = _shar64_cr_log(x);
+    } elif (fid == 6) {
+        v = _shar64_cr_sin(x);
+    } elif (fid == 7) {
+        v = _shar64_cr_cos(x);
+    } elif (fid == 9) {
+        v = _shar64_cr_acos(x);
+    } elif (fid == 8) {
+        v = _shar64_cr_atan2(x, y);
+    } else {
+        v = _shar64_cr_pow(x, y);
+    }
+    store64(r, v);
+    return 0;
 }
 
-# A binary32 function at the bits a (and b, atan2f's x): stores the crf32 result's bits at r (sin's, then cos's for
-# sincosf) and the binary64 result it narrows at w; returns the midpoint flag.
-#must_use
-fn crv_f32(fid, a, b, r, w): i64 {
-    var xf: f32 = a;
-    var xd: f64 = f32_to(a);
+# Stores a binary32 function's result bits at r (sin's, then cos's for sincosf), at the bits a (and b).
+fn crv_f32(fid, a, b, r): i64 {
+    var x: f32 = a;
+    var y: f32 = b;
     if (fid == 30) {
-        var bs, bc = _shar_cr_sincosf(xf);
-        var ys, yc = _shar_km_cr_sincos(xd);
-        store64(r, bs);
-        store64(r + 8, bc);
-        store64(w, ys);
-        store64(w + 8, yc);
-        var ms = _shar_f32_is_mid(ys);
-        var mc = _shar_f32_is_mid(yc);
-        return ms + 2 * mc;
+        var s, c = _shar_cr_sincosf(x);
+        store64(r, s);
+        store64(r + 8, c);
+        return 0;
     }
-    var rb = 0;
-    var y: f64 = 0.0;
+    var v = 0;
     if (fid == 20) {
-        rb = _shar_cr_expf(xf);
-        y = _shar_km_cr_exp(xd);
+        v = _shar_cr_expf(x);
     } elif (fid == 23) {
-        rb = _shar_cr_logf(xf);
-        y = _shar_km_cr_ln(xd);
+        v = _shar_cr_logf(x);
     } elif (fid == 26) {
-        rb = _shar_cr_sinf(xf);
-        y = _shar_km_cr_sin(xd);
+        v = _shar_cr_sinf(x);
     } elif (fid == 27) {
-        rb = _shar_cr_cosf(xf);
-        y = _shar_km_cr_cos(xd);
+        v = _shar_cr_cosf(x);
     } elif (fid == 29) {
-        rb = _shar_cr_acosf(xf);
-        y = _shar_km_cr_acos(xd);
-    } elif (fid == 25) {
-        var pf2: f32 = b;
-        var pd2: f64 = f32_to(b);
-        rb = _shar_cr_powf(xf, pf2);
-        y = _shar_km_cr_pow(xd, pd2);
+        v = _shar_cr_acosf(x);
+    } elif (fid == 28) {
+        v = _shar_cr_atan2f(x, y);
     } else {
-        var xf2: f32 = b;
-        var xd2: f64 = f32_to(b);
-        rb = _shar_cr_atan2f(xf, xf2);
-        y = _shar_km_cr_atan2(xd, xd2);
+        v = _shar_cr_powf(x, y);
     }
-    store64(r, rb);
-    store64(w, y);
-    var m = _shar_f32_is_mid(y);
-    return m;
+    store64(r, v);
+    return 0;
 }
 
 # Reads the job (its header first, for the size), runs every argument, writes the results.
 fn main(): i64 {
     alloc_init();
-    var hdr = alloc(24);
-    if (file_read_all("job.bin", hdr, 24) != 24) { return 2; }
+    var hdr = alloc(16);
+    if (file_read_all("job.bin", hdr, 16) != 16) { return 2; }
     var fid = load64(hdr);
-    var mode = load64(hdr + 8);
-    var n = load64(hdr + 16);
+    var n = load64(hdr + 8);
     var ar = crv_arity(fid);
     var k = crv_nout(fid);
-    if (ar == 0 || mode < 0 || mode > 1 || (fid >= 20 && mode != 0) || n <= 0 || n > 50000000) { return 2; }
-    var size = 8 * (3 + ar * n);
-    var rsize = 16 * k * n + n;
+    if (ar == 0 || n <= 0 || n > 50000000) { return 2; }
+    var size = 8 * (2 + ar * n);
+    var rsize = 8 * k * n;
     var buf = alloc(size + 8);
     var out = alloc(rsize + 8);
     if (buf == 0 || out == 0) { return 3; }
     if (file_read_all("job.bin", buf, size + 8) != size) { return 4; }
-    var sec = out + 8 * k * n;
-    var flg = out + 16 * k * n;
     var i = 0;
     while (i < n) {
-        var at = buf + 24 + 8 * ar * i;
+        var at = buf + 16 + 8 * ar * i;
         var r = out + 8 * k * i;
-        var w = sec + 8 * k * i;
-        var ok = 0;
         if (fid >= 20) {
-            ok = crv_f32(fid, load64(at), load64(at + 8 * (ar - 1)), r, w);
-        } elif (fid == 10) {
-            var xs: f64 = load64(at);
-            ok = crv_sincos(mode, xs, r, w);
+            crv_f32(fid, load64(at), load64(at + 8 * (ar - 1)), r);
         } else {
-            var x: f64 = load64(at);
-            var y: f64 = 0.0;
-            if (ar == 2) { y = load64(at + 8); }
-            var v, vf, vo = crv_run(fid, mode, x, y);
-            store64(r, v);
-            store64(w, vf);
-            ok = vo;
+            crv_f64(fid, load64(at), load64(at + 8 * (ar - 1)), r);
         }
-        store8(flg + i, ok);
         if (fid == CRV_TAMPER && i == n / 2) { store64(r, load64(r) ^ 1); }
         i = i + 1;
     }
@@ -1328,14 +1249,14 @@ def build(root, work, targets, tamper_fid):
             sys.exit(2)
 
 
-def run_probe(work, target, fid, mode, args):
-    """(results, second words, flags) for the arguments (floats, or pairs for pow, atan2 and atan2f): k words per
-    argument in each of the first two (k outputs), one flag byte per argument."""
+def run_probe(work, target, fid, args):
+    """The result words for the arguments (floats, or pairs for pow, atan2 and their binary32 forms): k words per
+    argument, k its outputs."""
     _, out, runner = TARGETS[target]
     n = len(args)
     k = NOUT.get(fid, 1)
     enc = f32_bits if fid >= 20 else bits
-    job = array.array("Q", (fid, mode, n))
+    job = array.array("Q", (fid, n))
     if isinstance(args[0], tuple):
         job.extend(enc(v) for a in args for v in a)
     else:
@@ -1343,7 +1264,7 @@ def run_probe(work, target, fid, mode, args):
     (work / "job.bin").write_bytes(job.tobytes())
     del job
     res = work / "res.bin"
-    want = 16 * k * n + n
+    want = 8 * k * n
     env = dict(os.environ, WINEDEBUG="-all") if target == "pe" else None
     # The driver's output goes to a file, never a pipe: a cold `wine` starts wineserver and the prefix's services,
     # which inherit the driver's descriptors and outlive it, so a pipe would never reach EOF and the wait would hang
@@ -1374,8 +1295,8 @@ def run_probe(work, target, fid, mode, args):
     res.unlink()
     (work / "job.bin").unlink()
     words = array.array("Q")
-    words.frombytes(data[:16 * k * n])
-    return words[:k * n], words[k * n:], data[16 * k * n:]
+    words.frombytes(data)
+    return words
 
 
 def _last_true(pred, lo, hi):
@@ -1445,13 +1366,13 @@ def special_checks(work, target, funcs, spec):
     """Each function's special values and published hard cases (its `special+hard` section): ours, MPFR and glibc.
     True if ours differs from MPFR anywhere (glibc is reported, not gated)."""
     failed = False
-    for fid, name, _, _, refs, gnames, _ in funcs:
+    for fid, name, _, refs, gnames, _ in funcs:
         sp = spec[name]
         w32 = fid >= 20
         k = len(refs)
         enc, eq = (f32_bits, same32) if w32 else (bits, same)
         gl = [_libm(g, ARITY.get(fid, 1), w32) for g in gnames]
-        got, _, _ = run_probe(work, target, fid, 0, sp)
+        got = run_probe(work, target, fid, sp)
         n_om = n_og = n_mg = 0
         for i, a in enumerate(sp):
             for o in range(k):
@@ -1472,96 +1393,43 @@ def special_checks(work, target, funcs, spec):
     return failed
 
 
-def check64(work, targets, f, xs, acc, spans, t0):
-    """One binary64 function on every target. True if anything failed."""
-    fid, name, full, accname, refs, _, _ = f
+def check(work, targets, f, xs, spans, t0):
+    """One function's bits on every target against MPFR at its own precision. True if anything failed."""
+    fid, name, entry, refs, _, _ = f
     k = len(refs)
+    w32 = fid >= 20
+    eq, w = (same32, 8) if w32 else (same, 16)
     out = ("", "") if k == 1 else (" (sin)", " (cos)")
-    want = wants(refs, xs, False)
-    want_acc = wants(refs, acc, False)
+    want = wants(refs, xs, w32)
     t_ref = time.time() - t0
     failed = False
     first = None
     for t in targets:
         t1 = time.time()
-        got, gotf, flags = run_probe(work, t, fid, 0, xs)
-        got_acc, _, _ = run_probe(work, t, fid, 1, acc)
+        got = run_probe(work, t, fid, xs)
         t_run = time.time() - t1
-        bad = [j for j in range(len(want)) if got[j] != want[j] and not same(got[j], want[j])]
-        bad_acc = [j for j in range(len(want_acc)) if got_acc[j] != want_acc[j] and not same(got_acc[j], want_acc[j])]
-        bad_fast = [j for j in range(len(want)) if flags[j // k] == 1 and gotf[j] != got[j]]
+        bad = [j for j in range(len(want)) if got[j] != want[j] and not eq(got[j], want[j])]
         for j in bad[:5]:
-            print(f"  MISMATCH {call(full, xs[j // k])}{out[j % k]} on {t}: got {got[j]:016x}, want {want[j]:016x}")
-        for j in bad_acc[:5]:
-            print(f"  MISMATCH {call(accname, acc[j // k])}{out[j % k]} on {t}: got {got_acc[j]:016x}, "
-                  f"want {want_acc[j]:016x}")
-        for j in bad_fast[:5]:
-            print(f"  FAST/FULL DIFFER {call(full + '_fast', xs[j // k])}{out[j % k]} on {t}: {gotf[j]:016x} vs "
-                  f"{got[j]:016x}")
-        slow = len(xs) - sum(flags)
+            print(f"  MISMATCH {call(entry, xs[j // k], w32)}{out[j % k]} on {t}: got {got[j]:0{w}x}, "
+                  f"want {want[j]:0{w}x}")
         if first is None:
-            first = (got, got_acc, flags)
+            first = got
             xdiff = 0
         else:
-            xdiff = sum(1 for a, b in zip(got, first[0]) if a != b) + \
-                sum(1 for a, b in zip(got_acc, first[1]) if a != b) + \
-                sum(1 for a, b in zip(flags, first[2]) if a != b)
-        print(f"{name:8} {t:8} {len(xs):9,} args: {len(bad)} mismatches; accurate path forced on "
-              f"{len(acc):,}: {len(bad_acc)} mismatches; fast path: {len(bad_fast)} differ, fell back "
-              f"{slow:,} ({slow / len(xs):.2e}); bits or flags differing from {targets[0]}: {xdiff} "
+            xdiff = sum(1 for a, b in zip(got, first) if a != b)
+        print(f"{name:8} {t:8} {len(xs):9,} args: {len(bad)} mismatches; bits differing from {targets[0]}: {xdiff} "
               f"[{t_run:.0f} s]")
-        failed |= bool(bad or bad_acc or bad_fast or xdiff)
-        if t == targets[0]:
-            rates = [f"{tag} {(b - a) - sum(flags[a:b])}/{b - a}" for tag, a, b in spans]
-            print("         fallbacks by section: " + "; ".join(rates))
-    print(f"       [{name}: {time.time() - t0:.0f} s, of which arguments and MPFR {t_ref:.0f} s]")
-    return failed
-
-
-def check32(work, targets, f, xs, spans, t0):
-    """One binary32 function on every target: its bits against MPFR at 24 bits, the binary64 result it narrows
-    against MPFR at 53, the driver's midpoint flags against f32_mid's. True if anything failed."""
-    fid, name, full, _, refs, _, _ = f
-    k = len(refs)
-    out = ("", "") if k == 1 else (" (sin)", " (cos)")
-    want = wants(refs, xs, True)
-    want64 = wants(REF64[fid], xs, False)
-    pm = bytes(sum(f32_mid(want64[i * k + o]) << o for o in range(k)) for i in range(len(xs)))
-    t_ref = time.time() - t0
-    failed = False
-    first = None
-    for t in targets:
-        t1 = time.time()
-        got, got64, flags = run_probe(work, t, fid, 0, xs)
-        t_run = time.time() - t1
-        bad = [j for j in range(len(want)) if got[j] != want[j] and not same32(got[j], want[j])]
-        bad64 = [j for j in range(len(want64)) if got64[j] != want64[j] and not same(got64[j], want64[j])]
-        bad_mid = [i for i in range(len(xs)) if flags[i] != pm[i]]
-        for j in bad[:5]:
-            print(f"  MISMATCH {call(full, xs[j // k], True)}{out[j % k]} on {t}: got {got[j]:08x}, "
-                  f"want {want[j]:08x} (binary64 {got64[j]:016x})")
-        for j in bad64[:5]:
-            print(f"  MISMATCH (binary64 under {full}) at {call(full, xs[j // k], True)}{out[j % k]} on {t}: "
-                  f"got {got64[j]:016x}, want {want64[j]:016x}")
-        for i in bad_mid[:5]:
-            print(f"  MIDPOINT TEST DIFFERS {call(full, xs[i], True)} on {t}: driver {flags[i]}, script {pm[i]}")
-        nmid = sum(bin(v).count("1") for v in flags)
-        if first is None:
-            first = (got, got64, flags)
-            xdiff = 0
-        else:
-            xdiff = sum(1 for a, b in zip(got, first[0]) if a != b) + \
-                sum(1 for a, b in zip(got64, first[1]) if a != b) + \
-                sum(1 for a, b in zip(flags, first[2]) if a != b)
-        print(f"{name:8} {t:8} {len(xs):9,} args: {len(bad)} mismatches; binary64 results narrowed: {len(bad64)} "
-              f"mismatches; binary32 midpoints (tie-break) {nmid}, midpoint-test disagreements {len(bad_mid)}; "
-              f"bits or flags differing from {targets[0]}: {xdiff} [{t_run:.0f} s]")
-        failed |= bool(bad or bad64 or bad_mid or xdiff)
-        if t == targets[0]:
-            hits = [f"{tag} {sum(bin(v).count('1') for v in flags[a:b])}" for tag, a, b in spans if any(flags[a:b])]
-            near = [b - a for tag, a, b in spans if tag == NEAR_MID]
-            print("         " + (f"screened near-midpoint arguments: {near[0]:,}; " if near else "")
-                  + "midpoints by section: " + ("; ".join(hits) if hits else "none"))
+        failed |= bool(bad or xdiff)
+        if bad and t == targets[0]:
+            hit = [f"{tag} {c}" for tag, a, b in spans if (c := sum(1 for j in bad if a <= j // k < b))]
+            print("         mismatches by section: " + "; ".join(hit))
+    if w32:   # how much of the run only the tie-break gets right
+        want64 = wants(REF64[fid], xs, False)
+        mids = [sum(f32_mid(want64[i * k + o]) for o in range(k)) for i in range(len(xs))]
+        hits = [f"{tag} {sum(mids[a:b])}" for tag, a, b in spans if any(mids[a:b])]
+        near = [b - a for tag, a, b in spans if tag == NEAR_MID]
+        print(f"         binary32 midpoints: {sum(mids)}" + (f" ({'; '.join(hits)})" if hits else "")
+              + (f"; screened near-midpoint arguments: {near[0]:,}" if near else ""))
     print(f"       [{name}: {time.time() - t0:.0f} s, of which arguments and MPFR {t_ref:.0f} s]")
     return failed
 
@@ -1605,13 +1473,10 @@ def main():
     spec = {}
     for f in funcs:
         t0 = time.time()
-        xs, acc, spans = gen_args(root, f, lim, quick)
+        xs, spans = gen_args(root, f, lim, quick)
         spec[f[1]] = xs[spans[0][1]:spans[0][2]]
-        if f[0] >= 20:
-            failed |= check32(work, targets, f, xs, spans, t0)
-        else:
-            failed |= check64(work, targets, f, xs, acc, spans, t0)
-        del xs, acc
+        failed |= check(work, targets, f, xs, spans, t0)
+        del xs
 
     failed |= special_checks(work, targets[0], funcs, spec)
     import resource

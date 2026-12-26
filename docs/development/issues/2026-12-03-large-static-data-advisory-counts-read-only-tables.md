@@ -12,6 +12,13 @@ five suites on rasayan 2.0.1's bundle only the parity harness still crosses (176
 rasayan's `var` tables, both tiers and its own data. The numbers below are 2.1.1's. The request stands for tables a
 library cannot make a const (or has not yet), but sharira's own evidence for it is now the parity harness alone.
 
+**Update, sharira 2.2.0 (2026-12-24, cyrius 6.7.24):** still open, and not yet filed in cyrius. 6.7.24 counts
+initialized tables as 6.7.18 did: `var T: i64[20000] = { 1, 2, … };`, 160,000 bytes of data and no buffer, prints
+*large static data (163072 bytes)*. sharira's own pair no longer shows it. kimiya's tables exist once now, in the
+stdlib's ganita, which sharira 2.2.0 and rasayan 2.1.0 both call, so the reproduction's second build prints nothing.
+What still prints it here is the parity harness (196,120 B on x86_64 ELF). It waits for the maintainer to file it, and
+for cyrius to leave initialized tables out of the count or to report them apart.
+
 ## Summary
 
 `_warn_large_static` (src/frontend/parse/fn/def.cyr) warns once a program's var data passes 131,072 bytes, with the

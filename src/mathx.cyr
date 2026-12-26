@@ -1,8 +1,9 @@
 # mathx.cyr — sharira's Rust-semantics float helpers, at both precisions (port plan §8.1; port-parity.md §0).
 #
-# What Rust's float methods do that no Cyrius builtin does the same way. Two tiers (D1, ADR 005):
-# - `_shar_*` serve the f32 tier: each takes `: f32` parameters and returns the result's binary32 bits in an i64
-#   (Cyrius refuses `: f32` return types); a caller binds the result with `var r: f32 = _shar_…(…)`;
+# Rust's float methods under one name per tier. Two tiers (D1, ADR 005):
+# - `_shar_*` serve the f32 tier: each takes `: f32` parameters and returns the result's binary32 bits in an i64, as the
+#   public f32-tier functions do (cyrius refused `: f32` return types until 6.7.23); a caller binds the result with
+#   `var r: f32 = _shar_…(…)`;
 # - `_shar64_*` serve the f64 tier, with the same names after the prefix, so scripts/gen_f64.py's transform of an f32
 #   module is a rename. The f32 tier's f64 islands (allometry's power laws, the bridges, bioenergetics) call the
 #   `_shar64_*` helpers by these names: the transform never renames a `_shar64_` name.
@@ -11,20 +12,16 @@
 # This file is hand-written for both tiers; gen_f64.py never transforms it.
 #
 # The forms of `is_nan`, `is_finite`, `max`, `min` and `clamp` are rasayan 2.0.1's, mastishk's and jantu's (`_ry_*`,
-# `_msk_*`, `_jnt_*`), which their math rows proved on this toolchain; sharira's probe P1 confirms them on 6.7.18.
+# `_msk_*`, `_jnt_*`), which their math rows proved; sharira's probe P1 confirms them. They stay beside lib/math.cyr's
+# `f32_max` … `f64_clamp`, which give the same values (of two NaNs, the other one), because these inline into the
+# caller: a max, a min and a clamp together cost 9 ns against the stdlib's 15 (x86_64, minimum of 45 runs).
 # `_shar_acos_approx` / `_shar64_acos_approx` are glam 0.29.3's `math::acos_approx`, which `Quat::slerp` calls and
 # which glam defines differently by precision (a polynomial at f32, the true arc cosine at f64: port plan D15, ADR 006),
-# so the pair lives here rather than in a transformed module. `to_radians`, `to_degrees` and `rem_euclid` transcribe
-# Rust 1.100.0's core (library/core/src/num/f32.rs and f64.rs,
-# read as text: port-parity.md §0). `_shar_fmod_core` is mastishk's and jantu's exact remainder, transcribed from hisab
-# 3.5.0's `f64_fmod` (`hisab/src/f64_util.cyr:76`, fdlibm's e_fmod on integer bit operations).
-#   UPSTREAM(L2): cyrius:docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md
-#     replace with lib/math.cyr's f64_fmod / f64_rem_euclid once they ship; parity: the rem_euclid rows unchanged
-#   UPSTREAM(L3): cyrius:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md
-#     `is_nan`, `is_finite`, `max`, `min`, `clamp` and `to_u16` at both precisions: replace with the stdlib's
-#     Rust-shaped f32 and f64 surface once it ships; parity: the class A min, max, clamp and `as u16` rows unchanged
-# Never use `%` on float values: it takes the integer remainder of the bit patterns, silently (port-parity.md §0).
-# The correctly rounded transcendentals are src/crmath.cyr (binary64) and src/crf32.cyr (binary32), ADR 003.
+# so the pair lives here rather than in a transformed module. `to_radians` and `to_degrees` transcribe Rust 1.100.0's
+# core (library/core/src/num/f32.rs and f64.rs, read as text: port-parity.md §0). The exact `rem_euclid` and the
+# saturating `as u16` are lib/math.cyr's (cyrius 6.7.21 and later).
+# Never use `%` on float values: it takes the integer remainder of the bit patterns, and only warns (port-parity.md §0).
+# The correctly rounded transcendentals are src/crf32.cyr's (ADR 003).
 
 # ── binary32: the f32 tier ──
 
@@ -48,6 +45,7 @@ fn _shar_is_finite(x: f32): i64 {
 # equal operands, +0 and -0 included, give b. Mirrors `f32::max`. Returns the bits.
 #must_use
 #pure
+#inline
 fn _shar_max(a: f32, b: f32): i64 {
     if (b != b) { return a; }
     if (a > b) { return a; }
@@ -58,6 +56,7 @@ fn _shar_max(a: f32, b: f32): i64 {
 # bits.
 #must_use
 #pure
+#inline
 fn _shar_min(a: f32, b: f32): i64 {
     if (b != b) { return a; }
     if (a < b) { return a; }
@@ -70,6 +69,7 @@ fn _shar_min(a: f32, b: f32): i64 {
 # `f32::clamp`. Returns the bits.
 #must_use
 #pure
+#inline
 fn _shar_clamp(x: f32, lo: f32, hi: f32): i64 {
     var r: f32 = x;
     if (r < lo) { r = lo; }
@@ -114,41 +114,22 @@ fn _shar_ceil(x: f32): i64 {
     return f32_from(c);
 }
 
-# C's fmod(x, y) for binary32 operands, exact: the remainder of two binary32 values is itself a binary32 value, so the
-# exact binary64 remainder narrows exactly. Rust's `x % y` on f32. Returns the bits.
-#must_use
-#pure
-fn _shar_fmod(x: f32, y: f32): i64 {
-    var xd: f64 = f32_to(x);
-    var yd: f64 = f32_to(y);
-    var r: f64 = _shar_fmod_core(load64(&xd), load64(&yd));
-    return f32_from(r);
-}
-
 # Rust's `x.rem_euclid(y)` (core::f32::math::rem_euclid): r = x % y; if r < 0, r + |y| (one binary32 addition),
-# else r. Mirrors `f32::rem_euclid`. Returns the bits.
+# else r: lib/math.cyr's `f32_rem_euclid`. Mirrors `f32::rem_euclid`. Returns the bits.
 #must_use
 #pure
+#inline
 fn _shar_rem_euclid(x: f32, y: f32): i64 {
-    var r: f32 = _shar_fmod(x, y);
-    var zero: f32 = f32_from(0.0);
-    if (r < zero) {
-        var ay: f32 = _shar_abs(y);
-        var s: f32 = r + ay;
-        return s;
-    }
-    return r;
+    return f32_rem_euclid(load32(&x), load32(&y));
 }
 
-# The key under which signed integer order is `f32::total_cmp`'s, IEEE 754's totalOrder (−NaN < −∞ < … < −0 < +0 < …
-# < +∞ < +NaN, NaNs by payload): x's bits as an i32, every bit but the sign flipped when the sign is set, as core's
-# `total_cmp` computes it (UPSTREAM(L3): the stdlib has no total_cmp). The gait controller sorts its gaits by it.
+# −1, 0 or 1 as `f32::total_cmp` orders a and b, IEEE 754's totalOrder (−NaN < −∞ < … < −0 < +0 < … < +∞ < +NaN, NaNs
+# by payload): lib/math.cyr's `f32_total_cmp`. The gait controller sorts its gaits by it.
 #must_use
 #pure
-fn _shar_total_key(x: f32): i64 {
-    var b = load32(&x);
-    if (b >= 0x80000000) { return (b - 0x100000000) ^ 0x7FFFFFFF; }
-    return b;
+#inline
+fn _shar_total_cmp(a: f32, b: f32): i64 {
+    return f32_total_cmp(load32(&a), load32(&b));
 }
 
 # x^n for an integer n, in compiler-rt's `__powisf2` order (which LLVM's constant-exponent expansion matches for the
@@ -195,16 +176,12 @@ fn _shar_to_degrees(x: f32): i64 {
 }
 
 # Rust's saturating `x as u16` from an f32, in the port's i64: NaN and negatives (−inf included) are 0, anything
-# else truncates toward zero, and a value at or past 65535 is 65535 (ADR 002 row 8).
+# else truncates toward zero, and a value at or past 65535 is 65535 (ADR 002 row 8): lib/math.cyr's `f32_to_u16_sat`.
 #must_use
 #pure
+#inline
 fn _shar_to_u16(x: f32): i64 {
-    var d: f64 = f32_to(x);
-    if (d != d) { return 0; }
-    if (d >= 65535.0) { return 65535; }
-    var t = f64_to(d);
-    if (t < 0) { return 0; }
-    return t;
+    return f32_to_u16_sat(load32(&x));
 }
 
 # Rust's `n as f32` for an integer n: one rounding to nearest even. `f64_from` is exact below 2^53, which covers every
@@ -216,8 +193,8 @@ fn _shar_of_int(n): i64 {
     return f32_from(d);
 }
 
-# Rust's `x as f64` for an f32: exact. The only widening an f32-tier module may write (an f32 copied into an f64
-# otherwise keeps its bits silently).
+# Rust's `x as f64` for an f32: exact. The only widening an f32-tier module may write (an f32 stored in an f64 widens by
+# itself, so one written nowhere would not show).
 #must_use
 #pure
 fn _shar_widen(x: f32): f64 {
@@ -305,6 +282,7 @@ fn _shar64_is_finite(x: f64): i64 {
 # The larger of a and b, with _shar_max's NaN and equal-operand rules. Mirrors `f64::max`.
 #must_use
 #pure
+#inline
 fn _shar64_max(a: f64, b: f64): f64 {
     if (b != b) { return a; }
     if (a > b) { return a; }
@@ -314,6 +292,7 @@ fn _shar64_max(a: f64, b: f64): f64 {
 # The smaller of a and b, with _shar_min's rules. Mirrors `f64::min`.
 #must_use
 #pure
+#inline
 fn _shar64_min(a: f64, b: f64): f64 {
     if (b != b) { return a; }
     if (a < b) { return a; }
@@ -323,6 +302,7 @@ fn _shar64_min(a: f64, b: f64): f64 {
 # Rust's `x.clamp(lo, hi)`, as _shar_clamp. Mirrors `f64::clamp`.
 #must_use
 #pure
+#inline
 fn _shar64_clamp(x: f64, lo: f64, hi: f64): f64 {
     var r: f64 = x;
     if (r < lo) { r = lo; }
@@ -362,35 +342,21 @@ fn _shar64_ceil(x: f64): f64 {
     return c;
 }
 
-# C's fmod(x, y), exact. Rust's `x % y` on f64.
+# Rust's `x.rem_euclid(y)`, as _shar_rem_euclid in binary64: lib/math.cyr's `f64_rem_euclid`. Mirrors
+# `f64::rem_euclid`.
 #must_use
 #pure
-fn _shar64_fmod(x: f64, y: f64): f64 {
-    var r: f64 = _shar_fmod_core(load64(&x), load64(&y));
-    return r;
-}
-
-# Rust's `x.rem_euclid(y)`, as _shar_rem_euclid in binary64. Mirrors `f64::rem_euclid`.
-#must_use
-#pure
+#inline
 fn _shar64_rem_euclid(x: f64, y: f64): f64 {
-    var r: f64 = _shar64_fmod(x, y);
-    if (r < 0.0) {
-        var ay: f64 = f64_abs(y);
-        var s: f64 = r + ay;
-        return s;
-    }
-    return r;
+    return f64_rem_euclid(load64(&x), load64(&y));
 }
 
-# The f64 twin of _shar_total_key: x's bits as an i64, every bit but the sign flipped when the sign is set. Mirrors the
-# key of `f64::total_cmp`.
+# The f64 twin of _shar_total_cmp. Mirrors `f64::total_cmp`.
 #must_use
 #pure
-fn _shar64_total_key(x: f64): i64 {
-    var b = load64(&x);
-    if (b < 0) { return b ^ 0x7FFFFFFFFFFFFFFF; }
-    return b;
+#inline
+fn _shar64_total_cmp(a: f64, b: f64): i64 {
+    return f64_total_cmp(load64(&a), load64(&b));
 }
 
 # x^n in `__powidf2`'s order, as _shar_powi in binary64. Mirrors `f64::powi`.
@@ -434,12 +400,9 @@ fn _shar64_to_degrees(x: f64): f64 {
 # Rust's saturating `x as u16`, as _shar_to_u16.
 #must_use
 #pure
+#inline
 fn _shar64_to_u16(x: f64): i64 {
-    if (x != x) { return 0; }
-    if (x >= 65535.0) { return 65535; }
-    var t = f64_to(x);
-    if (t < 0) { return 0; }
-    return t;
+    return f64_to_u16_sat(load64(&x));
 }
 
 # Rust's `n as f64` for an integer n (exact below 2^53).
@@ -475,55 +438,4 @@ fn _shar64_acos_approx(v: f64): f64 {
     var c: f64 = _shar64_clamp(v, lo, one);
     var r: f64 = _shar64_cr_acos(c);
     return r;
-}
-
-# ── shared ──
-
-# C's fmod(x, y), exact, on f64 bit patterns: x − n·y for the integer n that truncates x / y, with x's sign. NaN for
-# x = ±inf, y = ±0 or a NaN operand (glibc's bits: x's or y's NaN quieted, else 0xFFF8000000000000); x for y = ±inf.
-# Transcribed from hisab 3.5.0's `f64_fmod` (as mastishk's `_msk_fmod` and jantu's `_jnt_fmod_core`): integer bit
-# operations only, so the bits are the same on every target and toolchain. The arguments and the result travel as
-# untyped words. UPSTREAM(L2).
-#must_use
-#pure
-fn _shar_fmod_core(x, y) {
-    var hy = y & 0x7FFF_FFFF_FFFF_FFFF;
-    var sx = x & 0x8000_0000_0000_0000;
-    var hx = x & 0x7FFF_FFFF_FFFF_FFFF;
-    if (hy == 0) {
-        if (hx > 0x7FF0_0000_0000_0000) { return x | 0x0008_0000_0000_0000; }
-        return 0xFFF8_0000_0000_0000;
-    }
-    if (hx >= 0x7FF0_0000_0000_0000 || hy > 0x7FF0_0000_0000_0000) {
-        if (hx > 0x7FF0_0000_0000_0000) { return x | 0x0008_0000_0000_0000; }
-        if (hy > 0x7FF0_0000_0000_0000) { return y | 0x0008_0000_0000_0000; }
-        return 0xFFF8_0000_0000_0000;
-    }
-    if (hx < hy) { return x; }
-    # Each magnitude is m * 2^(e - 1075): the implicit bit joins a normal mantissa, and a subnormal takes e = 1
-    # without it. y is normalised, so the loop's mx < 2*my holds from the start.
-    var ex = hx >> 52;
-    var mx = hx & 0x000F_FFFF_FFFF_FFFF;
-    if (ex == 0) { ex = 1; } else { mx = mx | 0x0010_0000_0000_0000; }
-    var ey = hy >> 52;
-    var my = hy & 0x000F_FFFF_FFFF_FFFF;
-    if (ey == 0) {
-        ey = 1;
-        while (my < 0x0010_0000_0000_0000) { my = my << 1; ey = ey - 1; }
-    } else { my = my | 0x0010_0000_0000_0000; }
-    # One step per binade of exponent gap: subtract my when it fits, then double (branchless: t's sign bit chooses).
-    var n = ex - ey;
-    var t = 0;
-    while (n > 0) {
-        t = mx - my;
-        mx = (t + (my & (0 - (t >> 63)))) << 1;
-        n = n - 1;
-    }
-    t = mx - my;
-    mx = t + (my & (0 - (t >> 63)));
-    if (mx == 0) { return sx; }
-    # Renormalise. The remainder is a whole multiple of y's quantum, so a subnormal result drops only zero bits.
-    while (mx < 0x0010_0000_0000_0000) { mx = mx << 1; ey = ey - 1; }
-    if (ey >= 1) { return sx | (ey << 52) | (mx & 0x000F_FFFF_FFFF_FFFF); }
-    return sx | (mx >> (1 - ey));
 }

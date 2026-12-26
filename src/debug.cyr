@@ -28,65 +28,25 @@
 # tie rounds up), positional with at least one fraction digit while 1e-4 ≤ |x| < 1e16 (the bounds as values of the
 # float's own type) or x is 0, else `d.ddde<k>` with no `+`; `NaN`, `inf`, `-inf`. An integer in decimal, unsigned; a
 # bool as `true` / `false`; a String as `{:?}` writes it (_shar_debug_str, src/error.cyr); a unit variant as its name.
-#
-# UPSTREAM(L12): cyrius:docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md
-#   `_shar_fmt_f64_debug` (beside the vendored printer, which has an f32 Debug form only) goes with src/fmtf.cyr once
-#   the stdlib prints the shortest digits in Rust's forms; parity: the debug rows unchanged
-
-# The room a float's Debug text needs: 24 bytes at most (`-2.2250738585072014e-308`; 23 for the longest positional
-# form, `-0.00012345678901234567`).
-const _SHAR_DBG_NUM_MAX = 32;
-
-# Appends x as Rust's `{:?}` writes an f64 (core's float_to_general_debug), onto a builder that has room for
-# _SHAR_DBG_NUM_MAX bytes: the f64 counterpart of src/fmtf.cyr's `_shar_fmt_f32_debug`, on its digits and layout.
-fn _shar_fmt_f64_debug(sb, x: f64): i64 {
-    var bits = _shar_f64_bits(x);
-    var mag = bits & 0x7FFFFFFFFFFFFFFF;
-    if (mag > 0x7FF0000000000000) {
-        str_builder_add_cstr(sb, "NaN");
-        return 0;
-    }
-    if (bits < 0) { str_builder_putc(sb, 45); }
-    if (mag == 0x7FF0000000000000) {
-        str_builder_add_cstr(sb, "inf");
-        return 0;
-    }
-    if (mag == 0) {
-        str_builder_add_cstr(sb, "0.0");
-        return 0;
-    }
-    var digits[24];
-    var n, k = _shar_f64_digits(mag, &digits, 0);
-    # 0x3F1A36E2EB1C432D is the f64 nearest 1e-4, and 0x4341C37937E08000 is 1e16: the bounds Rust compares against.
-    if (mag >= 0x3F1A36E2EB1C432D && mag < 0x4341C37937E08000) { return _shar_sb_positional(sb, &digits, n, k, 1); }
-    str_builder_putc(sb, load8(&digits));
-    if (n > 1) {
-        str_builder_putc(sb, 46);
-        _shar_sb_bytes(sb, &digits + 1, n - 1);
-    }
-    str_builder_putc(sb, 101);
-    str_builder_add_int(sb, k - 1);
-    return 0;
-}
+# The float text is lib/float_text.cyr's.
 
 # ── scalars ──
 
+# The room a float's Debug text needs (24 bytes at most for an f64, `-2.2250738585072014e-308`; 19 for an f32).
+const _SHAR_DBG_NUM_MAX = 24;
+
 # Appends x as `{:?}` writes an f32. Returns its length. The f32 tier's float writer.
 fn _shar_dbg_num(sb, x: f32): i64 {
-    var hdr[24];
-    var buf[_SHAR_DBG_NUM_MAX];
-    var t = shar_sb_on(&hdr, &buf, _SHAR_DBG_NUM_MAX);
-    _shar_fmt_f32_debug(t, x);
-    return _shar_sb_fit(sb, &buf, load64(t + 8));
+    var v[_SHAR_DBG_NUM_MAX];
+    var n = fmt_f32_debug_buf(load32(&x), &v);
+    return _shar_sb_fit(sb, &v, n);
 }
 
 # Appends x as `{:?}` writes an f64. Returns its length. The f64 tier's float writer.
 fn _shar64_dbg_num(sb, x: f64): i64 {
-    var hdr[24];
-    var buf[_SHAR_DBG_NUM_MAX];
-    var t = shar_sb_on(&hdr, &buf, _SHAR_DBG_NUM_MAX);
-    _shar_fmt_f64_debug(t, x);
-    return _shar_sb_fit(sb, &buf, load64(t + 8));
+    var v[_SHAR_DBG_NUM_MAX];
+    var n = fmt_float_debug_buf(load64(&x), &v);
+    return _shar_sb_fit(sb, &v, n);
 }
 
 # Appends the word n as `{:?}` writes a u32, u64 or usize: unsigned decimal. Returns its length.

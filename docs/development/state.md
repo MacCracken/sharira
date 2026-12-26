@@ -5,9 +5,31 @@
 
 ## Version
 
-**2.1.2** in `VERSION` (2026-12-08): a patch for bhava's re-pin, on 2.1.1 (the P(-1) audit of 2.1.0, which completed
-the port with the f64 tier beside the f32 tier). The Rust crate 1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust
-release, and the functional spec for the port.
+**2.2.0** in `VERSION` (2026-12-24): the move to cyrius 6.7.24, on 2.1.2 (the tables as literals, for bhava's re-pin)
+and 2.1.1 (the P(-1) audit of 2.1.0, which completed the port with the f64 tier beside the f32 tier). The Rust crate
+1.2.0 (tag `1.2.0`, `9543df3`) is the last Rust release, and the functional spec for the port.
+
+## 2.2.0: the move to cyrius 6.7.24 (2026-12-24)
+
+`port-parity.md` §53; the CHANGELOG has what a consumer and a caller see.
+- **The stdlib in place of the stand-ins:** ganita's correctly rounded functions, `lib/float_text.cyr`, bayan's tree,
+  `lib/math.cyr`'s exact remainder, saturating casts and `total_cmp`, `lib/sort.cyr`'s stable sort, and `offsetof`.
+  `crmath`, `crmath_data`, `fmtf` and their two vendoring scripts are gone. The upstream ledger has no open row but one
+  draft, the static-data advisory's.
+- **The bone strength bridge** is Carter and Hayes' (ADR 002 row 24), about half of what it gave.
+- **Formulas as expressions** in five modules: every bit the same, up to a third faster.
+- **Corpus:** 322,038 rows. Two digests moved: 106 JSON reader rows that hold bytes that are not UTF-8 in a member no
+  type has are refused, and the bone strength's rows; 128 JSON rows are new.
+- **Speed:** 0.60 of 2.1.2's time over 124 benches, on a busy host. The record's own tables are 2.1.1's still: taking
+  them again needs a quiet machine.
+- **No P(-1) pass** was done for this release (the roadmap asks one of each); the last is 2.1.1's, below.
+- **Against 1.2.0's bits** (class F (1), ADR 005): 196,921 of 202,559 rows (97.22 %). The script models serde_json's own
+  reading now: 66 documents that 1.2.0 reads are refused, and 2,349 reader rows are off by its rounding.
+- **Static data** of a program on `dist/sharira.cyr` alone: 37,256 B on x86_64 ELF, from 22,376: ganita's tables.
+- **Gates:** every step exits 0, in 1,560 s (under load from sibling runs): one parity line (322,038 rows ok) and 42
+  suites on ELF, `--bounds`, PE and aarch64; `cr_verify.py --quick` all correctly rounded and identical on the three
+  targets; both class F records reproduced; the examples and probes identical on three targets; 0 warning lines, and the
+  static-data advisory once a target, from the parity harness; the fuzz ok; coverage 774 of 774.
 
 ## 2.1.2: the tables as literals, for bhava (2026-12-08)
 
@@ -169,7 +191,7 @@ compiler's static-data advisory (137,480 B against 131,072).
 ## Port progress
 
 The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decisions D1–D17 accepted 2026-12-02
-(ADR 001): two precision tiers, f32 first; glam's scalar path; no hisab dependency; rasayan 2.0.1 behind
+(ADR 001): two precision tiers, f32 first; glam's scalar path; no hisab dependency; rasayan 2.0.1 (2.1.0 since 2.2.0) behind
 `bioenergetics`.
 
 | Milestone | Status |
@@ -290,8 +312,9 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
   202,495, 199,346 (98.45 %) are the same bits; 3,128 differ only in float outputs, each downstream of a glibc
   misrounding (`ln`, `sin`, `cos` by 1 ulp; `pow` and rasayan's `expm1` / `log` once each) or glam's SSE2 order
   (`Quat::dot`, `normalize`, `mul`, `slerp`); 2 Debug texts print such a float; 19 rows flip, at the blend's identity
-  threshold (1), IK's reach test (2), and one skeleton at f32's overflow limit under FABRIK (16). ADR 005 holds the
-  report; `scripts/oracle/class_f.expected` the record, which every gate run reproduces.
+  threshold (1), IK's reach test (2), and one skeleton at f32's overflow limit under FABRIK (16). *(Corrected
+  2026-12-24: serde_json's rounding of the numbers it reads was left out. With it, 196,995 (97.28 %) are the same bits,
+  5,477 differ and 21 flip.)* ADR 005 holds the report; `scripts/oracle/class_f.expected` the record, which every gate run reproduces.
 - **Gates:** every step exits 0 in 1,138 s on the first run (the class F check is the new 3.5 minutes): the corpus
   current, class F's record reproduced, the example identical on three targets, one parity line (321,910 rows) on all
   four runs with the static-data advisory five times on each, only from rasayan's suites; the fuzz ok; coverage 774 of
@@ -926,19 +949,19 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`)
+- **Cyrius pin**: `6.7.24` (in `cyrius.cyml [package].cyrius`)
 - **Reference tooling**: Python 3 (stdlib) plus MPFR (`libmpfr.so.6`) through ctypes, from M0 part 2. No Rust.
 
 ## Source
 
 - **Rust spec:** 7,561 lines at `rust-old/`, of which 2,617 are library code; frozen and read as text.
-- **Cyrius port:** `[lib]` lists 43 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
-  helpers): the shared math layer (`src/constants.cyr`, `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr`), the
-  foundation (`error`, `fmtf`, `logging`, `json`, `debug`, `owned`), the vector layer (`vecmath`), and the ported
+- **Cyrius port:** `[lib]` lists 40 files, and `[lib.bio]` the same plus three (bioenergetics, its data and its address
+  helpers): the shared math layer (`src/constants.cyr`, `crf32.cyr`, `mathx.cyr`), the foundation (`error`, `logging`,
+  `json`, `debug`, `owned`), the vector layer (`vecmath`), and the ported
   modules with their shared and generated files: skeleton, joint, pose, preset, allometry, morphology, kinematics,
   muscle, fatigue, body, ik, gait, biomechanics, bridge, soorat, and the layout helpers. `src/f64/` holds the f64 tier's
   16 generated modules (bioenergetics among them) and its layout helpers. `[lib.f64]` and `[lib.bio64]` are `[lib]`'s
-  and `[lib.bio]`'s lists with those twins, and `[lib.dual]` takes both tiers (59 files), all three written by
+  and `[lib.bio]`'s lists with those twins, and `[lib.dual]` takes both tiers (56 files), all three written by
   `scripts/gen_f64.py`; `dist/` holds the five bundles.
 - **Examples:** `docs/examples/basic.cyr` (rust-old's `basic.rs`, on `[lib]`) and `docs/examples/dual.cyr` (its leg
   in both tiers, on `[lib.dual]`), each with its `.expected` from gen.py.
@@ -946,35 +969,33 @@ The plan of record is [`sharira-port-plan.md`](sharira-port-plan.md), with decis
 ## Tests
 
 `cyrius test` runs 42 suites: 25 in `tests/` (the parity harness among them, and `crf32`, a shared suite with no
-twin) and 17 transformed twins in `tests/f64/`, warning-free but for the static-data advisory, which only the five on rasayan's bundle may print (all
-five on every target since M5 part 1; at M4 part 3 the layout tests stayed under the line on PE). The parity harness
-replays 321,910 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs, each also
+twin) and 17 transformed twins in `tests/f64/`, warning-free but for the static-data advisory, which only the five on
+rasayan's bundle may print, and only the parity harness does. The parity harness
+replays 322,038 golden rows on x86_64 ELF, `--bounds`, PE and aarch64; the fuzz harness runs 50,000 inputs, each also
 read as every soorat structure. The Rust test ledger (`docs/development/rust-test-ledger.md`, generated) stands at 244
 of 244 (242 unit and integration, 2 doc): every test of 1.2.0 is ported.
 
 ## Dependencies
 
-- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, result, sakshi, log, bayan, freelist, atomic.
-- **optional**: rasayan 2.0.1 (`[deps.rasayan]`, `bioenergetics`), which `[lib.bio]` calls and its consumer declares.
+- **stdlib** (`[deps]`): string, fmt, float_text, alloc, str, syscalls, io, math, ganita, sort, result, sakshi, log,
+  bayan, freelist, atomic.
+- **optional**: rasayan 2.1.0 (`[deps.rasayan]`, `bioenergetics`), which `[lib.bio]` calls and its consumer declares.
 - **test stdlib**: assert, bench, overflow.
 
 ## Consumers
 
-- **bhava's Cyrius port** (in progress) is the first Cyrius consumer. It pins sharira 2.1.1 under its optional
-  `physiology` feature (`dist/sharira.cyr`) and re-pins 2.1.2. Its bridge calls `shar_body_mass_to_bmr` /
-  `shar64_body_mass_to_bmr` (its `metabolic_load`: Kleiber's 3.5, pinned in `tests/bridge.tcyr`) and the 10
-  `SHAR_GAIT_TYPE_*` members.
+- **bhava 3.x**, its Cyrius port (3.0.0, 2026-12-11), is the first Cyrius consumer. bhava 3.1.3 pins sharira 2.1.2
+  under two optional features, `physiology` (`dist/sharira.cyr`) and `physiology64` (`dist/sharira-f64.cyr`). Its bridge
+  calls `shar_body_mass_to_bmr` / `shar64_body_mass_to_bmr` (its `metabolic_load`: Kleiber's 3.5, pinned in
+  `tests/bridge.tcyr`) and the 10 `SHAR_GAIT_TYPE_*` members.
 - **bhava 2.x on crates.io** (Rust; secureyeoman stays on it) keeps crates.io sharira 1.x behind the same feature, and
   **kiran** uses crates.io 1.x. 1.2.x gets a deprecation notice and is never yanked.
 - **impetus 2.0.0** (Cyrius) deferred its sharira bridge until a Cyrius consumer exists; one now does.
 
 ## Next
 
-The 13 requests are in the sibling repos' working trees (cyrius, ganita, hisab, plus jantu's README and draft marked
-filed), uncommitted: committing them there is the maintainer's.
-
-2.1.1 is ready to tag: the P(-1) audit of 2.1.0 is complete (`port-parity.md` §47–§51). Next is the roadmap's 2.1.x
-list, then 2.2:
+The roadmap's 2.2.x list, then 2.3:
 - detaching the tooling from `rust-old/`, before the maintainer deletes it;
-- the ADR on how new models are specified, before 2.2;
-- a benchmark regression gate.
+- the ADR on how new models are specified, before 2.3;
+- a benchmark regression gate, and the record taken again on a quiet machine;
+- filing the static-data advisory's draft in cyrius (the maintainer's).

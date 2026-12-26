@@ -4,7 +4,7 @@
     python3 -I -B scripts/oracle/layout.py --check .       # both are current
     python3 -I -B scripts/oracle/layout.py --self-test .   # compile and run a sample against the compiler
 
-Cyrius 6.7.18 refuses `&p.f` for a field, and a typed pointer plus an integer steps by the pointee's size, silently
+Cyrius refuses `&p.f` for a field, and a typed pointer plus an integer steps by the pointee's size, silently
 (probe 0 of the plan's language review; port-parity.md). So a pointer to a nested struct field (a bone's `rot`, a
 muscle's `origin_offset`) — which the vector layer's out-pointer functions need — and the address of a record in a
 strided array come only from generated helpers, which this script writes from the struct declarations themselves:
@@ -45,7 +45,7 @@ import gen_f64  # noqa: E402  (scripts/gen_f64.py: which modules the f64 transfo
 SIZES = {"i8": 1, "u8": 1, "i16": 2, "u16": 2, "i32": 4, "u32": 4, "f32": 4, "i64": 8, "u64": 8, "f64": 8,
          "bool": 8, "cstring": 8, "Result": 8, "Option": 8, "Tagged": 8, "Vec": 8, "": 8}
 LOADS = {1: "load8", 2: "load16", 4: "load32", 8: "load64"}
-GENERATED = ("constants", "layout_data", "layout_shared_data", "layout_bio_data", "crmath", "crmath_data")
+GENERATED = ("constants", "layout_data", "layout_shared_data", "layout_bio_data")
 # The dependency bundles [lib.bio] calls into, prepended to the layout tests' compile as a consumer prepends them.
 DEP_BUNDLES = ["lib/rasayan.cyr"]
 STRUCT = re.compile(r"^\s*(?:public\s+|private\s+)?struct\s+(\w+)\s*\{(.*?)\}", re.M | re.S)
@@ -55,9 +55,8 @@ HEAD_DATA = ("# {file} — the field-address and record-address helpers of {what
              "# Regenerate: python3 -I -B scripts/oracle/layout.py --write .\n#\n"
              "# Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (CLAUDE.md, \"Field\n"
              "# addresses\"), so these are the only way to a nested field's or an array record's address. Each helper's\n"
-             "# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.\n"
-             "#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md\n"
-             "#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged\n")
+             "# parameter is untyped, so its arithmetic is in bytes; the compiler gives the numbers (`offsetof`, `sizeof`).\n"
+             "# tests/layout.tcyr checks every one against layout.py's own count.\n")
 
 
 def strip_comments(text):
@@ -156,12 +155,12 @@ def helpers(lay, names):
         lines.append(f"\n# {n}: {size} bytes.")
         lines.append(f"\n# The address of record i of a strided {n} array at base (D8).")
         lines.append("#must_use\n#pure")
-        lines.append(f"fn {array_helper(lay, n)}(base, i): *{n} {{\n    return base + i * {size};\n}}")
+        lines.append(f"fn {array_helper(lay, n)}(base, i): *{n} {{\n    return base + i * sizeof({n});\n}}")
         for f, t, off, sz, nested in rows:
             if nested:
                 lines.append(f"\n# The address of `{f}` ({t}) in the {n} at p: p + {off}.")
                 lines.append("#must_use\n#pure")
-                lines.append(f"fn {pre}{snake(n)}_{f}_at(p): *{t} {{\n    return p + {off};\n}}")
+                lines.append(f"fn {pre}{snake(n)}_{f}_at(p): *{t} {{\n    return p + offsetof({n}, {f});\n}}")
     return "\n".join(lines)
 
 

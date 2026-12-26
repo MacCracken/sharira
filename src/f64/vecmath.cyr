@@ -10,15 +10,19 @@
 # the golden `vecmath` rows hold its results, and the Cyrius bits must equal them (class A).
 #
 # **Types.** `SharVec2`, `SharVec3`, `SharVec4` and `SharQuat` (x, y, z, w) are packed f64 fields; `SharMat3` and
-# `SharMat4` are glam's column-major matrices, three `SharVec3` or four `SharVec4` columns (x_axis … w_axis), because a
-# struct field cannot be an array (L9). The address of a nested column comes from src/layout_data.cyr's generated
-# helpers (`_shar_mat4_w_axis_at(m)`), never from `&m.w_axis` or a byte offset.
+# `SharMat4` are glam's column-major matrices, three `SharVec3` or four `SharVec4` columns (x_axis … w_axis), glam's own
+# names and the layout of a `f64[9]` or `f64[16]`. The address of a nested column comes from src/layout_data.cyr's
+# generated helpers (`_shar_mat4_w_axis_at(m)`), never from `&m.w_axis` or a byte offset.
 #
 # **Calls.** Every value is passed by pointer, and every vector result is written through an out pointer the caller
 # owns; a scalar result is returned (binary32 bits in an i64, bound with `var r: f64 = …`). Each function reads all of
 # its inputs before it writes any output, so an out pointer may be one of the inputs (`shar64_vec3_add(&a, &a, &b)`).
 # Nothing allocates. Constants are constructors: `Vec3::ZERO` is `shar64_vec3_zero(&v)`, and `Vec3::X` is
 # `shar64_vec3_new` of (1, 0, 0).
+#
+# **Expressions.** A formula is one expression where its parts are used once, grouped as the source groups it: since
+# cyrius 6.7.23 floats stay in registers within an expression and go through memory between statements. Loads, call
+# results and values used twice are locals.
 #
 # **What glam does that is easy to get wrong.** `normalize` multiplies by `1 / length` (`length_recip`); it does not
 # divide by the length, and the two differ in the last bit. `Vec3 / f64` divides each component. A negation flips the
@@ -29,13 +33,8 @@
 # `_from_json`), and glam's Debug (`shar64_vec3_debug`): see the last section.
 #
 # The f64 tier (`shar64_*`, `Shar64*`) is generated from this file by scripts/gen_f64.py: glam's DVec types come from
-# the same templates in the same order.
-#   UPSTREAM(L8): hisab:docs/development/issues/2026-12-02-no-f32-value-type-vector-tier.md
-#     replace with hisab's value-type tier, at both precisions, once it ships in glam's scalar order; parity: the
-#     vecmath rows, and every class C row through the vector layer, unchanged
-#   UPSTREAM(L9): cyrius:docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md
-#     `SharMat4` as `f64[16]` (and `SharMat3` as `f64[9]`) once struct fields take fixed arrays; parity: the layout test
-#     and the vecmath rows unchanged
+# the same templates in the same order. hisab 3.6.0's `vecglam` module has these functions too, in the same order;
+# calling it would make hisab's bundle a dependency of every consumer (docs/development/roadmap.md).
 
 struct Shar64Vec2 { x: f64; y: f64; }
 struct Shar64Vec3 { x: f64; y: f64; z: f64; }
@@ -97,9 +96,7 @@ fn shar64_vec2_dot(a: *Shar64Vec2, b: *Shar64Vec2): f64 {
 fn shar64_vec2_length(a: *Shar64Vec2): f64 {
     var x: f64 = a.x;
     var y: f64 = a.y;
-    var xx: f64 = x * x;
-    var yy: f64 = y * y;
-    var d: f64 = xx + yy;
+    var d: f64 = x * x + y * y;
     var r: f64 = _shar64_sqrt(d);
     return r;
 }
@@ -197,8 +194,7 @@ fn shar64_vec3_dot(a: *Shar64Vec3, b: *Shar64Vec3): f64 {
     var xx: f64 = a.x * b.x;
     var yy: f64 = a.y * b.y;
     var zz: f64 = a.z * b.z;
-    var s: f64 = xx + yy;
-    var r: f64 = s + zz;
+    var r: f64 = xx + yy + zz;
     return r;
 }
 
@@ -210,15 +206,9 @@ fn shar64_vec3_cross(out: *Shar64Vec3, a: *Shar64Vec3, b: *Shar64Vec3) {
     var bx: f64 = b.x;
     var by: f64 = b.y;
     var bz: f64 = b.z;
-    var p0: f64 = ay * bz;
-    var q0: f64 = by * az;
-    var p1: f64 = az * bx;
-    var q1: f64 = bz * ax;
-    var p2: f64 = ax * by;
-    var q2: f64 = bx * ay;
-    var x: f64 = p0 - q0;
-    var y: f64 = p1 - q1;
-    var z: f64 = p2 - q2;
+    var x: f64 = ay * bz - by * az;
+    var y: f64 = az * bx - bz * ax;
+    var z: f64 = ax * by - bx * ay;
     out.x = x;
     out.y = y;
     out.z = z;
@@ -233,11 +223,7 @@ fn shar64_vec3_length(a: *Shar64Vec3): f64 {
     var x: f64 = a.x;
     var y: f64 = a.y;
     var z: f64 = a.z;
-    var xx: f64 = x * x;
-    var yy: f64 = y * y;
-    var zz: f64 = z * z;
-    var s: f64 = xx + yy;
-    var d: f64 = s + zz;
+    var d: f64 = x * x + y * y + z * z;
     var r: f64 = _shar64_sqrt(d);
     return r;
 }
@@ -261,19 +247,12 @@ fn shar64_vec3_normalize(out: *Shar64Vec3, a: *Shar64Vec3) {
     var x: f64 = a.x;
     var y: f64 = a.y;
     var z: f64 = a.z;
-    var xx: f64 = x * x;
-    var yy: f64 = y * y;
-    var zz: f64 = z * z;
-    var s: f64 = xx + yy;
-    var d: f64 = s + zz;
+    var d: f64 = x * x + y * y + z * z;
     var n: f64 = _shar64_sqrt(d);
     var rcp: f64 = 1.0 / n;
-    var ox: f64 = x * rcp;
-    var oy: f64 = y * rcp;
-    var oz: f64 = z * rcp;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
+    out.x = x * rcp;
+    out.y = y * rcp;
+    out.z = z * rcp;
     return 0;
 }
 
@@ -285,20 +264,13 @@ fn shar64_vec3_try_normalize(out: *Shar64Vec3, a: *Shar64Vec3): i64 {
     var x: f64 = a.x;
     var y: f64 = a.y;
     var z: f64 = a.z;
-    var xx: f64 = x * x;
-    var yy: f64 = y * y;
-    var zz: f64 = z * z;
-    var s: f64 = xx + yy;
-    var d: f64 = s + zz;
+    var d: f64 = x * x + y * y + z * z;
     var n: f64 = _shar64_sqrt(d);
     var rcp: f64 = 1.0 / n;
     if (_shar64_is_finite(rcp) == 1 && rcp > 0.0) {
-        var ox: f64 = x * rcp;
-        var oy: f64 = y * rcp;
-        var oz: f64 = z * rcp;
-        out.x = ox;
-        out.y = oy;
-        out.z = oz;
+        out.x = x * rcp;
+        out.y = y * rcp;
+        out.z = z * rcp;
         return 1;
     }
     return 0;
@@ -310,20 +282,13 @@ fn shar64_vec3_normalize_or_zero(out: *Shar64Vec3, a: *Shar64Vec3) {
     var x: f64 = a.x;
     var y: f64 = a.y;
     var z: f64 = a.z;
-    var xx: f64 = x * x;
-    var yy: f64 = y * y;
-    var zz: f64 = z * z;
-    var s: f64 = xx + yy;
-    var d: f64 = s + zz;
+    var d: f64 = x * x + y * y + z * z;
     var n: f64 = _shar64_sqrt(d);
     var rcp: f64 = 1.0 / n;
     if (_shar64_is_finite(rcp) == 1 && rcp > 0.0) {
-        var ox: f64 = x * rcp;
-        var oy: f64 = y * rcp;
-        var oz: f64 = z * rcp;
-        out.x = ox;
-        out.y = oy;
-        out.z = oz;
+        out.x = x * rcp;
+        out.y = y * rcp;
+        out.z = z * rcp;
         return 0;
     }
     var zero: f64 = 0.0;
@@ -515,23 +480,10 @@ fn shar64_quat_from_euler_xyz(out: *Shar64Quat, x: f64, y: f64, z: f64) {
     var sc: f64 = si * ch;
     var ss: f64 = si * sh;
     var parity: f64 = -1.0;
-    var p0: f64 = cj * sc;
-    var q0: f64 = sj * cs;
-    var ai: f64 = p0 - q0;
-    var p1: f64 = cj * ss;
-    var q1: f64 = sj * cc;
-    var t1: f64 = p1 + q1;
-    var aj: f64 = t1 * parity;
-    var p2: f64 = cj * cs;
-    var q2: f64 = sj * sc;
-    var ak: f64 = p2 - q2;
-    var p3: f64 = cj * cc;
-    var q3: f64 = sj * ss;
-    var aw: f64 = p3 + q3;
-    out.x = ai;
-    out.y = aj;
-    out.z = ak;
-    out.w = aw;
+    out.x = cj * sc - sj * cs;
+    out.y = (cj * ss + sj * cc) * parity;
+    out.z = cj * cs - sj * sc;
+    out.w = cj * cc + sj * ss;
     return 0;
 }
 
@@ -550,9 +502,7 @@ fn shar64_quat_to_euler_xyz(out: *Shar64Vec3, q: *Shar64Quat) {
     var m20: f64 = m.z_axis.x;
     var m21: f64 = m.z_axis.y;
     var m22: f64 = m.z_axis.z;
-    var a: f64 = m00 * m00;
-    var b: f64 = m10 * m10;
-    var d: f64 = a + b;
+    var d: f64 = m00 * m00 + m10 * m10;
     var cy: f64 = _shar64_sqrt(d);
     var thr: f64 = 16.0 * SHAR64_CORE_EPSILON;
     var nm20: f64 = -m20;
@@ -604,24 +554,18 @@ fn shar64_quat_from_mat3(out: *Shar64Quat, m: *Shar64Mat3) {
             var four_xsq: f64 = omm22 - dif10;
             var rx: f64 = _shar64_sqrt(four_xsq);
             var inv4x: f64 = half / rx;
-            var a01: f64 = m01 + m10;
-            var a02: f64 = m02 + m20;
-            var a12: f64 = m12 - m21;
             x = four_xsq * inv4x;
-            y = a01 * inv4x;
-            z = a02 * inv4x;
-            w = a12 * inv4x;
+            y = (m01 + m10) * inv4x;
+            z = (m02 + m20) * inv4x;
+            w = (m12 - m21) * inv4x;
         } else {
             var four_ysq: f64 = omm22 + dif10;
             var ry: f64 = _shar64_sqrt(four_ysq);
             var inv4y: f64 = half / ry;
-            var b01: f64 = m01 + m10;
-            var b12: f64 = m12 + m21;
-            var b20: f64 = m20 - m02;
-            x = b01 * inv4y;
+            x = (m01 + m10) * inv4y;
             y = four_ysq * inv4y;
-            z = b12 * inv4y;
-            w = b20 * inv4y;
+            z = (m12 + m21) * inv4y;
+            w = (m20 - m02) * inv4y;
         }
     } else {
         var sum10: f64 = m11 + m00;
@@ -630,23 +574,17 @@ fn shar64_quat_from_mat3(out: *Shar64Quat, m: *Shar64Mat3) {
             var four_zsq: f64 = opm22 - sum10;
             var rz: f64 = _shar64_sqrt(four_zsq);
             var inv4z: f64 = half / rz;
-            var c02: f64 = m02 + m20;
-            var c12: f64 = m12 + m21;
-            var c01: f64 = m01 - m10;
-            x = c02 * inv4z;
-            y = c12 * inv4z;
+            x = (m02 + m20) * inv4z;
+            y = (m12 + m21) * inv4z;
             z = four_zsq * inv4z;
-            w = c01 * inv4z;
+            w = (m01 - m10) * inv4z;
         } else {
             var four_wsq: f64 = opm22 + sum10;
             var rw: f64 = _shar64_sqrt(four_wsq);
             var inv4w: f64 = half / rw;
-            var d12: f64 = m12 - m21;
-            var d20: f64 = m20 - m02;
-            var d01: f64 = m01 - m10;
-            x = d12 * inv4w;
-            y = d20 * inv4w;
-            z = d01 * inv4w;
+            x = (m12 - m21) * inv4w;
+            y = (m20 - m02) * inv4w;
+            z = (m01 - m10) * inv4w;
             w = four_wsq * inv4w;
         }
     }
@@ -680,9 +618,7 @@ fn _shar64_quat_dot(a: *Shar64Quat, b: *Shar64Quat): f64 {
     var yy: f64 = a.y * b.y;
     var zz: f64 = a.z * b.z;
     var ww: f64 = a.w * b.w;
-    var s: f64 = xx + yy;
-    var t: f64 = s + zz;
-    var r: f64 = t + ww;
+    var r: f64 = xx + yy + zz + ww;
     return r;
 }
 
@@ -693,23 +629,13 @@ fn shar64_quat_normalize(out: *Shar64Quat, q: *Shar64Quat) {
     var y: f64 = q.y;
     var z: f64 = q.z;
     var w: f64 = q.w;
-    var xx: f64 = x * x;
-    var yy: f64 = y * y;
-    var zz: f64 = z * z;
-    var ww: f64 = w * w;
-    var s: f64 = xx + yy;
-    var t: f64 = s + zz;
-    var d: f64 = t + ww;
+    var d: f64 = x * x + y * y + z * z + w * w;
     var n: f64 = _shar64_sqrt(d);
     var rcp: f64 = 1.0 / n;
-    var ox: f64 = x * rcp;
-    var oy: f64 = y * rcp;
-    var oz: f64 = z * rcp;
-    var ow: f64 = w * rcp;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
-    out.w = ow;
+    out.x = x * rcp;
+    out.y = y * rcp;
+    out.z = z * rcp;
+    out.w = w * rcp;
     return 0;
 }
 
@@ -738,34 +664,10 @@ fn shar64_quat_mul(out: *Shar64Quat, a: *Shar64Quat, b: *Shar64Quat) {
     var y1: f64 = b.y;
     var z1: f64 = b.z;
     var w1: f64 = b.w;
-    var ax1: f64 = w0 * x1;
-    var ax2: f64 = x0 * w1;
-    var ax3: f64 = y0 * z1;
-    var ax4: f64 = z0 * y1;
-    var axs: f64 = ax1 + ax2;
-    var axt: f64 = axs + ax3;
-    var x: f64 = axt - ax4;
-    var ay1: f64 = w0 * y1;
-    var ay2: f64 = x0 * z1;
-    var ay3: f64 = y0 * w1;
-    var ay4: f64 = z0 * x1;
-    var ays: f64 = ay1 - ay2;
-    var ayt: f64 = ays + ay3;
-    var y: f64 = ayt + ay4;
-    var az1: f64 = w0 * z1;
-    var az2: f64 = x0 * y1;
-    var az3: f64 = y0 * x1;
-    var az4: f64 = z0 * w1;
-    var azs: f64 = az1 + az2;
-    var azt: f64 = azs - az3;
-    var z: f64 = azt + az4;
-    var aw1: f64 = w0 * w1;
-    var aw2: f64 = x0 * x1;
-    var aw3: f64 = y0 * y1;
-    var aw4: f64 = z0 * z1;
-    var aws: f64 = aw1 - aw2;
-    var awt: f64 = aws - aw3;
-    var w: f64 = awt - aw4;
+    var x: f64 = w0 * x1 + x0 * w1 + y0 * z1 - z0 * y1;
+    var y: f64 = w0 * y1 - x0 * z1 + y0 * w1 + z0 * x1;
+    var z: f64 = w0 * z1 + x0 * y1 - y0 * x1 + z0 * w1;
+    var w: f64 = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
     out.x = x;
     out.y = y;
     out.z = z;
@@ -785,47 +687,12 @@ fn shar64_quat_rotate(out: *Shar64Vec3, q: *Shar64Quat, v: *Shar64Vec3) {
     var vy: f64 = v.y;
     var vz: f64 = v.z;
     var two: f64 = 2.0;
-    var bb0: f64 = bx * bx;
-    var bb1: f64 = by * by;
-    var bb2: f64 = bz * bz;
-    var bbs: f64 = bb0 + bb1;
-    var b2: f64 = bbs + bb2;
-    var ww: f64 = w * w;
-    var k1: f64 = ww - b2;
-    var t1x: f64 = vx * k1;
-    var t1y: f64 = vy * k1;
-    var t1z: f64 = vz * k1;
-    var vb0: f64 = vx * bx;
-    var vb1: f64 = vy * by;
-    var vb2: f64 = vz * bz;
-    var vbs: f64 = vb0 + vb1;
-    var vb: f64 = vbs + vb2;
-    var k2: f64 = vb * two;
-    var t2x: f64 = bx * k2;
-    var t2y: f64 = by * k2;
-    var t2z: f64 = bz * k2;
-    var c0p: f64 = by * vz;
-    var c0q: f64 = vy * bz;
-    var c1p: f64 = bz * vx;
-    var c1q: f64 = vz * bx;
-    var c2p: f64 = bx * vy;
-    var c2q: f64 = vx * by;
-    var cx: f64 = c0p - c0q;
-    var cy: f64 = c1p - c1q;
-    var cz: f64 = c2p - c2q;
+    var k1: f64 = w * w - (bx * bx + by * by + bz * bz);
+    var k2: f64 = (vx * bx + vy * by + vz * bz) * two;
     var k3: f64 = w * two;
-    var t3x: f64 = cx * k3;
-    var t3y: f64 = cy * k3;
-    var t3z: f64 = cz * k3;
-    var sx: f64 = t1x + t2x;
-    var sy: f64 = t1y + t2y;
-    var sz: f64 = t1z + t2z;
-    var ox: f64 = sx + t3x;
-    var oy: f64 = sy + t3y;
-    var oz: f64 = sz + t3z;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
+    out.x = vx * k1 + bx * k2 + (by * vz - vy * bz) * k3;
+    out.y = vy * k1 + by * k2 + (bz * vx - vz * bx) * k3;
+    out.z = vz * k1 + bz * k2 + (bx * vy - vx * by) * k3;
     return 0;
 }
 
@@ -844,13 +711,7 @@ fn shar64_quat_slerp(out: *Shar64Quat, a: *Shar64Quat, end: *Shar64Quat, s: f64)
     var bw: f64 = end.w;
     var zero: f64 = 0.0;
     var one: f64 = 1.0;
-    var d0: f64 = ax * bx;
-    var d1: f64 = ay * by;
-    var d2: f64 = az * bz;
-    var d3: f64 = aw * bw;
-    var ds: f64 = d0 + d1;
-    var dt: f64 = ds + d2;
-    var dot: f64 = dt + d3;
+    var dot: f64 = ax * bx + ay * by + az * bz + aw * bw;
     if (dot < zero) {
         var m1: f64 = -1.0;
         bx = bx * m1;
@@ -862,35 +723,17 @@ fn shar64_quat_slerp(out: *Shar64Quat, a: *Shar64Quat, end: *Shar64Quat, s: f64)
     var thr: f64 = one - SHAR64_CORE_EPSILON;
     var oms: f64 = one - s;
     if (dot > thr) {
-        var lx: f64 = ax * oms;
-        var ly: f64 = ay * oms;
-        var lz: f64 = az * oms;
-        var lw: f64 = aw * oms;
-        var rx: f64 = bx * s;
-        var ry: f64 = by * s;
-        var rz: f64 = bz * s;
-        var rw: f64 = bw * s;
-        var sx: f64 = lx + rx;
-        var sy: f64 = ly + ry;
-        var sz: f64 = lz + rz;
-        var sw: f64 = lw + rw;
-        var n0: f64 = sx * sx;
-        var n1: f64 = sy * sy;
-        var n2: f64 = sz * sz;
-        var n3: f64 = sw * sw;
-        var ns: f64 = n0 + n1;
-        var nt: f64 = ns + n2;
-        var nd: f64 = nt + n3;
+        var sx: f64 = ax * oms + bx * s;
+        var sy: f64 = ay * oms + by * s;
+        var sz: f64 = az * oms + bz * s;
+        var sw: f64 = aw * oms + bw * s;
+        var nd: f64 = sx * sx + sy * sy + sz * sz + sw * sw;
         var len: f64 = _shar64_sqrt(nd);
         var rcp: f64 = one / len;
-        var px: f64 = sx * rcp;
-        var py: f64 = sy * rcp;
-        var pz: f64 = sz * rcp;
-        var pw: f64 = sw * rcp;
-        out.x = px;
-        out.y = py;
-        out.z = pz;
-        out.w = pw;
+        out.x = sx * rcp;
+        out.y = sy * rcp;
+        out.z = sz * rcp;
+        out.w = sw * rcp;
         return 0;
     }
     var theta: f64 = _shar64_acos_approx(dot);
@@ -900,26 +743,10 @@ fn shar64_quat_slerp(out: *Shar64Quat, a: *Shar64Quat, end: *Shar64Quat, s: f64)
     var scale2: f64 = _shar64_cr_sin(t2);
     var theta_sin: f64 = _shar64_cr_sin(theta);
     var inv: f64 = one / theta_sin;
-    var ux: f64 = ax * scale1;
-    var uy: f64 = ay * scale1;
-    var uz: f64 = az * scale1;
-    var uw: f64 = aw * scale1;
-    var vx: f64 = bx * scale2;
-    var vy: f64 = by * scale2;
-    var vz: f64 = bz * scale2;
-    var vw: f64 = bw * scale2;
-    var wx: f64 = ux + vx;
-    var wy: f64 = uy + vy;
-    var wz: f64 = uz + vz;
-    var ww: f64 = uw + vw;
-    var ox: f64 = wx * inv;
-    var oy: f64 = wy * inv;
-    var oz: f64 = wz * inv;
-    var ow: f64 = ww * inv;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
-    out.w = ow;
+    out.x = (ax * scale1 + bx * scale2) * inv;
+    out.y = (ay * scale1 + by * scale2) * inv;
+    out.z = (az * scale1 + bz * scale2) * inv;
+    out.w = (aw * scale1 + bw * scale2) * inv;
     return 0;
 }
 
@@ -969,27 +796,15 @@ fn shar64_mat3_from_quat(out: *Shar64Mat3, q: *Shar64Quat) {
     var wx: f64 = w * x2;
     var wy: f64 = w * y2;
     var wz: f64 = w * z2;
-    var s00: f64 = yy + zz;
-    var s11: f64 = xx + zz;
-    var s22: f64 = xx + yy;
-    var c00: f64 = one - s00;
-    var c01: f64 = xy + wz;
-    var c02: f64 = xz - wy;
-    var c10: f64 = xy - wz;
-    var c11: f64 = one - s11;
-    var c12: f64 = yz + wx;
-    var c20: f64 = xz + wy;
-    var c21: f64 = yz - wx;
-    var c22: f64 = one - s22;
-    out.x_axis.x = c00;
-    out.x_axis.y = c01;
-    out.x_axis.z = c02;
-    out.y_axis.x = c10;
-    out.y_axis.y = c11;
-    out.y_axis.z = c12;
-    out.z_axis.x = c20;
-    out.z_axis.y = c21;
-    out.z_axis.z = c22;
+    out.x_axis.x = one - (yy + zz);
+    out.x_axis.y = xy + wz;
+    out.x_axis.z = xz - wy;
+    out.y_axis.x = xy - wz;
+    out.y_axis.y = one - (xx + zz);
+    out.y_axis.z = yz + wx;
+    out.z_axis.x = xz + wy;
+    out.z_axis.y = yz - wx;
+    out.z_axis.z = one - (xx + yy);
     return 0;
 }
 
@@ -1020,29 +835,17 @@ fn shar64_mat4_from_rotation_translation(out: *Shar64Mat4, q: *Shar64Quat, t: *S
     var wx: f64 = w * x2;
     var wy: f64 = w * y2;
     var wz: f64 = w * z2;
-    var s00: f64 = yy + zz;
-    var s11: f64 = xx + zz;
-    var s22: f64 = xx + yy;
-    var c00: f64 = one - s00;
-    var c01: f64 = xy + wz;
-    var c02: f64 = xz - wy;
-    var c10: f64 = xy - wz;
-    var c11: f64 = one - s11;
-    var c12: f64 = yz + wx;
-    var c20: f64 = xz + wy;
-    var c21: f64 = yz - wx;
-    var c22: f64 = one - s22;
-    out.x_axis.x = c00;
-    out.x_axis.y = c01;
-    out.x_axis.z = c02;
+    out.x_axis.x = one - (yy + zz);
+    out.x_axis.y = xy + wz;
+    out.x_axis.z = xz - wy;
     out.x_axis.w = zero;
-    out.y_axis.x = c10;
-    out.y_axis.y = c11;
-    out.y_axis.z = c12;
+    out.y_axis.x = xy - wz;
+    out.y_axis.y = one - (xx + zz);
+    out.y_axis.z = yz + wx;
     out.y_axis.w = zero;
-    out.z_axis.x = c20;
-    out.z_axis.y = c21;
-    out.z_axis.z = c22;
+    out.z_axis.x = xz + wy;
+    out.z_axis.y = yz - wx;
+    out.z_axis.z = one - (xx + yy);
     out.z_axis.w = zero;
     out.w_axis.x = tx;
     out.w_axis.y = ty;
@@ -1107,134 +910,22 @@ fn shar64_mat4_mul(out: *Shar64Mat4, a: *Shar64Mat4, b: *Shar64Mat4) {
     var b31: f64 = b.w_axis.y;
     var b32: f64 = b.w_axis.z;
     var b33: f64 = b.w_axis.w;
-    var p00: f64 = a00 * b00;
-    var q00: f64 = a10 * b01;
-    var s00: f64 = p00 + q00;
-    var u00: f64 = a20 * b02;
-    var t00: f64 = s00 + u00;
-    var v00: f64 = a30 * b03;
-    var o00: f64 = t00 + v00;
-    var p01: f64 = a01 * b00;
-    var q01: f64 = a11 * b01;
-    var s01: f64 = p01 + q01;
-    var u01: f64 = a21 * b02;
-    var t01: f64 = s01 + u01;
-    var v01: f64 = a31 * b03;
-    var o01: f64 = t01 + v01;
-    var p02: f64 = a02 * b00;
-    var q02: f64 = a12 * b01;
-    var s02: f64 = p02 + q02;
-    var u02: f64 = a22 * b02;
-    var t02: f64 = s02 + u02;
-    var v02: f64 = a32 * b03;
-    var o02: f64 = t02 + v02;
-    var p03: f64 = a03 * b00;
-    var q03: f64 = a13 * b01;
-    var s03: f64 = p03 + q03;
-    var u03: f64 = a23 * b02;
-    var t03: f64 = s03 + u03;
-    var v03: f64 = a33 * b03;
-    var o03: f64 = t03 + v03;
-    var p10: f64 = a00 * b10;
-    var q10: f64 = a10 * b11;
-    var s10: f64 = p10 + q10;
-    var u10: f64 = a20 * b12;
-    var t10: f64 = s10 + u10;
-    var v10: f64 = a30 * b13;
-    var o10: f64 = t10 + v10;
-    var p11: f64 = a01 * b10;
-    var q11: f64 = a11 * b11;
-    var s11: f64 = p11 + q11;
-    var u11: f64 = a21 * b12;
-    var t11: f64 = s11 + u11;
-    var v11: f64 = a31 * b13;
-    var o11: f64 = t11 + v11;
-    var p12: f64 = a02 * b10;
-    var q12: f64 = a12 * b11;
-    var s12: f64 = p12 + q12;
-    var u12: f64 = a22 * b12;
-    var t12: f64 = s12 + u12;
-    var v12: f64 = a32 * b13;
-    var o12: f64 = t12 + v12;
-    var p13: f64 = a03 * b10;
-    var q13: f64 = a13 * b11;
-    var s13: f64 = p13 + q13;
-    var u13: f64 = a23 * b12;
-    var t13: f64 = s13 + u13;
-    var v13: f64 = a33 * b13;
-    var o13: f64 = t13 + v13;
-    var p20: f64 = a00 * b20;
-    var q20: f64 = a10 * b21;
-    var s20: f64 = p20 + q20;
-    var u20: f64 = a20 * b22;
-    var t20: f64 = s20 + u20;
-    var v20: f64 = a30 * b23;
-    var o20: f64 = t20 + v20;
-    var p21: f64 = a01 * b20;
-    var q21: f64 = a11 * b21;
-    var s21: f64 = p21 + q21;
-    var u21: f64 = a21 * b22;
-    var t21: f64 = s21 + u21;
-    var v21: f64 = a31 * b23;
-    var o21: f64 = t21 + v21;
-    var p22: f64 = a02 * b20;
-    var q22: f64 = a12 * b21;
-    var s22: f64 = p22 + q22;
-    var u22: f64 = a22 * b22;
-    var t22: f64 = s22 + u22;
-    var v22: f64 = a32 * b23;
-    var o22: f64 = t22 + v22;
-    var p23: f64 = a03 * b20;
-    var q23: f64 = a13 * b21;
-    var s23: f64 = p23 + q23;
-    var u23: f64 = a23 * b22;
-    var t23: f64 = s23 + u23;
-    var v23: f64 = a33 * b23;
-    var o23: f64 = t23 + v23;
-    var p30: f64 = a00 * b30;
-    var q30: f64 = a10 * b31;
-    var s30: f64 = p30 + q30;
-    var u30: f64 = a20 * b32;
-    var t30: f64 = s30 + u30;
-    var v30: f64 = a30 * b33;
-    var o30: f64 = t30 + v30;
-    var p31: f64 = a01 * b30;
-    var q31: f64 = a11 * b31;
-    var s31: f64 = p31 + q31;
-    var u31: f64 = a21 * b32;
-    var t31: f64 = s31 + u31;
-    var v31: f64 = a31 * b33;
-    var o31: f64 = t31 + v31;
-    var p32: f64 = a02 * b30;
-    var q32: f64 = a12 * b31;
-    var s32: f64 = p32 + q32;
-    var u32: f64 = a22 * b32;
-    var t32: f64 = s32 + u32;
-    var v32: f64 = a32 * b33;
-    var o32: f64 = t32 + v32;
-    var p33: f64 = a03 * b30;
-    var q33: f64 = a13 * b31;
-    var s33: f64 = p33 + q33;
-    var u33: f64 = a23 * b32;
-    var t33: f64 = s33 + u33;
-    var v33: f64 = a33 * b33;
-    var o33: f64 = t33 + v33;
-    out.x_axis.x = o00;
-    out.x_axis.y = o01;
-    out.x_axis.z = o02;
-    out.x_axis.w = o03;
-    out.y_axis.x = o10;
-    out.y_axis.y = o11;
-    out.y_axis.z = o12;
-    out.y_axis.w = o13;
-    out.z_axis.x = o20;
-    out.z_axis.y = o21;
-    out.z_axis.z = o22;
-    out.z_axis.w = o23;
-    out.w_axis.x = o30;
-    out.w_axis.y = o31;
-    out.w_axis.z = o32;
-    out.w_axis.w = o33;
+    out.x_axis.x = a00 * b00 + a10 * b01 + a20 * b02 + a30 * b03;
+    out.x_axis.y = a01 * b00 + a11 * b01 + a21 * b02 + a31 * b03;
+    out.x_axis.z = a02 * b00 + a12 * b01 + a22 * b02 + a32 * b03;
+    out.x_axis.w = a03 * b00 + a13 * b01 + a23 * b02 + a33 * b03;
+    out.y_axis.x = a00 * b10 + a10 * b11 + a20 * b12 + a30 * b13;
+    out.y_axis.y = a01 * b10 + a11 * b11 + a21 * b12 + a31 * b13;
+    out.y_axis.z = a02 * b10 + a12 * b11 + a22 * b12 + a32 * b13;
+    out.y_axis.w = a03 * b10 + a13 * b11 + a23 * b12 + a33 * b13;
+    out.z_axis.x = a00 * b20 + a10 * b21 + a20 * b22 + a30 * b23;
+    out.z_axis.y = a01 * b20 + a11 * b21 + a21 * b22 + a31 * b23;
+    out.z_axis.z = a02 * b20 + a12 * b21 + a22 * b22 + a32 * b23;
+    out.z_axis.w = a03 * b20 + a13 * b21 + a23 * b22 + a33 * b23;
+    out.w_axis.x = a00 * b30 + a10 * b31 + a20 * b32 + a30 * b33;
+    out.w_axis.y = a01 * b30 + a11 * b31 + a21 * b32 + a31 * b33;
+    out.w_axis.z = a02 * b30 + a12 * b31 + a22 * b32 + a32 * b33;
+    out.w_axis.w = a03 * b30 + a13 * b31 + a23 * b32 + a33 * b33;
     return 0;
 }
 
@@ -1256,27 +947,9 @@ fn shar64_mat4_transform_point3(out: *Shar64Vec3, m: *Shar64Mat4, p: *Shar64Vec3
     var m30: f64 = m.w_axis.x;
     var m31: f64 = m.w_axis.y;
     var m32: f64 = m.w_axis.z;
-    var r0: f64 = m00 * px;
-    var r1: f64 = m01 * px;
-    var r2: f64 = m02 * px;
-    var u0: f64 = m10 * py;
-    var u1: f64 = m11 * py;
-    var u2: f64 = m12 * py;
-    var s0: f64 = u0 + r0;
-    var s1: f64 = u1 + r1;
-    var s2: f64 = u2 + r2;
-    var v0: f64 = m20 * pz;
-    var v1: f64 = m21 * pz;
-    var v2: f64 = m22 * pz;
-    var t0: f64 = v0 + s0;
-    var t1: f64 = v1 + s1;
-    var t2: f64 = v2 + s2;
-    var o0: f64 = m30 + t0;
-    var o1: f64 = m31 + t1;
-    var o2: f64 = m32 + t2;
-    out.x = o0;
-    out.y = o1;
-    out.z = o2;
+    out.x = m30 + (m20 * pz + (m10 * py + m00 * px));
+    out.y = m31 + (m21 * pz + (m11 * py + m01 * px));
+    out.z = m32 + (m22 * pz + (m12 * py + m02 * px));
     return 0;
 }
 

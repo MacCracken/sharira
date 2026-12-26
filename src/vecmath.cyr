@@ -8,15 +8,19 @@
 # the golden `vecmath` rows hold its results, and the Cyrius bits must equal them (class A).
 #
 # **Types.** `SharVec2`, `SharVec3`, `SharVec4` and `SharQuat` (x, y, z, w) are packed f32 fields; `SharMat3` and
-# `SharMat4` are glam's column-major matrices, three `SharVec3` or four `SharVec4` columns (x_axis … w_axis), because a
-# struct field cannot be an array (L9). The address of a nested column comes from src/layout_data.cyr's generated
-# helpers (`_shar_mat4_w_axis_at(m)`), never from `&m.w_axis` or a byte offset.
+# `SharMat4` are glam's column-major matrices, three `SharVec3` or four `SharVec4` columns (x_axis … w_axis), glam's own
+# names and the layout of a `f32[9]` or `f32[16]`. The address of a nested column comes from src/layout_data.cyr's
+# generated helpers (`_shar_mat4_w_axis_at(m)`), never from `&m.w_axis` or a byte offset.
 #
 # **Calls.** Every value is passed by pointer, and every vector result is written through an out pointer the caller
 # owns; a scalar result is returned (binary32 bits in an i64, bound with `var r: f32 = …`). Each function reads all of
 # its inputs before it writes any output, so an out pointer may be one of the inputs (`shar_vec3_add(&a, &a, &b)`).
 # Nothing allocates. Constants are constructors: `Vec3::ZERO` is `shar_vec3_zero(&v)`, and `Vec3::X` is
 # `shar_vec3_new` of (1, 0, 0).
+#
+# **Expressions.** A formula is one expression where its parts are used once, grouped as the source groups it: since
+# cyrius 6.7.23 floats stay in registers within an expression and go through memory between statements. Loads, call
+# results and values used twice are locals.
 #
 # **What glam does that is easy to get wrong.** `normalize` multiplies by `1 / length` (`length_recip`); it does not
 # divide by the length, and the two differ in the last bit. `Vec3 / f32` divides each component. A negation flips the
@@ -27,13 +31,8 @@
 # `_from_json`), and glam's Debug (`shar_vec3_debug`): see the last section.
 #
 # The f64 tier (`shar64_*`, `Shar64*`) is generated from this file by scripts/gen_f64.py: glam's DVec types come from
-# the same templates in the same order.
-#   UPSTREAM(L8): hisab:docs/development/issues/2026-12-02-no-f32-value-type-vector-tier.md
-#     replace with hisab's value-type tier, at both precisions, once it ships in glam's scalar order; parity: the
-#     vecmath rows, and every class C row through the vector layer, unchanged
-#   UPSTREAM(L9): cyrius:docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md
-#     `SharMat4` as `f32[16]` (and `SharMat3` as `f32[9]`) once struct fields take fixed arrays; parity: the layout test
-#     and the vecmath rows unchanged
+# the same templates in the same order. hisab 3.6.0's `vecglam` module has these functions too, in the same order;
+# calling it would make hisab's bundle a dependency of every consumer (docs/development/roadmap.md).
 
 struct SharVec2 { x: f32; y: f32; }
 struct SharVec3 { x: f32; y: f32; z: f32; }
@@ -95,9 +94,7 @@ fn shar_vec2_dot(a: *SharVec2, b: *SharVec2): i64 {  # f32
 fn shar_vec2_length(a: *SharVec2): i64 {  # f32
     var x: f32 = a.x;
     var y: f32 = a.y;
-    var xx: f32 = x * x;
-    var yy: f32 = y * y;
-    var d: f32 = xx + yy;
+    var d: f32 = x * x + y * y;
     var r: f32 = _shar_sqrt(d);
     return r;
 }
@@ -195,8 +192,7 @@ fn shar_vec3_dot(a: *SharVec3, b: *SharVec3): i64 {  # f32
     var xx: f32 = a.x * b.x;
     var yy: f32 = a.y * b.y;
     var zz: f32 = a.z * b.z;
-    var s: f32 = xx + yy;
-    var r: f32 = s + zz;
+    var r: f32 = xx + yy + zz;
     return r;
 }
 
@@ -208,15 +204,9 @@ fn shar_vec3_cross(out: *SharVec3, a: *SharVec3, b: *SharVec3) {
     var bx: f32 = b.x;
     var by: f32 = b.y;
     var bz: f32 = b.z;
-    var p0: f32 = ay * bz;
-    var q0: f32 = by * az;
-    var p1: f32 = az * bx;
-    var q1: f32 = bz * ax;
-    var p2: f32 = ax * by;
-    var q2: f32 = bx * ay;
-    var x: f32 = p0 - q0;
-    var y: f32 = p1 - q1;
-    var z: f32 = p2 - q2;
+    var x: f32 = ay * bz - by * az;
+    var y: f32 = az * bx - bz * ax;
+    var z: f32 = ax * by - bx * ay;
     out.x = x;
     out.y = y;
     out.z = z;
@@ -231,11 +221,7 @@ fn shar_vec3_length(a: *SharVec3): i64 {  # f32
     var x: f32 = a.x;
     var y: f32 = a.y;
     var z: f32 = a.z;
-    var xx: f32 = x * x;
-    var yy: f32 = y * y;
-    var zz: f32 = z * z;
-    var s: f32 = xx + yy;
-    var d: f32 = s + zz;
+    var d: f32 = x * x + y * y + z * z;
     var r: f32 = _shar_sqrt(d);
     return r;
 }
@@ -259,19 +245,12 @@ fn shar_vec3_normalize(out: *SharVec3, a: *SharVec3) {
     var x: f32 = a.x;
     var y: f32 = a.y;
     var z: f32 = a.z;
-    var xx: f32 = x * x;
-    var yy: f32 = y * y;
-    var zz: f32 = z * z;
-    var s: f32 = xx + yy;
-    var d: f32 = s + zz;
+    var d: f32 = x * x + y * y + z * z;
     var n: f32 = _shar_sqrt(d);
     var rcp: f32 = f32_from(1.0) / n;
-    var ox: f32 = x * rcp;
-    var oy: f32 = y * rcp;
-    var oz: f32 = z * rcp;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
+    out.x = x * rcp;
+    out.y = y * rcp;
+    out.z = z * rcp;
     return 0;
 }
 
@@ -283,20 +262,13 @@ fn shar_vec3_try_normalize(out: *SharVec3, a: *SharVec3): i64 {
     var x: f32 = a.x;
     var y: f32 = a.y;
     var z: f32 = a.z;
-    var xx: f32 = x * x;
-    var yy: f32 = y * y;
-    var zz: f32 = z * z;
-    var s: f32 = xx + yy;
-    var d: f32 = s + zz;
+    var d: f32 = x * x + y * y + z * z;
     var n: f32 = _shar_sqrt(d);
     var rcp: f32 = f32_from(1.0) / n;
     if (_shar_is_finite(rcp) == 1 && rcp > f32_from(0.0)) {
-        var ox: f32 = x * rcp;
-        var oy: f32 = y * rcp;
-        var oz: f32 = z * rcp;
-        out.x = ox;
-        out.y = oy;
-        out.z = oz;
+        out.x = x * rcp;
+        out.y = y * rcp;
+        out.z = z * rcp;
         return 1;
     }
     return 0;
@@ -308,20 +280,13 @@ fn shar_vec3_normalize_or_zero(out: *SharVec3, a: *SharVec3) {
     var x: f32 = a.x;
     var y: f32 = a.y;
     var z: f32 = a.z;
-    var xx: f32 = x * x;
-    var yy: f32 = y * y;
-    var zz: f32 = z * z;
-    var s: f32 = xx + yy;
-    var d: f32 = s + zz;
+    var d: f32 = x * x + y * y + z * z;
     var n: f32 = _shar_sqrt(d);
     var rcp: f32 = f32_from(1.0) / n;
     if (_shar_is_finite(rcp) == 1 && rcp > f32_from(0.0)) {
-        var ox: f32 = x * rcp;
-        var oy: f32 = y * rcp;
-        var oz: f32 = z * rcp;
-        out.x = ox;
-        out.y = oy;
-        out.z = oz;
+        out.x = x * rcp;
+        out.y = y * rcp;
+        out.z = z * rcp;
         return 0;
     }
     var zero: f32 = f32_from(0.0);
@@ -513,23 +478,10 @@ fn shar_quat_from_euler_xyz(out: *SharQuat, x: f32, y: f32, z: f32) {
     var sc: f32 = si * ch;
     var ss: f32 = si * sh;
     var parity: f32 = f32_from(-1.0);
-    var p0: f32 = cj * sc;
-    var q0: f32 = sj * cs;
-    var ai: f32 = p0 - q0;
-    var p1: f32 = cj * ss;
-    var q1: f32 = sj * cc;
-    var t1: f32 = p1 + q1;
-    var aj: f32 = t1 * parity;
-    var p2: f32 = cj * cs;
-    var q2: f32 = sj * sc;
-    var ak: f32 = p2 - q2;
-    var p3: f32 = cj * cc;
-    var q3: f32 = sj * ss;
-    var aw: f32 = p3 + q3;
-    out.x = ai;
-    out.y = aj;
-    out.z = ak;
-    out.w = aw;
+    out.x = cj * sc - sj * cs;
+    out.y = (cj * ss + sj * cc) * parity;
+    out.z = cj * cs - sj * sc;
+    out.w = cj * cc + sj * ss;
     return 0;
 }
 
@@ -548,9 +500,7 @@ fn shar_quat_to_euler_xyz(out: *SharVec3, q: *SharQuat) {
     var m20: f32 = m.z_axis.x;
     var m21: f32 = m.z_axis.y;
     var m22: f32 = m.z_axis.z;
-    var a: f32 = m00 * m00;
-    var b: f32 = m10 * m10;
-    var d: f32 = a + b;
+    var d: f32 = m00 * m00 + m10 * m10;
     var cy: f32 = _shar_sqrt(d);
     var thr: f32 = f32_from(16.0) * SHAR_CORE_EPSILON;
     var nm20: f32 = -m20;
@@ -602,24 +552,18 @@ fn shar_quat_from_mat3(out: *SharQuat, m: *SharMat3) {
             var four_xsq: f32 = omm22 - dif10;
             var rx: f32 = _shar_sqrt(four_xsq);
             var inv4x: f32 = half / rx;
-            var a01: f32 = m01 + m10;
-            var a02: f32 = m02 + m20;
-            var a12: f32 = m12 - m21;
             x = four_xsq * inv4x;
-            y = a01 * inv4x;
-            z = a02 * inv4x;
-            w = a12 * inv4x;
+            y = (m01 + m10) * inv4x;
+            z = (m02 + m20) * inv4x;
+            w = (m12 - m21) * inv4x;
         } else {
             var four_ysq: f32 = omm22 + dif10;
             var ry: f32 = _shar_sqrt(four_ysq);
             var inv4y: f32 = half / ry;
-            var b01: f32 = m01 + m10;
-            var b12: f32 = m12 + m21;
-            var b20: f32 = m20 - m02;
-            x = b01 * inv4y;
+            x = (m01 + m10) * inv4y;
             y = four_ysq * inv4y;
-            z = b12 * inv4y;
-            w = b20 * inv4y;
+            z = (m12 + m21) * inv4y;
+            w = (m20 - m02) * inv4y;
         }
     } else {
         var sum10: f32 = m11 + m00;
@@ -628,23 +572,17 @@ fn shar_quat_from_mat3(out: *SharQuat, m: *SharMat3) {
             var four_zsq: f32 = opm22 - sum10;
             var rz: f32 = _shar_sqrt(four_zsq);
             var inv4z: f32 = half / rz;
-            var c02: f32 = m02 + m20;
-            var c12: f32 = m12 + m21;
-            var c01: f32 = m01 - m10;
-            x = c02 * inv4z;
-            y = c12 * inv4z;
+            x = (m02 + m20) * inv4z;
+            y = (m12 + m21) * inv4z;
             z = four_zsq * inv4z;
-            w = c01 * inv4z;
+            w = (m01 - m10) * inv4z;
         } else {
             var four_wsq: f32 = opm22 + sum10;
             var rw: f32 = _shar_sqrt(four_wsq);
             var inv4w: f32 = half / rw;
-            var d12: f32 = m12 - m21;
-            var d20: f32 = m20 - m02;
-            var d01: f32 = m01 - m10;
-            x = d12 * inv4w;
-            y = d20 * inv4w;
-            z = d01 * inv4w;
+            x = (m12 - m21) * inv4w;
+            y = (m20 - m02) * inv4w;
+            z = (m01 - m10) * inv4w;
             w = four_wsq * inv4w;
         }
     }
@@ -678,9 +616,7 @@ fn _shar_quat_dot(a: *SharQuat, b: *SharQuat): i64 {  # f32
     var yy: f32 = a.y * b.y;
     var zz: f32 = a.z * b.z;
     var ww: f32 = a.w * b.w;
-    var s: f32 = xx + yy;
-    var t: f32 = s + zz;
-    var r: f32 = t + ww;
+    var r: f32 = xx + yy + zz + ww;
     return r;
 }
 
@@ -691,23 +627,13 @@ fn shar_quat_normalize(out: *SharQuat, q: *SharQuat) {
     var y: f32 = q.y;
     var z: f32 = q.z;
     var w: f32 = q.w;
-    var xx: f32 = x * x;
-    var yy: f32 = y * y;
-    var zz: f32 = z * z;
-    var ww: f32 = w * w;
-    var s: f32 = xx + yy;
-    var t: f32 = s + zz;
-    var d: f32 = t + ww;
+    var d: f32 = x * x + y * y + z * z + w * w;
     var n: f32 = _shar_sqrt(d);
     var rcp: f32 = f32_from(1.0) / n;
-    var ox: f32 = x * rcp;
-    var oy: f32 = y * rcp;
-    var oz: f32 = z * rcp;
-    var ow: f32 = w * rcp;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
-    out.w = ow;
+    out.x = x * rcp;
+    out.y = y * rcp;
+    out.z = z * rcp;
+    out.w = w * rcp;
     return 0;
 }
 
@@ -736,34 +662,10 @@ fn shar_quat_mul(out: *SharQuat, a: *SharQuat, b: *SharQuat) {
     var y1: f32 = b.y;
     var z1: f32 = b.z;
     var w1: f32 = b.w;
-    var ax1: f32 = w0 * x1;
-    var ax2: f32 = x0 * w1;
-    var ax3: f32 = y0 * z1;
-    var ax4: f32 = z0 * y1;
-    var axs: f32 = ax1 + ax2;
-    var axt: f32 = axs + ax3;
-    var x: f32 = axt - ax4;
-    var ay1: f32 = w0 * y1;
-    var ay2: f32 = x0 * z1;
-    var ay3: f32 = y0 * w1;
-    var ay4: f32 = z0 * x1;
-    var ays: f32 = ay1 - ay2;
-    var ayt: f32 = ays + ay3;
-    var y: f32 = ayt + ay4;
-    var az1: f32 = w0 * z1;
-    var az2: f32 = x0 * y1;
-    var az3: f32 = y0 * x1;
-    var az4: f32 = z0 * w1;
-    var azs: f32 = az1 + az2;
-    var azt: f32 = azs - az3;
-    var z: f32 = azt + az4;
-    var aw1: f32 = w0 * w1;
-    var aw2: f32 = x0 * x1;
-    var aw3: f32 = y0 * y1;
-    var aw4: f32 = z0 * z1;
-    var aws: f32 = aw1 - aw2;
-    var awt: f32 = aws - aw3;
-    var w: f32 = awt - aw4;
+    var x: f32 = w0 * x1 + x0 * w1 + y0 * z1 - z0 * y1;
+    var y: f32 = w0 * y1 - x0 * z1 + y0 * w1 + z0 * x1;
+    var z: f32 = w0 * z1 + x0 * y1 - y0 * x1 + z0 * w1;
+    var w: f32 = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
     out.x = x;
     out.y = y;
     out.z = z;
@@ -783,47 +685,12 @@ fn shar_quat_rotate(out: *SharVec3, q: *SharQuat, v: *SharVec3) {
     var vy: f32 = v.y;
     var vz: f32 = v.z;
     var two: f32 = f32_from(2.0);
-    var bb0: f32 = bx * bx;
-    var bb1: f32 = by * by;
-    var bb2: f32 = bz * bz;
-    var bbs: f32 = bb0 + bb1;
-    var b2: f32 = bbs + bb2;
-    var ww: f32 = w * w;
-    var k1: f32 = ww - b2;
-    var t1x: f32 = vx * k1;
-    var t1y: f32 = vy * k1;
-    var t1z: f32 = vz * k1;
-    var vb0: f32 = vx * bx;
-    var vb1: f32 = vy * by;
-    var vb2: f32 = vz * bz;
-    var vbs: f32 = vb0 + vb1;
-    var vb: f32 = vbs + vb2;
-    var k2: f32 = vb * two;
-    var t2x: f32 = bx * k2;
-    var t2y: f32 = by * k2;
-    var t2z: f32 = bz * k2;
-    var c0p: f32 = by * vz;
-    var c0q: f32 = vy * bz;
-    var c1p: f32 = bz * vx;
-    var c1q: f32 = vz * bx;
-    var c2p: f32 = bx * vy;
-    var c2q: f32 = vx * by;
-    var cx: f32 = c0p - c0q;
-    var cy: f32 = c1p - c1q;
-    var cz: f32 = c2p - c2q;
+    var k1: f32 = w * w - (bx * bx + by * by + bz * bz);
+    var k2: f32 = (vx * bx + vy * by + vz * bz) * two;
     var k3: f32 = w * two;
-    var t3x: f32 = cx * k3;
-    var t3y: f32 = cy * k3;
-    var t3z: f32 = cz * k3;
-    var sx: f32 = t1x + t2x;
-    var sy: f32 = t1y + t2y;
-    var sz: f32 = t1z + t2z;
-    var ox: f32 = sx + t3x;
-    var oy: f32 = sy + t3y;
-    var oz: f32 = sz + t3z;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
+    out.x = vx * k1 + bx * k2 + (by * vz - vy * bz) * k3;
+    out.y = vy * k1 + by * k2 + (bz * vx - vz * bx) * k3;
+    out.z = vz * k1 + bz * k2 + (bx * vy - vx * by) * k3;
     return 0;
 }
 
@@ -842,13 +709,7 @@ fn shar_quat_slerp(out: *SharQuat, a: *SharQuat, end: *SharQuat, s: f32) {
     var bw: f32 = end.w;
     var zero: f32 = f32_from(0.0);
     var one: f32 = f32_from(1.0);
-    var d0: f32 = ax * bx;
-    var d1: f32 = ay * by;
-    var d2: f32 = az * bz;
-    var d3: f32 = aw * bw;
-    var ds: f32 = d0 + d1;
-    var dt: f32 = ds + d2;
-    var dot: f32 = dt + d3;
+    var dot: f32 = ax * bx + ay * by + az * bz + aw * bw;
     if (dot < zero) {
         var m1: f32 = f32_from(-1.0);
         bx = bx * m1;
@@ -860,35 +721,17 @@ fn shar_quat_slerp(out: *SharQuat, a: *SharQuat, end: *SharQuat, s: f32) {
     var thr: f32 = one - SHAR_CORE_EPSILON;
     var oms: f32 = one - s;
     if (dot > thr) {
-        var lx: f32 = ax * oms;
-        var ly: f32 = ay * oms;
-        var lz: f32 = az * oms;
-        var lw: f32 = aw * oms;
-        var rx: f32 = bx * s;
-        var ry: f32 = by * s;
-        var rz: f32 = bz * s;
-        var rw: f32 = bw * s;
-        var sx: f32 = lx + rx;
-        var sy: f32 = ly + ry;
-        var sz: f32 = lz + rz;
-        var sw: f32 = lw + rw;
-        var n0: f32 = sx * sx;
-        var n1: f32 = sy * sy;
-        var n2: f32 = sz * sz;
-        var n3: f32 = sw * sw;
-        var ns: f32 = n0 + n1;
-        var nt: f32 = ns + n2;
-        var nd: f32 = nt + n3;
+        var sx: f32 = ax * oms + bx * s;
+        var sy: f32 = ay * oms + by * s;
+        var sz: f32 = az * oms + bz * s;
+        var sw: f32 = aw * oms + bw * s;
+        var nd: f32 = sx * sx + sy * sy + sz * sz + sw * sw;
         var len: f32 = _shar_sqrt(nd);
         var rcp: f32 = one / len;
-        var px: f32 = sx * rcp;
-        var py: f32 = sy * rcp;
-        var pz: f32 = sz * rcp;
-        var pw: f32 = sw * rcp;
-        out.x = px;
-        out.y = py;
-        out.z = pz;
-        out.w = pw;
+        out.x = sx * rcp;
+        out.y = sy * rcp;
+        out.z = sz * rcp;
+        out.w = sw * rcp;
         return 0;
     }
     var theta: f32 = _shar_acos_approx(dot);
@@ -898,26 +741,10 @@ fn shar_quat_slerp(out: *SharQuat, a: *SharQuat, end: *SharQuat, s: f32) {
     var scale2: f32 = _shar_cr_sinf(t2);
     var theta_sin: f32 = _shar_cr_sinf(theta);
     var inv: f32 = one / theta_sin;
-    var ux: f32 = ax * scale1;
-    var uy: f32 = ay * scale1;
-    var uz: f32 = az * scale1;
-    var uw: f32 = aw * scale1;
-    var vx: f32 = bx * scale2;
-    var vy: f32 = by * scale2;
-    var vz: f32 = bz * scale2;
-    var vw: f32 = bw * scale2;
-    var wx: f32 = ux + vx;
-    var wy: f32 = uy + vy;
-    var wz: f32 = uz + vz;
-    var ww: f32 = uw + vw;
-    var ox: f32 = wx * inv;
-    var oy: f32 = wy * inv;
-    var oz: f32 = wz * inv;
-    var ow: f32 = ww * inv;
-    out.x = ox;
-    out.y = oy;
-    out.z = oz;
-    out.w = ow;
+    out.x = (ax * scale1 + bx * scale2) * inv;
+    out.y = (ay * scale1 + by * scale2) * inv;
+    out.z = (az * scale1 + bz * scale2) * inv;
+    out.w = (aw * scale1 + bw * scale2) * inv;
     return 0;
 }
 
@@ -967,27 +794,15 @@ fn shar_mat3_from_quat(out: *SharMat3, q: *SharQuat) {
     var wx: f32 = w * x2;
     var wy: f32 = w * y2;
     var wz: f32 = w * z2;
-    var s00: f32 = yy + zz;
-    var s11: f32 = xx + zz;
-    var s22: f32 = xx + yy;
-    var c00: f32 = one - s00;
-    var c01: f32 = xy + wz;
-    var c02: f32 = xz - wy;
-    var c10: f32 = xy - wz;
-    var c11: f32 = one - s11;
-    var c12: f32 = yz + wx;
-    var c20: f32 = xz + wy;
-    var c21: f32 = yz - wx;
-    var c22: f32 = one - s22;
-    out.x_axis.x = c00;
-    out.x_axis.y = c01;
-    out.x_axis.z = c02;
-    out.y_axis.x = c10;
-    out.y_axis.y = c11;
-    out.y_axis.z = c12;
-    out.z_axis.x = c20;
-    out.z_axis.y = c21;
-    out.z_axis.z = c22;
+    out.x_axis.x = one - (yy + zz);
+    out.x_axis.y = xy + wz;
+    out.x_axis.z = xz - wy;
+    out.y_axis.x = xy - wz;
+    out.y_axis.y = one - (xx + zz);
+    out.y_axis.z = yz + wx;
+    out.z_axis.x = xz + wy;
+    out.z_axis.y = yz - wx;
+    out.z_axis.z = one - (xx + yy);
     return 0;
 }
 
@@ -1018,29 +833,17 @@ fn shar_mat4_from_rotation_translation(out: *SharMat4, q: *SharQuat, t: *SharVec
     var wx: f32 = w * x2;
     var wy: f32 = w * y2;
     var wz: f32 = w * z2;
-    var s00: f32 = yy + zz;
-    var s11: f32 = xx + zz;
-    var s22: f32 = xx + yy;
-    var c00: f32 = one - s00;
-    var c01: f32 = xy + wz;
-    var c02: f32 = xz - wy;
-    var c10: f32 = xy - wz;
-    var c11: f32 = one - s11;
-    var c12: f32 = yz + wx;
-    var c20: f32 = xz + wy;
-    var c21: f32 = yz - wx;
-    var c22: f32 = one - s22;
-    out.x_axis.x = c00;
-    out.x_axis.y = c01;
-    out.x_axis.z = c02;
+    out.x_axis.x = one - (yy + zz);
+    out.x_axis.y = xy + wz;
+    out.x_axis.z = xz - wy;
     out.x_axis.w = zero;
-    out.y_axis.x = c10;
-    out.y_axis.y = c11;
-    out.y_axis.z = c12;
+    out.y_axis.x = xy - wz;
+    out.y_axis.y = one - (xx + zz);
+    out.y_axis.z = yz + wx;
     out.y_axis.w = zero;
-    out.z_axis.x = c20;
-    out.z_axis.y = c21;
-    out.z_axis.z = c22;
+    out.z_axis.x = xz + wy;
+    out.z_axis.y = yz - wx;
+    out.z_axis.z = one - (xx + yy);
     out.z_axis.w = zero;
     out.w_axis.x = tx;
     out.w_axis.y = ty;
@@ -1105,134 +908,22 @@ fn shar_mat4_mul(out: *SharMat4, a: *SharMat4, b: *SharMat4) {
     var b31: f32 = b.w_axis.y;
     var b32: f32 = b.w_axis.z;
     var b33: f32 = b.w_axis.w;
-    var p00: f32 = a00 * b00;
-    var q00: f32 = a10 * b01;
-    var s00: f32 = p00 + q00;
-    var u00: f32 = a20 * b02;
-    var t00: f32 = s00 + u00;
-    var v00: f32 = a30 * b03;
-    var o00: f32 = t00 + v00;
-    var p01: f32 = a01 * b00;
-    var q01: f32 = a11 * b01;
-    var s01: f32 = p01 + q01;
-    var u01: f32 = a21 * b02;
-    var t01: f32 = s01 + u01;
-    var v01: f32 = a31 * b03;
-    var o01: f32 = t01 + v01;
-    var p02: f32 = a02 * b00;
-    var q02: f32 = a12 * b01;
-    var s02: f32 = p02 + q02;
-    var u02: f32 = a22 * b02;
-    var t02: f32 = s02 + u02;
-    var v02: f32 = a32 * b03;
-    var o02: f32 = t02 + v02;
-    var p03: f32 = a03 * b00;
-    var q03: f32 = a13 * b01;
-    var s03: f32 = p03 + q03;
-    var u03: f32 = a23 * b02;
-    var t03: f32 = s03 + u03;
-    var v03: f32 = a33 * b03;
-    var o03: f32 = t03 + v03;
-    var p10: f32 = a00 * b10;
-    var q10: f32 = a10 * b11;
-    var s10: f32 = p10 + q10;
-    var u10: f32 = a20 * b12;
-    var t10: f32 = s10 + u10;
-    var v10: f32 = a30 * b13;
-    var o10: f32 = t10 + v10;
-    var p11: f32 = a01 * b10;
-    var q11: f32 = a11 * b11;
-    var s11: f32 = p11 + q11;
-    var u11: f32 = a21 * b12;
-    var t11: f32 = s11 + u11;
-    var v11: f32 = a31 * b13;
-    var o11: f32 = t11 + v11;
-    var p12: f32 = a02 * b10;
-    var q12: f32 = a12 * b11;
-    var s12: f32 = p12 + q12;
-    var u12: f32 = a22 * b12;
-    var t12: f32 = s12 + u12;
-    var v12: f32 = a32 * b13;
-    var o12: f32 = t12 + v12;
-    var p13: f32 = a03 * b10;
-    var q13: f32 = a13 * b11;
-    var s13: f32 = p13 + q13;
-    var u13: f32 = a23 * b12;
-    var t13: f32 = s13 + u13;
-    var v13: f32 = a33 * b13;
-    var o13: f32 = t13 + v13;
-    var p20: f32 = a00 * b20;
-    var q20: f32 = a10 * b21;
-    var s20: f32 = p20 + q20;
-    var u20: f32 = a20 * b22;
-    var t20: f32 = s20 + u20;
-    var v20: f32 = a30 * b23;
-    var o20: f32 = t20 + v20;
-    var p21: f32 = a01 * b20;
-    var q21: f32 = a11 * b21;
-    var s21: f32 = p21 + q21;
-    var u21: f32 = a21 * b22;
-    var t21: f32 = s21 + u21;
-    var v21: f32 = a31 * b23;
-    var o21: f32 = t21 + v21;
-    var p22: f32 = a02 * b20;
-    var q22: f32 = a12 * b21;
-    var s22: f32 = p22 + q22;
-    var u22: f32 = a22 * b22;
-    var t22: f32 = s22 + u22;
-    var v22: f32 = a32 * b23;
-    var o22: f32 = t22 + v22;
-    var p23: f32 = a03 * b20;
-    var q23: f32 = a13 * b21;
-    var s23: f32 = p23 + q23;
-    var u23: f32 = a23 * b22;
-    var t23: f32 = s23 + u23;
-    var v23: f32 = a33 * b23;
-    var o23: f32 = t23 + v23;
-    var p30: f32 = a00 * b30;
-    var q30: f32 = a10 * b31;
-    var s30: f32 = p30 + q30;
-    var u30: f32 = a20 * b32;
-    var t30: f32 = s30 + u30;
-    var v30: f32 = a30 * b33;
-    var o30: f32 = t30 + v30;
-    var p31: f32 = a01 * b30;
-    var q31: f32 = a11 * b31;
-    var s31: f32 = p31 + q31;
-    var u31: f32 = a21 * b32;
-    var t31: f32 = s31 + u31;
-    var v31: f32 = a31 * b33;
-    var o31: f32 = t31 + v31;
-    var p32: f32 = a02 * b30;
-    var q32: f32 = a12 * b31;
-    var s32: f32 = p32 + q32;
-    var u32: f32 = a22 * b32;
-    var t32: f32 = s32 + u32;
-    var v32: f32 = a32 * b33;
-    var o32: f32 = t32 + v32;
-    var p33: f32 = a03 * b30;
-    var q33: f32 = a13 * b31;
-    var s33: f32 = p33 + q33;
-    var u33: f32 = a23 * b32;
-    var t33: f32 = s33 + u33;
-    var v33: f32 = a33 * b33;
-    var o33: f32 = t33 + v33;
-    out.x_axis.x = o00;
-    out.x_axis.y = o01;
-    out.x_axis.z = o02;
-    out.x_axis.w = o03;
-    out.y_axis.x = o10;
-    out.y_axis.y = o11;
-    out.y_axis.z = o12;
-    out.y_axis.w = o13;
-    out.z_axis.x = o20;
-    out.z_axis.y = o21;
-    out.z_axis.z = o22;
-    out.z_axis.w = o23;
-    out.w_axis.x = o30;
-    out.w_axis.y = o31;
-    out.w_axis.z = o32;
-    out.w_axis.w = o33;
+    out.x_axis.x = a00 * b00 + a10 * b01 + a20 * b02 + a30 * b03;
+    out.x_axis.y = a01 * b00 + a11 * b01 + a21 * b02 + a31 * b03;
+    out.x_axis.z = a02 * b00 + a12 * b01 + a22 * b02 + a32 * b03;
+    out.x_axis.w = a03 * b00 + a13 * b01 + a23 * b02 + a33 * b03;
+    out.y_axis.x = a00 * b10 + a10 * b11 + a20 * b12 + a30 * b13;
+    out.y_axis.y = a01 * b10 + a11 * b11 + a21 * b12 + a31 * b13;
+    out.y_axis.z = a02 * b10 + a12 * b11 + a22 * b12 + a32 * b13;
+    out.y_axis.w = a03 * b10 + a13 * b11 + a23 * b12 + a33 * b13;
+    out.z_axis.x = a00 * b20 + a10 * b21 + a20 * b22 + a30 * b23;
+    out.z_axis.y = a01 * b20 + a11 * b21 + a21 * b22 + a31 * b23;
+    out.z_axis.z = a02 * b20 + a12 * b21 + a22 * b22 + a32 * b23;
+    out.z_axis.w = a03 * b20 + a13 * b21 + a23 * b22 + a33 * b23;
+    out.w_axis.x = a00 * b30 + a10 * b31 + a20 * b32 + a30 * b33;
+    out.w_axis.y = a01 * b30 + a11 * b31 + a21 * b32 + a31 * b33;
+    out.w_axis.z = a02 * b30 + a12 * b31 + a22 * b32 + a32 * b33;
+    out.w_axis.w = a03 * b30 + a13 * b31 + a23 * b32 + a33 * b33;
     return 0;
 }
 
@@ -1254,27 +945,9 @@ fn shar_mat4_transform_point3(out: *SharVec3, m: *SharMat4, p: *SharVec3) {
     var m30: f32 = m.w_axis.x;
     var m31: f32 = m.w_axis.y;
     var m32: f32 = m.w_axis.z;
-    var r0: f32 = m00 * px;
-    var r1: f32 = m01 * px;
-    var r2: f32 = m02 * px;
-    var u0: f32 = m10 * py;
-    var u1: f32 = m11 * py;
-    var u2: f32 = m12 * py;
-    var s0: f32 = u0 + r0;
-    var s1: f32 = u1 + r1;
-    var s2: f32 = u2 + r2;
-    var v0: f32 = m20 * pz;
-    var v1: f32 = m21 * pz;
-    var v2: f32 = m22 * pz;
-    var t0: f32 = v0 + s0;
-    var t1: f32 = v1 + s1;
-    var t2: f32 = v2 + s2;
-    var o0: f32 = m30 + t0;
-    var o1: f32 = m31 + t1;
-    var o2: f32 = m32 + t2;
-    out.x = o0;
-    out.y = o1;
-    out.z = o2;
+    out.x = m30 + (m20 * pz + (m10 * py + m00 * px));
+    out.y = m31 + (m21 * pz + (m11 * py + m01 * px));
+    out.z = m32 + (m22 * pz + (m12 * py + m02 * px));
     return 0;
 }
 

@@ -9,13 +9,10 @@
 # rotation. Comments here name no precision: every test holds in both tiers.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -468,20 +465,24 @@ fn out_of_memory() {
     var sb = oom_sb();
     shar_joint_type_to_json(sb, SHAR_JOINT_TYPE_SADDLE);
     oom_keep(0, sb);
+    oom_none(1, &j);
+    oom_keep(0, oom_long());
     sb = oom_sb();
     shar64_axis_limit_to_json(sb, _shar64_joint_limits_x_at(_shar64_joint_limits_at(&j)));
-    oom_keep(1, sb);
+    oom_keep(1, oom_pad(sb));
     sb = oom_sb();
     shar64_joint_limits_to_json(sb, _shar64_joint_limits_at(&j));
-    oom_keep(2, sb);
+    oom_keep(2, oom_pad(sb));
     sb = oom_sb();
     shar64_joint_to_json(sb, &j);
     oom_keep(3, sb);
+    oom_none(4, &j);
+    oom_keep(3, oom_pad(sb));
     var a: Shar64AxisLimit;
     var l: Shar64JointLimits;
     var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
-    # JointType from_json: nothing kept
-    oom_sweep(1, &j, 0, OOM_NOTHING_KEPT);
+    # JointType from_json, a text it refuses: nothing kept
+    oom_sweep(1, &j, 0, OOM_NOTHING_KEPT | OOM_REFUSES);
     # AxisLimit from_json: out untouched, nothing kept
     oom_sweep(2, &a, sizeof(Shar64AxisLimit), u);
     # JointLimits from_json: out untouched, nothing kept

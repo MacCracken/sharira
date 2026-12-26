@@ -8,21 +8,22 @@ the [migration guide](migration-2.0.md) first.
 
 ```toml
 [deps]
-stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan", "freelist", "atomic"]
+stdlib = ["log", "sakshi", "bayan", "result", "ganita", "math", "string", "atomic", "io", "str", "float_text", "fmt",
+    "freelist", "sort"]
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.2"
+tag = "2.2.0"
 modules = ["dist/sharira.cyr"]
 
 [build]
 dce = true          # a program carries only the functions it calls
 ```
 
-`cyrius deps` vendors it; your sources call `shar_*` with no include. For the bioenergetics coupling, take
-`dist/sharira-bio.cyr` instead and declare rasayan 2.0.1 (`dist/rasayan.cyr`) before it. For the f64 tier take
-`dist/sharira-f64.cyr` (or `dist/sharira-bio64.cyr`), and for both tiers in one program `dist/sharira-dual.cyr`
-([Precision](#precision), below).
+It needs cyrius 6.7.23 or later. `cyrius deps` vendors it; your sources call `shar_*` with no include. For the
+bioenergetics coupling, take `dist/sharira-bio.cyr` instead and declare rasayan 2.1.0 (`dist/rasayan.cyr`) before it.
+For the f64 tier take `dist/sharira-f64.cyr` (or `dist/sharira-bio64.cyr`), and for both tiers in one program
+`dist/sharira-dual.cyr` ([Precision](#precision), below).
 
 ## Two rules first
 
@@ -153,8 +154,8 @@ shar_gait_controller_drop(&c);
 
 `shar_allometric_skeleton(&out, mass_kg, SHAR_BODY_PLAN_QUADRUPED, &params)` builds a skeleton from a body mass
 (`shar_allometric_params_mammalian(&params)` or `_avian`). Allometry computes in f64, as 1.2.0 does, so `mass_kg` is an
-f64: pass `70.0`, not `f32_from(70.0)`, whose bits an f64 would misread. `shar_apply_morphology(&out, &skeleton, &morph)` scales one
-by a morphology (`shar_morphology_heavy`, `_random(seed, variance)`, …).
+f64: pass `70.1`, not `f32_from(70.1)`, which is the binary32 nearest it. `shar_apply_morphology(&out, &skeleton,
+&morph)` scales a skeleton by a morphology (`shar_morphology_heavy`, `_random(seed, variance)`, …).
 
 ## Visualization for soorat
 

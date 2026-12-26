@@ -1,4 +1,4 @@
-# Probe 8 (port plan §5 step 9; P8): float hygiene on Cyrius 6.7.18 at both precisions: no FMA contraction (every
+# Probe 8 (port plan §5 step 9; P8): float hygiene on Cyrius 6.7.24 at both precisions: no FMA contraction (every
 # `a·b + c` rounds twice, as Rust's and as the Python model's), long positional literals parse to the nearest value
 # (src/constants.cyr writes its constants that way, since Cyrius has no exponent literal), and negation's sign. Each
 # expected bit pattern below is Python's (computed when this probe was written: IEEE binary64 arithmetic, binary32

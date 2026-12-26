@@ -4,12 +4,10 @@
 #   bash scripts/probes/run.sh            # build every probe, run each on every target, compare with its reference
 #   bash scripts/probes/run.sh --gate     # what scripts/gates.sh runs (the same, quieter)
 #
-# - Every probe builds on x86_64 with no warning line.
-# - Compile-time facts (-D): p0's P0_FIELD_ADDR, P0_F32_RET and P0_F32_CONST must stay compile errors with their
-#   messages; P0_F32_TRAP must build with exactly one warning (the f64 literal right of an f32); p8's P8_EXPONENT must
-#   stay a compile error.
+# - Every probe builds on x86_64 with no warning line, except p1, whose two `%` on floats are flagged.
+# - Compile-time facts (-D): p0's P0_FIELD_ADDR and p8's P8_EXPONENT must stay compile errors with their messages.
 # - p0 (the language facts), p1 (the math check) and p8 (float hygiene) must reproduce their pinned output
-#   (scripts/probes/p<N>_*.expected, recorded 2026-12-02 on x86_64 ELF) on x86_64 ELF, aarch64 (qemu) and x86_64 PE
+#   (scripts/probes/p<N>_*.expected, recorded on x86_64 ELF: p1 and p8 on 2026-12-02, p0 on 2026-12-24) on x86_64 ELF, aarch64 (qemu) and x86_64 PE
 #   (wine); p0 and p8 also check their own claims and exit 1 if one fails. p1 prints the raw bits of default NaNs,
 #   whose sign the hardware chooses (negative on x86_64, positive on aarch64; Rust leaves it unspecified and class A
 #   matches any NaN), so aarch64 has its own pin, scripts/probes/p1_math.expected-aarch64: those 9 lines only.
@@ -18,7 +16,7 @@
 # - p10 (platforms) also builds warning-free for AGNOS userspace (--agnos) and for the bare-metal kernel target
 #   (--target=x86_64-bare-metal-elf, -D P10_BARE); neither runs here. Its hosted builds reproduce
 #   scripts/probes/p10_platform.expected on the three targets.
-# - p12 (rasayan 2.0.1) needs lib/rasayan.cyr (`cyrius deps --features bioenergetics`; gates.sh runs it first), must
+# - p12 (rasayan 2.1.0) needs lib/rasayan.cyr (`cyrius deps --features bioenergetics`; gates.sh runs it first), must
 #   reproduce scripts/probes/p12_rasayan.expected on the three targets, and scripts/probes/p12_names.py must find no
 #   top-level name shared by rasayan's bundle and sharira's src/.
 # - p4 (glam, M1b part 3) must print the b0 and b1 lines of scripts/probes/p4_glam.expected (the digests of the first
@@ -27,7 +25,7 @@
 #   warning-free; they are milestone runs (port-parity.md §15), not run here.
 # - p9 (cost) is a measurement, never a gate: it must build warning-free and report every bench (`cyrius bench`), and
 #   its numbers are recorded by hand (port-parity.md §6). Its part two, p9_f32v4.bcyr (M1b part 4), must also find
-#   glam's Mat4 product identical in its four forms (port-parity.md §17). p3 (midpoints) is not run here: it scans all
+#   glam's Mat4 product identical in its five forms (port-parity.md §17, §53). p3 (midpoints) is not run here: it scans all
 #   2^32 arguments (its list is pinned in the golden corpus, scripts/oracle/midpoints32.tsv).
 # - p6 (drift, M8 part 2b) runs P6's cases on the library, both tiers on [lib.dual], and must print exactly what
 #   scripts/probes/p6_drift.py --lib prints from its models (every step's state in digests) on the three targets. The
@@ -72,7 +70,9 @@ for e in $PROBES; do
             continue
         fi
         w=$(grep -c 'warning' "$OUT/$id-$t.build")
-        [ "$w" -eq 0 ] || FAILED+=("build $id ($t): $w warning lines")
+        expect=0
+        [ "$id" = p1 ] && expect=2   # `%` on an f64 and on an f32, which this probe measures
+        [ "$w" -eq "$expect" ] || FAILED+=("build $id ($t): $w warning lines, expected $expect")
     done
     echo "probe build $id: elf, aarch64, pe"
 done
@@ -123,14 +123,14 @@ want=$(grep -c 'bench_new(' scripts/probes/p9_cost.bcyr)
 echo "probe p9: exit $rc, $nb of $want benches reported, $w warning lines"
 [ "$rc" -eq 0 ] && [ "$w" -eq 0 ] && [ "$nb" -eq "$want" ] || FAILED+=("p9 (exit $rc, $nb of $want, $w warnings)")
 
-# P9, part two (M1b part 4): glam's Mat4 product on f32v4 lanes against the scalar form. All four forms must give the
+# P9, part two (M1b part 4): glam's Mat4 product on f32v4 lanes against the scalar form. All five forms must give the
 # same bits on every product, and every bench must report (the timings are recorded by hand, port-parity.md §17).
 cyrius bench scripts/probes/p9_f32v4.bcyr > "$OUT/p9-f32v4.out" 2>&1
 rc=$?
 w=$(grep -c 'warning' "$OUT/p9-f32v4.out")
 nb=$(grep -cE '[0-9.]+(ns|us|ms|s) avg' "$OUT/p9-f32v4.out")
 want=$(grep -c 'bench_new(' scripts/probes/p9_f32v4.bcyr)
-same=$(grep -c ' 0 differ between the four forms' "$OUT/p9-f32v4.out")
+same=$(grep -c ' 0 differ between the five forms' "$OUT/p9-f32v4.out")
 echo "probe p9-f32v4: exit $rc, $nb of $want benches reported, identical $same, $w warning lines"
 [ "$rc" -eq 0 ] && [ "$w" -eq 0 ] && [ "$nb" -eq "$want" ] && [ "$same" -eq 1 ] ||
     FAILED+=("p9-f32v4 (exit $rc, $nb of $want, identical $same, $w warnings)")
@@ -147,17 +147,7 @@ compile_fails() {
     fi
 }
 compile_fails p0-field-addr P0_FIELD_ADDR scripts/probes/p0_lang.cyr "the address of a field is not taken"
-compile_fails p0-f32-ret P0_F32_RET scripts/probes/p0_lang.cyr "type 'f32' cannot be a fn return type"
-compile_fails p0-f32-const P0_F32_CONST scripts/probes/p0_lang.cyr "a const takes no type annotation"
-compile_fails p8-exponent P8_EXPONENT scripts/probes/p8_hygiene.cyr "expected ';', got identifier 'e'"
-if cyrius build -D P0_F32_TRAP scripts/probes/p0_lang.cyr "$OUT/p0-trap" > "$OUT/p0-trap.build" 2>&1; then
-    w=$(grep -c 'f32 arithmetic with a non-f32 right operand' "$OUT/p0-trap.build")
-    all=$(grep -c 'warning' "$OUT/p0-trap.build")
-    echo "probe p0-trap: $w warning (expected 1 of 1)"
-    [ "$w" -eq 1 ] && [ "$all" -eq 1 ] || FAILED+=("p0-trap: $all warning lines, $w of the f32 trap; expected 1 of 1")
-else
-    FAILED+=("p0-trap: did not build")
-fi
+compile_fails p8-exponent P8_EXPONENT scripts/probes/p8_hygiene.cyr "exponent notation is not supported in literals"
 
 # P6's models, started at the top.
 if ! wait "$P6_REF"; then

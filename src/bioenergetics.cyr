@@ -1,4 +1,4 @@
-# bioenergetics.cyr — the bioenergetics bridge: sharira 1.2.0's `bioenergetics.rs` on rasayan 2.0.1 (M4 part 3).
+# bioenergetics.cyr — the bioenergetics bridge: sharira 1.2.0's `bioenergetics.rs` on rasayan 2.1.0 (M4 part 3).
 #
 # **[lib.bio] only.** This module drives rasayan's energy model (`lib/rasayan.cyr`, `[deps.rasayan]` behind the
 # `bioenergetics` feature, D17), so `[lib]` never takes it: `[lib.bio]` is `[lib]` plus this file and its address

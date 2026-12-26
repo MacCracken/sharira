@@ -12,13 +12,10 @@
 # the tier's glam name, and every value written prints the same at either precision).
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -1098,7 +1095,20 @@ fn out_of_memory() {
     sb = oom_sb();
     shar64_mat4_to_json(sb, &m4);
     oom_keep(5, sb);
-    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT;
+    oom_none(1, &v2);
+    oom_none(2, &v3);
+    oom_none(3, &v4);
+    oom_none(4, &q);
+    oom_none(5, &m3);
+    oom_none(6, &m4);
+    # The sweeps read an array too long for any of them: refused, once there is memory to parse it.
+    sb = oom_long();
+    var k = 0;
+    while (k < 6) {
+        oom_keep(k, sb);
+        k = k + 1;
+    }
+    var u = OOM_UNTOUCHED | OOM_NOTHING_KEPT | OOM_REFUSES;
     # Vec2 from_json: out untouched, nothing kept
     oom_sweep(1, &v2, sizeof(Shar64Vec2), u);
     # Vec3 from_json: out untouched, nothing kept

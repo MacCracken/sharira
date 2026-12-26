@@ -33,8 +33,8 @@ Cyrius port consumes the Cyrius library: it pins a sharira tag under its `physio
 `bridge::body_mass_to_bmr` (its `metabolic_load`, which depends on Kleiber's 3.5) and the 10 `GaitType` members. kiran,
 and bhava 2.x on crates.io, use the Rust crate 1.x. The current list is in `state.md`.
 
-**Depends on**: the Cyrius stdlib; rasayan 2.0.1 (optional, `[lib.bio]`, D17). No hisab: sharira owns its vector
-layer until hisab ships an f32 value-type tier (D16).
+**Depends on**: the Cyrius stdlib; rasayan 2.1.0 (optional, `[lib.bio]`, D17). No hisab: sharira owns its vector
+layer until 3.0, since its types are public (D16, ADR 006).
 
 ## Quick Start
 
@@ -52,9 +52,7 @@ The reference tooling (from M0 part 2; Python only, MPFR through ctypes; `script
 python3 -I -B scripts/oracle/gen.py --write .     # write tests/golden/ (never committed) and the generated files
 python3 -I -B scripts/oracle/gen.py --check .     # regenerate in memory: digests and generated files agree
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C and -T row against MPFR
-python3 -I -B scripts/vendor_crmath.py . --check  # src/crmath*.cyr against kimiya's tag
 python3 -I -B scripts/vendor_str_debug.py . --check # src/str_debug_data.cyr against pravash's tag
-python3 -I -B scripts/vendor_fmtf.py . --check     # src/fmtf.cyr against selah's tag
 python3 -I -B scripts/gen_f64.py . --check        # src/f64/ and tests/f64/ are the transform of the f32 tier
 python3 -I -B scripts/gen_f64.py . --build        # [lib.f64], [lib.bio64] and [lib.dual] compile, warning-free
 python3 -I -B scripts/oracle/glam.py              # glam's scalar path (D15), self-checks
@@ -63,7 +61,7 @@ python3 -I -B scripts/oracle/logging_xcheck.py .  # SHARIRA_LOG's forms against 
 python3 -I -B scripts/oracle/json_xcheck.py .     # the JSON models against serde_json (selah's, rasayan's, pravash's)
 python3 -I -B scripts/oracle/debug_xcheck.py .    # the Debug models against rustc's recorded text (pravash's, selah's)
 python3 -I -B scripts/oracle/layout.py --check .  # the field-address helpers and the layout test are current
-python3 -I -B scripts/oracle/cr_verify.py --quick # the vendored primitives against MPFR, ELF + aarch64
+python3 -I -B scripts/oracle/cr_verify.py --quick # the primitives sharira calls against MPFR, ELF + aarch64
 python3 -I -B scripts/upstream_ledger.py --check  # UPSTREAM(Ln) notes, the §10 ledger and docs/development/issues/ agree
 bash scripts/example.sh                           # each docs/examples/*.cyr prints its .expected on ELF, aarch64, PE
 python3 -I -B scripts/oracle/class_f.py --check .  # class F (1): 1.2.0's x86_64 bits against the corpus (ADR 005)
@@ -73,12 +71,11 @@ python3 -I -B scripts/oracle/class_f2.py --check . # class F (2): the f64 tier o
 Generated files are never edited by hand: `src/constants.cyr`, `src/<module>_data.cyr`, the golden corpus and
 `docs/examples/*.expected` (`gen.py`); `src/layout_data.cyr`, `src/layout_shared_data.cyr`,
 `src/f64/layout_data.cyr`, `src/layout_bio_data.cyr`, `src/f64/layout_bio_data.cyr`, `tests/layout.tcyr` and
-`tests/f64/layout.tcyr` (`layout.py`); `src/crmath.cyr`, `src/crmath_data.cyr` (`vendor_crmath.py`);
-`src/str_debug_data.cyr` (`vendor_str_debug.py`); `src/fmtf.cyr` (`vendor_fmtf.py`); `scripts/oracle/class_f.expected`
-(`class_f.py --write`); `scripts/oracle/class_f2.expected` (`class_f2.py --write`); everything else under `src/f64/`
-and `tests/f64/`, the transformed suites and benches, `cyrius.cyml`'s `[lib.f64]`, `[lib.bio64]` and `[lib.dual]`
-below its GENERATED line, and `src/main.cyr`'s include block between its markers, `[lib]`'s list, so the gates build and
-vet the whole library (`gen_f64.py`).
+`tests/f64/layout.tcyr` (`layout.py`); `src/str_debug_data.cyr` (`vendor_str_debug.py`);
+`scripts/oracle/class_f.expected` (`class_f.py --write`); `scripts/oracle/class_f2.expected` (`class_f2.py --write`);
+everything else under `src/f64/` and `tests/f64/`, the transformed suites and benches, `cyrius.cyml`'s `[lib.f64]`,
+`[lib.bio64]` and `[lib.dual]` below its GENERATED line, and `src/main.cyr`'s include block between its markers,
+`[lib]`'s list, so the gates build and vet the whole library (`gen_f64.py`).
 
 ## Development Process
 
@@ -126,12 +123,13 @@ time, with logs in `build/gates/`.
 - *assigning non-pointer to typed pointer* (often a byte offset about to be scaled; see the field-address rule)
 
 The one line the gates allow is the compiler's *large static data* advisory, at most once per suite or bench that
-includes rasayan's bundle (`[lib.bio]`'s suites and benches, the layout tests, the parity harness): rasayan's vendored
-tables are `var`s and count toward its 128 KiB (sharira's are `const` string literals, which it does not count), so a
-compile that adds them can cross it, by an amount that depends on the target, and whether a given suite prints it can
-differ between ELF, PE and aarch64 (port plan §10, "Also filed"). Every vendored table sharira writes is a `const`
-string literal in kimiya's form, never a `var` array. No other suite and `[lib]`'s own
-build may ever print it. The benches compile warning-free too.
+includes rasayan's bundle (`[lib.bio]`'s suites and benches, the layout tests, the parity harness). At 6.7.24 only the
+parity harness prints it: both tiers, rasayan and the corpus's own data in one program. The advisory counts every
+initialized `var` table, the stdlib's among them (`ganita`'s are most of what a program on `[lib]` carries), and what a
+compile holds depends on the target, so whether a suite near the 128 KiB prints it can differ between ELF, PE and
+aarch64 (port plan §10, "Also filed"). A large table sharira writes itself is a `const` string literal, which the
+advisory does not count, never a `var` array. No other suite, `[lib]`'s own build and the lists `gen_f64.py --build`
+compiles may ever print it. The benches compile warning-free too.
 
 ### Work Loop / Working Loop (continuous)
 
@@ -191,8 +189,9 @@ build may ever print it. The benches compile warning-free too.
   as the source. This covers FABRIK's passes and reachability test, the two-bone fallbacks, the fatigue model's two
   regimes, the gait controller, `chain_to_root`'s cycle guard, the hull, float sums' order and `−0.0` seed, and
   `total_cmp`'s order. An algebraically equal rewrite is not a transcription.
-- **Rust NaN semantics are load-bearing.** Use the port's `_shar_min` / `_shar_max` / `_shar_clamp`, never the
-  stdlib's `f64_min` / `f64_max` or ganita's f32 versions, which differ on NaN.
+- **Rust NaN semantics are load-bearing.** Use the port's `_shar_min` / `_shar_max` / `_shar_clamp`, which are Rust's.
+  The stdlib's `f64_min` / `f64_max` / `f64_clamp` and their f32 forms give the same values since cyrius 6.7.21; the
+  port's stay because the transform renames them and they carry the f32 convention.
 - **Stdlib-first.** Use the Cyrius stdlib (math, sakshi, log, bayan, freelist, …) for everything it provides. Where it
   falls short, use a local stand-in marked `UPSTREAM(Ln)` with a ledger row, and file the gap upstream with the
   numbers that show it (port plan §10).
@@ -212,26 +211,33 @@ build may ever print it. The benches compile warning-free too.
   both tiers (find EPSILON by halving rather than writing it).
 - **f32 conventions** (they keep the transform mechanical; port plan §0.3):
   - every float literal is `f32_from(<decimal>)`, a typed `f32` local or global, or a generated bit pattern (D9);
-  - every f32 result is returned as its bits in an `i64` (Cyrius refuses `: f32` return types), and every caller binds
-    it with `var r: f32 = …`. The `# f32` marker ends a one-line signature (`fn …(…): i64 {  # f32`), which the
-    transform rewrites to `: f64`; it refuses the marker on a wrapped signature, so shorten the parameters instead;
+  - every f32 result is returned as its bits in an `i64` (Cyrius took `: f32` return types at 6.7.23; the public
+    signatures change at 3.0, ADR 002 row 1), and every caller binds it with `var r: f32 = …`. The `# f32` marker ends a
+    one-line signature (`fn …(…): i64 {  # f32`), which the transform rewrites to `: f64`; it refuses the marker on a
+    wrapped signature, so shorten the parameters instead;
   - every transcendental goes through `_shar_cr_<fn>f` (`src/crf32.cyr`);
-  - widen only with `f32_to`, and only inside the math shims: an f32 assigned or passed to an f64 copies the bits
-    silently;
+  - widen only with `f32_to`, and only inside the math shims: an f32 assigned or passed to an f64 widens by itself,
+    without a word, and in the f32 tier an unintended widening is a bug;
   - the f64 islands (allometry's power laws, the bridges, bioenergetics) are written in f64 from the start and call
     the f64 tier's own names (`_shar64_*` helpers, `_shar64_cr_*`, `SHAR64_*` constants), which the transform never
     renames, so an island reads the same in both tiers. Rust's `as f64` / `as f32` between an island and f32 code are
     `_shar_widen` (exact) and `_shar_narrow` (round to nearest), the only crossings an f32-tier module may write;
   - names are `shar_` / `Shar` / float `SHAR_`; enum members, error codes and integer constants are shared `SHAR_*`.
-- **f32 hygiene.** An f32 left operand reads its right operand's low 32 bits: `x * 0.5` is 0 and only warns. Write
-  `x * f32_from(0.5)` or use a typed f32. Never `const K: f32` (refused); use a typed global `var`.
+- **f32 hygiene.** An f32 left operand reads the low 32 bits of a right operand that is an f64 variable or an integer
+  (`x * h` with h: f64 0.5 is 0, and only warns). A float literal there is converted, but write `x * f32_from(0.5)`,
+  which the transform reads. `const K: f32 = 1.5` takes a literal, never a call; the constants stay typed global `var`s
+  until 3.0.
+- **Write a formula as one expression.** Floats stay in registers within an expression and go through memory at every
+  `var` (cyrius 6.7.23), so a chain of one-operation locals takes about half as long again. Give a name to a load, a
+  call's result and a value used twice, and leave the rest in the expression, with the source's grouping: parentheses
+  wherever its order is not the operators' own.
 
 ### Benchmarks and tests
 
 - **Never skip benchmarks.** Numbers don't lie, and the benchmark record is the proof. Speed is measured, not gated.
 - **Tests + benchmarks are the way.** The coverage target is 80%+ (`cyrius coverage --exec`).
 - **Own the stack.** If an AGNOS library wraps an external capability, depend on the AGNOS library. Where an AGNOS
-  library cannot serve yet (hisab has no f32 value-type tier), carry a stand-in and file the gap (D16, L8).
+  library cannot serve yet, carry a stand-in and file the gap (hisab had no f32 value-type tier until 3.6.0: D16, L8).
 - **No magic.** Every operation is measurable, auditable, traceable.
 
 ### Cyrius forms of the Rust rules
@@ -282,10 +288,11 @@ build may ever print it. The benches compile warning-free too.
 - Wherever Rust writes a negation `-x`, write unary minus on a typed float, never `0.0 - x`. For x = +0, Rust's `-x`
   is −0 but `0.0 - x` is +0, and a zero's sign shows in class A rows and in JSON.
 - Never put hex in a `const`: it is an integer. Write float bit patterns as a typed `var`.
-- No exponent notation in literals; it is a compile error at the pin. Generated files write decimals positionally.
+- No exponent notation in literals; it is a compile error at the pin, which prints the positional form. Generated files
+  write decimals positionally.
 - **Never test a float for truth** (`if (x)`, `!x`): it tests the raw bits, so −0.0 is true. Compare explicitly.
-- **Never use `%` on float values.** It takes the integer remainder of the bit patterns, silently. Use
-  `_shar_rem_euclid` (gait's cycle position).
+- **Never use `%` on float values.** It takes the integer remainder of the bit patterns, with a warning. Use
+  `_shar_rem_euclid` (gait's cycle position), which is the stdlib's exact one.
 
 ### Field addresses (port plan §0.3; probe P0)
 
@@ -308,16 +315,17 @@ build may ever print it. The benches compile warning-free too.
 
 ### Toolchain workarounds (open issues at the pin; port plan §1.2)
 
-- Bind a struct-returning call to a local before storing it into a field (`s.f = g(t.e)` miscompiles); the vector
-  layer uses out pointers, which avoids it.
-- Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
-- `#inline` takes only a body that is one `return` expression of at most 32 tokens, with at most 2 parameters and no
-  `*T` parameter (probe P9); otherwise it is ignored with a warning, which fails the warning-free rule. No
-  out-pointer vector helper qualifies.
+- An attribute (`#must_use`, `#inline`) directly before a `var` or `const` is dropped with a warning; put it on the fn.
+- `#inline` takes at most 6 parameters (`*T` among them) and 64 tokens, with `if` / `else`, early returns and locals
+  (since 6.7.23; probe P9); a function past that is not inlined, with a warning, which fails the warning-free rule. On
+  the address helpers and the small vector functions it was tried and measured no gain (port-parity.md §53).
 - Never `alloc_reset`.
-- No struct of 8 bytes or less as a `Result` payload. No closures in `src/`, since a captured float is untyped.
-- Struct fields cannot be arrays. Use consecutive named fields (`SharMat4` as four `SharVec4` columns).
-- Generics refuse `f32` as a type argument; that is why the f64 tier is generated.
+- A struct is never a `Result`'s payload (a compile error): fill the caller's out pointer. No closures in `src/`, since
+  a captured float is untyped.
+- Struct fields can be arrays since 6.7.22. The public structs keep their named fields (`SharMat4` as four `SharVec4`
+  columns) until 3.0.
+- A generic call that infers its type from a float field computes on the field's bits until cyrius 6.8.0
+  (`addf(p.x, p.y)`; `addf<f32>(…)` is right), and a generic function has one name; the f64 tier stays generated.
 
 ### Generated data, names and build
 
@@ -367,7 +375,7 @@ Root files (required):
   CONTRIBUTING.md    — fork, branch, cleanliness check, PR workflow
   SECURITY.md        — supported versions, scope, reporting
   CODE_OF_CONDUCT.md — Contributor Covenant
-  LICENSE            — GPL-3.0
+  LICENSE            — GPL-3.0-only
 
 docs/:
   development/sharira-port-plan.md — the port plan of record

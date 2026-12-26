@@ -6,16 +6,18 @@
     python3 -I -B scripts/gen_f64.py . --self-test # the transform on a sample f32 module, against its expected f64 text
     python3 -I -B scripts/gen_f64.py . --build     # compile the f64 tier as [lib.f64] will take it, warning-free
 
-Cyrius generics refuse `f32` as a type argument (port plan §1.2), so the f64 tier cannot be a generic instance; two
-hand-written tiers would drift. Instead every f32-tier module follows CLAUDE.md's f32 conventions, and this script
-rewrites it mechanically. It is jantu's scripts/gen_f64.py (its shared names, suites and `--build` as of jantu's M1), with sharira's prefixes and
-its f64 islands:
+Cyrius generics refused `f32` as a type argument until 6.7.21, and one generic body cannot carry both tiers' public
+names, constants and `f32_from` literals, so the f64 tier is not a generic instance (ADR 005); two hand-written tiers
+would drift. Instead every f32-tier module follows CLAUDE.md's f32 conventions, and this script rewrites it
+mechanically. It is jantu's scripts/gen_f64.py (its shared names, suites and `--build` as of jantu's M1), with sharira's
+prefixes and its f64 islands:
 
 | f32 tier (hand-written)                         | f64 tier (generated)                      |
 |-------------------------------------------------|-------------------------------------------|
 | `: f32` (parameters, locals, globals, fields)   | `: f64`                                   |
 | `fn …(…): i64 {  # f32` (bits in an i64)        | `fn …(…): f64 {` (a typed return)         |
 | `f32_from(<decimal literal>)`                   | `<decimal literal>`                       |
+| `f32_from_u64(` (an integer count as a float)   | `f64_from_u64(`                           |
 | `_shar_cr_<fn>f(`                               | `_shar64_cr_<fn>(`                        |
 | `_shar_<helper>(`, `shar_<fn>(`, `Shar<Type>`   | `_shar64_<helper>(`, `shar64_<fn>(`, `Shar64<Type>` |
 | a float constant `SHAR_<NAME>` (src/constants.cyr) | `SHAR64_<NAME>`                        |
@@ -28,8 +30,8 @@ renames: an island reads the same in both tiers. It crosses into the f32 code on
 
 Enum members, error codes and integer constants are precision-free and stay `SHAR_*`, and so does every name a shared
 file defines without an f64 twin (`shar_sb_on`, `_shar_jw_key`, `shar_error_name`, `SharError`: shared_names). A
-module that steps outside the conventions (bit operations on floats, `f32_to`, `load32` / `store32`, the vendored
-`_shar_km_` internals) is refused with the line, so the transform never guesses. Where the two precisions differ in
+module that steps outside the conventions (bit operations on floats, `load32` / `store32`, a direct call into ganita
+or of a stdlib `f32_*` function not in the table) is refused with the line, so the transform never guesses. Where the two precisions differ in
 definition, the difference lives in a hand-written helper pair of src/mathx.cyr (glam's `acos_approx`: a polynomial
 in f32, the true arc cosine in f64), which the transform reaches by its renaming; no function needs an exception.
 
@@ -42,10 +44,6 @@ consumer of [lib.bio64] will put it (M4 part 3).
 
 Hand-written for both tiers, never transformed: the shared and math files in SHARED, and each module's precision-free
 part, `src/<module>_shared.cyr`. Generated data (`src/*_data.cyr`) is never transformed either. Stdlib only.
-
-UPSTREAM(L5): cyrius:docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md (jantu's issue, with
-sharira's section). Retire this script, src/f64/ and the transformed tests once generics take `f32`; parity: both
-tiers' rows unchanged.
 """
 import os
 import re
@@ -59,8 +57,8 @@ BUILD = "--build" in sys.argv
 # Hand-written files that serve both tiers (or neither): never transformed.
 # src/layout_data.cyr is not one: it holds the f32 tier's address helpers, whose twins are src/f64/layout_data.cyr
 # (layout.py's); src/layout_shared_data.cyr holds the shared structs' helpers.
-SHARED = {"main", "constants", "crmath", "crmath_data", "crf32", "mathx", "str_debug_data", "error", "logging",
-          "json", "fmtf", "debug", "layout_shared_data", "owned", "preset"}
+SHARED = {"main", "constants", "crf32", "mathx", "str_debug_data", "error", "logging",
+          "json", "debug", "layout_shared_data", "owned", "preset"}
 # Files under src/f64/ and tests/f64/ another generator owns: scripts/oracle/layout.py writes the f64 tier's address
 # helpers and their layout test.
 OWNED_ELSEWHERE = {os.path.join("src", "f64", "layout_data.cyr"), os.path.join("tests", "f64", "layout.tcyr"),
@@ -77,7 +75,10 @@ FORBIDDEN = [
     (re.compile(r"\b(load|store)32\("), "a 32-bit load or store of a float"),
     # A literal starts a token: `\b0x`, so a decimal's tail in a string ("0.50x", "10x") is no hex literal.
     (re.compile(r"\b0x[0-9A-Fa-f_]*\b"), "a hex literal (float bit patterns belong in src/constants.cyr)"),
-    (re.compile(r"\b_shar_km_"), "a vendored internal (call the _shar_cr_*f wrappers or _shar64_cr_*)"),
+    (re.compile(r"\b_?ganita_"), "a direct call into ganita, whose names the transform does not rename (call the "
+                                  "_shar_cr_*f wrappers or _shar64_cr_*)"),
+    (re.compile(r"\bf32_(?!from\(|from_u64\(|to\()\w+\("), "a stdlib f32 function, which the transform does not rename "
+                                                        "(call its _shar_ helper)"),
 ]
 
 
@@ -158,7 +159,7 @@ def split_comment(line):
 
 def precision_names(root, keep):
     """The names a tier module must not use, since the transform keeps them as they are but they hold or take f32: the
-    kept shared names with `f32` in them (`_shar_fmt_f32_debug`, `_shar_f32_bits`), and the shared files' `_SHAR_`
+    kept shared names with `f32` in them, and the shared files' `_SHAR_`
     f32 globals (glam's acos_approx coefficients), which no rule renames."""
     names = {n for n in keep if "f32" in n}
     for path in shared_files(root):
@@ -204,6 +205,7 @@ def transform(text, consts, keep=frozenset()):
             code = re.sub(r": i64 \{\s*$", ": f64 {", code)
             sep, comment = "", ""
         code = re.sub(r"\bf32_from\((-?\d[\d_]*\.\d[\d_]*)\)", r"\1", code)
+        code = re.sub(r"\bf32_from_u64\(", "f64_from_u64(", code)
         code = re.sub(r"\b_shar_cr_(\w+?)f\(", r"_shar64_cr_\1(", code)
         code = re.sub(r"\b_?shar_\w+", rename, code)
         code = re.sub(r"\bShar[A-Z]\w*", rename, code)
@@ -372,6 +374,16 @@ def self_test():
     if not violations("fn f(x: f32): i64 { var b = load32(&x); return b & 0x7FFFFFFF; }"):
         print("gen_f64 --self-test: a bit operation on a float was not refused")
         return 1
+    if not violations("fn f(x: f32): i64 {  # f32\n    var y: f32 = ganita_f32_exp_cr(x);\n    return y;\n}"):
+        print("gen_f64 --self-test: a direct call into ganita was not refused")
+        return 1
+    if not violations("fn f(x: f32): i64 {  # f32\n    var y: f32 = f32_abs(x);\n    return y;\n}"):
+        print("gen_f64 --self-test: a stdlib f32 function with no rule was not refused")
+        return 1
+    count = "    var y: f32 = f32_from_u64(n);"
+    if violations(count) or transform(count, set()) != "    var y: f64 = f64_from_u64(n);":
+        print(f"gen_f64 --self-test: f32_from_u64 gave {transform(count, set())!r}")
+        return 1
     if not violations("fn f(x: f32): f64 { var d: f64 = f32_to(x); return d; }"):
         print("gen_f64 --self-test: a widening outside _shar_widen was not refused")
         return 1
@@ -383,10 +395,10 @@ def self_test():
         "a non-literal f32_from": "fn f(x) { var y: f32 = f32_from(x); return y; }",
         "an expression in f32_from": "fn f() { var y: f32 = f32_from(0.0 - 1.0); return y; }",
         "an uncalled _shar_cr_*f": "fn f(x: f32) { var e: f32 = _shar_cr_expf (x); return e; }",
-        "a kept f32 name": "fn f(sb, x: f32) { return _shar_fmt_f32_debug(sb, x); }",
+        "a kept f32 name": "fn f(sb, x: f32) { return _shar_f32_text(sb, x); }",
         "a shared f32 global": "fn f() { var c: f32 = _SHAR_ACOS_APPROX_C0; return c; }",
     }
-    banned = {"_shar_fmt_f32_debug", "_SHAR_ACOS_APPROX_C0"}
+    banned = {"_shar_f32_text", "_SHAR_ACOS_APPROX_C0"}
     missed = [what for what, text in refused.items() if not violations(text, banned)]
     if violations("fn f() { var y: f32 = f32_from(-1.5); return y; }", banned):
         missed.append("a literal f32_from refused")
@@ -400,7 +412,7 @@ def self_test():
         return 1
     # The kept precision-specific names, as this checkout defines them.
     pn = precision_names(ROOT, shared_names(ROOT))
-    if "_shar_fmt_f32_debug" not in pn or "_SHAR_ACOS_APPROX_C0" not in pn:
+    if "_SHAR_ACOS_APPROX_C0" not in pn or "_shar_f32_text" not in precision_names(ROOT, {"_shar_f32_text"}):
         print(f"gen_f64 --self-test: precision_names misses names: {sorted(pn)[:6]}")
         return 1
     # The shared files' names, as this checkout defines them: precision-free ones kept, those with twins renamed.
@@ -477,7 +489,7 @@ CYML_MARK = "# ── GENERATED by scripts/gen_f64.py from [lib] and [lib.bio] b
 CYML_SECTIONS = [
     ("lib.f64", "f64", ["[lib.f64] (2.1.0; D1, D5): [lib]'s list with each f32-tier file replaced by its generated",
                         "twin in src/f64/, the shared files as they are: dist/sharira-f64.cyr."]),
-    ("lib.bio64", "bio64", ["[lib.bio64]: [lib.bio]'s list the same way, on rasayan 2.0.1 as [lib.bio] is: its",
+    ("lib.bio64", "bio64", ["[lib.bio64]: [lib.bio]'s list the same way, on rasayan 2.1.0 as [lib.bio] is: its",
                             "consumer declares rasayan ahead of it. dist/sharira-bio64.cyr."]),
     ("lib.dual", "dual", ["[lib.dual]: both tiers in one program, [lib]'s list and then the f64 tier's files in the",
                           "same order, the shared files once: dist/sharira-dual.cyr."]),
@@ -519,10 +531,11 @@ def cyml_text(root):
 BIO_DEPS = ["lib/rasayan.cyr"]
 
 
-def build_one(root, name, paths, rasayan=False):
+def build_one(root, name, paths):
     """Compiles one include list through `cyrius build`. 0 when it compiles with no warning. The compiler's large static
-    data advisory is allowed only on a list that takes rasayan's bundle (CLAUDE.md): sharira's and rasayan's vendored
-    tables cross its line together, and nothing else may."""
+    data advisory counts as one, on rasayan's list too: both libraries take the correctly rounded functions from ganita,
+    so its tables are there once, and the largest list, rasayan's, holds 85,408 bytes even with nothing dropped as
+    unused. The advisory starts past 131,072."""
     import subprocess
     lines = [f"# GENERATED by scripts/gen_f64.py --build: the {name} compile check. Not committed (build/)."]
     lines += [f'include "{path}"' for path in paths]
@@ -535,8 +548,7 @@ def build_one(root, name, paths, rasayan=False):
         f.write("\n".join(lines))
     res = subprocess.run(["cyrius", "build", src, os.path.join(out, name)], cwd=root, capture_output=True, text=True)
     text = res.stdout + res.stderr
-    warnings = [ln for ln in text.splitlines()
-                if "warning" in ln.lower() and not (rasayan and "large static data" in ln)]
+    warnings = [ln for ln in text.splitlines() if "warning" in ln.lower()]
     if res.returncode != 0 or warnings:
         print(f"gen_f64 --build: {name} does not compile cleanly:")
         for ln in (warnings or text.splitlines())[:12]:
@@ -552,7 +564,7 @@ def build(root):
     if build_one(root, "f64_tier", f64_bundle(root)):
         return 1
     bio = f64_bundle(root, "bio")
-    if bio and build_one(root, "f64_bio", BIO_DEPS + bio, rasayan=True):
+    if bio and build_one(root, "f64_bio", BIO_DEPS + bio):
         return 1
     if build_one(root, "dual", dual_bundle(root)):
         return 1

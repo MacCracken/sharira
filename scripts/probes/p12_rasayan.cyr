@@ -1,4 +1,4 @@
-# Probe 12 (port plan §5 step 9, D17): rasayan 2.0.1 as sharira's optional `[deps.rasayan]`. `cyrius deps --features
+# Probe 12 (port plan §5 step 9, D17): rasayan 2.1.0 as sharira's optional `[deps.rasayan]`. `cyrius deps --features
 # bioenergetics` resolves it at its tag (commit-pinned in cyrius.lock) and vendors dist/rasayan.cyr as
 # lib/rasayan.cyr. This probe compiles sharira's [lib] math layer and rasayan's bundle into one program, as [lib.bio]
 # will (M4), and calls every rasayan function sharira 1.2.0's `MetabolicCoupling` calls (rust-old/src/bioenergetics.rs:
@@ -12,8 +12,6 @@
 #   cyrius build scripts/probes/p12_rasayan.cyr build/probes/p12 && ./build/probes/p12
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "lib/rasayan.cyr"

@@ -6,13 +6,10 @@
 # shared by both tiers, so this suite has no f64 twin.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -176,8 +173,10 @@ fn out_of_memory() {
     shar_body_plan_to_json(sb, SHAR_BODY_PLAN_HEXAPOD);
     oom_keep(0, sb);
     var unused[8];
-    # BodyPlan from_json: nothing kept
-    oom_sweep(1, &unused, 0, OOM_NOTHING_KEPT);
+    oom_none(1, &unused);
+    oom_keep(0, oom_long());
+    # BodyPlan from_json, a text it refuses: nothing kept
+    oom_sweep(1, &unused, 0, OOM_NOTHING_KEPT | OOM_REFUSES);
     return 0;
 }
 

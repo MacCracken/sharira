@@ -83,7 +83,8 @@ The plan of record is [`docs/development/sharira-port-plan.md`](../development/s
     defines them; integer parameters saturated into their Rust range.
   - **D10:** the three Cyrius targets; no WASM.
   - **D11:** spec defects and the backlog's API items fixed in 2.0.0. These are `support_polygon`'s non-finite points
-    and `current_gait` without a clone. The model changes wait for 2.2.
+    and `current_gait` without a clone. The model changes wait for 2.2. *(2.3, since 2.2.0
+    is the move to cyrius 6.7.24.)*
   - **D12:** `SHARIRA_LOG` on sakshi, keeping 1.2.0's 11 events.
   - **D13:** `Debug` and `PartialEq` carried.
   - **D14:** bhava 2.x on crates.io keeps sharira 1.x for its Rust consumers; bhava's Cyrius port uses 2.x. 1.2.x
@@ -120,8 +121,8 @@ The plan of record is [`docs/development/sharira-port-plan.md`](../development/s
 - **Negative**
   - The Python model and the port are two readings of the same Rust text, so a shared misreading would pass. The ported
     tests, the invariants and the reference scenarios guard against it.
-  - An f32 result comes back as bits in an `i64`, because Cyrius refuses `: f32` return types; a consumer must bind it
-    to a `var r: f32`.
+  - An f32 result comes back as bits in an `i64`, because Cyrius refuses `: f32` return types *(until 6.7.23; kept
+    for 2.x, ADR 002 row 1)*; a consumer must bind it to a `var r: f32`.
   - sharira owns things it did not own in Rust:
     - a vector layer;
     - a generator for its f64 tier;

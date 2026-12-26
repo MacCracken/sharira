@@ -22,9 +22,9 @@ Nothing here changes a computation. Part 3 corrected the doc comments these find
 | Passive force-length | `(e^{4(L/L₀−1)/0.6} − 1)/(e^4 − 1)`, cited as Thelen 2003 | Thelen 2003, Eq. 3: "kPE was set equal to five", ε₀ = 0.6 (young) and 0.5 (old). OpenSim's `Thelen2003Muscle` defaults to 5.0; its `DeGrooteFregly2016Muscle` has `kPE = 4.0` | **k_PE = 4 is De Groote 2016's**, not Thelen's (checked: Thelen's text, OpenSim's source). At 1.4·L₀ it gives 0.25·F₀ where Thelen gives 0.18 |
 | Concentric force-velocity | Hill `(1 + v)/(1 − v/0.25)`, v over a fixed V_max of 10 L₀/s | Thelen 2003, Eq. 6: `V = (0.25 + 0.75a)·V_max·…`, V_max 10 young, 8 old. Hill 1938, Table III: a/P₀ ≈ 0.257 | **no activation-scaled V_max** (checked: Thelen Eq. 6). At a = 0.2 and v = −0.2·V_max, sharira gives 0.444 and Thelen 0.167. Millard 2013 and De Groote 2016 don't scale V_max either |
 | Eccentric force-velocity | hyperbola toward 1.4·F₀; slope at v = 0 twice the concentric slope, cited as Katz 1939 | Thelen 2003, Eq. 7: the same curve. The 2× ratio is Thelen's assumption, "assumed to be twice as large", citing Katz, who measured a steeper one (recalled, about 6×). F_len 1.4 young, 1.8 old. In vivo, humans reach about 1.3·P₀ (Alcazar 2019) | the curve matches. **The 2× is Thelen's, not Katz's measurement** |
-| Activation dynamics | first order, implicit, τ 15 ms up and 50 ms down, constant | Thelen 2003, Eqs. 1–2: τ_act·(0.5 + 1.5a) and τ_deact/(0.5 + 1.5a), citing Winters 1995 | values match, the form does not (already 2.2) |
+| Activation dynamics | first order, implicit, τ 15 ms up and 50 ms down, constant | Thelen 2003, Eqs. 1–2: τ_act·(0.5 + 1.5a) and τ_deact/(0.5 + 1.5a), citing Winters 1995 | values match, the form does not (already 2.3) |
 | Tendon | `(e^{35ε} − 1)/(e^{35·0.033} − 1)` to 3.3 % strain, then the tangent; slack length 0.5·L₀ | k = 35 is De Groote 2016's k_T, which reaches F₀ at 4.74 % strain (OpenSim's header: "0.049 … rather than 0.0474"). Zajac 1989's 3.3 % is recalled; Arnold 2010 uses 0.033. Thelen's tendon is a different curve (Eq. 5, ε₀ = 0.04). Arnold 2010's ratio of slack length to optimal fiber length has a median of about 1.3 | **a combination no source has**: De Groote's stiffness at Zajac's strain (checked: OpenSim's header). **The slack length of 0.5·L₀ has no source** |
-| Pennation | constant | the fixed-width model, `l·sin α = l₀·sin α₀` (Millard 2013, Eqs. 11–12) | already 2.2 |
+| Pennation | constant | the fixed-width model, `l·sin α = l₀·sin α₀` (Millard 2013, Eqs. 11–12) | already 2.3 |
 | Moment arm | `|(r × d̂)·â|`, documented as the distance to the joint center | the axial moment of the line of action, −∂l/∂θ for a straight path | **unsigned**; it is not the distance to the center unless the line is perpendicular to the axis |
 
 **Flaws the literature names:**
@@ -36,7 +36,7 @@ Nothing here changes a computation. Part 3 corrected the doc comments these find
 - joint torque capacity: Σ F_max × moment arm, as Arnold 2010 reports maximal joint moments;
 - per-muscle energetics (below);
 - co-contraction stiffness (Cui 2008);
-- reflexes on 2.5's proprioception (Geyer & Herr 2010);
+- reflexes on 2.6's proprioception (Geyer & Herr 2010);
 - age and fiber-type presets (Thelen's older-adult set);
 - per-muscle presets from Arnold 2010 (Table 1), Rajagopal 2016, Holzbaur 2005, scaled by Handsfield 2014.
 
@@ -111,7 +111,7 @@ Koelewijn 2019 compared seven models: all correlate with measured cost at 0.9 or
 - the extrapolated CoM / instantaneous capture point, ξ = r + v/ω₀ with ω₀ = √(g/l);
 - the margin of stability: ξ's signed distance to the support polygon, which `shar_stability_margin` can already compute;
 - capture-point dynamics, ξ(t) = p + (ξ₀ − p)·e^{ω₀t};
-- a multi-segment ZMP, once 2.2 gives segment centers of mass.
+- a multi-segment ZMP, once 2.3 gives segment centers of mass.
 
 ## Joints, IK, segments and scaling (`joint`, `ik`, `kinematics`, `allometry`, `bridge`)
 
@@ -121,7 +121,7 @@ Koelewijn 2019 compared seven models: all correlate with measured cost at 0.9 or
 
 The f32 and f64 tiers split the angles differently at the gimbal lock (class F (2)). That is a property of the Euler method: glam's lock branch begins at a threshold that differs by nine orders of magnitude between the tiers.
 
-The shoulder preset limits y to −45 … 180° (checked: `joint.rs`). Its y is the middle Euler angle, an `asin`, so it lies in [−90°, 90°] and the 180° can never bind. The preset's comments name axes that fit a bone along Z, while sharira's bones run along Y. A swing-twist joint with per-DOF modes also delivers 2.2's DOF enforcement for Hinge, Pivot and Saddle in one mechanism, at no transcendental cost for the range test.
+The shoulder preset limits y to −45 … 180° (checked: `joint.rs`). Its y is the middle Euler angle, an `asin`, so it lies in [−90°, 90°] and the 180° can never bind. The preset's comments name axes that fit a bone along Z, while sharira's bones run along Y. A swing-twist joint with per-DOF modes also delivers 2.3's DOF enforcement for Hinge, Pivot and Saddle in one mechanism, at no transcendental cost for the range test.
 
 **IK.**
 - `rotation_between` returns the identity whenever the vectors' dot product exceeds 0.999999 (checked: `ik.rs`). An aim under 1.41 mrad is lost, so FABRIK tolerances finer than about 10⁻³ of a bone's length cannot show in the pose; P6 measured those tolerances.
@@ -130,7 +130,7 @@ The shoulder preset limits y to −45 … 180° (checked: `joint.rs`). Its y is 
 - Its slow approach near full reach is inherent. A stall test, or a few Newton steps from FABRIK's seed (Xu 2022), bounds it.
 - Hinge-constrained two-bone IK is analytic: the knee angle about the hinge axis, then a swivel about the root-target axis (Tolani, Goswami & Badler 2000).
 
-**Segment parameters.** Point masses at bone origins put the CoM wrong for every segment. For 2.2, de Leva 1996 is the better table: its segments run joint center to joint center, as sharira's bones do, it is sex-specific, and it gives three radii of gyration, so inertia tensors follow. Its CoM fractions (thigh 40.95 %, shank 43.95 %, upper arm 57.72 % from the proximal joint, male) were read from the BMClab reproduction. Dempster / Winter is the alternative: thigh 43.3 %, one radius per segment.
+**Segment parameters.** Point masses at bone origins put the CoM wrong for every segment. For 2.3, de Leva 1996 is the better table: its segments run joint center to joint center, as sharira's bones do, it is sex-specific, and it gives three radii of gyration, so inertia tensors follow. Its CoM fractions (thigh 40.95 %, shank 43.95 %, upper arm 57.72 % from the proximal joint, male) were read from the BMClab reproduction. Dempster / Winter is the alternative: thigh 43.3 %, one radius per segment.
 
 **Allometry** (sharira's defaults checked in `allometry.rs`):
 - Bone length 0.30·M^0.33 is cited to McMahon 1975, but its exponent is geometric similarity: McMahon's elastic similarity gives M^0.25. Alexander 1979 found mammals near geometric similarity as a whole, and bovids elastic.
@@ -142,7 +142,8 @@ The shoulder preset limits y to −45 … 180° (checked: `joint.rs`). Its y is 
 - **Bone strength:**
   - The bridge drops Carter & Hayes's strain-rate factor ε̇^0.06, so ε̇ = 1/s is assumed.
   - Keller 1994's "137·ρ^1.88" was not found in any source the reviewer could read, and it is an ultimate strength, not a yield one. With E ∝ ρ³ it implies a yield strain of 1.8–14 %, where 0.7–0.85 % is measured.
-  - One consistent source (Carter & Hayes's E and σ_ult) is recommended.
+  - One consistent source (Carter & Hayes's E and σ_ult) is recommended. *(Done in 2.2.0, both tiers: 68 ρ² MPa, the
+    strain at failure 0.0179 / ρ. The fit's source was found too: Keyak et al., for the ash density. ADR 002 row 24.)*
 
 **Missing:**
 - joint torques: a rest angle, a passive moment that stiffens near the limits (Riener & Edrich 1999), damping, soft limits;

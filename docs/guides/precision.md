@@ -19,12 +19,12 @@ builds the same leg in each.
 ```toml
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.2"
+tag = "2.2.0"
 modules = ["dist/sharira-f64.cyr"]     # or dist/sharira-dual.cyr for both tiers
 ```
 
 The stdlib list and `dce = true` are as in [the getting-started guide](getting-started.md). For the bioenergetics
-coupling in the f64 tier, take `dist/sharira-bio64.cyr` and declare rasayan 2.0.1 before it, as for
+coupling in the f64 tier, take `dist/sharira-bio64.cyr` and declare rasayan 2.1.0 before it, as for
 `dist/sharira-bio.cyr`.
 
 ## Stay on the f32 tier when

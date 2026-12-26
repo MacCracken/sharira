@@ -9,13 +9,10 @@
 # precision: every test holds in both tiers.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -563,11 +560,15 @@ fn out_of_memory() {
     var sb = oom_sb();
     shar_muscle_group_to_json(sb, SHAR_MUSCLE_GROUP_ROTATOR);
     oom_keep(0, sb);
+    oom_none(1, &m);
+    oom_keep(0, oom_long());
     sb = oom_sb();
     shar_muscle_to_json(sb, &m);
     oom_keep(1, sb);
-    # MuscleGroup from_json: nothing kept
-    oom_sweep(1, &m, 0, OOM_NOTHING_KEPT);
+    oom_none(2, &m);
+    oom_keep(1, oom_pad(sb));
+    # MuscleGroup from_json, a text it refuses: nothing kept
+    oom_sweep(1, &m, 0, OOM_NOTHING_KEPT | OOM_REFUSES);
     # Muscle from_json: out untouched, nothing kept
     oom_sweep(2, &m, sizeof(SharMuscle), OOM_UNTOUCHED | OOM_NOTHING_KEPT);
     return 0;

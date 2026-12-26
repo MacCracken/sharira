@@ -6,9 +6,11 @@
 #
 #   cyrius build --agnos scripts/probes/p10_platform.cyr build/probes/p10-agnos
 
+# The stdlib leaves the math layer calls, named here because a bare-metal build does not take the manifest's: the
+# correctly rounded functions (src/crf32.cyr) and the exact remainder and conversions (src/mathx.cyr).
+include "lib/math.cyr"
+include "lib/ganita.cyr"
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 

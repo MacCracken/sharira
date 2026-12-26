@@ -89,7 +89,10 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
    (`SharError`) in `src/layout_shared_data.cyr`, which both take; a layout test for each tier.)*
 8. **hisab stays the intended home** (CLAUDE.md, "own the stack"). Request **L8** asks hisab for an f32, value-type,
    glam-ordered tier with correctly rounded trigonometry; sharira moves onto it when it ships, and deletes
-   `vecmath.cyr`. At 2.1.0 the f64 tier may add `HVec3` / `HQuat` conversions if a consumer asks.
+   `vecmath.cyr`. At 2.1.0 the f64 tier may add `HVec3` / `HQuat` conversions if a consumer asks. *(2026-12-24: hisab
+   3.6.0 ships it, `vecglam`, both precisions in glam's scalar order. sharira 2.2.0 keeps `vecmath.cyr`: `SharVec3` …
+   `SharMat4` and their functions are its public API, and every consumer would gain a dependency. The move is for
+   3.0.)*
 
 ## Consequences
 
@@ -115,7 +118,8 @@ It also calls one hisab routine, `geo::convex_hull_2d` (Andrew's monotone chain)
   sine and cosine are not correctly rounded, so class C rows could not be gated at 0 ulp.
 - **Return vectors by value** (`fn shar_quat_mul(a, b): SharQuat`). Rejected: a struct-returning call stored into a
   field miscompiles at 6.7.18 (I/2026-11-09-field-store-of-struct-call-copies-a-field-argument), and the FK loop does
-  exactly that.
+  exactly that. *(Cyrius 6.7.19 repaired it. The out pointers stay: a struct result goes through memory either way, and
+  they are the public form.)*
 - **Cyrius operator overloading** (`ShQuat_mul` behind `a * b`). Rejected: it hides the operation order and returns
   structs by value.
 - **The correctly rounded `acos` in the f32 tier's `slerp` too.** Deferred to P4's measurement. It would change

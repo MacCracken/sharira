@@ -5,9 +5,8 @@
 #
 # Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (CLAUDE.md, "Field
 # addresses"), so these are the only way to a nested field's or an array record's address. Each helper's
-# parameter is untyped, so its arithmetic is in bytes. tests/layout.tcyr checks every offset.
-#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
-#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+# parameter is untyped, so its arithmetic is in bytes; the compiler gives the numbers (`offsetof`, `sizeof`).
+# tests/layout.tcyr checks every one against layout.py's own count.
 
 # SharBioenergyState: 32 bytes.
 
@@ -15,7 +14,7 @@
 #must_use
 #pure
 fn _shar_bioenergy_state_at(base, i): *SharBioenergyState {
-    return base + i * 32;
+    return base + i * sizeof(SharBioenergyState);
 }
 
 # SharMetabolicCoupling: 56 bytes.
@@ -24,12 +23,12 @@ fn _shar_bioenergy_state_at(base, i): *SharBioenergyState {
 #must_use
 #pure
 fn _shar_metabolic_coupling_at(base, i): *SharMetabolicCoupling {
-    return base + i * 56;
+    return base + i * sizeof(SharMetabolicCoupling);
 }
 
 # The address of `energy` (SharBioenergyState) in the SharMetabolicCoupling at p: p + 0.
 #must_use
 #pure
 fn _shar_metabolic_coupling_energy_at(p): *SharBioenergyState {
-    return p + 0;
+    return p + offsetof(SharMetabolicCoupling, energy);
 }

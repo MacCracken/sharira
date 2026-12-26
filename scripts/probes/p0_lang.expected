@@ -6,11 +6,20 @@ claim: f32 fields packed (12, 16, 52 bytes): ok
 ## a nested f32 field written through the record, read at its byte offset
 load32(record 1 + 36 + 4) = 0x40200000
 claim: b.rot.y lands at the record's byte 40: ok
+offsetof(P0Bone, rot) = 36
+claim: offsetof is the field's byte offset: ok
 ## a typed pointer plus an integer steps by the pointee's size
 (b + 2) - base, with b a *P0Bone at record 1 = 156
 claim: b + 2 is record 3 (b + 2·52 bytes), not byte 2: ok
 ## a struct-returning call stored into a field (I/2026-11-09-field-store-of-struct-call-...)
-l.u = p0_half(l.v): l.u.x (2.0 is 0x40000000; 4.0, the argument, is 0x40800000) = 0x40800000
+l.u = p0_half(l.v): l.u.x (2.0 is 0x40000000; 4.0, the argument, is 0x40800000) = 0x40000000
+claim: the field holds the result: ok
 var t = p0_half(l.v); l.u = t: l.u.x = 0x40000000
-claim: binding the call to a local first stores the result (CLAUDE.md's rule): ok
+claim: so does the field bound through a local: ok
+## f32 as a return type, a const's type and a type argument, and beside an f64 literal
+p0_same(3.0) = 0x40400000
+const P0_KF: f32 = 0.99 = 0x3f7d70a4
+p0_twice<f32>(0.99) = 0x3ffd70a4
+3.0 * 0.5, the literal beside the f32 = 0x3fc00000
+claim: each is its binary32 value (3.0, 0.99, 1.98, 1.5): ok
 failed claims = 0

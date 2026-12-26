@@ -1,10 +1,28 @@
-# class F (1): sharira 2.0.0's f32 tier against Rust 1.2.0's x86_64 bits (glibc 2.44, glam's SSE2 order), each row of 1.2.0's in the golden corpus.
+# class F (1): sharira's f32 tier against Rust 1.2.0's x86_64 bits (glibc 2.44, glam's SSE2 order), each row of 1.2.0's in the golden corpus.
 # Regenerate: python3 -I -B scripts/oracle/class_f.py --write .
 # fn	rows	equal	off_by_ulps	max_ulps	max_abs	texts	flips	inputs_changed
 f32::ln	532	527	5	1	3.81e-06	0	0	0
 f32::sin	428	424	4	1	5.96e-08	0	0	0
 f32::cos	432	419	13	1	5.96e-08	0	0	0
 f32::sin_cos	436	421	15	1	5.96e-08	0	0	0
+json::f32::from_json	9235	8686	548	1	1.01e+31	0	1	0
+json::f64::from_json	7509	5773	1735	2	1.25e+291	0	1	0
+json::DVec2::from_json	30	28	2	1	1.12e+248	0	0	0
+json::DVec3::from_json	31	25	6	1	1.52e+228	0	0	0
+json::DVec4::from_json	32	27	5	1	1.5e+197	0	0	0
+json::DQuat::from_json	32	29	3	1	1.5e+110	0	0	0
+json::DMat3::from_json	36	29	7	2	2.44e+288	0	0	0
+json::DMat4::from_json	43	35	8	2	9.94e+232	0	0	0
+json::AxisLimit::from_json	484	468	0	0	0	0	16	0
+json::AllometricParams::from_json	120	95	25	2	6.6e+268	0	0	0
+json::MetabolicCoupling::from_json	104	94	10	1	1.78e-15	0	0	0
+json::JointViz::from_json	165	157	0	0	0	0	8	0
+json::SkeletonVisualization::from_json	130	126	0	0	0	0	4	0
+json::MuscleViz::from_json	156	149	0	0	0	0	7	0
+json::MuscleOverlay::from_json	96	91	0	0	0	0	5	0
+json::LimbTrack::from_json	98	93	0	0	0	0	5	0
+json::GaitCycleVisualization::from_json	169	160	0	0	0	0	9	0
+json::BodyPlanVisualization::from_json	192	180	0	0	0	0	12	0
 Debug<WorldTransforms>	9	7	0	0	0	2	0	0
 Quat::from_rotation_x	314	308	6	1	2.98e-08	0	0	0
 Quat::from_rotation_y	314	308	6	1	2.98e-08	0	0	0
@@ -31,10 +49,79 @@ ik::solve_two_bone	1609	1227	380	2134393662	2.44	0	2	0
 ik::solve_fabrik	2305	1875	414	2102355762	1.55	0	16	0
 FatigueState::time_to_exhaustion	812	808	4	2	1.53e-05	0	0	0
 MetabolicCoupling::tick	1500	1499	1	1	1.11e-16	0	0	0
+bridge::bone_density_to_yield_strength	84	12	72	90367538684989509	7.87e+78	0	0	0
 soorat::from_skeleton	254	234	20	256	4.06e+31	0	0	0
 soorat::add_joints	372	364	8	32	2.38e-07	0	0	0
 soorat::from_muscles	186	177	9	52	4.06e+31	0	0	0
-# total	202495	199346	3128	-	-	2	19	0
+# total	202559	196921	5549	-	-	2	87	0
+# json::f32::from_json: tests/golden/json.tsv:42068: flip, the reference's g:7f800000 against E:Deserialize
+# json::f64::from_json: tests/golden/json.tsv:42069: flip, the reference's f:7fefffffffffffff against E:Deserialize
+# json::AxisLimit::from_json: tests/golden/json.tsv:67462: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67464: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67466: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67467: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67468: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67470: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67471: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67472: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67493: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67495: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67497: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67498: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67499: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67501: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67502: flip, the reference's 1 outputs against 2
+# json::AxisLimit::from_json: tests/golden/json.tsv:67503: flip, the reference's 1 outputs against 2
+# json::JointViz::from_json: tests/golden/json.tsv:65074: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65090: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65106: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65154: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65170: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65186: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65202: flip, the reference's 1 outputs against 5
+# json::JointViz::from_json: tests/golden/json.tsv:65218: flip, the reference's 1 outputs against 5
+# json::SkeletonVisualization::from_json: tests/golden/json.tsv:65248: flip, the reference's 1 outputs against 41
+# json::SkeletonVisualization::from_json: tests/golden/json.tsv:65262: flip, the reference's 1 outputs against 50
+# json::SkeletonVisualization::from_json: tests/golden/json.tsv:65276: flip, the reference's 1 outputs against 2
+# json::SkeletonVisualization::from_json: tests/golden/json.tsv:65346: flip, the reference's 1 outputs against 12
+# json::MuscleViz::from_json: tests/golden/json.tsv:65388: flip, the reference's 1 outputs against 9
+# json::MuscleViz::from_json: tests/golden/json.tsv:65402: flip, the reference's 1 outputs against 9
+# json::MuscleViz::from_json: tests/golden/json.tsv:65416: flip, the reference's 1 outputs against 9
+# json::MuscleViz::from_json: tests/golden/json.tsv:65430: flip, the reference's 1 outputs against 9
+# json::MuscleViz::from_json: tests/golden/json.tsv:65444: flip, the reference's 1 outputs against 9
+# json::MuscleViz::from_json: tests/golden/json.tsv:65500: flip, the reference's 1 outputs against 9
+# json::MuscleViz::from_json: tests/golden/json.tsv:65528: flip, the reference's 1 outputs against 9
+# json::MuscleOverlay::from_json: tests/golden/json.tsv:65555: flip, the reference's 1 outputs against 10
+# json::MuscleOverlay::from_json: tests/golden/json.tsv:65568: flip, the reference's 1 outputs against 28
+# json::MuscleOverlay::from_json: tests/golden/json.tsv:65581: flip, the reference's E:Deserialize against v:0
+# json::MuscleOverlay::from_json: tests/golden/json.tsv:65594: flip, the reference's E:Deserialize against v:0
+# json::MuscleOverlay::from_json: tests/golden/json.tsv:65633: flip, the reference's E:Deserialize against v:0
+# json::LimbTrack::from_json: tests/golden/json.tsv:65661: flip, the reference's 1 outputs against 3
+# json::LimbTrack::from_json: tests/golden/json.tsv:65676: flip, the reference's 1 outputs against 3
+# json::LimbTrack::from_json: tests/golden/json.tsv:65691: flip, the reference's 1 outputs against 3
+# json::LimbTrack::from_json: tests/golden/json.tsv:65706: flip, the reference's 1 outputs against 3
+# json::LimbTrack::from_json: tests/golden/json.tsv:65721: flip, the reference's 1 outputs against 3
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65765: flip, the reference's 1 outputs against 11
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65779: flip, the reference's 1 outputs against 17
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65793: flip, the reference's 1 outputs against 17
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65807: flip, the reference's 1 outputs against 5
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65821: flip, the reference's 1 outputs against 5
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65835: flip, the reference's 1 outputs against 8
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65863: flip, the reference's 1 outputs against 14
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65891: flip, the reference's 1 outputs against 14
+# json::GaitCycleVisualization::from_json: tests/golden/json.tsv:65933: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:65950: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:65967: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:65984: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66001: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66018: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66035: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66052: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66069: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66086: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66103: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66120: flip, the reference's 1 outputs against 5
+# json::BodyPlanVisualization::from_json: tests/golden/json.tsv:66137: flip, the reference's 1 outputs against 5
 # Debug<WorldTransforms>: tests/golden/debug.tsv:27961: a text that prints floats differs
 # Debug<WorldTransforms>: tests/golden/debug.tsv:27966: a text that prints floats differs
 # Pose::blend: tests/golden/pose.tsv:3159: flip, the reference's 10 outputs against 7

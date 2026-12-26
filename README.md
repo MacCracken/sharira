@@ -44,7 +44,7 @@ impetus → physics (forces, collision, gravity)
 - **Body Plans** — bipedal, quadruped, hexapod, octopod, serpentine, avian, aquatic, centipede
 - **Bridges** — primitive-value converters for impetus (physics), ushma (thermal), dravya (materials)
 - **soorat** — skeleton, muscle, gait and body-plan visualization data, dropped by DCE when unused
-- **Bioenergetics** — energy-driven fatigue rates on rasayan 2.0.1 (the `[lib.bio]` bundle)
+- **Bioenergetics** — energy-driven fatigue rates on rasayan 2.1.0 (the `[lib.bio]` bundle)
 - **Text** — every type reads and writes serde_json's text (byte-compatible with 1.x) and Rust's `{:?}`
 - **Two precisions** — the f32 tier (1.2.0's types) and the f64 tier (`shar64_*`: for long clocks, tight tolerances
   and values beyond f32's range), generated from one source; `[lib.dual]` takes both into one program
@@ -53,13 +53,17 @@ impetus → physics (forces, collision, gravity)
 
 ```toml
 [deps]
-stdlib = ["log", "sakshi", "vec", "result", "string", "str", "io", "fmt", "bayan", "freelist", "atomic"]
+stdlib = ["log", "sakshi", "bayan", "result", "ganita", "math", "string", "atomic", "io", "str", "float_text", "fmt",
+    "freelist", "sort"]
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.2"
+tag = "2.2.0"
 modules = ["dist/sharira.cyr"]
 ```
+
+sharira 2.2 needs cyrius 6.7.23 or later: it takes `float_text`, `sort` and the correctly rounded functions from the
+stdlib.
 
 ```cyrius
 # A skeleton, a muscle on the Hill model, a gait. An f32 comes back as its bits in an i64: bind it to a typed f32.
@@ -96,7 +100,7 @@ code reads `Shar64Skeleton`, `shar64_skeleton_new`, `var mass: f64 = …` and pl
 | Bundle | Rust feature | Description |
 |---|---|---|
 | `dist/sharira.cyr` (`[lib]`) | default, `soorat-compat`, `logging` | the f32 tier: everything but bioenergetics; DCE drops what a program never calls |
-| `dist/sharira-bio.cyr` (`[lib.bio]`) | `bioenergetics` | adds the rasayan coupling; declare rasayan 2.0.1 before it |
+| `dist/sharira-bio.cyr` (`[lib.bio]`) | `bioenergetics` | adds the rasayan coupling; declare rasayan 2.1.0 before it |
 | `dist/sharira-f64.cyr` (`[lib.f64]`) | — | the f64 tier, as `[lib]` |
 | `dist/sharira-bio64.cyr` (`[lib.bio64]`) | — | the f64 tier, as `[lib.bio]` |
 | `dist/sharira-dual.cyr` (`[lib.dual]`) | — | both tiers in one program, the files they share once; DCE drops the tier a program doesn't call |
@@ -105,11 +109,11 @@ code reads `Shar64Skeleton`, `shar64_skeleton_new`, `var mass: f64 = …` and pl
 
 | Dependency | Purpose |
 |---|---|
-| Cyrius stdlib | `alloc` / `freelist` (owned storage), `atomic` (the IK scratch pool), `bayan` (JSON), `sakshi` + `log` (logging), `result`, `str`, `fmt`, `io` |
-| rasayan 2.0.1 | optional (`[lib.bio]`, `[lib.bio64]`): the bioenergy state |
+| Cyrius stdlib | `ganita` (correctly rounded functions), `math` (IEEE and Rust float semantics), `float_text` (float text), `sort` (the hull), `alloc` / `freelist` (owned storage), `atomic` (the IK scratch pool), `bayan` (JSON), `sakshi` + `log` (logging), `result`, `str`, `fmt`, `io` |
+| rasayan 2.1.0 | optional (`[lib.bio]`, `[lib.bio64]`): the bioenergy state |
 
 The vector layer is sharira's own: glam 0.29.3's scalar path, transcribed (ADR 006). The correctly rounded primitives
-are vendored from kimiya (ADR 003).
+are the stdlib's, `ganita` (ADR 003).
 
 ## Consumers
 
@@ -135,7 +139,7 @@ are vendored from kimiya (ADR 003).
 ```sh
 cyrius deps                                   # resolve dependencies (vendors lib/)
 cyrius build src/main.cyr build/sharira       # compile
-cyrius test                                   # every suite and the 321,910-row parity corpus
+cyrius test                                   # every suite and the 322,038-row parity corpus
 cyrius bench                                  # benchmarks
 bash scripts/gates.sh                         # every gate, on x86_64 ELF, PE and aarch64
 ```
@@ -148,10 +152,10 @@ Rust public item has its Cyrius name in each. See
 
 ## Roadmap
 
-See [docs/development/roadmap.md](docs/development/roadmap.md): joints, IK, mass and muscle (2.2), locomotion and
-balance (2.3), fatigue and energetics (2.4), then the 1.x roadmap's milestones (2.5–2.9), each in both tiers. The
+See [docs/development/roadmap.md](docs/development/roadmap.md): joints, IK, mass and muscle (2.3), locomotion and
+balance (2.4), fatigue and energetics (2.5), then the 1.x roadmap's milestones (2.6–2.10), each in both tiers. The
 literature review behind them is [docs/development/research-2.1.md](docs/development/research-2.1.md).
 
 ## License
 
-[GPL-3.0](LICENSE)
+GPL-3.0-only: version 3 of the License only. See [LICENSE](LICENSE).

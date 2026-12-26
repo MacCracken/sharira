@@ -1,4 +1,4 @@
-# Probe 1 (port plan §5 steps 4 and 9; P1): how the Cyrius 6.7.18 stdlib and builtins behave on the cases where
+# Probe 1 (port plan §5 steps 4 and 9; P1): how the Cyrius 6.7.24 stdlib and builtins behave on the cases where
 # sharira's Rust spec relies on Rust 1.100's float and integer semantics, at both precisions: min / max / clamp on NaN
 # and signed
 # zeros, NaN comparisons, is_finite / is_nan as bit tests, powi's order, round ties, float -> integer conversion (`as
@@ -14,7 +14,9 @@
 #   cyrius build scripts/probes/p1_math.cyr build/p1_math && ./build/p1_math
 #
 # scripts/probes/run.sh pins its output (scripts/probes/p1_math.expected, recorded 2026-12-02 on x86_64 ELF) and
-# requires the same lines on aarch64 and PE.
+# requires the same lines on aarch64 and PE. Five lines moved with cyrius 6.7.24, each to Rust's answer: `f64_max` and
+# `f64_min` of a number and a NaN give the number, a decimal rounds to binary32 once, and an f32 assigned to an f64 is
+# widened.
 
 # Print `label = 0x<bits>` for one f64 (an f64 travels as its i64 bit pattern).
 fn hx(label, bits) {
@@ -283,7 +285,7 @@ fn main() {
     var d07: f32 = a07 * kdeg;
     h32("0.7f * PIS_IN_180 (Rust 0.7f32.to_degrees(): 0x42206d9d)", d07);
 
-    println("## `%` on two f64 values: the integer remainder of the bits, silently (the fmod proposal)");
+    println("## `%` on two f64 values: the integer remainder of the bits (f64_fmod is the float one)");
     var x75: f64 = 7.5;
     var y2: f64 = 2.0;
     var pr = x75 % y2;
@@ -320,7 +322,7 @@ fn main() {
     var dw: f64 = f32_to(lit1);
     hx("f32_to(0.1f) (exact widening: 0x3fb99999a0000000)", load64(&dw));
     var silent: f64 = lit1;
-    hx("var y: f64 = 0.1f (copies the f32 bits)", load64(&silent));
+    hx("var y: f64 = 0.1f (widened exactly)", load64(&silent));
     var u32m = 4294967295;
     var du: f64 = f64_from(u32m);
     h32("f32_from(f64_from(u32::MAX)) (Rust `as f32`: 0x4f800000)", f32_from(du));

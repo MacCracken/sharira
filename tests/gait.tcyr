@@ -9,13 +9,10 @@
 # readers' refusals leaving out untouched. Comments here name no precision: every test holds in both tiers.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -104,8 +101,8 @@ fn limbs(g: *SharGait) {
 
 # k / steps · period, gait.rs's scan time, each step rounded as Rust's `k as f32 / steps as f32 * period`.
 fn scan_time(k, steps, period: f32) {
-    var kf: f32 = _shar_of_u64(k);
-    var sf: f32 = _shar_of_u64(steps);
+    var kf: f32 = f32_from_u64(k);
+    var sf: f32 = f32_from_u64(steps);
     var q: f32 = kf / sf;
     var t: f32 = q * period;
     return t;
@@ -113,10 +110,10 @@ fn scan_time(k, steps, period: f32) {
 
 # (k − 1) / steps · period: `(k as f32 - 1.0) / steps as f32 * period`.
 fn scan_prev(k, steps, period: f32) {
-    var kf: f32 = _shar_of_u64(k);
+    var kf: f32 = f32_from_u64(k);
     var one: f32 = f32_from(1.0);
     var km: f32 = kf - one;
-    var sf: f32 = _shar_of_u64(steps);
+    var sf: f32 = f32_from_u64(steps);
     var q: f32 = km / sf;
     var t: f32 = q * period;
     return t;
@@ -133,8 +130,8 @@ fn touchdown(g: *SharGait, limb) {
         var p0 = shar_gait_limb_phase(g, limb, t0);
         var p1 = shar_gait_limb_phase(g, limb, t1);
         if (p0 == SHAR_GAIT_PHASE_SWING && p1 == SHAR_GAIT_PHASE_STANCE) {
-            var kf: f32 = _shar_of_u64(k);
-            var sf: f32 = _shar_of_u64(1000);
+            var kf: f32 = f32_from_u64(k);
+            var sf: f32 = f32_from_u64(1000);
             var r: f32 = kf / sf;
             return r;
         }
@@ -162,8 +159,8 @@ fn flight_fraction(g: *SharGait) {
         air = air + all;
         k = k + 1;
     }
-    var af: f32 = _shar_of_u64(air);
-    var sf: f32 = _shar_of_u64(1000);
+    var af: f32 = f32_from_u64(air);
+    var sf: f32 = f32_from_u64(1000);
     var r: f32 = af / sf;
     return r;
 }
@@ -362,7 +359,8 @@ fn footfalls() {
     var glh: f32 = lag(rh, lh);
     var grf: f32 = lag(rh, rf);
     var glf: f32 = lag(rh, lf);
-    assert(f32_from(0.0) < glh && glh < grf && grf < glf, "the gallop: RH → LH → RF → LF");
+    var zero: f32 = f32_from(0.0);
+    assert(zero < glh && glh < grf && grf < glf, "the gallop: RH → LH → RF → LF");
     var fg: f32 = flight_fraction(&g);
     assert(fg > f32_from(0.1), "the gallop has a suspension phase");
     var du: f32 = duty(&g);
@@ -574,7 +572,7 @@ fn owning() {
     var k = 0;
     var oks = 0;
     while (k < 20) {
-        var kf: f32 = _shar_of_u64(k);
+        var kf: f32 = f32_from_u64(k);
         var o: f32 = kf / f32_from(20.0);
         var t, e = shar_gait_cycle_push_offset(&c, o);
         oks = oks + is_ok(t);
@@ -1258,7 +1256,7 @@ fn out_of_memory() {
     var placed = shar_gait_foot_placements(_oom_walk, f32_from(0.7), &origin, &ahead, &_t_place, 2);
     sb = oom_sb();
     shar_foot_placement_to_json(sb, _shar_foot_placement_at(&_t_place, 1));
-    oom_keep(3, sb);
+    oom_keep(3, oom_pad(sb));
     var g: SharGait;
     var c: SharGaitCycle;
     var gc: SharGaitController;
@@ -1299,13 +1297,18 @@ fn out_of_memory() {
     sb = oom_sb();
     shar_gait_phase_to_json(sb, SHAR_GAIT_PHASE_SWING);
     oom_keep(4, sb);
+    oom_none(17, &place);
     sb = oom_sb();
     shar_gait_type_to_json(sb, SHAR_GAIT_TYPE_GALLOP);
     oom_keep(5, sb);
-    # GaitPhase from_json: nothing kept
-    oom_sweep(17, &place, 0, OOM_NOTHING_KEPT);
-    # GaitType from_json: nothing kept
-    oom_sweep(18, &place, 0, OOM_NOTHING_KEPT);
+    oom_none(18, &place);
+    sb = oom_long();
+    oom_keep(4, sb);
+    oom_keep(5, sb);
+    # GaitPhase from_json, a text it refuses: nothing kept
+    oom_sweep(17, &place, 0, OOM_NOTHING_KEPT | OOM_REFUSES);
+    # GaitType from_json, a text it refuses: nothing kept
+    oom_sweep(18, &place, 0, OOM_NOTHING_KEPT | OOM_REFUSES);
     shar_gait_cycle_drop(_oom_full);
     shar_gait_cycle_drop(_oom_cyc);
     shar_gait_controller_drop(_oom_ctl);

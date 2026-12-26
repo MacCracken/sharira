@@ -111,13 +111,13 @@ mapped = {}
 
 
 def mapped_gap(doc, outs):
-    """The BAYAN_GAPS reason a document serde_json read is refused for, or None."""
+    """The SKIPPED_GAPS reason a document serde_json read is refused for, or None."""
     if outs and outs[0].startswith("E:"):
         return None
     try:
         gen.json_value(doc)
     except gen.JsonRefused as e:
-        return str(e) if str(e) in gen.BAYAN_GAPS else None
+        return str(e) if str(e) in gen.SKIPPED_GAPS else None
     return None
 
 
@@ -177,7 +177,7 @@ if theirs.exists():
                 print(f"DIFFERS  {fn}({ins[0][:70]}): serde_json {outs[:4]}, sharira's model {want[:4]}")
     report(f"rasayan's serde_json rows ({skipped} char, i32 and Option rows skipped)", per, diffs)
     for gap in sorted(mapped):
-        print(f"json_xcheck: mapped (port-parity.md §11: bayan refuses, serde_json reads, in a member serde skips): "
+        print(f"json_xcheck: mapped (ADR 004: sharira refuses, serde_json reads, in a member serde skips): "
               f"{mapped[gap]} row(s), {gap}")
 else:
     unverified.append(f"{theirs} (rasayan's serde_json rows)")

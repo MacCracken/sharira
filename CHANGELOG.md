@@ -6,6 +6,98 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-24
+
+The move from cyrius 6.7.18 to 6.7.24. The releases between them shipped most of what sharira had asked for, so the
+vendored math, the vendored float printer, the JSON pre-pass and the other stand-ins are gone, and sharira calls the
+stdlib instead. The bone strength bridge is repaired. No public name was added, renamed or removed.
+- **What a consumer needs:** cyrius 6.7.23 or later, and the stdlib leaves each bundle's `.deps` file lists. New among
+  them: `ganita`, `math`, `float_text` and `sort`; `vec` is no longer one. `[lib.bio]` and `[lib.bio64]` need rasayan
+  2.1.0, from 2.0.1.
+- **What a caller sees change:**
+  - `shar_bone_density_to_yield_strength` and its f64 twin give about half of what they gave (Fixed).
+  - In a member the type does not have, which serde_json skips, two things that were refused are read, as serde_json
+    reads them: a repeated key, and nesting of 129 to 512 levels.
+  - A string or a key that is not UTF-8 in such a member is refused with `SHAR_ERR_DESERIALIZE`. It was read past. A
+    member the type has reads as before.
+  - A document over 512 MiB is no longer refused for its length; one over 2 GiB still is. Reading a document whose
+    tree fits 4 KiB takes no allocation.
+- **No P(-1) pass was done for this release**, the hardening pass the roadmap asks of each. The last was 2.1.1's.
+- **The public `f32` results stay bits in an `i64`**, and the f64 tier stays generated. cyrius takes `f32` returns,
+  constants and type arguments now, but using them there would change what callers wrote; the roadmap has them for 3.0.
+
+### Added
+- Tests: `tests/crf32.tcyr` checks every wrapper of both tiers on arguments whose answers come from MPFR;
+  `tests/json.tcyr` covers what bayan now judges, the depth limit, an array past the stdlib's bound, the arena and its
+  allocator; `tests/bridge.tcyr` the bone strength at 500 and 1800 kg/m³ and below 0; `tests/allometry.tcyr` the bounds
+  on the number of decimals. The 41 suites that count make 4,038 assertions, from 3,901.
+- 128 rows of the JSON reader in the golden corpus: 322,038 rows, from 321,910.
+- `scripts/probes/p9_f32v4.bcyr`: the 4×4 product on typed `f32v4` locals, a fifth form.
+
+### Changed
+- **Correct rounding comes from the stdlib** (ADR 003): `exp`, `ln`, `sin`, `cos`, `acos`, `atan2` and `pow` are
+  ganita's at both precisions, under the names `src/crf32.cyr` keeps. No golden row moved for it, and of 11.9 million
+  arguments checked against MPFR on x86_64, aarch64 and Windows none is misrounded.
+- **Text comes from the stdlib** (ADR 004): floats print through `lib/float_text.cyr`, and an `f32` is read from its
+  decimal text by `f32_parse_n`, rounded once.
+- **bayan judges the document** (ADR 004). Its tree is built in an arena on the caller's stack and, for a larger one, in
+  a freelist block.
+- `src/vecmath.cyr`, `muscle`, `fatigue`, `gait` and `biomechanics` write a formula as one expression where its parts
+  are used once (Performance); CLAUDE.md has the rule.
+- The exact remainder, `total_cmp`, the saturating casts, the hull's stable sort and the field offsets are the stdlib's
+  and the compiler's.
+- `scripts/gen_f64.py` renames `f32_from_u64` for the f64 tier, and refuses a direct call into ganita or of another
+  stdlib `f32_*` function in an f32-tier file. Its `--build` no longer lets rasayan's list print the compiler's
+  static-data advisory: that list is far below it.
+- `scripts/oracle/class_f.py`, which compares the f32 tier with Rust 1.2.0's bits (ADR 005), models three more things of
+  1.2.0's: its bone strength, the unknown members its JSON reader skips unread, and how serde_json rounds a number.
+  196,921 of 202,559 rows are 1.2.0's bits (97.22 %). 66 of the others are documents 1.2.0 reads and sharira refuses.
+  The 98.45 % that 2.0.0's report gave had left out serde_json's rounding: counted, it was 97.28 %.
+- The installer in the CI and release workflows is downloaded, then run. Piped into `sh`, a failed download ran nothing
+  and passed the step.
+- `LICENSE` is the notice of the GNU General Public License, version 3 of the License only. It was one line naming
+  `GPL-3.0-only`; the license is the same.
+- The roadmap's model releases, planned as 2.2 to 2.9, are 2.3 to 2.10.
+
+### Removed
+- `src/crmath.cyr`, `src/crmath_data.cyr` and `src/fmtf.cyr`, with `scripts/vendor_crmath.py` and
+  `scripts/vendor_fmtf.py`, which kept them equal to kimiya's and selah's. `dist/sharira.cyr` is 14,019 lines, from
+  19,066, and `dist/sharira-dual.cyr` 24,300, from 29,836.
+- From the files that stay: the narrowing with its midpoint tie-break, the transcribed remainder, the JSON pre-pass, the
+  exponent rewrite, the comparison of decimals at a midpoint, the index of a document's numbers, the document-size guard
+  and the exact fixed-precision printer.
+
+### Fixed
+- **The bone strength bridge** (ADR 002 row 24). `shar_bone_density_to_yield_strength` gave 137 ρ^1.88 MPa, credited to
+  Keller (1994). It is one half of a fit for the *ash* density of light bone, about 0.6 of the apparent density the
+  function is given, so a bone came out 1.9 (at 1800 kg/m³) to 2.3 times (at 300 kg/m³) as strong as the source of the
+  modulus beside it says: the unsafe side. It is Carter and Hayes' 68 ρ² MPa now, as that modulus is theirs: 220.3 MPa
+  at 1800 kg/m³ from 413.6, 17.0 at 500 from 37.2, 6.1 at 300 from 14.2. The function keeps its name and its answers for
+  a density of 0 or less and for a NaN. This departs from Rust 1.2.0.
+- Two suites used a call's float result without giving it a type, so the operator worked on its bits as an integer. In
+  `tests/ik.tcyr` the angle that two joint-limit checks allow came out near 10³⁶, and neither could fail; in
+  `tests/gait.tcyr` one comparison of the gallop's order was of bits. Both read typed floats now, and pass.
+
+### Issues
+- Two are closed and in `docs/development/issues/archived/`: the bone strength, and the draft on the freelist's
+  missing failure hook, which cyrius 6.7.21 has. Every request filed upstream has been answered (port plan §10).
+  The draft on the compiler's static-data advisory stays open: 6.7.24 still counts initialized tables.
+- `cyrius test --win` can still lose the end of one suite's output while the suite passes: on 6.7.24 it did in one full
+  run of six, on a busy host. `scripts/gates.sh` keeps its one rerun for it.
+
+### Performance
+- 2.1.2 built by cyrius 6.7.18 against 2.2.0 built by 6.7.24, run in turn on a busy host, the minimum of 12 rounds
+  (`docs/benchmarks-rust-v-cyrius.md`): over 124 benches 2.2.0 takes 0.60 of the time (geometric mean), and none is
+  slower. Much of that is the compiler's.
+- FK over 100 bones 46.7 → 24.6 µs, two-bone IK 9.6 → 5.5 µs, `apply_morphology` over 20 bones 22.9 → 6.8 µs, a support
+  polygon of 4 points 1,166 → 523 ns, a fatigue update 256 → 125 ns.
+- **Formulas as expressions**: since cyrius 6.7.23 floats stay in registers within an expression, so 423 locals that
+  were used once went into the expressions that used them, with the grouping and every bit unchanged. Alone, on the same
+  compiler: `Mat4 * Mat4` 210 → 134 ns, FK over 100 bones 34.8 → 24.4 µs, a fatigue update 177 → 126 ns.
+- **Static data grows**: a program on `dist/sharira.cyr` that calls `shar_body_mass_to_bmr` holds 37,256 bytes on x86_64
+  ELF, from 22,376. ganita's tables are initialized variables where the vendored copy was string literals; every library
+  in the program that calls ganita shares them.
+
 ## [2.1.2] - 2026-12-08
 
 A patch for bhava, whose Cyrius port takes sharira under its `physiology` feature and re-pins this release. sharira's

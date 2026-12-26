@@ -1,36 +1,506 @@
-# sharira — src/crf32.cyr's midpoint test (P(-1) part 4)
+# sharira — src/crf32.cyr: the correctly rounded primitives both tiers call, against values from MPFR (ADR 003)
 # Stdlib auto-included via cyrius.cyml
 #
-# `_shar_f32_is_mid` reads a binary32 midpoint off the f64's bits. It replaced a test that rounded the f64 to binary32
-# and averaged its neighbours, and must give the same answer for every f64: this suite keeps that test as the
-# reference and compares them over the special values, constructed midpoints with their f64 neighbours on both sides,
-# and seeded bit patterns across binary32's exponent range. The golden corpus's 34 midpoint rows (scripts/oracle/
-# midpoints32.tsv) exercise it through the primitives. A shared file: the f64 tier has no twin of this suite.
+# The functions are ganita's; this suite pins what sharira relies on them for, with every expected value from MPFR
+# (scripts/oracle/mpfr_ref.py), none from the code under test:
+# - the 22 binary32 arguments whose binary64 result lies halfway between two binary32 values (scripts/oracle/
+#   midpoints32.tsv, every one there is for exp, ln, sin, cos and acos): rounding the binary64 result again gives the
+#   wrong neighbour for 13 of them. atan2 and pow have their own, one of each kind here;
+# - the special values, the domains and the signs of zero of every function, and pow's rules for a NaN beside x^0 and
+#   1^y (a signalling one gives a NaN, a quiet one 1, as C's Annex F and Rust's `powf` over glibc have it);
+# - a binary32 result as its bits and no more: a caller stores the word, so nothing may be above bit 31;
+# - the pair forms' halves equal to the single functions'.
+# The golden corpus holds the primitives' seeded rows, and scripts/oracle/cr_verify.py sweeps them. A shared file: the
+# f64 tier has no twin of this suite.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 
-# The replaced test, as it stood (2.1.0): y rounded to binary32, its neighbour on y's side, their mean against y.
-fn ref_is_mid(y: f64): i64 {
-    if (y != y) { return 0; }
-    var ay: f64 = f64_abs(y);
-    var big: f64 = 0x47F0000000000000;
-    if (ay >= big) { return 0; }
-    var c = f32_from(y);
-    var cv: f64 = _shar_f32_val(c);
-    if (cv == y) { return 0; }
-    var n = 0;
-    if (y > cv) {
-        n = _shar_f32_unord(_shar_f32_ord(c) + 1);
-    } else {
-        n = _shar_f32_unord(_shar_f32_ord(c) - 1);
-    }
-    var nv: f64 = _shar_f32_val(n);
-    var s: f64 = cv + nv;
-    var m: f64 = s * 0.5;
-    if (m == y) { return 1; }
+enum Fn {
+    FN_EXP;
+    FN_LN;
+    FN_SIN;
+    FN_COS;
+    FN_ACOS;
+}
+
+const NAN32 = 0x7FC00000;
+const NAN64 = 0x7FF8000000000000;
+
+# The binary32 with bits b through function f, its result's bits.
+fn f32_at(f, b) {
+    var x: f32 = f32_from(0.0);
+    store32(&x, b);
+    if (f == FN_EXP) { return _shar_cr_expf(x); }
+    if (f == FN_LN) { return _shar_cr_logf(x); }
+    if (f == FN_SIN) { return _shar_cr_sinf(x); }
+    if (f == FN_COS) { return _shar_cr_cosf(x); }
+    return _shar_cr_acosf(x);
+}
+
+# The binary64 with bits b through function f, its result's bits.
+fn f64_at(f, b) {
+    var x: f64 = 0.0;
+    store64(&x, b);
+    var r: f64 = 0.0;
+    if (f == FN_EXP) { r = _shar64_cr_exp(x); }
+    if (f == FN_LN) { r = _shar64_cr_log(x); }
+    if (f == FN_SIN) { r = _shar64_cr_sin(x); }
+    if (f == FN_COS) { r = _shar64_cr_cos(x); }
+    if (f == FN_ACOS) { r = _shar64_cr_acos(x); }
+    return load64(&r);
+}
+
+# atan2f(y, x) of two binary32 values by their bits, its result's bits.
+fn atan2_at(yb, xb) {
+    var y: f32 = f32_from(0.0);
+    var x: f32 = f32_from(0.0);
+    store32(&y, yb);
+    store32(&x, xb);
+    return _shar_cr_atan2f(y, x);
+}
+
+# powf(x, y) of two binary32 values by their bits, its result's bits.
+fn pow_at(xb, yb) {
+    var x: f32 = f32_from(0.0);
+    var y: f32 = f32_from(0.0);
+    store32(&x, xb);
+    store32(&y, yb);
+    return _shar_cr_powf(x, y);
+}
+
+# atan2(y, x) of two binary64 values by their bits, its result's bits.
+fn atan2_at64(yb, xb) {
+    var y: f64 = 0.0;
+    var x: f64 = 0.0;
+    store64(&y, yb);
+    store64(&x, xb);
+    var r: f64 = _shar64_cr_atan2(y, x);
+    return load64(&r);
+}
+
+# pow(x, y) of two binary64 values by their bits, its result's bits.
+fn pow_at64(xb, yb) {
+    var x: f64 = 0.0;
+    var y: f64 = 0.0;
+    store64(&x, xb);
+    store64(&y, yb);
+    var r: f64 = _shar64_cr_pow(x, y);
+    return load64(&r);
+}
+
+# 1 when b is a NaN's binary32 bits.
+fn nan32(b) { return (b & 0x7FFFFFFF) > 0x7F800000; }
+
+# 1 when b is a NaN's binary64 bits.
+fn nan64(b) { return (b & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000; }
+
+var wrong = 0;
+
+# Counts a result that is not the wanted bits.
+fn want(got, bits) {
+    if (got != bits) { wrong = wrong + 1; }
+    return 0;
+}
+
+# Every one-argument midpoint P3 found, against MPFR; sin and cos through the pair form too.
+fn midpoints() {
+    test_group("crf32: the binary32 midpoints");
+    wrong = 0;
+    want(f32_at(FN_LN, 0x1F116AB8), 0xC233B53E);
+    want(f32_at(FN_LN, 0x3C413D3A), 0xC08E158F);
+    want(f32_at(FN_LN, 0x41178FEB), 0x400FE5E7);
+    want(f32_at(FN_LN, 0x4C5D65A5), 0x418F034B);
+    want(f32_at(FN_LN, 0x4D604EBE), 0x419A352C);
+    want(f32_at(FN_LN, 0x65D890D3), 0x4254D1F9);
+    want(f32_at(FN_LN, 0x66A8C860), 0x42595E46);
+    want(f32_at(FN_LN, 0x6F31A8EC), 0x42845A89);
+    assert_eq(wrong, 0, "8 of ln");
+    wrong = 0;
+    want(f32_at(FN_SIN, 0x46199998), 0xBEB1FA5D);
+    want(f32_at(FN_SIN, 0x73243F06), 0x3E943A84);
+    want(f32_at(FN_SIN, 0xC6199998), 0x3EB1FA5D);
+    want(f32_at(FN_SIN, 0xF3243F06), 0xBE943A84);
+    assert_eq(wrong, 0, "4 of sin");
+    wrong = 0;
+    want(f32_at(FN_COS, 0x59443C0A), 0x3F425F62);
+    want(f32_at(FN_COS, 0x5F18B878), 0x3F7F14BB);
+    want(f32_at(FN_COS, 0x6115CB11), 0x3F78142F);
+    want(f32_at(FN_COS, 0x7A4B1A27), 0x3F7C54DA);
+    want(f32_at(FN_COS, 0xD9443C0A), 0x3F425F62);
+    want(f32_at(FN_COS, 0xDF18B878), 0x3F7F14BB);
+    want(f32_at(FN_COS, 0xE115CB11), 0x3F78142F);
+    want(f32_at(FN_COS, 0xFA4B1A27), 0x3F7C54DA);
+    assert_eq(wrong, 0, "8 of cos");
+    wrong = 0;
+    want(f32_at(FN_ACOS, 0x328885A3), 0x3FC90FDB);
+    want(f32_at(FN_ACOS, 0x39826222), 0x3FC907B5);
+    assert_eq(wrong, 0, "2 of acos");
+    wrong = 0;
+    var x: f32 = f32_from(0.0);
+    store32(&x, 0x46199998);
+    var s46199998, c46199998 = _shar_cr_sincosf(x);
+    want(s46199998, 0xBEB1FA5D);
+    want(c46199998, 0xBF70090B);
+    store32(&x, 0x73243F06);
+    var s73243F06, c73243F06 = _shar_cr_sincosf(x);
+    want(s73243F06, 0x3E943A84);
+    want(c73243F06, 0xBF750971);
+    store32(&x, 0xC6199998);
+    var sC6199998, cC6199998 = _shar_cr_sincosf(x);
+    want(sC6199998, 0x3EB1FA5D);
+    want(cC6199998, 0xBF70090B);
+    store32(&x, 0xF3243F06);
+    var sF3243F06, cF3243F06 = _shar_cr_sincosf(x);
+    want(sF3243F06, 0xBE943A84);
+    want(cF3243F06, 0xBF750971);
+    store32(&x, 0x59443C0A);
+    var s59443C0A, c59443C0A = _shar_cr_sincosf(x);
+    want(s59443C0A, 0x3F269965);
+    want(c59443C0A, 0x3F425F62);
+    store32(&x, 0x5F18B878);
+    var s5F18B878, c5F18B878 = _shar_cr_sincosf(x);
+    want(s5F18B878, 0x3DAD60F7);
+    want(c5F18B878, 0x3F7F14BB);
+    store32(&x, 0x6115CB11);
+    var s6115CB11, c6115CB11 = _shar_cr_sincosf(x);
+    want(s6115CB11, 0xBE7CC1E1);
+    want(c6115CB11, 0x3F78142F);
+    store32(&x, 0x7A4B1A27);
+    var s7A4B1A27, c7A4B1A27 = _shar_cr_sincosf(x);
+    want(s7A4B1A27, 0xBE2CBC24);
+    want(c7A4B1A27, 0x3F7C54DA);
+    store32(&x, 0xD9443C0A);
+    var sD9443C0A, cD9443C0A = _shar_cr_sincosf(x);
+    want(sD9443C0A, 0xBF269965);
+    want(cD9443C0A, 0x3F425F62);
+    store32(&x, 0xDF18B878);
+    var sDF18B878, cDF18B878 = _shar_cr_sincosf(x);
+    want(sDF18B878, 0xBDAD60F7);
+    want(cDF18B878, 0x3F7F14BB);
+    store32(&x, 0xE115CB11);
+    var sE115CB11, cE115CB11 = _shar_cr_sincosf(x);
+    want(sE115CB11, 0x3E7CC1E1);
+    want(cE115CB11, 0x3F78142F);
+    store32(&x, 0xFA4B1A27);
+    var sFA4B1A27, cFA4B1A27 = _shar_cr_sincosf(x);
+    want(sFA4B1A27, 0x3E2CBC24);
+    want(cFA4B1A27, 0x3F7C54DA);
+    assert_eq(wrong, 0, "sin and cos of the 12 together");
+    # atan2(3 · 2^-149, 2) lies just under 1.5 · 2^-149, which is what it is in binary64: to even would give 2.
+    assert_eq(atan2_at(3, 0x40000000), 1, "atan2 just under a subnormal midpoint");
+    assert_eq(atan2_at(0x80000003, 0x40000000), 0x80000001, "and its negative");
+    # (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24 and (1 + 3 · 2^-12)^2 are exact midpoints: to even, once down and once up.
+    assert_eq(pow_at(0x3F800800, 0x40000000), 0x3F801000, "pow on an exact midpoint, down");
+    assert_eq(pow_at(0x3F801800, 0x40000000), 0x3F803004, "and up");
+    return 0;
+}
+
+# Each function at ±0, the least subnormals, ±1, the largest finite values and ±∞, exp at the edges of its range, and
+# acos just outside its domain.
+fn specials() {
+    test_group("crf32: special values");
+    wrong = 0;
+    want(f32_at(FN_EXP, 0x00000000), 0x3F800000);
+    want(f32_at(FN_EXP, 0x80000000), 0x3F800000);
+    want(f32_at(FN_EXP, 0x00000001), 0x3F800000);
+    want(f32_at(FN_EXP, 0x80000001), 0x3F800000);
+    want(f32_at(FN_EXP, 0x3F800000), 0x402DF854);
+    want(f32_at(FN_EXP, 0xBF800000), 0x3EBC5AB2);
+    want(f32_at(FN_EXP, 0x7F7FFFFF), 0x7F800000);
+    want(f32_at(FN_EXP, 0xFF7FFFFF), 0x00000000);
+    want(f32_at(FN_EXP, 0x7F800000), 0x7F800000);
+    want(f32_at(FN_EXP, 0xFF800000), 0x00000000);
+    want(f32_at(FN_EXP, 0x42B17218), 0x7F800000);
+    want(f32_at(FN_EXP, 0x42B17217), 0x7F7FFF84);
+    want(f32_at(FN_EXP, 0xC2CFF1B5), 0x00000000);
+    want(f32_at(FN_EXP, 0xC2CFF1B4), 0x00000001);
+    want(nan32(f32_at(FN_EXP, NAN32)), 1);
+    assert_eq(wrong, 0, "exp");
+    wrong = 0;
+    want(f32_at(FN_LN, 0x00000000), 0xFF800000);
+    want(f32_at(FN_LN, 0x80000000), 0xFF800000);
+    want(f32_at(FN_LN, 0x00000001), 0xC2CE8ED0);
+    want(f32_at(FN_LN, 0x3F800000), 0x00000000);
+    want(f32_at(FN_LN, 0x7F7FFFFF), 0x42B17218);
+    want(f32_at(FN_LN, 0x7F800000), 0x7F800000);
+    want(nan32(f32_at(FN_LN, 0x80000001)), 1);
+    want(nan32(f32_at(FN_LN, 0xBF800000)), 1);
+    want(nan32(f32_at(FN_LN, 0xFF7FFFFF)), 1);
+    want(nan32(f32_at(FN_LN, 0xFF800000)), 1);
+    want(nan32(f32_at(FN_LN, NAN32)), 1);
+    assert_eq(wrong, 0, "ln");
+    wrong = 0;
+    want(f32_at(FN_SIN, 0x00000000), 0x00000000);
+    want(f32_at(FN_SIN, 0x80000000), 0x80000000);
+    want(f32_at(FN_SIN, 0x00000001), 0x00000001);
+    want(f32_at(FN_SIN, 0x80000001), 0x80000001);
+    want(f32_at(FN_SIN, 0x3F800000), 0x3F576AA4);
+    want(f32_at(FN_SIN, 0xBF800000), 0xBF576AA4);
+    want(f32_at(FN_SIN, 0x7F7FFFFF), 0xBF0599B3);
+    want(f32_at(FN_SIN, 0xFF7FFFFF), 0x3F0599B3);
+    want(nan32(f32_at(FN_SIN, 0x7F800000)), 1);
+    want(nan32(f32_at(FN_SIN, 0xFF800000)), 1);
+    want(nan32(f32_at(FN_SIN, NAN32)), 1);
+    assert_eq(wrong, 0, "sin");
+    wrong = 0;
+    want(f32_at(FN_COS, 0x00000000), 0x3F800000);
+    want(f32_at(FN_COS, 0x80000000), 0x3F800000);
+    want(f32_at(FN_COS, 0x00000001), 0x3F800000);
+    want(f32_at(FN_COS, 0x80000001), 0x3F800000);
+    want(f32_at(FN_COS, 0x3F800000), 0x3F0A5140);
+    want(f32_at(FN_COS, 0xBF800000), 0x3F0A5140);
+    want(f32_at(FN_COS, 0x7F7FFFFF), 0x3F5A5F96);
+    want(f32_at(FN_COS, 0xFF7FFFFF), 0x3F5A5F96);
+    want(nan32(f32_at(FN_COS, 0x7F800000)), 1);
+    want(nan32(f32_at(FN_COS, 0xFF800000)), 1);
+    want(nan32(f32_at(FN_COS, NAN32)), 1);
+    assert_eq(wrong, 0, "cos");
+    wrong = 0;
+    want(f32_at(FN_ACOS, 0x00000000), 0x3FC90FDB);
+    want(f32_at(FN_ACOS, 0x80000000), 0x3FC90FDB);
+    want(f32_at(FN_ACOS, 0x00000001), 0x3FC90FDB);
+    want(f32_at(FN_ACOS, 0x80000001), 0x3FC90FDB);
+    want(f32_at(FN_ACOS, 0x3F800000), 0x00000000);
+    want(f32_at(FN_ACOS, 0xBF800000), 0x40490FDB);
+    want(nan32(f32_at(FN_ACOS, 0x7F7FFFFF)), 1);
+    want(nan32(f32_at(FN_ACOS, 0xFF7FFFFF)), 1);
+    want(nan32(f32_at(FN_ACOS, 0x7F800000)), 1);
+    want(nan32(f32_at(FN_ACOS, 0xFF800000)), 1);
+    want(nan32(f32_at(FN_ACOS, 0x3F800001)), 1);
+    want(nan32(f32_at(FN_ACOS, 0xBF800001)), 1);
+    want(nan32(f32_at(FN_ACOS, NAN32)), 1);
+    assert_eq(wrong, 0, "acos");
+    wrong = 0;
+    want(f64_at(FN_EXP, 0x0), 0x3FF0000000000000);
+    want(f64_at(FN_EXP, 0x8000000000000000), 0x3FF0000000000000);
+    want(f64_at(FN_EXP, 0x1), 0x3FF0000000000000);
+    want(f64_at(FN_EXP, 0x3FF0000000000000), 0x4005BF0A8B145769);
+    want(f64_at(FN_EXP, 0xBFF0000000000000), 0x3FD78B56362CEF38);
+    want(f64_at(FN_EXP, 0x3FE0000000000000), 0x3FFA61298E1E069C);
+    want(f64_at(FN_EXP, 0x7FEFFFFFFFFFFFFF), 0x7FF0000000000000);
+    want(f64_at(FN_EXP, 0x7FF0000000000000), 0x7FF0000000000000);
+    want(f64_at(FN_EXP, 0xFFF0000000000000), 0x0);
+    want(f64_at(FN_EXP, 0x3FD5555555555555), 0x3FF6546DB1BA2D13);
+    want(f64_at(FN_EXP, 0x4005BF0A8B145769), 0x402E4EFB75E4527A);
+    want(nan64(f64_at(FN_EXP, NAN64)), 1);
+    want(f64_at(FN_LN, 0x0), 0xFFF0000000000000);
+    want(f64_at(FN_LN, 0x8000000000000000), 0xFFF0000000000000);
+    want(f64_at(FN_LN, 0x1), 0xC0874385446D71C3);
+    want(f64_at(FN_LN, 0x3FF0000000000000), 0x0);
+    want(nan64(f64_at(FN_LN, 0xBFF0000000000000)), 1);
+    want(f64_at(FN_LN, 0x3FE0000000000000), 0xBFE62E42FEFA39EF);
+    want(f64_at(FN_LN, 0x7FEFFFFFFFFFFFFF), 0x40862E42FEFA39EF);
+    want(f64_at(FN_LN, 0x7FF0000000000000), 0x7FF0000000000000);
+    want(nan64(f64_at(FN_LN, 0xFFF0000000000000)), 1);
+    want(f64_at(FN_LN, 0x3FD5555555555555), 0xBFF193EA7AAD030B);
+    want(f64_at(FN_LN, 0x4005BF0A8B145769), 0x3FF0000000000000);
+    want(nan64(f64_at(FN_LN, NAN64)), 1);
+    want(f64_at(FN_SIN, 0x0), 0x0);
+    want(f64_at(FN_SIN, 0x8000000000000000), 0x8000000000000000);
+    want(f64_at(FN_SIN, 0x1), 0x1);
+    want(f64_at(FN_SIN, 0x3FF0000000000000), 0x3FEAED548F090CEE);
+    want(f64_at(FN_SIN, 0xBFF0000000000000), 0xBFEAED548F090CEE);
+    want(f64_at(FN_SIN, 0x3FE0000000000000), 0x3FDEAEE8744B05F0);
+    want(f64_at(FN_SIN, 0x7FEFFFFFFFFFFFFF), 0x3F7452FC98B34E97);
+    want(nan64(f64_at(FN_SIN, 0x7FF0000000000000)), 1);
+    want(nan64(f64_at(FN_SIN, 0xFFF0000000000000)), 1);
+    want(f64_at(FN_SIN, 0x3FD5555555555555), 0x3FD4F0C2068A80C6);
+    want(f64_at(FN_SIN, 0x4005BF0A8B145769), 0x3FDA4A3D9C2131DF);
+    want(nan64(f64_at(FN_SIN, NAN64)), 1);
+    want(f64_at(FN_COS, 0x0), 0x3FF0000000000000);
+    want(f64_at(FN_COS, 0x8000000000000000), 0x3FF0000000000000);
+    want(f64_at(FN_COS, 0x1), 0x3FF0000000000000);
+    want(f64_at(FN_COS, 0x3FF0000000000000), 0x3FE14A280FB5068C);
+    want(f64_at(FN_COS, 0xBFF0000000000000), 0x3FE14A280FB5068C);
+    want(f64_at(FN_COS, 0x3FE0000000000000), 0x3FEC1528065B7D50);
+    want(f64_at(FN_COS, 0x7FEFFFFFFFFFFFFF), 0xBFEFFFE62ECFAB75);
+    want(nan64(f64_at(FN_COS, 0x7FF0000000000000)), 1);
+    want(nan64(f64_at(FN_COS, 0xFFF0000000000000)), 1);
+    want(f64_at(FN_COS, 0x3FD5555555555555), 0x3FEE3D165991982D);
+    want(f64_at(FN_COS, 0x4005BF0A8B145769), 0xBFED2CEC9A554007);
+    want(nan64(f64_at(FN_COS, NAN64)), 1);
+    want(f64_at(FN_ACOS, 0x0), 0x3FF921FB54442D18);
+    want(f64_at(FN_ACOS, 0x8000000000000000), 0x3FF921FB54442D18);
+    want(f64_at(FN_ACOS, 0x1), 0x3FF921FB54442D18);
+    want(f64_at(FN_ACOS, 0x3FF0000000000000), 0x0);
+    want(f64_at(FN_ACOS, 0xBFF0000000000000), 0x400921FB54442D18);
+    want(f64_at(FN_ACOS, 0x3FE0000000000000), 0x3FF0C152382D7366);
+    want(nan64(f64_at(FN_ACOS, 0x7FEFFFFFFFFFFFFF)), 1);
+    want(nan64(f64_at(FN_ACOS, 0x7FF0000000000000)), 1);
+    want(nan64(f64_at(FN_ACOS, 0xFFF0000000000000)), 1);
+    want(f64_at(FN_ACOS, 0x3FD5555555555555), 0x3FF3B2028082E8D4);
+    want(nan64(f64_at(FN_ACOS, 0x4005BF0A8B145769)), 1);
+    want(nan64(f64_at(FN_ACOS, NAN64)), 1);
+    assert_eq(wrong, 0, "the five in binary64, with 1/2, 1/3 and e among them");
+    return 0;
+}
+
+# atan2 on the axes, in the four quadrants and with an infinity in either place: the sign of a zero counts.
+fn atan2_cases() {
+    test_group("crf32: atan2");
+    wrong = 0;
+    want(atan2_at(0x00000000, 0x00000000), 0x00000000);
+    want(atan2_at(0x00000000, 0x80000000), 0x40490FDB);
+    want(atan2_at(0x00000000, 0x3F800000), 0x00000000);
+    want(atan2_at(0x00000000, 0xBF800000), 0x40490FDB);
+    want(atan2_at(0x00000000, 0x7F800000), 0x00000000);
+    want(atan2_at(0x00000000, 0xFF800000), 0x40490FDB);
+    want(atan2_at(0x80000000, 0x00000000), 0x80000000);
+    want(atan2_at(0x80000000, 0x80000000), 0xC0490FDB);
+    want(atan2_at(0x80000000, 0x3F800000), 0x80000000);
+    want(atan2_at(0x80000000, 0xBF800000), 0xC0490FDB);
+    want(atan2_at(0x80000000, 0x7F800000), 0x80000000);
+    want(atan2_at(0x80000000, 0xFF800000), 0xC0490FDB);
+    want(atan2_at(0x3F800000, 0x00000000), 0x3FC90FDB);
+    want(atan2_at(0x3F800000, 0x80000000), 0x3FC90FDB);
+    want(atan2_at(0x3F800000, 0x3F800000), 0x3F490FDB);
+    want(atan2_at(0x3F800000, 0xBF800000), 0x4016CBE4);
+    want(atan2_at(0x3F800000, 0x7F800000), 0x00000000);
+    want(atan2_at(0x3F800000, 0xFF800000), 0x40490FDB);
+    want(atan2_at(0xBF800000, 0x00000000), 0xBFC90FDB);
+    want(atan2_at(0xBF800000, 0x80000000), 0xBFC90FDB);
+    want(atan2_at(0xBF800000, 0x3F800000), 0xBF490FDB);
+    want(atan2_at(0xBF800000, 0xBF800000), 0xC016CBE4);
+    want(atan2_at(0xBF800000, 0x7F800000), 0x80000000);
+    want(atan2_at(0xBF800000, 0xFF800000), 0xC0490FDB);
+    want(atan2_at(0x7F800000, 0x00000000), 0x3FC90FDB);
+    want(atan2_at(0x7F800000, 0x80000000), 0x3FC90FDB);
+    want(atan2_at(0x7F800000, 0x3F800000), 0x3FC90FDB);
+    want(atan2_at(0x7F800000, 0xBF800000), 0x3FC90FDB);
+    want(atan2_at(0x7F800000, 0x7F800000), 0x3F490FDB);
+    want(atan2_at(0x7F800000, 0xFF800000), 0x4016CBE4);
+    want(atan2_at(0xFF800000, 0x00000000), 0xBFC90FDB);
+    want(atan2_at(0xFF800000, 0x80000000), 0xBFC90FDB);
+    want(atan2_at(0xFF800000, 0x3F800000), 0xBFC90FDB);
+    want(atan2_at(0xFF800000, 0xBF800000), 0xBFC90FDB);
+    want(atan2_at(0xFF800000, 0x7F800000), 0xBF490FDB);
+    want(atan2_at(0xFF800000, 0xFF800000), 0xC016CBE4);
+    assert_eq(wrong, 0, "36 pairs in binary32");
+    wrong = 0;
+    want(atan2_at64(0x0, 0x0), 0x0);
+    want(atan2_at64(0x0, 0x8000000000000000), 0x400921FB54442D18);
+    want(atan2_at64(0x0, 0x3FF0000000000000), 0x0);
+    want(atan2_at64(0x0, 0xBFF0000000000000), 0x400921FB54442D18);
+    want(atan2_at64(0x0, 0x7FF0000000000000), 0x0);
+    want(atan2_at64(0x0, 0xFFF0000000000000), 0x400921FB54442D18);
+    want(atan2_at64(0x8000000000000000, 0x0), 0x8000000000000000);
+    want(atan2_at64(0x8000000000000000, 0x8000000000000000), 0xC00921FB54442D18);
+    want(atan2_at64(0x8000000000000000, 0x3FF0000000000000), 0x8000000000000000);
+    want(atan2_at64(0x8000000000000000, 0xBFF0000000000000), 0xC00921FB54442D18);
+    want(atan2_at64(0x8000000000000000, 0x7FF0000000000000), 0x8000000000000000);
+    want(atan2_at64(0x8000000000000000, 0xFFF0000000000000), 0xC00921FB54442D18);
+    want(atan2_at64(0x3FF0000000000000, 0x0), 0x3FF921FB54442D18);
+    want(atan2_at64(0x3FF0000000000000, 0x8000000000000000), 0x3FF921FB54442D18);
+    want(atan2_at64(0x3FF0000000000000, 0x3FF0000000000000), 0x3FE921FB54442D18);
+    want(atan2_at64(0x3FF0000000000000, 0xBFF0000000000000), 0x4002D97C7F3321D2);
+    want(atan2_at64(0x3FF0000000000000, 0x7FF0000000000000), 0x0);
+    want(atan2_at64(0x3FF0000000000000, 0xFFF0000000000000), 0x400921FB54442D18);
+    want(atan2_at64(0xBFF0000000000000, 0x0), 0xBFF921FB54442D18);
+    want(atan2_at64(0xBFF0000000000000, 0x8000000000000000), 0xBFF921FB54442D18);
+    want(atan2_at64(0xBFF0000000000000, 0x3FF0000000000000), 0xBFE921FB54442D18);
+    want(atan2_at64(0xBFF0000000000000, 0xBFF0000000000000), 0xC002D97C7F3321D2);
+    want(atan2_at64(0xBFF0000000000000, 0x7FF0000000000000), 0x8000000000000000);
+    want(atan2_at64(0xBFF0000000000000, 0xFFF0000000000000), 0xC00921FB54442D18);
+    want(atan2_at64(0x7FF0000000000000, 0x0), 0x3FF921FB54442D18);
+    want(atan2_at64(0x7FF0000000000000, 0x8000000000000000), 0x3FF921FB54442D18);
+    want(atan2_at64(0x7FF0000000000000, 0x3FF0000000000000), 0x3FF921FB54442D18);
+    want(atan2_at64(0x7FF0000000000000, 0xBFF0000000000000), 0x3FF921FB54442D18);
+    want(atan2_at64(0x7FF0000000000000, 0x7FF0000000000000), 0x3FE921FB54442D18);
+    want(atan2_at64(0x7FF0000000000000, 0xFFF0000000000000), 0x4002D97C7F3321D2);
+    want(atan2_at64(0xFFF0000000000000, 0x0), 0xBFF921FB54442D18);
+    want(atan2_at64(0xFFF0000000000000, 0x8000000000000000), 0xBFF921FB54442D18);
+    want(atan2_at64(0xFFF0000000000000, 0x3FF0000000000000), 0xBFF921FB54442D18);
+    want(atan2_at64(0xFFF0000000000000, 0xBFF0000000000000), 0xBFF921FB54442D18);
+    want(atan2_at64(0xFFF0000000000000, 0x7FF0000000000000), 0xBFE921FB54442D18);
+    want(atan2_at64(0xFFF0000000000000, 0xFFF0000000000000), 0xC002D97C7F3321D2);
+    assert_eq(wrong, 0, "and in binary64");
+    assert_eq(nan32(atan2_at(NAN32, 0x3F800000)) + nan32(atan2_at(0x3F800000, NAN32)), 2, "a NaN on either side");
+    return 0;
+}
+
+# pow: x^0 and 1^y are 1 for every quiet NaN and a NaN for a signalling one; a negative base takes a whole exponent;
+# zeros and infinities by the parity of y.
+fn pow_cases() {
+    test_group("crf32: pow");
+    assert_eq(pow_at(NAN32, 0), 0x3F800000, "a quiet NaN to the 0 is 1");
+    assert_eq(pow_at(0x3F800000, NAN32), 0x3F800000, "1 to a quiet NaN is 1");
+    assert_eq(nan32(pow_at(0x7F800001, 0)), 1, "a signalling NaN to the 0 is a NaN");
+    assert_eq(nan32(pow_at(0x7F800001, 0x80000000)), 1, "and to the -0");
+    assert_eq(nan32(pow_at(0x3F800000, 0xFF800001)), 1, "1 to a signalling NaN is a NaN");
+    assert_eq(pow_at64(NAN64, 0), 0x3FF0000000000000, "a quiet NaN to the 0 in binary64");
+    assert_eq(pow_at64(0x3FF0000000000000, NAN64), 0x3FF0000000000000, "1 to a quiet NaN");
+    assert_eq(nan64(pow_at64(0x7FF0000000000001, 0)), 1, "a signalling NaN to the 0");
+    assert_eq(nan64(pow_at64(0x3FF0000000000000, 0x7FF0000000000001)), 1, "1 to a signalling NaN");
+    wrong = 0;
+    want(pow_at(0x00000000, 0x3F800000), 0x00000000);
+    want(pow_at(0x00000000, 0x40400000), 0x00000000);
+    want(pow_at(0x00000000, 0xBF800000), 0x7F800000);
+    want(pow_at(0x00000000, 0xC0000000), 0x7F800000);
+    want(pow_at(0x00000000, 0x3F000000), 0x00000000);
+    want(pow_at(0x00000000, 0x7F800000), 0x00000000);
+    want(pow_at(0x00000000, 0xFF800000), 0x7F800000);
+    want(pow_at(0x80000000, 0x3F800000), 0x80000000);
+    want(pow_at(0x80000000, 0x40400000), 0x80000000);
+    want(pow_at(0x80000000, 0xBF800000), 0xFF800000);
+    want(pow_at(0x80000000, 0xC0000000), 0x7F800000);
+    want(pow_at(0x80000000, 0x3F000000), 0x00000000);
+    want(pow_at(0x80000000, 0x7F800000), 0x00000000);
+    want(pow_at(0x80000000, 0xFF800000), 0x7F800000);
+    want(pow_at(0xBF800000, 0x3F800000), 0xBF800000);
+    want(pow_at(0xBF800000, 0x40400000), 0xBF800000);
+    want(pow_at(0xBF800000, 0xBF800000), 0xBF800000);
+    want(pow_at(0xBF800000, 0xC0000000), 0x3F800000);
+    want(nan32(pow_at(0xBF800000, 0x3F000000)), 1);
+    want(pow_at(0xBF800000, 0x7F800000), 0x3F800000);
+    want(pow_at(0xBF800000, 0xFF800000), 0x3F800000);
+    want(pow_at(0x40000000, 0x3F800000), 0x40000000);
+    want(pow_at(0x40000000, 0x40400000), 0x41000000);
+    want(pow_at(0x40000000, 0xBF800000), 0x3F000000);
+    want(pow_at(0x40000000, 0xC0000000), 0x3E800000);
+    want(pow_at(0x40000000, 0x3F000000), 0x3FB504F3);
+    want(pow_at(0x40000000, 0x7F800000), 0x7F800000);
+    want(pow_at(0x40000000, 0xFF800000), 0x00000000);
+    want(pow_at(0xC0000000, 0x3F800000), 0xC0000000);
+    want(pow_at(0xC0000000, 0x40400000), 0xC1000000);
+    want(pow_at(0xC0000000, 0xBF800000), 0xBF000000);
+    want(pow_at(0xC0000000, 0xC0000000), 0x3E800000);
+    want(nan32(pow_at(0xC0000000, 0x3F000000)), 1);
+    want(pow_at(0xC0000000, 0x7F800000), 0x7F800000);
+    want(pow_at(0xC0000000, 0xFF800000), 0x00000000);
+    want(pow_at(0x3F000000, 0x3F800000), 0x3F000000);
+    want(pow_at(0x3F000000, 0x40400000), 0x3E000000);
+    want(pow_at(0x3F000000, 0xBF800000), 0x40000000);
+    want(pow_at(0x3F000000, 0xC0000000), 0x40800000);
+    want(pow_at(0x3F000000, 0x3F000000), 0x3F3504F3);
+    want(pow_at(0x3F000000, 0x7F800000), 0x00000000);
+    want(pow_at(0x3F000000, 0xFF800000), 0x7F800000);
+    want(pow_at(0x7F800000, 0x3F800000), 0x7F800000);
+    want(pow_at(0x7F800000, 0x40400000), 0x7F800000);
+    want(pow_at(0x7F800000, 0xBF800000), 0x00000000);
+    want(pow_at(0x7F800000, 0xC0000000), 0x00000000);
+    want(pow_at(0x7F800000, 0x3F000000), 0x7F800000);
+    want(pow_at(0x7F800000, 0x7F800000), 0x7F800000);
+    want(pow_at(0x7F800000, 0xFF800000), 0x00000000);
+    want(pow_at(0xFF800000, 0x3F800000), 0xFF800000);
+    want(pow_at(0xFF800000, 0x40400000), 0xFF800000);
+    want(pow_at(0xFF800000, 0xBF800000), 0x80000000);
+    want(pow_at(0xFF800000, 0xC0000000), 0x00000000);
+    want(pow_at(0xFF800000, 0x3F000000), 0x7F800000);
+    want(pow_at(0xFF800000, 0x7F800000), 0x7F800000);
+    want(pow_at(0xFF800000, 0xFF800000), 0x00000000);
+    assert_eq(wrong, 0, "56 pairs of zeros, infinities, signs and parities");
+    # Allometry's exponents (0.75, 0.33, 0.35, 0.1) on an adult's 70 kg and a mouse's 25 g.
+    wrong = 0;
+    want(pow_at64(0x4051800000000000, 0x3FE8000000000000), 0x403833510392EBF5);
+    want(pow_at64(0x4051800000000000, 0x3FD51EB851EB851F), 0x401040DA36B688FD);
+    want(pow_at64(0x4051800000000000, 0x3FD6666666666666), 0x4011B1DACCD99F65);
+    want(pow_at64(0x4051800000000000, 0x3FB999999999999A), 0x3FF8784279A3911E);
+    want(pow_at64(0x3F9999999999999A, 0x3FE8000000000000), 0x3FB0185B9CDE883A);
+    want(pow_at64(0x3F9999999999999A, 0x3FD51EB851EB851F), 0x3FD2F1FB6F9A5A8D);
+    want(pow_at64(0x3F9999999999999A, 0x3FD6666666666666), 0x3FD1990B03370511);
+    want(pow_at64(0x3F9999999999999A, 0x3FB999999999999A), 0x3FE620CAAC604032);
+    assert_eq(wrong, 0, "the power laws' exponents in binary64");
     return 0;
 }
 
@@ -44,95 +514,56 @@ fn next() {
     return seed;
 }
 
-var disagree = 0;
-var mids = 0;
-
-# Compares the two tests on the f64 with bits b; counts a disagreement and a midpoint.
-fn check(b) {
-    var y: f64 = 0.0;
-    store64(&y, b);
-    var a = _shar_f32_is_mid(y);
-    var r = ref_is_mid(y);
-    if (a != r) { disagree = disagree + 1; }
-    mids = mids + r;
-    return 0;
-}
-
-# The special values, and both edges of the binary32 range.
-fn specials() {
-    test_group("crf32: special values");
-    disagree = 0;
-    mids = 0;
-    check(0);
-    check(0x8000000000000000);
-    check(0x7FF0000000000000);
-    check(0xFFF0000000000000);
-    check(0x7FF8000000000000);
-    check(0x7FF0000000000001);
-    check(1);
-    check(0x47F0000000000000);
-    check(0x47EFFFFFF0000000);
-    check(0x47EFFFFFE0000000);
-    check(0x3690000000000000);
-    check(0x3690000000000001);
-    check(0x368FFFFFFFFFFFFF);
-    check(0x36A8000000000000);
-    check(0x3FF0000010000000);
-    check(0x3FF0000000000000);
-    assert_eq(disagree, 0, "no disagreement on the special values");
-    assert(mids >= 4, "f32::MAX's and 2^-150's midpoints among them");
-    return 0;
-}
-
-# Every binary32 pattern a stride apart, both signs: its midpoint with the next pattern up, and the f64s either side.
-fn constructed() {
-    test_group("crf32: constructed midpoints");
-    disagree = 0;
-    mids = 0;
-    var k = 0;
-    var n = 0;
-    while (k < 0x7F800000) {
-        var lo: f64 = _shar_f32_val(k);
-        var hi: f64 = _shar_f32_val(k + 1);
-        var s: f64 = lo + hi;
-        var m: f64 = s * 0.5;
-        var mb = load64(&m);
-        check(mb);
-        check(mb + 1);
-        check(mb - 1);
-        check(mb | 0x8000000000000000);
-        n = n + 1;
-        k = k + 4093;
-    }
-    assert_eq(disagree, 0, "no disagreement at any midpoint or its f64 neighbours");
-    assert_eq(mids, 2 * n, "every constructed midpoint found, either sign");
-    return 0;
-}
-
-# Seeded f64 bit patterns, their exponents spread over binary32's range and past both ends.
+# Seeded bit patterns through every function: a binary32 result is 32 bits, and each pair form's halves are the single
+# functions' (NaN for NaN).
 fn seeded() {
     test_group("crf32: seeded patterns");
-    disagree = 0;
+    var high = 0;
+    var apart = 0;
     var i = 0;
-    while (i < 400000) {
+    var x: f32 = f32_from(0.0);
+    var d: f64 = 0.0;
+    while (i < 20000) {
         var r = next();
-        var e = 1023 - 160 + (r >> 55) % 300;
-        var b = (r & 0x800FFFFFFFFFFFFF) | (e << 52);
-        check(b);
-        if ((r & 7) == 0) {
-            check(b & 0xFFFFFFFFE0000000 | 0x10000000);
+        var a = r & 0xFFFFFFFF;
+        var b = r >> 32;
+        var f = FN_EXP;
+        while (f <= FN_ACOS) {
+            if ((f32_at(f, a) >> 32) != 0) { high = high + 1; }
+            f = f + 1;
         }
+        if ((atan2_at(a, b) >> 32) != 0) { high = high + 1; }
+        if ((pow_at(a, b) >> 32) != 0) { high = high + 1; }
+        store32(&x, a);
+        var s, c = _shar_cr_sincosf(x);
+        var s1 = _shar_cr_sinf(x);
+        var c1 = _shar_cr_cosf(x);
+        if (s != s1 && nan32(s) + nan32(s1) != 2) { apart = apart + 1; }
+        if (c != c1 && nan32(c) + nan32(c1) != 2) { apart = apart + 1; }
+        store64(&d, r);
+        var sd: f64 = 0.0;
+        var cd: f64 = 0.0;
+        var s2, c2 = _shar64_cr_sincos(d);
+        sd = s2;
+        cd = c2;
+        var sb = load64(&sd);
+        var cb = load64(&cd);
+        if (sb != f64_at(FN_SIN, r) && nan64(sb) == 0) { apart = apart + 1; }
+        if (cb != f64_at(FN_COS, r) && nan64(cb) == 0) { apart = apart + 1; }
         i = i + 1;
     }
-    assert_eq(disagree, 0, "no disagreement on 400,000 seeded patterns and their midpoint-shaped variants");
+    assert_eq(high, 0, "no binary32 result has a bit above its 32");
+    assert_eq(apart, 0, "sin and cos together are sin and cos, at both widths");
     return 0;
 }
 
 # Runs the suite; returns the number of failed assertions.
 fn main() {
     alloc_init();
+    midpoints();
     specials();
-    constructed();
+    atan2_cases();
+    pow_cases();
     seeded();
     return assert_summary();
 }

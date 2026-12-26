@@ -2,28 +2,27 @@
 # scalar form. glam's product (scalar/mat4.rs:1126 `mul_vec4`, column by column) sums each output lane as
 # ((x_axis·x + y_axis·y) + z_axis·z) + w_axis·w, so packed multiplies and adds give its bits exactly: Cyrius's
 # `f32v_mul` / `f32v_add` are mulps / addps on x86 and fmul / fadd on aarch64 NEON, and its `f32v_fmadd` is mulps then
-# addps (two roundings; the NEON form is deliberately not a fused fmla). Three forms:
-#   A  shar_mat4_mul, the scalar transcription every module calls;
+# addps (two roundings; the NEON form is deliberately not a fused fmla). Five forms:
+#   A  shar_mat4_mul, the scalar transcription every module calls (each entry one expression since 2.2.0);
 #   B  each column as four splat products and three packed adds (f32v_mul, f32v_add);
 #   C  the same with the adds folded into f32v_fmadd;
 #   D  all four columns at once in 16-lane operations: for each k, a's column k repeated four times times the four
-#      columns' k-th components, each splat over four lanes (four f32v_mul and three f32v_add of 16 lanes).
+#      columns' k-th components, each splat over four lanes (four f32v_mul and three f32v_add of 16 lanes);
+#   E  B on typed `f32v4` locals, each splat built by an inlined constructor, which cyrius 6.7.23 keeps in registers on
+#      x86 (a broadcast, and one packed instruction an operation).
 # First every pair of the bench's 1,024 matrices, and 4,096 pairs of matrices of raw bit patterns (NaN, infinities,
-# subnormals), must give bit-identical products in all four forms (any NaN matching any NaN); then each form runs in
+# subnormals), must give bit-identical products in all five forms (any NaN matching any NaN); then each form runs in
 # eight alternating windows of 10⁶ products (the A/B method of docs/benchmarks-rust-v-cyrius.md), one row per form.
-# A measurement, never a gate: run.sh requires it to build warning-free, report all four rows and find the forms
+# A measurement, never a gate: run.sh requires it to build warning-free, report all five rows and find the forms
 # identical. The f64 tier has no f32v4 form; its product would be f64v2 pairs or AVX2's f64v4.
 #
 #   taskset -c 3 cyrius bench scripts/probes/p9_f32v4.bcyr
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/str_debug_data.cyr"
 include "src/error.cyr"
-include "src/fmtf.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
 include "src/debug.cyr"
@@ -154,6 +153,46 @@ fn pv_mul_wide(out, a, b) {
     return 0;
 }
 
+# x's f32 bits in all four lanes.
+#inline
+fn pv_splat4(x): f32v4 {
+    var t: f32v4;
+    store32(&t, x);
+    store32(&t + 4, x);
+    store32(&t + 8, x);
+    store32(&t + 12, x);
+    return t;
+}
+
+# Form E: as B, a's columns and each product in typed locals.
+fn pv_mul_typed(out, pa: *f32v4, b) {
+    var a0: f32v4 = *pa;
+    var a1: f32v4 = *(pa + 1);
+    var a2: f32v4 = *(pa + 2);
+    var a3: f32v4 = *(pa + 3);
+    var res[64];
+    var r: *f32v4 = &res;
+    var j = 0;
+    while (j < 4) {
+        var bj = b + 16 * j;
+        var s0: f32v4 = pv_splat4(load32(bj));
+        var s1: f32v4 = pv_splat4(load32(bj + 4));
+        var s2: f32v4 = pv_splat4(load32(bj + 8));
+        var s3: f32v4 = pv_splat4(load32(bj + 12));
+        f32v_mul(&s0, &a0, &s0, 4);
+        f32v_mul(&s1, &a1, &s1, 4);
+        f32v_mul(&s2, &a2, &s2, 4);
+        f32v_mul(&s3, &a3, &s3, 4);
+        f32v_add(&s0, &s0, &s1, 4);
+        f32v_add(&s0, &s0, &s2, 4);
+        f32v_add(&s0, &s0, &s3, 4);
+        *(r + j) = s0;
+        j = j + 1;
+    }
+    memcpy(out, &res, 64);
+    return 0;
+}
+
 # 1 when the 16 lanes at x and y are the same bits, or both NaN.
 fn pv_same(x, y) {
     var k = 0;
@@ -208,12 +247,13 @@ fn pv_fill() {
     return 0;
 }
 
-# Every pair of the 1,024 transforms and of the 64 raw matrices through all four forms; returns the pairs that differ.
+# Every pair of the 1,024 transforms and of the 64 raw matrices through all five forms; returns the pairs that differ.
 fn pv_identical() {
     var ra[64];
     var rb[64];
     var rc[64];
     var rd[64];
+    var re[64];
     var bad = 0;
     var i = 0;
     while (i < 1024) {
@@ -225,7 +265,9 @@ fn pv_identical() {
             pv_mul_v4(&rb, a, b);
             pv_mul_fm(&rc, a, b);
             pv_mul_wide(&rd, a, b);
-            if (pv_same(&ra, &rb) == 0 || pv_same(&ra, &rc) == 0 || pv_same(&ra, &rd) == 0) { bad = bad + 1; }
+            pv_mul_typed(&re, a, b);
+            if (pv_same(&ra, &rb) == 0 || pv_same(&ra, &rc) == 0) { bad = bad + 1; }
+            elif (pv_same(&ra, &rd) == 0 || pv_same(&ra, &re) == 0) { bad = bad + 1; }
             j = j + 1;
         }
         i = i + 1;
@@ -238,7 +280,9 @@ fn pv_identical() {
             pv_mul_v4(&rb, pv_raw + 64 * i, pv_raw + 64 * j2);
             pv_mul_fm(&rc, pv_raw + 64 * i, pv_raw + 64 * j2);
             pv_mul_wide(&rd, pv_raw + 64 * i, pv_raw + 64 * j2);
-            if (pv_same(&ra, &rb) == 0 || pv_same(&ra, &rc) == 0 || pv_same(&ra, &rd) == 0) { bad = bad + 1; }
+            pv_mul_typed(&re, pv_raw + 64 * i, pv_raw + 64 * j2);
+            if (pv_same(&ra, &rb) == 0 || pv_same(&ra, &rc) == 0) { bad = bad + 1; }
+            elif (pv_same(&ra, &rd) == 0 || pv_same(&ra, &re) == 0) { bad = bad + 1; }
             j2 = j2 + 1;
         }
         i = i + 1;
@@ -246,7 +290,7 @@ fn pv_identical() {
     return bad;
 }
 
-# One window of n products in form f (0 A, 1 B, 2 C, 3 D) over the 1,024 transforms, timed into bench b.
+# One window of n products in form f (0 A, 1 B, 2 C, 3 D, 4 E) over the 1,024 transforms, timed into bench b.
 fn pv_window(b, f, n) {
     var o: SharMat4;
     var acc = 0;
@@ -261,8 +305,10 @@ fn pv_window(b, f, n) {
             pv_mul_v4(&o, a, c);
         } elif (f == 2) {
             pv_mul_fm(&o, a, c);
-        } else {
+        } elif (f == 3) {
             pv_mul_wide(&o, a, c);
+        } else {
+            pv_mul_typed(&o, a, c);
         }
         acc = acc + load32(&o);
         i = i + 1;
@@ -272,7 +318,7 @@ fn pv_window(b, f, n) {
     return 0;
 }
 
-# Checks the four forms identical, then times them in alternating windows.
+# Checks the five forms identical, then times them in alternating windows.
 fn main() {
     alloc_init();
     pv_fill();
@@ -281,23 +327,26 @@ fn main() {
     fmt_int(1024 * 1024 + 64 * 64);
     print(" products, ", 11);
     fmt_int(bad);
-    println(" differ between the four forms");
+    println(" differ between the five forms");
     var ba = bench_new("Mat4::mul, A scalar (vecmath.cyr)");
     var bb = bench_new("Mat4::mul, B f32v_mul + f32v_add");
     var bc = bench_new("Mat4::mul, C f32v_mul + f32v_fmadd");
     var bd = bench_new("Mat4::mul, D 16-lane f32v_mul + f32v_add");
+    var be = bench_new("Mat4::mul, E typed f32v4 locals");
     var pass = 0;
     while (pass < 8) {
         pv_window(ba, 0, 1000000);
         pv_window(bb, 1, 1000000);
         pv_window(bc, 2, 1000000);
         pv_window(bd, 3, 1000000);
+        pv_window(be, 4, 1000000);
         pass = pass + 1;
     }
     bench_report(ba);
     bench_report(bb);
     bench_report(bc);
     bench_report(bd);
+    bench_report(be);
     if (bad != 0) { return 1; }
     return 0;
 }

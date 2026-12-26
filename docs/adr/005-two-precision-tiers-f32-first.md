@@ -2,7 +2,8 @@
 
 **Status**: Accepted; probe P6's measurements appended (M0 part 3b, 2026-12-02); the class F (1) report appended
 (M7 part 2, 2026-12-05); the class F (2) report appended (M8 part 2a, 2026-12-05); P6 taken again on the library in
-both tiers, with FABRIK (M8 part 2b, 2026-12-05)
+both tiers, with FABRIK (M8 part 2b, 2026-12-05); the language facts and class F (1) brought to sharira 2.2.0
+(2026-12-24)
 **Date**: 2026-12-02
 
 ## Context
@@ -27,6 +28,10 @@ impetus 2.0 and mastishk 2.0.
 - **No generics over the precision:** generics refuse `f32` as a type argument, so one generic source cannot serve
   both precisions.
 
+*(2026-12-24, cyrius 6.7.24: `f32` is a return type, a constant's type and a generic's argument; a float literal beside
+an f32 is read at f32's precision; and an f32 assigned to an f64 is widened. The rest stands, and an f32 beside an f64
+variable or an integer still reads its low 32 bits, with a warning.)*
+
 **Where f32 may cost 1.2.0 accuracy.** Probe P6 measures each candidate against the exact value in both tiers (port
 plan §3.2):
 - FK error along 100-bone chains;
@@ -44,7 +49,8 @@ rust for time being".
 1. **2.0.0 is the f32 tier** (`shar_*`, `Shar*`). It keeps 1.2.0's types, its f64 islands included.
    - Every f32 operation is rounded to binary32 and every f64 one to binary64.
    - Every transcendental is correctly rounded at its operand's precision.
-   - It matches 1.2.0's bits wherever 1.2.0's libm rounded correctly and glam's scalar order applies (ADR 006).
+   - It matches 1.2.0's bits wherever 1.2.0's libm rounded correctly and glam's scalar order applies (ADR 006). *(As
+     measured below: and wherever serde_json rounded the numbers it read correctly.)*
    - It matches 1.2.0's JSON byte for byte (ADR 004) and its memory use.
    - **It keeps whatever f32 drift P6 finds**, as 1.2.0 has it.
 2. **2.1.0 adds the f64 tier** (`shar64_*`, `Shar64*`): the same formulas in binary64 with correctly rounded
@@ -83,10 +89,13 @@ rust for time being".
 - **Negative**
   - The f32 tier's public functions return bits in an `i64`; a consumer that binds one to an untyped or f64 variable
     reads garbage silently. The migration guide and every example bind `var r: f32`.
-  - sharira owns a source transform and more bundles until Cyrius generics take `f32` (port plan L5).
+  - sharira owns a source transform and more bundles until Cyrius generics take `f32` (port plan L5). *(They do since
+    6.7.21. The transform stays: a generic's instance has the source's one name, so `shar_*` and `shar64_*` would still
+    have to be written out, and its struct and error types with them.)*
   - The f32 tier keeps 1.2.0's f32 drift.
 - **Neutral**
-  - The model-change backlog (D11) moves to 2.2, after the f64 tier.
+  - The model-change backlog (D11) moves to 2.2, after the f64 tier. *(2.3, since 2.2.0 is the move to cyrius
+    6.7.24.)*
   - Probe P6 measured every candidate of port plan §3.2 in both tiers, on the models at M0 and on the library at M8;
     its table is below ("What f32 costs").
 
@@ -139,20 +148,33 @@ measures, without leaving 1.2.0's API.
 
 ## Class F (1): 2.0.0 against Rust 1.2.0's own bits (M7 part 2, 2026-12-05)
 
-**Method.** `scripts/oracle/class_f.py` runs gen.py's row builders a second time with 1.2.0's two x86_64 differences
-in place: glibc's transcendentals (`libm_model.py`: `expf`, `logf`, `sinf`, `cosf`, `acosf`, `atan2f`, `powf`, and in
-the f64 islands and rasayan 1.2's energy model glibc's `pow`, `exp`, `log` and `expm1`) for the correctly rounded
-ones, and glam's SSE2 order for `Quat`, `Vec4` and `Mat4` (`glam_sse2.py`'s `REPLACES`) for the scalar path. A row's
-inputs are drawn with the reference's functions, since 1.2.0 receives them as data; its output is computed with
-1.2.0's. Every row 1.2.0 has (the f32 tier and its f64 islands; not the f64 tier) is then compared with the golden
-corpus, which is the f32 tier's bits on every target. Nothing runs Rust: this is 1.2.0 as glibc 2.44 and glam 0.29.3's
-SSE2 source define it. NEON (1.2.0 on aarch64) is not modelled (port plan §3.1). `scripts/oracle/class_f.expected`
-records the comparison, and every gate run reproduces it (on a host with another glibc it is not compared).
+*(As of sharira 2.2.0, 2026-12-24: 202,559 rows, of which 196,921 (97.22 %) are the same bits. 5,549 differ in float
+outputs: the 5,477 below, and 72 of the bone strength's 84, where sharira took another formula (ADR 002 row 24). The 2
+texts are the same. 87 rows flip: the 21 below, and 66 JSON documents that 1.2.0 reads and sharira refuses (ADR 004): 16
+of the 64 rows that are new, and 50 older ones that 2.1.2 read. Each holds, in a member the type does not have, a text
+that is not UTF-8 (56), a lone surrogate escape (6) or 512 levels of nesting (4), which with the document is 513.)*
 
-**The totals.** Of **202,495** rows of 1.2.0's, **199,346 (98.45 %) are the same bits**. 3,128 (1.54 %) differ only in
-float outputs, 2 Debug texts print such a float, and **19 rows flip** a discrete result. Every difference has one of
-two causes: a glibc function misrounding (by 1 ulp, at the primitive), or glam's SSE2 order. Nowhere else does 2.0.0
-compute a bit 1.2.0 does not.
+*(Corrected 2026-12-24. Until 2.2.0 this section said 199,346 of 202,495 (98.45 %), with 3,128 rows off and 19 flips.
+The script gave 1.2.0 the reference's own JSON reader, which rounds every number correctly. serde_json 1.0.154, as
+1.2.0 builds it, does not: 2,349 reader rows are off by an ulp or two, and 2 are refused. The figures below count
+them: they were measured again on 2.1.2's corpus, whose record had the same totals as 2.0.0's.)*
+
+**Method.** `scripts/oracle/class_f.py` runs gen.py's row builders a second time with 1.2.0's x86_64 differences in
+place: glibc's transcendentals (`libm_model.py`: `expf`, `logf`, `sinf`, `cosf`, `acosf`, `atan2f`, `powf`, and in the
+f64 islands and rasayan 1.2's energy model glibc's `pow`, `exp`, `log` and `expm1`) for the correctly rounded ones,
+glam's SSE2 order for `Quat`, `Vec4` and `Mat4` (`glam_sse2.py`'s `REPLACES`) for the scalar path, and serde_json's
+own reading of a document: what it skips unread, and how it rounds a number. A row's inputs are drawn with the
+reference's functions, since 1.2.0 receives them as data; its output is computed with 1.2.0's. Every row 1.2.0 has
+(the f32 tier and its f64 islands; not the f64 tier) is then compared with the golden corpus, which is the f32 tier's
+bits on every target. 204 of those rows read glam's f64 types, which 1.2.0 has only through hisab's re-exports.
+Nothing runs Rust: this is 1.2.0 as glibc 2.44, glam 0.29.3's SSE2 source and serde_json 1.0.154's define it. NEON
+(1.2.0 on aarch64) is not modelled (port plan §3.1). `scripts/oracle/class_f.expected` records the comparison, and
+every gate run reproduces it (on a host with another glibc it is not compared).
+
+**The totals.** Of **202,495** rows of 1.2.0's, **196,995 (97.28 %) are the same bits**. 5,477 (2.70 %) differ only in
+float outputs, 2 Debug texts print such a float, and **21 rows flip** a discrete result. Every difference has one of
+three causes: a glibc function misrounding (by 1 ulp, at the primitive), glam's SSE2 order, or serde_json's rounding of
+a number it reads. Nowhere else does 2.0.0 compute a bit 1.2.0 does not.
 
 | Cause | Rows of 1.2.0's that differ (of those compared) | Largest difference |
 |---|---|---|
@@ -166,8 +188,12 @@ compute a bit 1.2.0 does not.
 | … through FK (`Quat * Quat` in each bone's frame) | `forward_kinematics` and `matrix` 26 of 169 and 168, `position` 10, `rotation` 21, `world_center_of_mass` 3 of 224; `Body` scripts 4 of 184 | up to 1,280 ulp; 8·10³¹ in absolute terms on the drawn skeletons whose values reach f32's limit |
 | … through IK (FK, `rotation_between`, the shortest arc) | `to_pose` 178 of 626, `solve_two_bone` 380 of 1,609, `solve_fabrik` 414 of 2,305 | 1.4·10⁻⁵ in `to_pose`'s rotations; 2.4 and 1.6 at most in the solvers' outputs (an ulp count is no measure near zero, where a component can change sign) |
 | … through soorat's builders (FK) | `from_skeleton` 20 of 254, `add_joints` 8 of 372, `from_muscles` 9 of 186 | as FK |
+| serde_json's number reading: the digits as a binary64, times or over a power of ten that is one too, each rounded (its `float_roundtrip` feature, which 1.2.0's build leaves off, reads them exactly) | the JSON readers of `f32` 548 of 9,235, `f64` 1,735 of 7,509, `AllometricParams` 25 of 120, `MetabolicCoupling` 10 of 104, glam's f64 types 31 of 204; no struct of f32 fields | 1 ulp in binary32, 2 ulp in binary64 |
 
 **Every flip** (`class_f.expected` lists each with its golden file and line):
+- **The JSON readers of `f32` and `f64`, 1 row each** (`json.tsv:42068–42069`). 1.7976931348623158e308 rounds to the
+  largest binary64 value, which the f64 reader gives and the f32 reader narrows to ∞. serde_json's product overflows,
+  and 1.2.0 refuses the text.
 - **`Pose::blend`, 1 row** (`pose.tsv:3159`). 1.2.0 keeps a blended rotation only when it is more than 10⁻⁶ from the
   identity. This row's slot 0 blends to z = 1.0000001·10⁻⁶ in the f32 tier and is kept; glam's SSE2 `slerp` gives
   exactly 10⁻⁶, so 1.2.0 leaves the slot unset. The row is one of those placed on that threshold.
@@ -180,12 +206,13 @@ compute a bit 1.2.0 does not.
 - **`Debug<WorldTransforms>`, 2 texts** (`debug.tsv:27961`, `:27966`): the matrices of FK under a rotated root, printed,
   differ in the last digit of a few entries, from the same SSE2 products.
 
-**Reading.** The f32 tier is 1.2.0 on x86_64 Linux wherever glibc rounds correctly and glam's scalar order equals its
-SSE2 order, which is 98.45 % of the corpus's rows, chosen to concentrate on edges. Where they differ, 2.0.0 gives the
-accurate bits (correctly rounded, the same on every target) and 1.2.0 gave the host's. No consumer-visible behaviour
-changes except at a decision edge, where an ulp moves a verdict: the identity threshold of `Pose::blend`, IK's reach
-test, and a skeleton at f32's overflow limit. A consumer that needs 1.x's exact x86_64 bits on those edges cannot get
-them from 2.0.0, and 1.x never gave them on aarch64 (NEON) either.
+**Reading.** The f32 tier is 1.2.0 on x86_64 Linux wherever glibc and serde_json round correctly and glam's scalar
+order equals its SSE2 order, which is 97.28 % of the corpus's rows, chosen to concentrate on edges. Where they differ,
+2.0.0 gives the accurate bits (correctly rounded, the same on every target) and 1.2.0 gave the host's, or
+serde_json's. No consumer-visible behaviour changes except at a decision edge, where an ulp moves a verdict: the
+identity threshold of `Pose::blend`, IK's reach test, a skeleton at f32's overflow limit, and a number at f64's. A
+consumer that needs 1.x's exact x86_64 bits on those edges cannot get them from 2.0.0, and 1.x never gave them on
+aarch64 (NEON) either.
 
 ## Class F (2): the f64 tier against the f32 tier (M8 part 2a, 2026-12-05)
 

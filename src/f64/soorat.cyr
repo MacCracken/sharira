@@ -15,9 +15,8 @@
 # on Err. A record outside an owner (`SharBoneSegment`, `SharJointViz`, `SharMuscleViz`, `SharLimbTrack`) owns
 # nothing: its text is the caller's, and an owner's `_push_…` copies it in, saturating an integer into its Rust type's
 # range (ADR 002 row 8).
-#   UPSTREAM(L9): cyrius:docs/development/proposals/2026-12-02-inline-fixed-array-struct-fields.md
-#     each `[f64; 3]` as an `f64[3]` field once struct fields take fixed arrays; parity: the layout test and the soorat
-#     rows unchanged
+# The three fields stay until the next major version: an `f64[3]` field, which cyrius takes since 6.7.22, has the same
+# bytes and other names (docs/development/roadmap.md).
 #
 # **The builders.** `from_skeleton` gives each bone, in storage order, the segment from its world origin to the point
 # its length along its direction (`bone_direction`, +Y when there is none), both carried by its world matrix (glam's
